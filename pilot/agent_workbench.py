@@ -51,6 +51,7 @@ from wardrobe_review import compare_wardrobe
 
 SESSION_BINDINGS = "com.inochi2d.inochi-session.bindings"
 OBS_SCENE_FILENAME = "obs-scene.json"
+REFERENCE_INK_WORKER = "--reference-ink-worker"
 
 
 class PixelFrameTiming(TypedDict):
@@ -546,10 +547,13 @@ def make_server(workspace):
             sample, guide = Path(temp) / "reference", Path(temp) / "guide.json"
             sample.write_bytes(data)
             write_json(guide, guides)
-            script = Path(__file__).with_name("reference_ink.py").resolve()
+            if getattr(sys, "frozen", False):
+                worker = [sys.executable, REFERENCE_INK_WORKER]
+            else:
+                script = Path(__file__).with_name("reference_ink.py").resolve()
+                worker = [sys.executable, "-E", "-X", "utf8", str(script)]
             try:
-                traced = subprocess.run([sys.executable, "-E", "-X", "utf8", str(script),
-                                         str(sample), str(guide), str(plan_path)],
+                traced = subprocess.run([*worker, str(sample), str(guide), str(plan_path)],
                                         stdin=subprocess.DEVNULL, capture_output=True,
                                         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                                         encoding="utf-8", errors="replace", timeout=160)
@@ -1726,7 +1730,10 @@ def make_server(workspace):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True, help="root for tool-visible project files")
-    parser.add_argument("--engine", type=Path, required=True, help="compiled dezirobroso CLI")
+    frozen = getattr(sys, "frozen", False)
+    default_engine = Path(sys.executable).resolve().parents[1] / "dezirobroso.exe" if frozen else None
+    parser.add_argument("--engine", type=Path, required=not frozen, default=default_engine,
+                        help="compiled dezirobroso CLI (the installed CLI by default)")
     parser.add_argument("--artifacts", type=Path, default=Path("out/agent-workbench"),
                         help="location for generated artifacts, relative to the workspace unless absolute")
     args = parser.parse_args()
@@ -1743,4 +1750,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == REFERENCE_INK_WORKER:
+        from reference_ink import main as extract_reference_ink
+
+        del sys.argv[1]
+        extract_reference_ink()
+    else:
+        main()

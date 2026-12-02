@@ -3,6 +3,8 @@ param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string]$Version,
     [string]$Go = 'go',
+    [string]$Python = 'python',
+    [string]$InochiToolkitArchive,
     [string]$Iscc,
     [string]$OutputDir
 )
@@ -12,6 +14,16 @@ $PSNativeCommandUseErrorActionPreference = $true
 $repo = Split-Path -Parent $PSScriptRoot
 if (!$OutputDir) { $OutputDir = Join-Path $repo "out/releases/v$Version" }
 $output = [IO.Path]::GetFullPath($OutputDir)
+$toolkitCommit = '8ec46992ca7fc57d3f692c09d0caaa0e1b74fc14'
+$toolkitHash = 'c9b9c8d5e0c14d3eb4277a20548878495e37a50e9dd924c00991b022b03faf11'
+if ($InochiToolkitArchive) {
+    $toolkit = (Resolve-Path -LiteralPath $InochiToolkitArchive).Path
+    if ((Get-FileHash -LiteralPath $toolkit -Algorithm SHA256).Hash -ne $toolkitHash) {
+        throw "Expected the pinned Inochi2D toolkit archive at $toolkit"
+    }
+} else {
+    $toolkit = "inochi2d-toolkit @ https://codeload.github.com/yanjingzhaisun/inochi2d-toolkit/tar.gz/$toolkitCommit#sha256=$toolkitHash"
+}
 if (!$Iscc) {
     $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
     $Iscc = @(
@@ -27,6 +39,7 @@ $env:GOARCH = 'amd64'
 $env:CGO_ENABLED = '0'
 
 $payload = Join-Path $output ("payload-" + [Guid]::NewGuid().ToString('N'))
+$mcpBuild = Join-Path $output ("mcp-build-" + [Guid]::NewGuid().ToString('N'))
 $notices = Join-Path $payload 'licenses'
 New-Item -ItemType Directory -Path $notices -Force | Out-Null
 
@@ -62,15 +75,21 @@ try {
     Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $Iscc) 'license.txt') -Destination (Join-Path $notices 'InnoSetup-LICENSE.txt')
     Copy-Item -LiteralPath @('packaging/cli.cmd', 'packaging/使用说明.txt') -Destination $payload
     Copy-Item -LiteralPath 'skills' -Destination $payload -Recurse
-    foreach ($file in Get-Content -LiteralPath 'packaging/agent-files.txt') {
-        if (!$file) { continue }
-        $destination = Join-Path $payload "pilot/$file"
-        New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
-        Copy-Item -LiteralPath "pilot/$file" -Destination $destination
-    }
+    & $Python -c 'import sys, sysconfig; sys.exit(sys.platform != "win32" or sysconfig.get_platform() != "win-amd64" or sys.version_info[:2] != (3, 11))'
+    & $Python -m venv (Join-Path $mcpBuild 'venv')
+    $mcpPython = Join-Path $mcpBuild 'venv/Scripts/python.exe'
+    & $mcpPython -m pip --disable-pip-version-check install -r packaging/requirements-mcp-build.txt $toolkit
+    $freezeArgs = @(
+        '--noconfirm', '--noupx', '--name', 'dezirobroso-mcp',
+        '--distpath', $payload, '--workpath', (Join-Path $mcpBuild 'work'), '--specpath', $mcpBuild,
+        '--copy-metadata', 'mcp', '--collect-submodules', 'skimage.measure',
+        '--collect-submodules', 'inochi2d_toolkit', 'pilot/agent_workbench.py'
+    )
+    & $mcpPython -m PyInstaller @freezeArgs
+    & $mcpPython packaging/collect-mcp-licenses.py (Join-Path $notices 'mcp')
     & $Iscc "/DAppVersion=$Version" "/DPayload=$payload" "/O$output" (Join-Path $PSScriptRoot 'windows.iss')
     $installer = Join-Path $output "dezirobroso-$Version-windows-x64-setup.exe"
     $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $(Split-Path -Leaf $installer)" | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii
-    [pscustomobject]@{ Installer = $installer; SHA256 = $hash; Payload = $payload }
+    [pscustomobject]@{ Installer = $installer; SHA256 = $hash; Payload = $payload; MCPBuild = $mcpBuild }
 } finally { Pop-Location }

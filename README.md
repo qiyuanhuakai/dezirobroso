@@ -32,16 +32,24 @@ dezirobroso pixel-animation -format mp4 -all-frames -out animation.mp4 animation
 
 把安装目录 `skills\dezirobroso` 复制到 Codex 的用户 skills 目录（通常为 `%USERPROFILE%\.codex\skills`）。重启后用 `$dezirobroso` 调用。也可以从仓库复制同名 [Skill 目录](skills/dezirobroso)。
 
-可选的 MCP 服务通过 stdio 使用 CLI。按[中文使用说明](packaging/使用说明.txt)创建 Python 3.11+ 虚拟环境，安装 `pilot/requirements-agent.txt`，再配置 `pilot/agent_workbench.py` 的 `--workspace` 和 `--engine`。部分 Inochi2D 模型验证工具另需 `inochi2d-toolkit`。
+安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
+
+```toml
+[mcp_servers.dezirobroso]
+command = 'C:\Users\YourName\AppData\Local\Programs\Dezirobroso\dezirobroso-mcp\dezirobroso-mcp.exe'
+args = ['--workspace', 'D:\Art']
+```
+
+MCP 会自动找到同一安装中的 CLI。升级时，把原有 MCP 服务项更新为上述配置。生成的文件默认写入画稿工作区下的 `out\agent-workbench`。
 
 ## 从源码构建
 
-在 Windows x64 安装 PowerShell 7、Go 1.27.3 和 Inno Setup 6。然后从仓库根目录运行：
+构建机需要 Windows x64、PowerShell 7、Go 1.27.3、64 位 Python 3.11 和 Inno Setup 6。然后从仓库根目录运行：
 
 ```powershell
 go test ./cmd/... ./internal/... ./pilot/development/cloth/live
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.1.0
+./packaging/build-windows.ps1 -Version 0.1.1
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.1.0`。项目源码随 GitHub 版本提供。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.1.1`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

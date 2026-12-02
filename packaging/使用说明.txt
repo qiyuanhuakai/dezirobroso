@@ -13,19 +13,12 @@ Agent Skill
 Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 
 可选 MCP
-安装 Python 3.11 或更新版本，再在 PowerShell 中执行以下命令。
-若更改过安装目录，先修改第一行。把工作区目录替换成存放画稿的目录。
-
-$app = Join-Path $env:LOCALAPPDATA 'Programs\Dezirobroso'
-$venv = Join-Path $env:LOCALAPPDATA 'Dezirobroso\agent-env'
-python -m venv $venv
-& "$venv\Scripts\python.exe" -m pip install -r "$app\pilot\requirements-agent.txt"
-
-在 MCP 客户端配置 stdio 服务。command 使用虚拟环境中 python.exe 的完整路径。
-args 依次填入安装目录下 pilot\agent_workbench.py 的完整路径、--workspace、
-画稿目录的完整路径、--engine、安装目录下 dezirobroso.exe 的完整路径。
+在 MCP 客户端添加 stdio 服务。command 填入安装目录下
+dezirobroso-mcp\dezirobroso-mcp.exe 的完整路径。
+args 填入两个参数：--workspace 和画稿工作区的完整路径。
+MCP 会自动找到同一安装中的 CLI。运行时和 Inochi2D 验证组件随安装包分发。
+从 v0.1.0 升级时，把命令和参数替换为以上配置。
 工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
-部分 Inochi2D 模型验证工具另需 inochi2d-toolkit。
 布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置
 和支持该配置的播放器。运行 dezirobroso-cloth.exe run -help 查看运行器参数。
 

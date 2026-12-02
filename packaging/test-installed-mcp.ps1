@@ -1,0 +1,105 @@
+param(
+    [Parameter(Mandatory)]
+    [string]$InstallDir,
+    [Parameter(Mandatory)]
+    [string]$Workspace,
+    [string]$InochiModel
+)
+
+$ErrorActionPreference = 'Stop'
+$Workspace = [IO.Path]::GetFullPath($Workspace)
+New-Item -ItemType Directory -Path $Workspace | Out-Null
+if ($InochiModel) { Copy-Item -LiteralPath $InochiModel -Destination (Join-Path $Workspace 'model.inp') }
+Add-Type -AssemblyName System.Drawing
+$image = [Drawing.Bitmap]::new(48, 32)
+$graphics = [Drawing.Graphics]::FromImage($image)
+try {
+    $graphics.Clear([Drawing.Color]::Wheat)
+    $graphics.FillEllipse([Drawing.Brushes]::SaddleBrown, 10, 6, 26, 20)
+    $image.Save((Join-Path $Workspace 'reference.png'), [Drawing.Imaging.ImageFormat]::Png)
+} finally {
+    $graphics.Dispose()
+    $image.Dispose()
+}
+
+$start = [Diagnostics.ProcessStartInfo]::new()
+$start.FileName = Join-Path (Resolve-Path -LiteralPath $InstallDir).Path 'dezirobroso-mcp/dezirobroso-mcp.exe'
+$start.WorkingDirectory = $Workspace
+$start.ArgumentList.Add('--workspace')
+$start.ArgumentList.Add($Workspace)
+$start.UseShellExecute = $false
+$start.CreateNoWindow = $true
+$start.RedirectStandardInput = $true
+$start.RedirectStandardOutput = $true
+$start.RedirectStandardError = $true
+$utf8 = [Text.UTF8Encoding]::new($false)
+$start.StandardInputEncoding = $utf8
+$start.StandardOutputEncoding = $utf8
+$start.StandardErrorEncoding = $utf8
+$start.Environment.Clear()
+$start.Environment['SystemRoot'] = $env:SystemRoot
+$start.Environment['PATH'] = "$env:SystemRoot/System32"
+$start.Environment['TEMP'] = $Workspace
+$start.Environment['TMP'] = $Workspace
+
+$server = [Diagnostics.Process]::Start($start)
+$serverErrors = $server.StandardError.ReadToEndAsync()
+$script:messageId = 0
+
+function Send-Message($message) {
+    $server.StandardInput.WriteLine((ConvertTo-Json -InputObject $message -Depth 30 -Compress))
+    $server.StandardInput.Flush()
+}
+
+function Invoke-Message($method, $arguments) {
+    $id = ++$script:messageId
+    Send-Message @{ jsonrpc = '2.0'; id = $id; method = $method; params = $arguments }
+    $read = $server.StandardOutput.ReadLineAsync()
+    if (!$read.Wait(180000) -or !$read.Result) { throw "No MCP response to $method" }
+    $response = ConvertFrom-Json -AsHashtable -InputObject $read.Result
+    if ($response.id -ne $id -or $response.error) { throw "Unexpected MCP response: $($read.Result)" }
+    $response.result
+}
+
+function Invoke-Tool($name, $arguments) {
+    $result = Invoke-Message 'tools/call' @{ name = $name; arguments = $arguments }
+    if ($result.isError) { throw "MCP tool $name failed: $($result.content[0].text)" }
+    $result.structuredContent
+}
+
+try {
+    Invoke-Message 'initialize' @{
+        protocolVersion = '2025-06-18'; capabilities = @{}
+        clientInfo = @{ name = 'dezirobroso-installer-test'; version = '1.0' }
+    } | Out-Null
+    Send-Message @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
+    $runtime = $server.Modules | Where-Object ModuleName -Match '^python\d+\.dll$'
+    $bundleDir = Split-Path -Parent $start.FileName
+    if (!$runtime -or ($runtime | Where-Object { !$_.FileName.StartsWith("$bundleDir\", [StringComparison]::OrdinalIgnoreCase) })) {
+        throw 'MCP did not load its bundled runtime'
+    }
+    $tools = (Invoke-Message 'tools/list' @{}).tools
+    $capabilities = Invoke-Tool 'workbench_capabilities' @{}
+    if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available) {
+        throw 'MCP did not find the bundled CLI, cloth driver and Inochi2D toolkit'
+    }
+    $drawing = Invoke-Tool 'workbench_init_reference_ink' @{
+        reference = 'reference.png'; guides = @{ title = '墨线安装测试'; regions = @() }
+    }
+    if (!$drawing.layer_count -or !(Test-Path -LiteralPath $drawing.plan)) {
+        throw 'The bundled reference ink worker produced no editable plan'
+    }
+    $export = Invoke-Tool 'workbench_export_drawing' @{ project = $drawing.project; format = 'ora' }
+    $ora = Invoke-Tool 'workbench_inspect_ora' @{ source = $export.path }
+    if (!$ora.layers) { throw 'MCP could not read back the exported ORA' }
+    if ($InochiModel) {
+        $verification = Invoke-Tool 'workbench_verify_inochi' @{ artifact = 'model.inp' }
+        if (!$verification.ok) { throw 'The bundled toolkit could not verify the test INP model' }
+    }
+    "MCP registered $($tools.Count) tools. Ink worker and ORA round trip passed without Python on PATH."
+} finally {
+    $server.StandardInput.Close()
+    if (!$server.WaitForExit(5000)) { $server.Kill($true); $server.WaitForExit() }
+    if ($server.ExitCode -ne 0) { Write-Warning ($serverErrors.GetAwaiter().GetResult()) }
+    $server.Dispose()
+}
