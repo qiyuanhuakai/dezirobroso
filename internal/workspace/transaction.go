@@ -1,0 +1,1077 @@
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"reflect"
+	"slices"
+	"unicode/utf8"
+
+	"dezirobroso/internal/pilot"
+)
+
+const protocolVersion = "0.1"
+const MaxProposalBytes = 32 << 20
+const MotionMappingID = "motion-parts"
+const MaxRequestOperations = 256
+const MaxDeclaredWriteIDs = 1024
+
+type EditOperation struct {
+	Op            string                `json:"op"`
+	PartID        string                `json:"part_id"`
+	Slot          string                `json:"slot,omitempty"`
+	RGB           []int                 `json:"rgb,omitempty"`
+	StrokeWidth   *float32              `json:"stroke_width_px,omitempty"`
+	Opacity       *uint16               `json:"opacity_q16,omitempty"`
+	Generator     string                `json:"generator,omitempty"`
+	Mode          string                `json:"mode,omitempty"`
+	Factor        *float64              `json:"factor,omitempty"`
+	Path          *PathEdit             `json:"path,omitempty"`
+	Translation   *PathTranslation      `json:"translation,omitempty"`
+	Scaling       *PathScaling          `json:"scaling,omitempty"`
+	Layer         *LayerAddition        `json:"layer,omitempty"`
+	Marks         []pilot.Mark          `json:"marks,omitempty"`
+	Locked        *bool                 `json:"locked,omitempty"`
+	Pressure      *pilot.PressureStroke `json:"pressure_stroke,omitempty"`
+	Hatch         *pilot.Hatch          `json:"hatch,omitempty"`
+	OccludedBy    *[]string             `json:"occluded_by,omitempty"`
+	Dry           *pilot.DryBrush       `json:"dry_brush,omitempty"`
+	ExpectedEpoch *uint32               `json:"expected_epoch,omitempty"`
+	NewEpoch      *uint32               `json:"new_epoch,omitempty"`
+	MotionParts   *[]pilot.MotionPart   `json:"motion_parts,omitempty"`
+}
+
+type PathEdit struct {
+	Target string `json:"target"`
+	Value  string `json:"value"`
+}
+
+type PathTranslation struct {
+	Target string  `json:"target"`
+	DX     float32 `json:"dx_px"`
+	DY     float32 `json:"dy_px"`
+}
+
+type PathScaling struct {
+	Target  string  `json:"target"`
+	OriginX float32 `json:"origin_x_px"`
+	OriginY float32 `json:"origin_y_px"`
+	ScaleX  float32 `json:"scale_x"`
+	ScaleY  float32 `json:"scale_y"`
+}
+
+type LayerAddition struct {
+	Name         string       `json:"name"`
+	AfterLayerID string       `json:"after_layer_id"`
+	Locked       bool         `json:"locked,omitempty"`
+	Marks        []pilot.Mark `json:"marks"`
+}
+
+type Request struct {
+	ProtocolVersion string          `json:"protocol_version"`
+	RequestID       string          `json:"request_id"`
+	ProjectID       string          `json:"project_id"`
+	BaseRevision    int             `json:"base_revision"`
+	AllowedWriteIDs []string        `json:"allowed_write_ids"`
+	Ops             []EditOperation `json:"ops"`
+	PixelGuard      *PixelGuard     `json:"pixel_guard,omitempty"`
+}
+
+type Proposal struct {
+	Version         int               `json:"version"`
+	Request         Request           `json:"request"`
+	Base            RevisionRef       `json:"base"`
+	RequestDigest   string            `json:"request_digest"`
+	CandidateDigest string            `json:"candidate_digest"`
+	ChangedIDs      []string          `json:"actual_write_ids"`
+	Candidate       pilot.Revision    `json:"candidate"`
+	PixelGuard      *PixelGuardReport `json:"pixel_guard,omitempty"`
+}
+
+type Receipt struct {
+	RequestID       string            `json:"request_id"`
+	RequestDigest   string            `json:"request_digest"`
+	CandidateDigest string            `json:"candidate_digest"`
+	Revision        int               `json:"revision"`
+	ChangedIDs      []string          `json:"actual_write_ids"`
+	IRDigest        string            `json:"ir_digest"`
+	PixelGuard      *PixelGuardReport `json:"pixel_guard,omitempty"`
+}
+
+func ReadRequest(r io.Reader) (Request, error) {
+	var req Request
+	data, err := readLimit(r, 1<<20)
+	if err != nil {
+		return req, err
+	}
+	if err := decode(data, &req); err != nil {
+		return req, protocolError(err)
+	}
+	return req, nil
+}
+
+func (r *Request) UnmarshalJSON(data []byte) error {
+	keys := []string{"protocol_version", "request_id", "project_id", "base_revision", "allowed_write_ids", "ops"}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if guard, present := fields["pixel_guard"]; present {
+		if string(guard) == "null" {
+			return errors.New("pixel_guard must be an object")
+		}
+		keys = append(keys, "pixel_guard")
+	}
+	if err := requireObjectFields(fields, keys...); err != nil {
+		return err
+	}
+	var ops []json.RawMessage
+	if err := json.Unmarshal(fields["ops"], &ops); err != nil {
+		return err
+	}
+	for _, raw := range ops {
+		var tag struct {
+			Op string `json:"op"`
+		}
+		if err := json.Unmarshal(raw, &tag); err != nil {
+			return err
+		}
+		switch tag.Op {
+		case "":
+			return errors.New("missing operation type")
+		case "edit_path_length":
+			if _, err := objectFields(raw, "op", "part_id", "generator", "mode", "factor"); err != nil {
+				return err
+			}
+			continue
+		case "set_stroke_width":
+			if _, err := objectFields(raw, "op", "part_id", "stroke_width_px"); err != nil {
+				return err
+			}
+			continue
+		case "set_opacity":
+			if _, err := objectFields(raw, "op", "part_id", "opacity_q16"); err != nil {
+				return err
+			}
+			continue
+		case "set_occlusion":
+			if _, err := objectFields(raw, "op", "part_id", "occluded_by"); err != nil {
+				return err
+			}
+			continue
+		case "set_layer_lock":
+			if _, err := objectFields(raw, "op", "part_id", "locked"); err != nil {
+				return err
+			}
+			continue
+		case "remove_layer", "remove_mark":
+			if _, err := objectFields(raw, "op", "part_id"); err != nil {
+				return err
+			}
+			continue
+		case "translate_path":
+			fields, err := objectFields(raw, "op", "part_id", "translation")
+			if err != nil {
+				return err
+			}
+			offset, err := objectFields(fields["translation"], "target", "dx_px", "dy_px")
+			if err != nil {
+				return err
+			}
+			if string(offset["dx_px"]) == "null" || string(offset["dy_px"]) == "null" {
+				return errors.New("path offsets must be numeric")
+			}
+			continue
+		case "scale_path":
+			fields, err := objectFields(raw, "op", "part_id", "scaling")
+			if err != nil {
+				return err
+			}
+			keys := []string{"origin_x_px", "origin_y_px", "scale_x", "scale_y"}
+			scaling, err := objectFields(fields["scaling"], append([]string{"target"}, keys...)...)
+			if err != nil {
+				return err
+			}
+			for _, key := range keys {
+				if string(scaling[key]) == "null" {
+					return fmt.Errorf("%s must be numeric", key)
+				}
+			}
+			continue
+		case "reseed":
+			if _, err := objectFields(raw, "op", "part_id", "expected_epoch", "new_epoch"); err != nil {
+				return err
+			}
+			continue
+		case "set_motion_parts":
+			if err := motionOperationFields(raw); err != nil {
+				return err
+			}
+			continue
+		case "set_path", "add_shape", "add_layer", "add_marks", "set_pressure_stroke", "set_hatch", "set_dry_brush":
+			if err := geometryOperationFields(raw, tag.Op); err != nil {
+				return err
+			}
+			continue
+		case "set_material_rgb":
+		default:
+			return fmt.Errorf("E_UNSUPPORTED_OPERATION: %s", tag.Op)
+		}
+		op, err := objectFields(raw, "op", "part_id", "slot", "rgb")
+		if err != nil {
+			return err
+		}
+		var rgb []*int
+		if err := json.Unmarshal(op["rgb"], &rgb); err != nil {
+			return err
+		}
+		for _, channel := range rgb {
+			if channel == nil {
+				return errors.New("RGB channels must be integers")
+			}
+		}
+	}
+	type wire Request
+	var parsed wire
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return err
+	}
+	*r = Request(parsed)
+	return r.validate()
+}
+
+func motionOperationFields(data []byte) error {
+	fields, err := objectFields(data, "op", "part_id", "motion_parts")
+	if err != nil {
+		return err
+	}
+	var parts []map[string]json.RawMessage
+	if err := json.Unmarshal(fields["motion_parts"], &parts); err != nil {
+		return err
+	}
+	if parts == nil {
+		return errors.New("motion_parts must be an array")
+	}
+	for _, part := range parts {
+		for _, required := range []string{"id", "name", "export_enabled", "mark_ids"} {
+			if value := part[required]; value == nil || string(value) == "null" {
+				return fmt.Errorf("motion part needs explicit %q", required)
+			}
+		}
+		for key, value := range part {
+			switch key {
+			case "id", "name", "export_enabled", "mark_ids", "internal_clips":
+			case "dynamic_clip":
+				if _, err := objectFields(value, "target_part_id", "shape_id"); err != nil {
+					return err
+				}
+			default:
+				return fmt.Errorf("unexpected motion part field %q", key)
+			}
+		}
+	}
+	return nil
+}
+
+func geometryOperationFields(raw []byte, op string) error {
+	if op == "set_dry_brush" {
+		fields, err := objectFields(raw, "op", "part_id", "dry_brush")
+		if err != nil {
+			return err
+		}
+		return dryBrushFields(fields["dry_brush"])
+	}
+	if op == "set_hatch" {
+		fields, err := objectFields(raw, "op", "part_id", "hatch")
+		if err != nil {
+			return err
+		}
+		return hatchFields(fields["hatch"])
+	}
+	if op == "set_pressure_stroke" {
+		fields, err := objectFields(raw, "op", "part_id", "pressure_stroke")
+		if err != nil {
+			return err
+		}
+		return pressureFields(fields["pressure_stroke"])
+	}
+	if op == "set_path" || op == "add_shape" {
+		fields, err := objectFields(raw, "op", "part_id", "path")
+		if err != nil {
+			return err
+		}
+		_, err = objectFields(fields["path"], "target", "value")
+		return err
+	}
+	if op == "add_marks" {
+		fields, err := objectFields(raw, "op", "part_id", "marks")
+		if err != nil {
+			return err
+		}
+		return markFields(fields["marks"])
+	}
+	fields, err := objectFields(raw, "op", "part_id", "layer")
+	if err != nil {
+		return err
+	}
+	var layer map[string]json.RawMessage
+	if err := json.Unmarshal(fields["layer"], &layer); err != nil {
+		return err
+	}
+	keys := []string{"name", "after_layer_id", "marks"}
+	if locked, present := layer["locked"]; present {
+		if string(locked) != "true" && string(locked) != "false" {
+			return errors.New("layer locked must be a boolean")
+		}
+		keys = append(keys, "locked")
+	}
+	if err := requireObjectFields(layer, keys...); err != nil {
+		return err
+	}
+	if string(layer["after_layer_id"]) == "null" {
+		return errors.New("after_layer_id must be a string")
+	}
+	return markFields(layer["marks"])
+}
+
+func markFields(data []byte) error {
+	var marks []map[string]json.RawMessage
+	if err := json.Unmarshal(data, &marks); err != nil {
+		return err
+	}
+	for _, mark := range marks {
+		for key := range mark {
+			switch key {
+			case "id", "stage", "source", "clip", "occluded_by", "path", "color", "stroke":
+			case "opacity_q16":
+				if string(mark[key]) == "null" {
+					return errors.New("opacity_q16 must be an integer")
+				}
+			case "override_path":
+				if string(mark[key]) == "null" {
+					return errors.New("override_path must be a string")
+				}
+			case "pressure_stroke":
+				if err := pressureFields(mark[key]); err != nil {
+					return err
+				}
+			case "hatch":
+				if err := hatchFields(mark[key]); err != nil {
+					return err
+				}
+			case "dry_brush":
+				if err := dryBrushFields(mark[key]); err != nil {
+					return err
+				}
+			default:
+				return fmt.Errorf("unexpected paint field %q", key)
+			}
+		}
+	}
+	return nil
+}
+
+func dryBrushFields(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	keys := []string{"generator", "random_algorithm", "coordinate_space", "seed",
+		"random_epoch", "centers", "grains_per_stamp", "grain_diameter_px", "opacity_q16"}
+	for _, key := range []string{"fiber_axis", "fiber_aspect_ratio", "fiber_angle_degrees"} {
+		if raw, present := fields[key]; present {
+			if string(raw) == "null" {
+				return fmt.Errorf("%s cannot be null", key)
+			}
+			keys = append(keys, key)
+		}
+	}
+	if err := requireObjectFields(fields, keys...); err != nil {
+		return err
+	}
+	for _, key := range []string{"seed", "random_epoch", "grains_per_stamp"} {
+		if string(fields[key]) == "null" {
+			return fmt.Errorf("%s must be numeric", key)
+		}
+	}
+	var centers []json.RawMessage
+	if err := json.Unmarshal(fields["centers"], &centers); err != nil {
+		return err
+	}
+	for _, raw := range centers {
+		center, err := objectFields(raw, "id", "x", "y", "spread_px")
+		if err != nil {
+			return err
+		}
+		if string(center["x"]) == "null" || string(center["y"]) == "null" {
+			return errors.New("dry brush center requires numeric x and y")
+		}
+	}
+	return nil
+}
+
+func hatchFields(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	common := []string{"generator", "coordinate_space", "subdivisions", "line_width_px"}
+	guide := []string{"guide", "base_spacing_px", "angle_degrees", "line_length_px"}
+	if raw, ok := fields["band"]; ok {
+		keys := append(common, "band")
+		for _, key := range guide {
+			if fields[key] != nil {
+				keys = append(keys, key)
+			}
+		}
+		if err := requireObjectFields(fields, keys...); err != nil {
+			return err
+		}
+		var band map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &band); err != nil {
+			return err
+		}
+		if band["count"] == nil && band["stations"] == nil {
+			return errors.New("band hatch needs a count or stations")
+		}
+		for key, value := range band {
+			switch key {
+			case "count", "stations", "bow_px":
+				if string(value) == "null" {
+					return fmt.Errorf("band hatch field %q cannot be null", key)
+				}
+			default:
+				return fmt.Errorf("unexpected band hatch field %q", key)
+			}
+		}
+		return nil
+	}
+	if err := requireObjectFields(fields, append(common, guide...)...); err != nil {
+		return err
+	}
+	if string(fields["angle_degrees"]) == "null" {
+		return errors.New("hatch angle must be numeric")
+	}
+	return nil
+}
+
+func pressureFields(data []byte) error {
+	_, err := objectFields(data, "brush", "coordinate_space", "pressure_mode", "sampling", "max_width_px", "samples")
+	return err
+}
+
+func objectFields(data []byte, keys ...string) (map[string]json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	return fields, requireObjectFields(fields, keys...)
+}
+
+func requireObjectFields(fields map[string]json.RawMessage, keys ...string) error {
+	if len(fields) != len(keys) {
+		return errors.New("unexpected or missing JSON object field")
+	}
+	for _, key := range keys {
+		if fields[key] == nil {
+			return fmt.Errorf("missing JSON field %q", key)
+		}
+	}
+	return nil
+}
+
+func protocolError(err error) error {
+	if message := err.Error(); len(message) > 2 && message[:2] == "E_" {
+		return err
+	}
+	return fmt.Errorf("E_SCHEMA: %w", err)
+}
+
+func ReadProposal(r io.Reader) (Proposal, error) {
+	var p Proposal
+	data, err := readLimit(r, MaxProposalBytes)
+	if err != nil {
+		return p, err
+	}
+	if err := decode(data, &p); err != nil {
+		return p, protocolError(err)
+	}
+	if p.Version != p.Request.proposalVersion() || !validRef(p.Base) {
+		return p, errors.New("E_SCHEMA: invalid proposal version or base")
+	}
+	return p, p.Request.validate()
+}
+
+func readLimit(r io.Reader, max int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, errors.New("E_RESOURCE_LIMIT: JSON file too large")
+	}
+	return data, nil
+}
+
+func (r Request) validate() error {
+	if r.ProtocolVersion != protocolVersion || !validID(r.RequestID, 96) || !validID(r.ProjectID, 128) ||
+		r.BaseRevision < 1 || len(r.AllowedWriteIDs) < 1 || len(r.Ops) < 1 {
+		return errors.New("E_SCHEMA: invalid request header or empty write scope")
+	}
+	if len(r.AllowedWriteIDs) > MaxDeclaredWriteIDs {
+		return fmt.Errorf("E_SCHEMA: a request may declare up to %d write IDs", MaxDeclaredWriteIDs)
+	}
+	if len(r.Ops) > MaxRequestOperations {
+		return fmt.Errorf("E_SCHEMA: a request may contain up to %d operations", MaxRequestOperations)
+	}
+	if err := r.PixelGuard.validate(); err != nil {
+		return err
+	}
+	allowed := make(map[string]bool)
+	for _, id := range r.AllowedWriteIDs {
+		if !validID(id, 128) || allowed[id] {
+			return fmt.Errorf("E_SCHEMA: invalid or repeated allowed ID %q", id)
+		}
+		allowed[id] = true
+	}
+	for _, op := range r.Ops {
+		if err := op.validate(); err != nil {
+			return err
+		}
+		if (op.Op == "set_layer_lock") != (r.Ops[0].Op == "set_layer_lock") {
+			return errors.New("E_SCHEMA: set_layer_lock must be submitted separately from drawing and motion edits")
+		}
+		if !allowed[op.PartID] {
+			return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", op.PartID)
+		}
+	}
+	return nil
+}
+
+func (op EditOperation) validate() error {
+	if !validID(op.PartID, 128) {
+		return errors.New("E_SCHEMA: invalid part_id")
+	}
+	material := op.Slot != "" || op.RGB != nil
+	length := op.Generator != "" || op.Mode != "" || op.Factor != nil
+	pressure := op.Pressure != nil
+	hatch := op.Hatch != nil
+	if op.StrokeWidth != nil && op.Op != "set_stroke_width" {
+		return errors.New("E_SCHEMA: stroke_width_px requires set_stroke_width")
+	}
+	if op.Opacity != nil && op.Op != "set_opacity" {
+		return errors.New("E_SCHEMA: opacity_q16 requires set_opacity")
+	}
+	if op.Translation != nil && op.Op != "translate_path" {
+		return errors.New("E_SCHEMA: translation requires translate_path")
+	}
+	if op.Scaling != nil && op.Op != "scale_path" {
+		return errors.New("E_SCHEMA: scaling requires scale_path")
+	}
+	if (op.Dry != nil && op.Op != "set_dry_brush") ||
+		((op.ExpectedEpoch != nil || op.NewEpoch != nil) && op.Op != "reseed") {
+		return errors.New("E_SCHEMA: dry brush fields do not match the operation")
+	}
+	if op.MotionParts != nil && op.Op != "set_motion_parts" {
+		return errors.New("E_SCHEMA: motion_parts requires set_motion_parts")
+	}
+	if op.OccludedBy != nil && op.Op != "set_occlusion" {
+		return errors.New("E_SCHEMA: occluded_by requires set_occlusion")
+	}
+	if op.Locked != nil && op.Op != "set_layer_lock" {
+		return errors.New("E_SCHEMA: locked requires set_layer_lock")
+	}
+	if op.Marks != nil && op.Op != "add_marks" {
+		return errors.New("E_SCHEMA: marks requires add_marks")
+	}
+	switch op.Op {
+	case "set_layer_lock":
+		if op.Locked == nil || material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
+			return errors.New("E_SCHEMA: set_layer_lock requires a boolean locked field")
+		}
+	case "remove_layer", "remove_mark":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
+			return fmt.Errorf("E_SCHEMA: %s requires only a part ID", op.Op)
+		}
+	case "set_material_rgb":
+		switch pilot.Stage(op.Slot) {
+		case pilot.Base, pilot.Lineart, pilot.Shade:
+		default:
+			return fmt.Errorf("E_SCHEMA: expected a base, lineart or shade material slot for %q", op.PartID)
+		}
+		if len(op.RGB) != 3 || length || pressure || hatch || op.Path != nil || op.Layer != nil {
+			return fmt.Errorf("E_SCHEMA: expected three RGB channels for %q", op.PartID)
+		}
+		for _, channel := range op.RGB {
+			if channel < 0 || channel > 255 {
+				return errors.New("E_SCHEMA: RGB channel outside [0, 255]")
+			}
+		}
+	case "edit_path_length":
+		if !validID(op.Generator, 128) || op.Factor == nil || !(*op.Factor > 0 && *op.Factor <= 4) || material || pressure || hatch || op.Path != nil || op.Layer != nil {
+			return errors.New("E_SCHEMA: expected a generator and factor in (0, 4]")
+		}
+		switch op.Mode {
+		case "stretch":
+		case "trim", "grow":
+			return fmt.Errorf("E_UNSUPPORTED_OPERATION: %s does not implement %s", op.Generator, op.Mode)
+		default:
+			return fmt.Errorf("E_SCHEMA: invalid path length mode %q", op.Mode)
+		}
+		if op.Generator != pilot.FringeGenerator || op.PartID != pilot.FringeShape {
+			return fmt.Errorf("E_UNSUPPORTED_GENERATOR: %s for %s", op.Generator, op.PartID)
+		}
+	case "set_stroke_width":
+		if op.StrokeWidth == nil || !(*op.StrokeWidth > 0 && *op.StrokeWidth <= pilot.MaxStrokeWidth) ||
+			material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
+			return fmt.Errorf("E_SCHEMA: set_stroke_width requires stroke_width_px in (0, %d]", pilot.MaxStrokeWidth)
+		}
+	case "set_opacity":
+		if op.Opacity == nil || material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
+			return errors.New("E_SCHEMA: set_opacity requires opacity_q16 in [0, 65535]")
+		}
+	case "set_occlusion":
+		if op.OccludedBy == nil || *op.OccludedBy == nil || material || length || pressure || hatch ||
+			op.Path != nil || op.Layer != nil {
+			return errors.New("E_SCHEMA: set_occlusion requires an occluded_by array")
+		}
+	case "set_path", "add_shape":
+		if material || length || pressure || hatch || op.Path == nil || op.Layer != nil ||
+			(op.Path.Target != "shape" && (op.Op == "add_shape" || op.Path.Target != "paint")) {
+			return errors.New("E_SCHEMA: path operation needs a valid target and one path")
+		}
+		validate := pilot.ValidatePath
+		if op.Path.Target == "paint" {
+			validate = pilot.ValidateStrokePath
+		}
+		if err := validate(op.Path.Value); err != nil {
+			return fmt.Errorf("E_GEOMETRY: %w", err)
+		}
+	case "translate_path":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil ||
+			op.Translation == nil || (op.Translation.Target != "shape" && op.Translation.Target != "paint") {
+			return errors.New("E_SCHEMA: translate_path requires one translation targeting shape or paint")
+		}
+	case "scale_path":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil ||
+			op.Scaling == nil || (op.Scaling.Target != "shape" && op.Scaling.Target != "paint") {
+			return errors.New("E_SCHEMA: scale_path requires one scaling targeting shape or paint")
+		}
+	case "add_layer":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer == nil ||
+			!validID(op.Layer.Name, 128) || (op.Layer.AfterLayerID != "" && !validID(op.Layer.AfterLayerID, 128)) ||
+			len(op.Layer.Marks) == 0 || len(op.Layer.Marks) > 255 {
+			return errors.New("E_SCHEMA: add_layer needs a name, a valid layer position and paint operations")
+		}
+		return validateAddedMarks(op.Layer.Marks)
+	case "add_marks":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil ||
+			len(op.Marks) == 0 || len(op.Marks) > 255 {
+			return errors.New("E_SCHEMA: add_marks requires 1 to 255 paint operations")
+		}
+		return validateAddedMarks(op.Marks)
+	case "set_pressure_stroke":
+		if material || length || !pressure || hatch || op.Path != nil || op.Layer != nil {
+			return errors.New("E_SCHEMA: set_pressure_stroke needs exactly one pressure recipe")
+		}
+		if err := op.Pressure.ValidateForEditing(); err != nil {
+			return protocolError(fmt.Errorf("pressure operation %q: %w", op.PartID, err))
+		}
+	case "set_hatch":
+		if material || length || pressure || !hatch || op.Path != nil || op.Layer != nil {
+			return errors.New("E_SCHEMA: set_hatch needs exactly one hatch recipe")
+		}
+		if err := op.Hatch.ValidateForEditing(); err != nil {
+			return protocolError(err)
+		}
+	case "set_dry_brush":
+		if material || length || pressure || hatch || op.Dry == nil || op.Path != nil || op.Layer != nil {
+			return errors.New("E_SCHEMA: set_dry_brush needs exactly one dry recipe")
+		}
+		if err := op.Dry.ValidateForEditing(); err != nil {
+			return protocolError(err)
+		}
+	case "reseed":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil ||
+			op.ExpectedEpoch == nil || op.NewEpoch == nil || *op.ExpectedEpoch == *op.NewEpoch {
+			return errors.New("E_SCHEMA: reseed requires distinct expected_epoch and new_epoch")
+		}
+	case "set_motion_parts":
+		if op.PartID != MotionMappingID || op.MotionParts == nil || *op.MotionParts == nil ||
+			material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
+			return errors.New("E_SCHEMA: set_motion_parts needs part_id motion-parts and a mapping array")
+		}
+		for _, part := range *op.MotionParts {
+			if part.Marks == nil {
+				return errors.New("E_SCHEMA: motion part needs a mark_ids array")
+			}
+		}
+	default:
+		return fmt.Errorf("E_UNSUPPORTED_OPERATION: %q", op.Op)
+	}
+	return nil
+}
+
+func validateAddedMarks(marks []pilot.Mark) error {
+	for _, mark := range marks {
+		sources := 0
+		if mark.Path != "" {
+			sources++
+		}
+		if mark.Source != "" {
+			sources++
+		}
+		if mark.Pressure != nil {
+			sources++
+			if mark.Stroke != 0 {
+				return fmt.Errorf("E_SCHEMA: pressure paint %q cannot also have a constant stroke", mark.ID)
+			}
+			if err := mark.Pressure.ValidateForEditing(); err != nil {
+				return protocolError(fmt.Errorf("pressure operation %q: %w", mark.ID, err))
+			}
+		}
+		if mark.Hatch != nil {
+			sources++
+			if mark.Stroke != 0 || mark.Clip == "" {
+				return fmt.Errorf("E_SCHEMA: hatch %q needs a shape mask and cannot use a constant stroke", mark.ID)
+			}
+			if err := mark.Hatch.ValidateForEditing(); err != nil {
+				return protocolError(err)
+			}
+		}
+		if mark.Dry != nil {
+			sources++
+			if mark.Stroke != 0 {
+				return fmt.Errorf("E_SCHEMA: dry brush %q cannot use a constant stroke", mark.ID)
+			}
+			if err := mark.Dry.ValidateForEditing(); err != nil {
+				return protocolError(err)
+			}
+		}
+		if !validID(mark.ID, 128) || sources != 1 {
+			return fmt.Errorf("E_SCHEMA: paint %q needs exactly one geometry source", mark.ID)
+		}
+		if mark.OverridePath != "" {
+			validate := pilot.ValidatePath
+			if mark.Stroke > 0 {
+				validate = pilot.ValidateStrokePath
+			}
+			if err := validate(mark.OverridePath); err != nil {
+				return fmt.Errorf("E_GEOMETRY: paint %q override: %w", mark.ID, err)
+			}
+		}
+	}
+	return nil
+}
+
+func (r Request) proposalVersion() int {
+	if r.PixelGuard != nil {
+		return 2
+	}
+	for _, op := range r.Ops {
+		if op.Op != "set_material_rgb" {
+			return 2
+		}
+	}
+	return 1
+}
+
+func validID(s string, limit int) bool { return s != "" && utf8.RuneCountInString(s) <= limit }
+
+func (op EditOperation) hexColor() string {
+	return fmt.Sprintf("#%02x%02x%02x", op.RGB[0], op.RGB[1], op.RGB[2])
+}
+
+func (s Store) Preview(ctx context.Context, request Request) (Proposal, error) {
+	p, err := s.Plan(ctx, request)
+	if err != nil {
+		return Proposal{}, err
+	}
+	if p.Version == 2 {
+		if err := ctx.Err(); err != nil {
+			return Proposal{}, err
+		}
+		if err := s.issue(ctx, p); err != nil {
+			return Proposal{}, err
+		}
+	}
+	return p, nil
+}
+
+func (s Store) Plan(ctx context.Context, request Request) (Proposal, error) {
+	if err := request.validate(); err != nil {
+		return Proposal{}, err
+	}
+	head, before, err := s.current(ctx)
+	if err != nil {
+		return Proposal{}, err
+	}
+	if err := matchBase(head, request); err != nil {
+		return Proposal{}, err
+	}
+	effects, err := requestedEffects(before, request)
+	if err != nil {
+		return Proposal{}, err
+	}
+	shapes := effects.shapes
+	if effects.fringeLength != 0 {
+		cage, guide, err := before.StretchFringeGeometry(effects.fringeLength)
+		if err != nil {
+			return Proposal{}, err
+		}
+		shapes = maps.Clone(shapes)
+		shapes[pilot.FringeShape], shapes[pilot.FringeShadeShape] = cage, guide
+	}
+	if err := ctx.Err(); err != nil {
+		return Proposal{}, err
+	}
+	after, err := before.RebuildDrawing(shapes, effects.layers)
+	if err != nil {
+		return Proposal{}, fmt.Errorf("E_GEOMETRY: %w", err)
+	}
+	after.ID, after.Parent, after.Edit = revisionID(head.Current.Number+1), before.ID, nil
+	after.MotionParts = effects.motionParts
+	delta, err := auditCandidate(before, request, after, effects)
+	if err != nil {
+		var scope *WriteScopeViolation
+		if errors.As(err, &scope) {
+			impact, impactErr := pilot.InspectWorkflowImpact(before, after)
+			if impactErr != nil {
+				return Proposal{}, fmt.Errorf("E_STALE: %w", impactErr)
+			}
+			scope.Base, scope.StageImpact = &head.Current, &impact
+		}
+		return Proposal{}, err
+	}
+	after.Edit = delta.edit
+	pixelGuard, err := auditPixelGuard(ctx, request.PixelGuard, before, after)
+	if err != nil {
+		return Proposal{}, err
+	}
+	reqHash, candidateHash, err := proposalDigests(request, after)
+	if err != nil {
+		return Proposal{}, err
+	}
+	return Proposal{Version: request.proposalVersion(), Request: request, Base: head.Current, Candidate: after,
+		RequestDigest: reqHash, CandidateDigest: candidateHash, ChangedIDs: delta.writes, PixelGuard: pixelGuard}, nil
+}
+
+func proposalRequestDigest(p Proposal) (string, error) {
+	if err := p.Request.validate(); err != nil {
+		return "", err
+	}
+	requestData, err := canonicalJSON(p.Request)
+	if err != nil {
+		return "", err
+	}
+	reqHash := digest(requestData)
+	if p.Version != p.Request.proposalVersion() || !validRef(p.Base) || p.RequestDigest != reqHash {
+		return "", errors.New("E_PROPOSAL_INVALID: version, base or request digest mismatch")
+	}
+	return reqHash, nil
+}
+
+func (s Store) Commit(ctx context.Context, p Proposal) (Receipt, bool, error) {
+	reqHash, err := proposalRequestDigest(p)
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	release, err := s.lock(ctx)
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	defer release()
+	head, err := s.head()
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	if head.ProjectID != p.Request.ProjectID {
+		return Receipt{}, false, errors.New("E_PROJECT_ID: request belongs to a different project")
+	}
+	old, err := s.findRequest(ctx, head, p.Request.RequestID)
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	if old != nil {
+		if old.Receipt == nil || old.Receipt.RequestDigest != reqHash {
+			return Receipt{}, false, errors.New("E_IDEMPOTENCY_CONFLICT: request_id already has different content")
+		}
+		return *old.Receipt, true, nil
+	}
+	delta, pixelGuard, err := s.auditProposal(ctx, head, p)
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	irData, err := canonicalJSON(struct {
+		Version int               `json:"version"`
+		Frozen  []pilot.Operation `json:"frozen"`
+	}{1, p.Candidate.Frozen})
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	receipt := Receipt{RequestID: p.Request.RequestID, RequestDigest: reqHash, CandidateDigest: p.CandidateDigest,
+		Revision: head.Current.Number + 1, ChangedIDs: delta.writes, IRDigest: digest(irData), PixelGuard: pixelGuard}
+	ref, err := s.stage(ctx, head, p.Candidate, &receipt)
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	if err := s.publishRevision(ctx, head, ref); err != nil {
+		return Receipt{}, false, err
+	}
+	return receipt, false, nil
+}
+
+// CheckProposal validates a saved candidate against the current head for review.
+// Commit independently repeats the checks under the writer lock.
+func (s Store) CheckProposal(ctx context.Context, p Proposal) error {
+	if _, err := proposalRequestDigest(p); err != nil {
+		return err
+	}
+	head, err := s.readHead(ctx)
+	if err != nil {
+		return err
+	}
+	if _, _, err := s.auditProposal(ctx, head, p); err != nil {
+		return err
+	}
+	old, err := s.findRequest(ctx, head, p.Request.RequestID)
+	if err != nil {
+		return err
+	}
+	if old != nil {
+		return errors.New("E_IDEMPOTENCY_CONFLICT: request_id was already committed")
+	}
+	current, err := s.readHead(ctx)
+	if err != nil {
+		return err
+	}
+	if current.ProjectID != head.ProjectID || current.Current != head.Current {
+		return errors.New("E_REVISION_CONFLICT: project head changed during proposal review")
+	}
+	return nil
+}
+
+func (s Store) auditProposal(ctx context.Context, head Head, p Proposal) (transition, *PixelGuardReport, error) {
+	if err := matchBase(head, p.Request); err != nil {
+		return transition{}, nil, err
+	}
+	if p.Base != head.Current {
+		return transition{}, nil, errors.New("E_REVISION_CONFLICT: proposal base snapshot differs")
+	}
+	record, err := s.record(head.ProjectID, head.Current)
+	if err != nil {
+		return transition{}, nil, err
+	}
+	before, err := s.restore(record)
+	if err != nil {
+		return transition{}, nil, err
+	}
+	effects, err := requestedEffects(before, p.Request)
+	if err != nil {
+		return transition{}, nil, err
+	}
+	delta, err := auditCandidate(before, p.Request, p.Candidate, effects)
+	if err != nil {
+		return transition{}, nil, err
+	}
+	_, actualHash, err := proposalDigests(p.Request, p.Candidate)
+	if err != nil {
+		return transition{}, nil, err
+	}
+	if p.CandidateDigest != actualHash || !slices.Equal(delta.writes, p.ChangedIDs) || !reflect.DeepEqual(delta.edit, p.Candidate.Edit) {
+		return transition{}, nil, errors.New("E_PROPOSAL_INVALID: candidate digest or write list mismatch")
+	}
+	if p.Version == 2 {
+		if err := s.verifyIssued(p); err != nil {
+			return transition{}, nil, err
+		}
+	}
+	pixelGuard, err := auditPixelGuard(ctx, p.Request.PixelGuard, before, p.Candidate)
+	if err != nil {
+		return transition{}, nil, err
+	}
+	if !reflect.DeepEqual(pixelGuard, p.PixelGuard) {
+		return transition{}, nil, errors.New("E_PROPOSAL_INVALID: pixel guard report mismatch")
+	}
+	return delta, pixelGuard, nil
+}
+
+func (s Store) publishRevision(ctx context.Context, head Head, ref RevisionRef) error {
+	if s.checkpoint != nil {
+		s.checkpoint("before_publish")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	head.Current = ref
+	if err := s.publish(ctx, head); err != nil {
+		return err
+	}
+	if s.checkpoint != nil {
+		s.checkpoint("after_publish")
+	}
+	return nil
+}
+
+func (s Store) current(ctx context.Context) (Head, pilot.Revision, error) {
+	head, err := s.readHead(ctx)
+	if err != nil {
+		return head, pilot.Revision{}, err
+	}
+	r, err := s.record(head.ProjectID, head.Current)
+	if err != nil {
+		return head, pilot.Revision{}, err
+	}
+	rev, err := s.restore(r)
+	return head, rev, err
+}
+
+func (s Store) findRequest(ctx context.Context, head Head, id string) (*revisionRecord, error) {
+	for ref := &head.Current; ref != nil; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		record, err := s.record(head.ProjectID, *ref)
+		if err != nil {
+			return nil, err
+		}
+		if (record.Receipt != nil && record.Receipt.RequestID == id) ||
+			(record.Restore != nil && record.Restore.Request.RequestID == id) {
+			return &record, nil
+		}
+		ref = record.Parent
+	}
+	return nil, nil
+}
+
+func matchBase(head Head, request Request) error {
+	if request.ProjectID != head.ProjectID {
+		return errors.New("E_PROJECT_ID: request belongs to a different project")
+	}
+	if request.BaseRevision != head.Current.Number {
+		return fmt.Errorf("E_REVISION_CONFLICT: requested %d, current %d", request.BaseRevision, head.Current.Number)
+	}
+	if request.PixelGuard != nil && request.PixelGuard.BaseRevisionSHA256 != head.Current.Blob {
+		return errors.New("E_REVISION_CONFLICT: pixel guard baseline differs from current snapshot")
+	}
+	return nil
+}
+
+func proposalDigests(request Request, candidate pilot.Revision) (string, string, error) {
+	req, err := canonicalJSON(request)
+	if err != nil {
+		return "", "", err
+	}
+	frozen, err := canonicalJSON(candidate)
+	if err != nil {
+		return "", "", err
+	}
+	if len(frozen) > MaxProposalBytes {
+		return "", "", errors.New("E_RESOURCE_LIMIT: frozen proposal exceeds maximum size")
+	}
+	return digest(req), digest(frozen), nil
+}

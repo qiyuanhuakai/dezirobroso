@@ -1,0 +1,634 @@
+package workspace
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"reflect"
+	"slices"
+
+	"dezirobroso/internal/pilot"
+)
+
+type editEffects struct {
+	shapes        map[string]pilot.Shape
+	layers        []pilot.Layer
+	motionParts   []pilot.MotionPart
+	fringeLength  int
+	removedLayers map[string]bool
+}
+
+func requestedEffects(before pilot.Revision, request Request) (editEffects, error) {
+	e := editEffects{shapes: maps.Clone(before.Shapes), layers: slices.Clone(before.Layers), motionParts: before.MotionParts}
+	for i := range e.layers {
+		e.layers[i].Marks = slices.Clone(e.layers[i].Marks)
+	}
+	for _, op := range request.Ops {
+		var err error
+		switch op.Op {
+		case "set_material_rgb":
+			err = e.setMaterial(op)
+		case "set_stroke_width":
+			err = e.setStrokeWidth(op)
+		case "set_opacity":
+			err = e.setOpacity(op)
+		case "set_occlusion":
+			err = e.setOcclusion(op)
+		case "edit_path_length":
+			err = e.stretch(op, before.ID)
+		case "set_path":
+			err = e.rewritePath(op.PartID, op.Path.Target, before.ID, func(string) (string, error) {
+				return op.Path.Value, nil
+			})
+		case "translate_path":
+			move := op.Translation
+			err = e.rewritePath(op.PartID, move.Target, before.ID, func(path string) (string, error) {
+				return pilot.TranslatePath(path, move.DX, move.DY)
+			})
+		case "scale_path":
+			scale := op.Scaling
+			origin := pilot.PathPoint{X: scale.OriginX, Y: scale.OriginY}
+			err = e.rewritePath(op.PartID, scale.Target, before.ID, func(path string) (string, error) {
+				return pilot.ScalePath(path, origin, scale.ScaleX, scale.ScaleY)
+			})
+		case "add_shape":
+			err = e.addShape(op)
+		case "set_pressure_stroke":
+			err = e.setPressureStroke(op, before.ID)
+		case "set_hatch":
+			err = e.setHatch(op, before.ID)
+		case "set_dry_brush", "reseed":
+			err = e.editDryBrush(op, before.ID)
+		case "add_layer":
+			err = e.addLayer(op)
+		case "add_marks":
+			err = e.addMarks(op)
+		case "remove_mark":
+			err = e.removeMark(op.PartID)
+		case "remove_layer":
+			err = e.removeLayer(op.PartID)
+		case "set_layer_lock":
+			err = e.setLayerLock(op)
+		case "set_motion_parts":
+			e.motionParts = copyMotionParts(*op.MotionParts)
+		}
+		if err != nil {
+			return editEffects{}, err
+		}
+	}
+	return e, nil
+}
+
+func (e editEffects) setLayerLock(op EditOperation) error {
+	for i := range e.layers {
+		layer := &e.layers[i]
+		if layer.ID == op.PartID && !layer.ReferenceOnly {
+			layer.Locked = *op.Locked
+			return nil
+		}
+	}
+	return fmt.Errorf("E_ID: drawing layer %q does not exist", op.PartID)
+}
+
+func (e *editEffects) removeLayer(id string) error {
+	for i, layer := range e.layers {
+		if layer.ID != id || layer.ReferenceOnly {
+			continue
+		}
+		if layer.Locked {
+			return fmt.Errorf("E_LAYER_LOCKED: layer %q cannot be removed", id)
+		}
+		if e.removedLayers == nil {
+			e.removedLayers = make(map[string]bool)
+		}
+		e.removedLayers[id] = true
+		e.layers = slices.Delete(e.layers, i, i+1)
+		return nil
+	}
+	return fmt.Errorf("E_ID: drawing layer %q does not exist", id)
+}
+
+func copyMotionParts(source []pilot.MotionPart) []pilot.MotionPart {
+	if len(source) == 0 {
+		return nil
+	}
+	parts := slices.Clone(source)
+	for i := range parts {
+		part := &parts[i]
+		part.Marks = slices.Clone(part.Marks)
+		part.InternalClips = slices.Clone(part.InternalClips)
+		if len(part.InternalClips) == 0 {
+			part.InternalClips = nil
+		}
+		if part.Clip != nil {
+			clip := *part.Clip
+			part.Clip = &clip
+		}
+	}
+	return parts
+}
+
+func (e editEffects) findPaint(id string) *pilot.Mark {
+	for i := range e.layers {
+		for j := range e.layers[i].Marks {
+			mark := &e.layers[i].Marks[j]
+			if mark.ID == id {
+				return mark
+			}
+		}
+	}
+	return nil
+}
+
+func (e editEffects) setMaterial(op EditOperation) error {
+	mark := e.findPaint(op.PartID)
+	if mark == nil || mark.Stage != pilot.Stage(op.Slot) {
+		return fmt.Errorf("E_ID: %q is not a paint operation in stage %q", op.PartID, op.Slot)
+	}
+	mark.Color = op.hexColor()
+	return nil
+}
+
+func (e editEffects) setStrokeWidth(op EditOperation) error {
+	mark := e.findPaint(op.PartID)
+	if mark == nil || !mark.HasUniformStroke() {
+		return fmt.Errorf("E_ID: %q is not a uniform stroke", op.PartID)
+	}
+	mark.Stroke = *op.StrokeWidth
+	return nil
+}
+
+func (e editEffects) setOpacity(op EditOperation) error {
+	mark := e.findPaint(op.PartID)
+	if mark == nil || mark.Dry != nil {
+		return fmt.Errorf("E_ID: %q is not a vector paint operation", op.PartID)
+	}
+	opacity := *op.Opacity
+	if opacity == 65535 {
+		mark.Opacity = nil
+	} else {
+		mark.Opacity = &opacity
+	}
+	return nil
+}
+
+func (e editEffects) setOcclusion(op EditOperation) error {
+	mark := e.findPaint(op.PartID)
+	if mark == nil {
+		return fmt.Errorf("E_ID: paint operation %q does not exist", op.PartID)
+	}
+	// An empty list is omitted from the stored mark and reads back as nil.
+	mark.OccludedBy = append([]string(nil), (*op.OccludedBy)...)
+	return nil
+}
+
+func (e *editEffects) stretch(op EditOperation, base string) error {
+	original := e.shapes[pilot.FringeShape]
+	if original.Rule != op.Generator || original.Length < pilot.FringeMinLength || original.Length > pilot.FringeMaxLength {
+		return fmt.Errorf("E_UNSUPPORTED_GENERATOR: %s is unavailable for the saved geometry", op.Generator)
+	}
+	length := e.fringeLength
+	if length == 0 {
+		length = original.Length
+	}
+	next := int(math.Round(float64(length) * *op.Factor))
+	if next < pilot.FringeMinLength || next > pilot.FringeMaxLength {
+		return fmt.Errorf("E_PARAMETER_RANGE: requested length %d is outside [%d, %d]", next, pilot.FringeMinLength, pilot.FringeMaxLength)
+	}
+	if next != length {
+		if err := e.checkOverrides(base, pilot.Mark.DependsOnFringe); err != nil {
+			return err
+		}
+	}
+	e.fringeLength = next
+	return nil
+}
+
+func (e editEffects) rewritePath(id, target, base string, change func(string) (string, error)) error {
+	if target == "paint" {
+		mark := e.findPaint(id)
+		if mark == nil {
+			return fmt.Errorf("E_ID: paint %q does not exist", id)
+		}
+		if mark.Source != "" {
+			return fmt.Errorf("E_GEOMETRY: paint %q uses shape %q", id, mark.Source)
+		}
+		if mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil {
+			return fmt.Errorf("E_GEOMETRY: paint %q has a drawing recipe", id)
+		}
+		path, err := change(mark.Path)
+		if err != nil {
+			return fmt.Errorf("E_GEOMETRY: paint %q: %w", id, err)
+		}
+		if path != mark.Path && mark.OverridePath != "" {
+			return overrideConflict(mark.ID, base)
+		}
+		mark.Path = path
+		return nil
+	}
+	old, exists := e.shapes[id]
+	if !exists {
+		return fmt.Errorf("E_ID: shape %q does not exist", id)
+	}
+	if !pilot.IsFreeformShape(e.shapes, id) {
+		return fmt.Errorf("E_GEOMETRY: shape %q belongs to a versioned generator", id)
+	}
+	path, err := change(old.Path)
+	if err != nil {
+		return fmt.Errorf("E_GEOMETRY: shape %q: %w", id, err)
+	}
+	if path != old.Path {
+		if err := e.checkOverrides(base, func(mark pilot.Mark) bool {
+			return mark.UsesShape(id)
+		}); err != nil {
+			return err
+		}
+	}
+	old.Path = path
+	e.shapes[id] = old
+	return nil
+}
+
+func (e editEffects) editDryBrush(op EditOperation, base string) error {
+	mark := e.findPaint(op.PartID)
+	if mark == nil || mark.Dry == nil {
+		return fmt.Errorf("E_ID: %q is not a dry brush operation", op.PartID)
+	}
+	old := mark.Dry
+	if !old.Available() {
+		return fmt.Errorf("E_UNSUPPORTED_GENERATOR: dry brush %q is unavailable", op.PartID)
+	}
+	recipe := *old
+	if op.Op == "reseed" {
+		if old.Epoch != *op.ExpectedEpoch {
+			return fmt.Errorf("E_EPOCH_CONFLICT: dry brush %q has epoch %d", op.PartID, old.Epoch)
+		}
+		recipe.Epoch = *op.NewEpoch
+	} else {
+		recipe = *op.Dry
+		if old.Seed != recipe.Seed || old.Epoch != recipe.Epoch || old.Random != recipe.Random || old.Generator != recipe.Generator {
+			return errors.New("E_RANDOM_OWNER: set_dry_brush preserves the saved seed, epoch and versions")
+		}
+	}
+	if mark.OverridePath != "" && !reflect.DeepEqual(old, &recipe) {
+		return overrideConflict(mark.ID, base)
+	}
+	recipe.Centers = slices.Clone(recipe.Centers)
+	mark.Dry = &recipe
+	return nil
+}
+
+func (e *editEffects) addShape(op EditOperation) error {
+	if _, exists := e.shapes[op.PartID]; exists || e.findPaint(op.PartID) != nil {
+		return fmt.Errorf("E_ID: shape ID %q is already used", op.PartID)
+	}
+	for _, layer := range e.layers {
+		if layer.ID == op.PartID {
+			return fmt.Errorf("E_ID: shape ID %q is already used", op.PartID)
+		}
+	}
+	if e.shapes == nil {
+		e.shapes = make(map[string]pilot.Shape)
+	}
+	e.shapes[op.PartID] = pilot.Shape{Path: op.Path.Value}
+	return nil
+}
+
+func (e editEffects) setHatch(op EditOperation, base string) error {
+	mark := e.findPaint(op.PartID)
+	if mark == nil || mark.Hatch == nil {
+		return fmt.Errorf("E_ID: %q is not a hatch operation", op.PartID)
+	}
+	if !mark.Hatch.Available() || mark.Hatch.Generator != op.Hatch.Generator {
+		return fmt.Errorf("E_UNSUPPORTED_GENERATOR: hatch %q cannot change its saved generator version", op.PartID)
+	}
+	if mark.OverridePath != "" && !reflect.DeepEqual(mark.Hatch, op.Hatch) {
+		return overrideConflict(mark.ID, base)
+	}
+	recipe := *op.Hatch
+	recipe.Guide = slices.Clone(recipe.Guide)
+	if recipe.Band != nil {
+		band := *recipe.Band
+		band.Stations = slices.Clone(band.Stations)
+		recipe.Band = &band
+	}
+	mark.Hatch = &recipe
+	return nil
+}
+
+func (e editEffects) setPressureStroke(op EditOperation, base string) error {
+	mark := e.findPaint(op.PartID)
+	if mark == nil || mark.Pressure == nil {
+		return fmt.Errorf("E_ID: %q is not a pressure stroke", op.PartID)
+	}
+	if !mark.Pressure.Available() || op.Pressure.Brush != mark.Pressure.Brush || op.Pressure.Sampling != mark.Pressure.Sampling {
+		return fmt.Errorf("E_UNSUPPORTED_GENERATOR: pressure stroke %q cannot change its saved brush version", op.PartID)
+	}
+	if mark.OverridePath != "" && !reflect.DeepEqual(mark.Pressure, op.Pressure) {
+		return overrideConflict(mark.ID, base)
+	}
+	recipe := *op.Pressure
+	recipe.Samples = slices.Clone(recipe.Samples)
+	mark.Pressure = &recipe
+	return nil
+}
+
+func (e editEffects) usedDrawingIDs() map[string]bool {
+	used := make(map[string]bool)
+	for id := range e.shapes {
+		used[id] = true
+	}
+	for _, layer := range e.layers {
+		used[layer.ID] = true
+		for _, mark := range layer.Marks {
+			used[mark.ID] = true
+		}
+	}
+	return used
+}
+
+func reserveMarkIDs(used map[string]bool, marks []pilot.Mark) error {
+	for _, mark := range marks {
+		if used[mark.ID] {
+			return fmt.Errorf("E_ID: paint ID %q is already used", mark.ID)
+		}
+		used[mark.ID] = true
+	}
+	return nil
+}
+
+func (e *editEffects) addLayer(op EditOperation) error {
+	at := slices.IndexFunc(e.layers, func(layer pilot.Layer) bool { return layer.ID == op.Layer.AfterLayerID })
+	if at < 0 && op.Layer.AfterLayerID != "" {
+		return fmt.Errorf("E_ID: preceding layer %q does not exist", op.Layer.AfterLayerID)
+	}
+	used := e.usedDrawingIDs()
+	if used[op.PartID] {
+		return fmt.Errorf("E_ID: layer ID %q is already used", op.PartID)
+	}
+	used[op.PartID] = true
+	if err := reserveMarkIDs(used, op.Layer.Marks); err != nil {
+		return err
+	}
+	e.layers = slices.Insert(e.layers, at+1, pilot.Layer{
+		ID: op.PartID, Name: op.Layer.Name, Locked: op.Layer.Locked, Marks: slices.Clone(op.Layer.Marks),
+	})
+	return nil
+}
+
+func (e editEffects) addMarks(op EditOperation) error {
+	for i := range e.layers {
+		layer := &e.layers[i]
+		if layer.ID != op.PartID || layer.ReferenceOnly {
+			continue
+		}
+		if layer.Locked {
+			return fmt.Errorf("E_LAYER_LOCKED: layer %q cannot accept new paint", layer.ID)
+		}
+		if err := reserveMarkIDs(e.usedDrawingIDs(), op.Marks); err != nil {
+			return err
+		}
+		layer.Marks = append(layer.Marks, op.Marks...)
+		return nil
+	}
+	return fmt.Errorf("E_ID: drawing layer %q does not exist", op.PartID)
+}
+
+func (e editEffects) removeMark(id string) error {
+	for i := range e.layers {
+		layer := &e.layers[i]
+		if layer.ReferenceOnly {
+			continue
+		}
+		if at := slices.IndexFunc(layer.Marks, func(mark pilot.Mark) bool { return mark.ID == id }); at >= 0 {
+			if layer.Locked {
+				return fmt.Errorf("E_LAYER_LOCKED: layer %q protects paint %q", layer.ID, id)
+			}
+			layer.Marks = slices.Delete(layer.Marks, at, at+1)
+			return nil
+		}
+	}
+	return fmt.Errorf("E_ID: paint operation %q does not exist", id)
+}
+
+func (e editEffects) checkOverrides(base string, affected func(pilot.Mark) bool) error {
+	for _, layer := range e.layers {
+		for _, mark := range layer.Marks {
+			if mark.OverridePath != "" && affected(mark) {
+				return overrideConflict(mark.ID, base)
+			}
+		}
+	}
+	return nil
+}
+
+func overrideConflict(id, base string) error {
+	return fmt.Errorf("E_OVERRIDE_CONFLICT: %s retains a manual path on revision %s", id, base)
+}
+
+type transition struct {
+	writes []string
+	edit   *pilot.Edit
+}
+
+// WriteScopeViolation reports the exact candidate writes that exceeded the
+// request's allowlist.
+type WriteScopeViolation struct {
+	RequiredIDs []string              `json:"required_write_ids"`
+	MissingIDs  []string              `json:"missing_write_ids"`
+	Base        *RevisionRef          `json:"base,omitempty"`
+	StageImpact *pilot.WorkflowImpact `json:"stage_impact,omitempty"`
+}
+
+func (v *WriteScopeViolation) Error() string {
+	return fmt.Sprintf("E_WRITE_SCOPE: add the dependent write IDs %q", v.MissingIDs)
+}
+
+// auditCandidate checks the entire snapshot against the requested source
+// changes. It never runs a generator. Issued preview records bind the exact
+// output of the fringe generator to its versioned request.
+func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, effects editEffects) (transition, error) {
+	t := transition{writes: make([]string, 0)}
+	if after.ID != revisionID(req.BaseRevision+1) || after.Parent != before.ID ||
+		after.Width != before.Width || after.Height != before.Height || after.Profile != before.Profile ||
+		!reflect.DeepEqual(after.Brief, before.Brief) || len(after.Shapes) != len(effects.shapes) ||
+		!reflect.DeepEqual(after.Layers, effects.layers) || !reflect.DeepEqual(after.MotionParts, effects.motionParts) {
+		return t, errors.New("E_WRITE_SCOPE: candidate changes metadata or drawing structure outside the request")
+	}
+	if err := after.Validate(); err != nil {
+		if errors.Is(err, pilot.ErrMotionMapping) {
+			return t, err
+		}
+		return t, fmt.Errorf("E_PROPOSAL_INVALID: %w", err)
+	}
+	if err := pilot.CheckPaintStudyTransition(before, after); err != nil {
+		return t, err
+	}
+	oldLength := before.Shapes[pilot.FringeShape].Length
+	stretched := effects.fringeLength != 0 && effects.fringeLength != oldLength
+	summary := pilot.Edit{}
+	if stretched {
+		summary = pilot.Edit{Request: "stretch fringe", Shape: pilot.FringeShape, OldLength: oldLength, NewLength: effects.fringeLength}
+	}
+	for _, id := range slices.Sorted(maps.Keys(effects.shapes)) {
+		want := effects.shapes[id]
+		item, ok := after.Shapes[id]
+		if !ok {
+			return t, fmt.Errorf("E_WRITE_SCOPE: candidate removed shape %q", id)
+		}
+		if stretched && (id == pilot.FringeShape || id == pilot.FringeShadeShape) {
+			if id == pilot.FringeShape {
+				want.Length = effects.fringeLength
+			}
+			if item.Rule != want.Rule || item.Length != want.Length || item.Path == want.Path {
+				return t, fmt.Errorf("E_PROPOSAL_INVALID: inconsistent stretch result for %q", id)
+			}
+		} else {
+			if item != want {
+				return t, fmt.Errorf("E_WRITE_SCOPE: candidate shape %q differs from the request", id)
+			}
+			if want != before.Shapes[id] {
+				summary.PathIDs = append(summary.PathIDs, id)
+			}
+		}
+		if item != before.Shapes[id] {
+			t.writes = append(t.writes, id)
+		}
+	}
+	oldLayers := make(map[string]pilot.Layer, len(before.Layers))
+	oldOperations := make(map[string]pilot.Operation, len(before.Frozen))
+	oldPaint := make(map[string]pilot.Mark, len(before.Frozen))
+	oldOwners := make(map[string]string, len(before.Frozen))
+	newLayers := make(map[string]bool, len(after.Layers))
+	retainedMarks := make(map[string]bool, len(after.Frozen))
+	for _, layer := range before.Layers {
+		oldLayers[layer.ID] = layer
+		for _, mark := range layer.Marks {
+			oldPaint[mark.ID] = mark
+			oldOwners[mark.ID] = layer.ID
+		}
+	}
+	for _, op := range before.Frozen {
+		oldOperations[op.ID] = op
+	}
+	index := 0
+	for _, layer := range after.Layers {
+		newLayers[layer.ID] = true
+		oldLayer, existed := oldLayers[layer.ID]
+		if !existed {
+			summary.AddedLayers = append(summary.AddedLayers, layer.ID)
+			t.writes = append(t.writes, layer.ID)
+		} else if oldLayer.Locked != layer.Locked {
+			summary.Request = "edit layer locks"
+			t.writes = append(t.writes, layer.ID)
+		} else if effects.removedLayers[layer.ID] || !slices.EqualFunc(oldLayer.Marks, layer.Marks,
+			func(a, b pilot.Mark) bool { return a.ID == b.ID }) {
+			summary.Request = "edit drawing geometry"
+			t.writes = append(t.writes, layer.ID)
+		}
+		for _, mark := range layer.Marks {
+			retainedMarks[mark.ID] = true
+			oldOp, existed := oldOperations[mark.ID]
+			op := after.Frozen[index]
+			oldMark := oldPaint[mark.ID]
+			if oldLayer.Locked && (!oldOp.Equal(op) || !reflect.DeepEqual(oldMark, mark) ||
+				slices.ContainsFunc(oldMark.ShapeInputs(), func(id string) bool {
+					return before.Shapes[id] != after.Shapes[id]
+				})) {
+				return t, fmt.Errorf("E_LAYER_LOCKED: layer %q protects paint %q", layer.ID, mark.ID)
+			}
+			if (!oldOp.Equal(op) || oldOwners[mark.ID] != layer.ID) && !slices.Contains(t.writes, mark.ID) {
+				t.writes = append(t.writes, mark.ID)
+			}
+			if existed {
+				if oldMark.Path != mark.Path {
+					summary.PathIDs = append(summary.PathIDs, mark.ID)
+				}
+				widthChanged := oldOp.Stroke != op.Stroke
+				if widthChanged || !reflect.DeepEqual(oldMark.Pressure, mark.Pressure) {
+					summary.StrokeIDs = append(summary.StrokeIDs, mark.ID)
+				}
+				if !reflect.DeepEqual(oldMark.Hatch, mark.Hatch) {
+					summary.HatchIDs = append(summary.HatchIDs, mark.ID)
+				}
+				if !reflect.DeepEqual(oldMark.Dry, mark.Dry) {
+					summary.DryIDs = append(summary.DryIDs, mark.ID)
+				}
+				if widthChanged || (stretched && mark.DependsOnFringe()) || oldOp.Path != op.Path || oldOp.ClipPath != op.ClipPath ||
+					!slices.Equal(oldOp.OcclusionPaths, op.OcclusionPaths) ||
+					oldOp.PressureBinding != op.PressureBinding || oldOp.HatchBinding != op.HatchBinding || oldOp.DryBinding != op.DryBinding {
+					summary.Recomputed = append(summary.Recomputed, mark.ID)
+				}
+			}
+			index++
+		}
+	}
+	for _, layer := range before.Layers {
+		if !newLayers[layer.ID] {
+			if layer.Locked {
+				return t, fmt.Errorf("E_LAYER_LOCKED: layer %q cannot be removed", layer.ID)
+			}
+			summary.RemovedLayers = append(summary.RemovedLayers, layer.ID)
+			t.writes = append(t.writes, layer.ID)
+		}
+		for _, mark := range layer.Marks {
+			if !retainedMarks[mark.ID] {
+				t.writes = append(t.writes, mark.ID)
+			}
+		}
+	}
+	if len(summary.PathIDs)+len(summary.AddedLayers)+len(summary.RemovedLayers)+len(summary.StrokeIDs)+len(summary.HatchIDs)+len(summary.DryIDs) != 0 {
+		summary.Request = "edit drawing geometry"
+	}
+	summary.MotionPartIDs, summary.MotionOrderChanged = motionChanges(before.MotionParts, after.MotionParts)
+	if len(summary.MotionPartIDs) != 0 || summary.MotionOrderChanged {
+		if summary.Request == "" {
+			summary.Request = "edit motion mapping"
+		}
+		t.writes = append(t.writes, MotionMappingID)
+		for _, id := range summary.MotionPartIDs {
+			t.writes = append(t.writes, "motion-part:"+id)
+		}
+	}
+	if summary.Request != "" {
+		t.edit = &summary
+	}
+	allowed := make(map[string]bool, len(req.AllowedWriteIDs))
+	for _, id := range req.AllowedWriteIDs {
+		allowed[id] = true
+	}
+	var missing []string
+	for _, id := range t.writes {
+		if !allowed[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) != 0 {
+		return t, &WriteScopeViolation{RequiredIDs: t.writes, MissingIDs: missing}
+	}
+	return t, nil
+}
+
+func motionChanges(before, after []pilot.MotionPart) ([]string, bool) {
+	oldParts, newParts := make(map[string]pilot.MotionPart), make(map[string]pilot.MotionPart)
+	oldOrder, newOrder := make([]string, 0, len(before)), make([]string, 0, len(after))
+	for _, part := range before {
+		oldParts[part.ID], oldOrder = part, append(oldOrder, part.ID)
+	}
+	for _, part := range after {
+		newParts[part.ID], newOrder = part, append(newOrder, part.ID)
+	}
+	changed := make(map[string]bool)
+	for id, part := range oldParts {
+		if !reflect.DeepEqual(part, newParts[id]) {
+			changed[id] = true
+		}
+	}
+	for id := range newParts {
+		if _, found := oldParts[id]; !found {
+			changed[id] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(changed)), !slices.Equal(oldOrder, newOrder)
+}

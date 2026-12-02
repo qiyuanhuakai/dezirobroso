@@ -1,0 +1,152 @@
+package pilot
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+)
+
+const PlanFormat = "dezirobroso-plan-p0b-v1"
+
+type Plan struct {
+	Format      string           `json:"format"`
+	Canvas      [2]int           `json:"canvas"`
+	Brief       Brief            `json:"brief"`
+	Shapes      map[string]Shape `json:"shapes"`
+	Layers      []Layer          `json:"layers"`
+	MotionParts []MotionPart     `json:"motion_parts,omitempty"`
+}
+
+func (rev Revision) Plan() Plan {
+	return Plan{Format: PlanFormat, Canvas: [2]int{rev.Width, rev.Height}, Brief: rev.Brief,
+		Shapes: rev.Shapes, Layers: rev.Layers, MotionParts: rev.MotionParts}
+}
+
+func ReadPlan(r io.Reader) (Project, error) {
+	decoder := json.NewDecoder(r)
+	decoder.DisallowUnknownFields()
+	var plan Plan
+	if err := decoder.Decode(&plan); err != nil {
+		return Project{}, err
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return Project{}, errors.New("expected exactly one plan object")
+	}
+	return projectFromPlan(plan)
+}
+
+func projectFromPlan(plan Plan) (Project, error) {
+	if plan.Format != PlanFormat || !supportedCanvas(plan.Canvas[0], plan.Canvas[1]) {
+		return Project{}, errors.New("unsupported plan format or canvas")
+	}
+	rev := Revision{ID: "r001", Width: plan.Canvas[0], Height: plan.Canvas[1], Profile: RenderProfile,
+		Brief: plan.Brief, Shapes: plan.Shapes, Layers: plan.Layers, MotionParts: plan.MotionParts}
+	if plan.Brief.PaintStudy != nil && rev.studyStage() != Lineart {
+		return Project{}, errors.New("E_PAINT_STUDY: start with a lineart-only plan and add color to a saved revision")
+	}
+	if err := rev.freezeAll(); err != nil {
+		return Project{}, err
+	}
+	if err := rev.Validate(); err != nil {
+		return Project{}, err
+	}
+	return Project{Format: Format, Current: rev.ID, Revisions: []Revision{rev}}, nil
+}
+
+func (rev Revision) Validate() error {
+	if err := rev.checkFrozen(); err != nil {
+		return err
+	}
+	if err := rev.validateBrief(); err != nil {
+		return err
+	}
+	for id, shape := range rev.Shapes {
+		if id == "" {
+			return errors.New("shape ID is required")
+		}
+		if _, err := parsePath(shape.Path); err != nil {
+			return fmt.Errorf("shape %q: %w", id, err)
+		}
+	}
+	if err := rev.validatePaintStudy(); err != nil {
+		return err
+	}
+	if len(rev.MotionParts) != 0 {
+		_, err := rev.resolveMotion()
+		return err
+	}
+	return nil
+}
+
+func (rev Revision) validateBrief() error {
+	if rev.Brief.Title == "" || rev.Brief.Prompt == "" {
+		return errors.New("plan requires a title and brief")
+	}
+	if size := rev.Brief.PixelCellSize; size != 0 {
+		if size < 1 || size > 64 || rev.Width%size != 0 || rev.Height%size != 0 ||
+			rev.Width/size > 128 || rev.Height/size > 128 {
+			return errors.New("E_PIXEL_GRID: canvas must contain at most 128 by 128 whole pixel cells")
+		}
+	}
+	for _, guide := range rev.Brief.Guides {
+		if _, err := parseContours(guide.Path, guide.Stroke > 0); err != nil {
+			return fmt.Errorf("composition guide: %w", err)
+		}
+		if _, err := paintRGB(Operation{Stroke: guide.Stroke, Color: "#91a99e"}); err != nil {
+			return fmt.Errorf("composition guide: %w", err)
+		}
+	}
+	for id, anchor := range rev.Brief.Anchors {
+		if id == "" || anchor[0] < 0 || anchor[0] >= rev.Width || anchor[1] < 0 || anchor[1] >= rev.Height {
+			return fmt.Errorf("invalid composition anchor %q", id)
+		}
+	}
+	return nil
+}
+
+func validatePaint(op Operation) error {
+	if _, err := paintRGB(op); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if _, err := parseContours(op.Path, op.Stroke > 0); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if op.ClipPath != "" {
+		if _, err := parsePath(op.ClipPath); err != nil {
+			return fmt.Errorf("operation %q clip: %w", op.ID, err)
+		}
+	}
+	for _, path := range op.OcclusionPaths {
+		if _, err := parsePath(path); err != nil {
+			return fmt.Errorf("operation %q occlusion: %w", op.ID, err)
+		}
+	}
+	return nil
+}
+
+// RebuildDrawing resolves the explicit source and mask references of a draft.
+// It does not run a shape generator or modify the accepted revision.
+func (rev Revision) RebuildDrawing(shapes map[string]Shape, layers []Layer) (Revision, error) {
+	previous := make(map[string]Operation, len(rev.Frozen))
+	for _, op := range rev.Frozen {
+		previous[op.ID] = op
+	}
+	rev.Shapes, rev.Layers, rev.Frozen = shapes, layers, nil
+	if err := rev.freezeFrom(previous); err != nil {
+		return Revision{}, err
+	}
+	return rev, nil
+}
+
+func ValidatePath(path string) error {
+	_, err := parsePath(path)
+	return err
+}
+
+// ValidateStrokePath checks a path that may have open contours.
+func ValidateStrokePath(path string) error {
+	_, err := parseContours(path, true)
+	return err
+}

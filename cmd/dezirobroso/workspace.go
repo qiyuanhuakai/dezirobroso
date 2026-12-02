@@ -1,0 +1,707 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"image"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"dezirobroso/internal/pilot"
+	"dezirobroso/internal/workspace"
+)
+
+func workspaceCommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "init", "migrate", "fork", "capabilities", "observe", "pick", "export", "preview", "commit", "restore",
+		"ora-layers", "ora-split", "pixel-animation", "pixel-frame-diff", "pixel-frame-project", "pixel-frame-copy", "pixel-sequence":
+		return true
+	case "plan":
+		for _, arg := range args[1:] {
+			flag := strings.TrimLeft(arg, "-")
+			if flag == "request" || strings.HasPrefix(flag, "request=") {
+				return strings.HasPrefix(arg, "-")
+			}
+		}
+	}
+	return false
+}
+
+func runWorkspace(args []string) error {
+	name := args[0]
+	cmd := flag.NewFlagSet(name, flag.ContinueOnError)
+	cmd.Usage = func() { fmt.Fprintln(cmd.Output(), usage) }
+	var plan, requestFile, proposalFile, out, scope, revID, from, frameProject string
+	var export workspace.ExportOptions
+	var margin int
+	var pickAt string
+	var pickPoints string
+	var videoAction, frameTimings, videoFrameRange string
+	var allVideoFrames, selectVideoFrames bool
+	var referenceFrame, currentFrame, cellSize int
+	var pickOptions pilot.PixelPickOptions
+	var raster rasterSplitOptions
+	timeout := 30 * time.Second
+	argc := 1
+	switch name {
+	case "init":
+		cmd.StringVar(&plan, "plan", "", "source plan (default built-in portrait)")
+	case "migrate":
+		argc = 2
+	case "fork":
+		argc = 2
+		cmd.StringVar(&revID, "rev", "", "saved source revision (default current)")
+	case "capabilities":
+		argc = 0
+	case "observe":
+		cmd.StringVar(&scope, "scope", "", "drawing object scope as layer:ID, shape:ID or mark:ID")
+		cmd.StringVar(&revID, "rev", "", "revision (default current)")
+		cmd.StringVar(&from, "from", "", "optional comparison revision")
+		cmd.IntVar(&margin, "context", 32, "document pixels surrounding the object")
+		cmd.StringVar(&out, "out", "", "new observation directory")
+	case "pick":
+		cmd.StringVar(&pickAt, "at", "", "zero-based output pixel as X,Y")
+		cmd.StringVar(&pickPoints, "points", "", "JSON file of output pixel [x,y] pairs")
+		cmd.StringVar(&revID, "rev", "", "revision (default current)")
+		cmd.StringVar(&proposalFile, "proposal", "", "frozen proposal to inspect without publishing")
+		cmd.IntVar(&pickOptions.Limit, "limit", 8, "maximum number of marks to report")
+		cmd.BoolVar(&pickOptions.IncludeOccluded, "include-occluded", false, "continue behind opaque marks")
+		cmd.StringVar(&pickOptions.Mode, "mode", "full", "full, lineart or base")
+		cmd.IntVar(&pickOptions.Scale, "scale", 1, "sample the drawing at an integer multiple of the canvas")
+	case "export":
+		cmd.StringVar(&export.Format, "format", "", "png, ora, svg, psd, inp, zip (Inochi2D bundle) or aseprite")
+		cmd.StringVar(&export.Profile, "profile", "", "SVG, PSD or INP profile")
+		cmd.StringVar(&export.Revision, "rev", "", "revision (default current)")
+		cmd.StringVar(&proposalFile, "proposal", "", "frozen proposal to export as a drawing PNG or INP preview")
+		cmd.StringVar(&export.Compare, "compare-rev", "", "motion PSD comparison revision")
+		cmd.StringVar(&export.CubismMeshDump, "cubism-mesh-dump", "", "legacy Cubism: neutral ArtMesh triangle dump for coverage")
+		cmd.StringVar(&export.CubismMeshMap, "cubism-mesh-map", "", "legacy Cubism: map motion part IDs to ArtMesh IDs")
+		cmd.StringVar(&export.InochiRig, "inochi-rig", "", "JSON with Inochi2D pose keys and Session tracking")
+		cmd.IntVar(&export.InochiStageZoom, "inochi-stage-zoom", 1, "Inochi Session stage zoom, 1 or 2")
+		cmd.StringVar(&export.Layer, "layer", "", "drawing layer for PNG or SVG")
+		cmd.StringVar(&export.MotionPart, "motion-part", "", "export one enabled motion part texture as a full-canvas PNG")
+		cmd.IntVar(&export.RasterScale, "scale", 1, "raster scale for PNG, ORA, drawing PSD or Inochi2D")
+		cmd.StringVar(&export.Out, "out", "", "new output file")
+		cmd.DurationVar(&timeout, "timeout", timeout, "time limit for this export")
+	case "plan", "preview":
+		cmd.StringVar(&requestFile, "request", "", "edit request file")
+		cmd.DurationVar(&timeout, "timeout", timeout, "time limit for this edit check")
+		if name == "preview" {
+			cmd.StringVar(&out, "out", "", "new candidate directory")
+		}
+	case "commit":
+		cmd.StringVar(&proposalFile, "proposal", "", "frozen proposal file")
+		cmd.DurationVar(&timeout, "timeout", timeout, "time limit for this commit")
+	case "restore":
+		cmd.StringVar(&requestFile, "request", "", "snapshot restore request file")
+	case "ora-split":
+		cmd.IntVar(&raster.layer, "layer", 0, "one-based layer ID from ora-layers")
+		cmd.StringVar(&raster.rect, "rect", "", "document pixel edges as left,top,right,bottom")
+		cmd.StringVar(&raster.mask, "mask", "", "canvas-sized PNG selection mask")
+		cmd.StringVar(&raster.polygon, "polygon", "", "JSON array of polygon vertices at canvas pixel edges")
+		cmd.StringVar(&raster.name, "name", "", "name for the extracted layer")
+		cmd.StringVar(&raster.out, "out", "", "new output ORA")
+	case "pixel-animation":
+		cmd.StringVar(&export.Format, "format", "aseprite", "aseprite, spritesheet or mp4")
+		cmd.StringVar(&export.Out, "out", "", "new .aseprite, sprite-sheet .png or video .mp4 file")
+		cmd.StringVar(&videoAction, "action", "", "named action for video export (default first action)")
+		cmd.BoolVar(&allVideoFrames, "all-frames", false, "export every source frame once in timeline order to MP4")
+		cmd.Func("frames", "inclusive one-based source frame range for MP4 (FIRST:LAST)", func(value string) error {
+			videoFrameRange, selectVideoFrames = value, true
+			return nil
+		})
+		cmd.StringVar(&frameTimings, "timings", "", "JSON list of frame numbers and durations in milliseconds")
+		cmd.DurationVar(&timeout, "timeout", timeout, "time limit for this export")
+	case "pixel-frame-diff":
+		cmd.IntVar(&referenceFrame, "reference", 0, "one-based source frame to compare against")
+		cmd.IntVar(&currentFrame, "current", 0, "one-based source frame to show")
+		cmd.StringVar(&out, "out", "", "new difference .png file")
+	case "pixel-frame-project":
+		cmd.IntVar(&currentFrame, "frame", 0, "one-based source frame to edit")
+		cmd.IntVar(&cellSize, "cell-size", 1, "drawing pixels per original cell")
+		cmd.StringVar(&out, "out", "", "new drawing directory")
+	case "pixel-frame-copy":
+		cmd.IntVar(&currentFrame, "frame", 0, "one-based source frame to replace")
+		cmd.StringVar(&frameProject, "project", "", "saved drawing directory")
+		cmd.StringVar(&revID, "rev", "", "saved drawing revision (default current)")
+		cmd.StringVar(&out, "out", "", "new .aseprite file")
+		cmd.DurationVar(&timeout, "timeout", timeout, "time limit for this export")
+	case "pixel-sequence":
+		cmd.StringVar(&requestFile, "recipe", "", "JSON recipe naming the output and ordering its segments")
+		cmd.StringVar(&out, "out", "", "new .aseprite file")
+		cmd.DurationVar(&timeout, "timeout", timeout, "time limit for assembling the sequence")
+	}
+	if err := cmd.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if cmd.NArg() != argc {
+		return fmt.Errorf("E_SCHEMA: %s expects %d positional arguments", name, argc)
+	}
+	if timeout <= 0 {
+		return fmt.Errorf("E_SCHEMA: %s timeout must be positive", name)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	store := workspace.Store{Dir: cmd.Arg(0)}
+	switch name {
+	case "ora-layers":
+		return listRasterLayers(cmd.Arg(0))
+	case "ora-split":
+		return splitRasterFile(ctx, cmd.Arg(0), raster)
+	case "pixel-frame-diff":
+		animation, err := pilot.OpenPixelAnimation(ctx, cmd.Arg(0))
+		if err != nil {
+			return err
+		}
+		report, err := workspace.ExportPixelFrameComparison(ctx, animation, referenceFrame, currentFrame, out)
+		if err != nil {
+			return err
+		}
+		return printJSON(report)
+	case "pixel-frame-project":
+		if out == "" {
+			return errors.New("E_SCHEMA: pixel-frame-project requires -out DIRECTORY")
+		}
+		source := cmd.Arg(0)
+		animation, err := pilot.OpenPixelAnimation(ctx, source)
+		if err != nil {
+			return err
+		}
+		stem := strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
+		title := fmt.Sprintf("%s · 第 %d 帧", stem, currentFrame)
+		report, err := workspace.ImportPixelFrameProject(ctx, animation, currentFrame, cellSize, title, out)
+		if err != nil {
+			return err
+		}
+		return printJSON(report)
+	case "pixel-frame-copy":
+		if out == "" || frameProject == "" {
+			return errors.New("E_SCHEMA: pixel-frame-copy requires -project DIRECTORY and -out FILE")
+		}
+		animation, err := pilot.OpenPixelAnimation(ctx, cmd.Arg(0))
+		if err != nil {
+			return err
+		}
+		report, err := workspace.ExportPixelFrameCopy(ctx, animation, currentFrame, workspace.Store{Dir: frameProject}, revID, out)
+		if err != nil {
+			return err
+		}
+		return printJSON(report)
+	case "pixel-sequence":
+		return exportPixelSequence(ctx, cmd.Arg(0), requestFile, out)
+	case "pixel-animation":
+		selectionCount := 0
+		for _, selected := range []bool{videoAction != "", allVideoFrames, selectVideoFrames} {
+			if selected {
+				selectionCount++
+			}
+		}
+		if selectionCount > 0 && export.Format != "mp4" {
+			return errors.New("E_SCHEMA: -action, -all-frames and -frames apply to MP4 export")
+		}
+		if selectionCount > 1 {
+			return errors.New("E_SCHEMA: choose one of -action, -all-frames or -frames")
+		}
+		var first, last int
+		if selectVideoFrames {
+			from, to, _ := strings.Cut(videoFrameRange, ":")
+			var fromErr, toErr error
+			first, fromErr = strconv.Atoi(from)
+			last, toErr = strconv.Atoi(to)
+			if fromErr != nil || toErr != nil {
+				return errors.New("E_SCHEMA: -frames expects FIRST:LAST")
+			}
+		}
+		animation, err := pilot.OpenPixelAnimation(ctx, cmd.Arg(0))
+		if err != nil {
+			return err
+		}
+		if frameTimings != "" {
+			timings, err := readPixelTimings(frameTimings)
+			if err != nil {
+				return err
+			}
+			if err := animation.SetFrameTimings(timings); err != nil {
+				return fmt.Errorf("E_SCHEMA: %w", err)
+			}
+		}
+		if export.Format == "mp4" {
+			var report workspace.PixelVideoExport
+			switch {
+			case allVideoFrames:
+				report, err = workspace.ExportPixelTimelineVideo(ctx, animation, export.Out)
+			case selectVideoFrames:
+				report, err = workspace.ExportPixelFrameRangeVideo(ctx, animation, first, last, export.Out)
+			default:
+				report, err = workspace.ExportPixelVideo(ctx, animation, videoAction, export.Out)
+			}
+			if err != nil {
+				return err
+			}
+			return printJSON(report)
+		}
+		report, err := workspace.ExportPixelAnimation(ctx, animation, export.Format, export.Out)
+		if err != nil {
+			return err
+		}
+		return printJSON(report)
+	case "capabilities":
+		type lengthCapability struct {
+			PartID      string `json:"part_id"`
+			Generator   string `json:"generator"`
+			Mode        string `json:"mode"`
+			LengthRange [2]int `json:"length_range_px"`
+		}
+		type pixelGuardCapability struct {
+			AreaFields    []string `json:"area_fields"`
+			RenderProfile string   `json:"render_profile"`
+		}
+		return printJSON(struct {
+			FormatVersion           int                  `json:"project_format_version"`
+			ProtocolVersion         string               `json:"protocol_version"`
+			Operations              []string             `json:"operations"`
+			RequestOperationLimit   int                  `json:"request_operation_limit"`
+			DeclaredWriteIDLimit    int                  `json:"declared_write_id_limit"`
+			MaxCanvasDimension      int                  `json:"max_canvas_dimension_px"`
+			PathCoordinateLimit     int                  `json:"path_coordinate_limit_px"`
+			BrushCoordinateLimit    int                  `json:"brush_coordinate_limit_px"`
+			StrokeWidthMax          int                  `json:"stroke_width_max_px"`
+			MaterialSlot            string               `json:"material_slot"`
+			MaterialSlots           []pilot.Stage        `json:"material_slots"`
+			Target                  string               `json:"material_target"`
+			LengthEdit              lengthCapability     `json:"length_edit"`
+			PressureBrush           string               `json:"pressure_brush"`
+			PressureSampling        string               `json:"pressure_sampling"`
+			PressureSamplingModes   []string             `json:"pressure_sampling_modes"`
+			PressureSampleLimit     int                  `json:"pressure_sample_limit"`
+			HatchGenerator          string               `json:"hatch_generator"`
+			HatchBandGenerator      string               `json:"hatch_band_generator"`
+			HatchLineLimit          int                  `json:"hatch_line_limit"`
+			DryGenerator            string               `json:"dry_generator"`
+			DryFiberGenerator       string               `json:"dry_fiber_generator"`
+			DryRandom               string               `json:"dry_random_algorithm"`
+			DryGrainLimit           int                  `json:"dry_grain_limit"`
+			ObservationScopes       []string             `json:"observation_scopes"`
+			ObservationMaxMargin    int                  `json:"observation_max_context_px"`
+			PixelPickMaxHits        int                  `json:"pixel_pick_max_hits"`
+			PixelPickMaxPoints      int                  `json:"pixel_pick_max_points"`
+			PixelPickVisibleSummary bool                 `json:"pixel_pick_visible_summary"`
+			PixelPickProposal       bool                 `json:"pixel_pick_proposal"`
+			PixelGuard              pixelGuardCapability `json:"pixel_guard"`
+			InspectionScopes        []string             `json:"inspection_scopes"`
+			WorkflowComparison      bool                 `json:"workflow_comparison"`
+			StagedPaintStudy        bool                 `json:"staged_paint_study"`
+			SnapshotRestore         bool                 `json:"snapshot_restore"`
+			SnapshotFork            bool                 `json:"snapshot_fork"`
+			ExportFormats           []string             `json:"export_formats"`
+			AnimationBackend        string               `json:"animation_backend"`
+			OpenStrokePaths         bool                 `json:"open_stroke_paths"`
+			MaxOccludingShapes      int                  `json:"max_occluding_shapes"`
+			MotionPartPNG           bool                 `json:"motion_part_png"`
+			DrawingRasterScaleMax   int                  `json:"drawing_raster_scale_max"`
+			MotionPSDMeshCoverage   bool                 `json:"motion_psd_cubism_mesh_coverage"`
+			SVGProfiles             []string             `json:"svg_profiles"`
+			SVGOutputLimit          int                  `json:"svg_output_limit_bytes"`
+			PSDProfiles             []string             `json:"psd_profiles"`
+			PSDOutputLimit          int                  `json:"psd_output_limit_bytes"`
+			InochiProfiles          []string             `json:"inp_profiles"`
+			InochiPreview           bool                 `json:"inp_preview"`
+			InochiRasterScaleMax    int                  `json:"inp_raster_scale_max"`
+			InochiStageZoom         bool                 `json:"inp_stage_zoom"`
+			InochiOutputLimit       int                  `json:"inp_output_limit_bytes"`
+			InochiRigTranslations   bool                 `json:"inp_rig_translations"`
+			InochiRigChannels       []string             `json:"inp_rig_channels"`
+			InochiSessionTracking   bool                 `json:"inp_session_tracking"`
+			InochiRigGroups         bool                 `json:"inp_rig_groups"`
+			InochiMeshDeformation   bool                 `json:"inp_mesh_deformation"`
+			InochiTrackingKinds     []string             `json:"inp_tracking_kinds"`
+			ZIPProfiles             []string             `json:"zip_profiles"`
+		}{
+			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion", "edit_path_length", "set_path", "translate_path", "scale_path", "add_shape", "add_layer", "add_marks", "remove_mark", "remove_layer", "set_layer_lock", "set_pressure_stroke", "set_hatch", "set_dry_brush", "reseed", "set_motion_parts"},
+			RequestOperationLimit: workspace.MaxRequestOperations, DeclaredWriteIDLimit: workspace.MaxDeclaredWriteIDs,
+			MaxCanvasDimension: pilot.MaxCanvasDimension, PathCoordinateLimit: pilot.PathCoordinateLimit,
+			BrushCoordinateLimit: pilot.BrushCoordinateLimit,
+			StrokeWidthMax:       pilot.MaxStrokeWidth,
+			MaterialSlot:         "base", MaterialSlots: []pilot.Stage{pilot.Base, pilot.Lineart, pilot.Shade},
+			Target:        "stable ID of a paint operation in the selected stage",
+			PressureBrush: pilot.PressureBrush, PressureSampling: pilot.PressureSampling, PressureSampleLimit: pilot.MaxPressureSamples,
+			PressureSamplingModes: []string{pilot.PressureSampling, pilot.PressureCubic},
+			HatchGenerator:        pilot.HatchGenerator, HatchBandGenerator: pilot.HatchBandGenerator,
+			HatchLineLimit: pilot.MaxHatchLines,
+			DryGenerator:   pilot.DryGenerator, DryFiberGenerator: pilot.DryFiberGenerator,
+			DryRandom: pilot.DryRandom, DryGrainLimit: pilot.MaxDryGrains,
+			ObservationScopes: []string{"layer", "shape", "mark"}, ObservationMaxMargin: pilot.MaxObservationContext,
+			PixelPickMaxHits:        pilot.MaxPixelPickHits,
+			PixelPickMaxPoints:      pilot.MaxPixelPickPoints,
+			PixelPickVisibleSummary: true,
+			PixelPickProposal:       true,
+			PixelGuard:              pixelGuardCapability{[]string{"allowed_rect_xywh", "allowed_mask_shape_id"}, pilot.RenderProfile},
+			InspectionScopes:        []string{"workflow", "motion", "motion-coverage"},
+			StagedPaintStudy:        true,
+			WorkflowComparison:      true,
+			AnimationBackend:        "inochi2d",
+			OpenStrokePaths:         true,
+			MaxOccludingShapes:      pilot.MaxOccludingShapes,
+			SnapshotRestore:         true,
+			SnapshotFork:            true,
+			MotionPartPNG:           true,
+			DrawingRasterScaleMax:   pilot.MaxRasterExportScale,
+			MotionPSDMeshCoverage:   true,
+			ExportFormats:           []string{"png", "ora", "svg", "psd", "inp", "zip", "aseprite"}, SVGProfiles: []string{pilot.SVGStrictVector, pilot.SVGHybrid},
+			SVGOutputLimit: pilot.MaxSVGBytes,
+			PSDProfiles:    []string{pilot.PSDDrawingProfile, pilot.PSDCubismProfile}, PSDOutputLimit: pilot.MaxPSDBytes,
+			InochiProfiles: []string{pilot.InochiProfile}, InochiOutputLimit: pilot.MaxInochiBytes,
+			InochiRigTranslations: true,
+			InochiRigChannels:     []string{"translate_x", "translate_y", "scale_x", "scale_y", "rotate_z", "opacity"},
+			InochiPreview:         true,
+			InochiRasterScaleMax:  pilot.MaxRasterExportScale,
+			InochiStageZoom:       true,
+			InochiSessionTracking: true,
+			InochiRigGroups:       true,
+			InochiMeshDeformation: true,
+			InochiTrackingKinds:   []string{"blendshape", "bone_roll", "bone_pitch", "bone_yaw"},
+			ZIPProfiles:           []string{workspace.InochiBundleProfile},
+			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
+				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
+		})
+	case "observe":
+		return observe(ctx, store, revID, from, scope, margin, out)
+	case "pick":
+		return pickPixels(ctx, store, revID, proposalFile, pickAt, pickPoints, pickOptions)
+	case "export":
+		if export.RasterScale == 0 {
+			return errors.New("E_SCHEMA: -scale must be at least 1")
+		}
+		if export.InochiStageZoom == 0 {
+			return errors.New("E_SCHEMA: -inochi-stage-zoom must be at least 1")
+		}
+		if proposalFile != "" {
+			proposal, err := readProposal(proposalFile)
+			if err != nil {
+				return err
+			}
+			export.Proposal = &proposal
+		}
+		return exportFile(ctx, cmd.Arg(0), export)
+	case "init":
+		p, err := initialProject(plan)
+		if err != nil {
+			return err
+		}
+		head, err := store.Init(p)
+		if err != nil {
+			return err
+		}
+		return printJSON(head)
+	case "migrate":
+		p, err := pilot.Load(cmd.Arg(0))
+		if err != nil {
+			return err
+		}
+		head, err := (workspace.Store{Dir: cmd.Arg(1)}).Init(p)
+		if err != nil {
+			return err
+		}
+		return printJSON(head)
+	case "fork":
+		head, snapshots, err := store.ReadSnapshots(ctx, revID)
+		if err != nil {
+			return err
+		}
+		selected := snapshots[0]
+		revision := selected.Revision
+		revision.ID, revision.Parent, revision.Edit = "r001", "", nil
+		fork := workspace.Store{Dir: cmd.Arg(1)}
+		newHead, err := fork.Init(pilot.Project{Format: pilot.Format, Current: revision.ID, Revisions: []pilot.Revision{revision}})
+		if err != nil {
+			return err
+		}
+		type origin struct {
+			ProjectID string                `json:"project_id"`
+			Revision  workspace.RevisionRef `json:"revision"`
+		}
+		return printJSON(struct {
+			workspace.Head
+			Source origin `json:"source"`
+		}{newHead, origin{head.ProjectID, selected.Ref}})
+	case "plan", "preview":
+		if requestFile == "" || (name == "preview" && out == "") {
+			return errors.New("E_SCHEMA: request path and preview output path are required")
+		}
+		req, err := readRequest(requestFile)
+		if err != nil {
+			return err
+		}
+		prepare := store.Plan
+		if name == "preview" {
+			prepare = store.Preview
+		}
+		proposal, err := prepare(ctx, req)
+		if err != nil {
+			return err
+		}
+		before, err := store.ProposalBase(proposal)
+		if err != nil {
+			return err
+		}
+		impact, err := pilot.InspectWorkflowImpact(before, proposal.Candidate)
+		if err != nil {
+			return fmt.Errorf("E_STALE: %w", err)
+		}
+		planImpact := &impact
+		var observation *previewObservation
+		if name == "preview" {
+			planImpact = nil
+			observation, err = writePreview(ctx, out, before, proposal, impact)
+			if err != nil {
+				return err
+			}
+		}
+		return printJSON(struct {
+			Status          string                      `json:"status"`
+			Base            workspace.RevisionRef       `json:"base"`
+			ActualWriteIDs  []string                    `json:"actual_write_ids"`
+			RequestDigest   string                      `json:"request_digest"`
+			CandidateDigest string                      `json:"candidate_digest"`
+			Edit            *pilot.Edit                 `json:"edit,omitempty"`
+			PixelGuard      *workspace.PixelGuardReport `json:"pixel_guard,omitempty"`
+			Observation     *previewObservation         `json:"observation,omitempty"`
+			StageImpact     *pilot.WorkflowImpact       `json:"stage_impact,omitempty"`
+			ProposalPath    string                      `json:"proposal_path,omitempty"`
+			PreviewPath     string                      `json:"preview_path,omitempty"`
+		}{Status: "ok", Base: proposal.Base, ActualWriteIDs: proposal.ChangedIDs,
+			RequestDigest: proposal.RequestDigest, CandidateDigest: proposal.CandidateDigest, Edit: proposal.Candidate.Edit,
+			PixelGuard: proposal.PixelGuard, Observation: observation, StageImpact: planImpact,
+			ProposalPath: outputPath(out, "proposal.json"), PreviewPath: outputPath(out, "preview.png")})
+	case "commit":
+		if proposalFile == "" {
+			return errors.New("E_SCHEMA: proposal path is required")
+		}
+		proposal, err := readProposal(proposalFile)
+		if err != nil {
+			return err
+		}
+		receipt, replayed, err := store.Commit(ctx, proposal)
+		if err != nil {
+			return err
+		}
+		return printJSON(struct {
+			Status   string            `json:"status"`
+			Replayed bool              `json:"replayed"`
+			Receipt  workspace.Receipt `json:"receipt"`
+		}{"ok", replayed, receipt})
+	case "restore":
+		if requestFile == "" {
+			return errors.New("E_SCHEMA: restore request path is required")
+		}
+		f, err := os.Open(requestFile)
+		if err != nil {
+			return err
+		}
+		req, err := workspace.ReadRestoreRequest(f)
+		if err := errors.Join(err, f.Close()); err != nil {
+			return err
+		}
+		receipt, replayed, err := store.Restore(ctx, req)
+		if err != nil {
+			return err
+		}
+		return printJSON(struct {
+			Status   string                   `json:"status"`
+			Replayed bool                     `json:"replayed"`
+			Receipt  workspace.RestoreReceipt `json:"receipt"`
+		}{"ok", replayed, receipt})
+	}
+	return fmt.Errorf("unknown workspace command %q", name)
+}
+
+func initialProject(plan string) (pilot.Project, error) {
+	if plan == "" {
+		return pilot.New(), nil
+	}
+	f, err := os.Open(plan)
+	if err != nil {
+		return pilot.Project{}, err
+	}
+	p, err := pilot.ReadPlan(f)
+	return p, errors.Join(err, f.Close())
+}
+
+func readRequest(path string) (workspace.Request, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return workspace.Request{}, err
+	}
+	r, err := workspace.ReadRequest(f)
+	return r, errors.Join(err, f.Close())
+}
+
+func readProposal(path string) (workspace.Proposal, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return workspace.Proposal{}, err
+	}
+	p, err := workspace.ReadProposal(f)
+	return p, errors.Join(err, f.Close())
+}
+
+type previewObservation struct {
+	RenderProfile         string                      `json:"render_profile"`
+	Base                  workspace.RevisionRef       `json:"base"`
+	CandidateDigest       string                      `json:"candidate_digest"`
+	BaselineRenderDigest  string                      `json:"baseline_render_digest"`
+	CandidateRenderDigest string                      `json:"candidate_render_digest"`
+	DiffPath              string                      `json:"diff_path"`
+	Context               *previewContext             `json:"context,omitempty"`
+	Motion                *motionEditObservation      `json:"motion,omitempty"`
+	PixelGuard            *workspace.PixelGuardReport `json:"pixel_guard,omitempty"`
+	StageImpact           pilot.WorkflowImpact        `json:"stage_impact"`
+	pilot.PixelDiff
+}
+
+type previewContext struct {
+	XYWH       [4]int `json:"document_xywh"`
+	BeforePath string `json:"before_path"`
+	AfterPath  string `json:"after_path"`
+}
+
+func writePreview(ctx context.Context, out string, before pilot.Revision, proposal workspace.Proposal, impact pilot.WorkflowImpact) (*previewObservation, error) {
+	// The frozen candidate can be large. Keep the proposal wire JSON compact;
+	// the separate observation file remains formatted for reading.
+	data, err := json.Marshal(proposal)
+	if err != nil {
+		return nil, err
+	}
+	if len(data)+1 > workspace.MaxProposalBytes {
+		return nil, errors.New("E_RESOURCE_LIMIT: serialized proposal exceeds maximum size")
+	}
+	first, err := pilot.RenderContext(ctx, before, "full", "")
+	if err != nil {
+		return nil, fmt.Errorf("E_RENDER: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	img, err := pilot.RenderContext(ctx, proposal.Candidate, "full", "")
+	if err != nil {
+		return nil, fmt.Errorf("E_RENDER: %w", err)
+	}
+	var motion pilot.MotionPreview
+	if edit := proposal.Candidate.Edit; edit != nil && (len(edit.MotionPartIDs) != 0 || edit.MotionOrderChanged) {
+		motion, err = pilot.PreviewMotionChange(ctx, before, proposal.Candidate)
+		if err != nil {
+			return nil, err
+		}
+	}
+	diff, pixels, err := pilot.CompareImagesContext(ctx, first, img)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0755); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(out, 0755); err != nil {
+		return nil, err
+	}
+	if err := savePNG(filepath.Join(out, "preview.png"), img); err != nil {
+		return nil, err
+	}
+	obs := &previewObservation{
+		RenderProfile: before.Profile, Base: proposal.Base, CandidateDigest: proposal.CandidateDigest,
+		BaselineRenderDigest:  pilot.RenderDigest(before.Profile, first),
+		CandidateRenderDigest: pilot.RenderDigest(proposal.Candidate.Profile, img),
+		DiffPath:              filepath.Join(out, "diff.png"), PixelDiff: pixels,
+		PixelGuard: proposal.PixelGuard, StageImpact: impact,
+	}
+	if err := savePNG(obs.DiffPath, diff); err != nil {
+		return nil, err
+	}
+	if pixels.Changed != 0 {
+		x, y, w, h := pixels.Bounds[0], pixels.Bounds[1], pixels.Bounds[2], pixels.Bounds[3]
+		r := image.Rect(x, y, x+w, y+h).Inset(-32).Intersect(img.Bounds())
+		obs.Context = &previewContext{
+			XYWH:       [4]int{r.Min.X, r.Min.Y, r.Dx(), r.Dy()},
+			BeforePath: filepath.Join(out, "context-before.png"), AfterPath: filepath.Join(out, "context-after.png"),
+		}
+		if err := savePNG(obs.Context.BeforePath, first.SubImage(r)); err != nil {
+			return nil, err
+		}
+		if err := savePNG(obs.Context.AfterPath, img.SubImage(r)); err != nil {
+			return nil, err
+		}
+	}
+	if motion.Comparison != nil {
+		obs.Motion, err = writeMotionPreview(out, before.Profile, motion)
+		if err != nil {
+			return nil, err
+		}
+	}
+	obsData, err := json.MarshalIndent(obs, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := saveOutput(filepath.Join(out, "observation.json"), append(obsData, '\n')); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := saveOutput(filepath.Join(out, "proposal.json"), append(data, '\n')); err != nil {
+		return nil, err
+	}
+	return obs, nil
+}
+
+func outputPath(dir, name string) string {
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, name)
+}
+
+func printWorkspaceError(err error) {
+	status, code := "error", "E_IO"
+	var writeScope *workspace.WriteScopeViolation
+	errors.As(err, &writeScope)
+	var pixelGuard *workspace.PixelGuardReport
+	var violation *workspace.PixelGuardViolation
+	if errors.As(err, &violation) {
+		pixelGuard = &violation.Report
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		status, code = "cancelled", "E_CANCELLED"
+	case errors.Is(err, context.DeadlineExceeded):
+		status, code = "cancelled", "E_TIMEOUT"
+	default:
+		if prefix, _, found := strings.Cut(err.Error(), ":"); found && strings.HasPrefix(prefix, "E_") {
+			code = prefix
+		}
+	}
+	printJSON(struct {
+		Status     string                         `json:"status"`
+		Code       string                         `json:"code"`
+		Message    string                         `json:"message"`
+		PixelGuard *workspace.PixelGuardReport    `json:"pixel_guard,omitempty"`
+		WriteScope *workspace.WriteScopeViolation `json:"write_scope,omitempty"`
+	}{status, code, err.Error(), pixelGuard, writeScope})
+}

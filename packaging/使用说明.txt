@@ -1,0 +1,33 @@
+Dezirobroso | Windows x64
+
+从开始菜单打开 Dezirobroso Workbench。工作台可打开目录工程、OpenRaster
+（.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
+组织动作或导出。导出 MP4 需要安装 FFmpeg，并在 PATH 更新后重开工作台。
+
+从开始菜单打开 Dezirobroso CLI，再运行 dezirobroso capabilities。
+默认安装目录为 %LOCALAPPDATA%\Programs\Dezirobroso。
+
+Agent Skill
+把安装目录 skills\dezirobroso 文件夹复制到 Codex 的用户 skills 目录
+（通常为 %USERPROFILE%\.codex\skills），重启 Codex 后用 $dezirobroso 调用。
+Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
+
+可选 MCP
+安装 Python 3.11 或更新版本，再在 PowerShell 中执行以下命令。
+若更改过安装目录，先修改第一行。把工作区目录替换成存放画稿的目录。
+
+$app = Join-Path $env:LOCALAPPDATA 'Programs\Dezirobroso'
+$venv = Join-Path $env:LOCALAPPDATA 'Dezirobroso\agent-env'
+python -m venv $venv
+& "$venv\Scripts\python.exe" -m pip install -r "$app\pilot\requirements-agent.txt"
+
+在 MCP 客户端配置 stdio 服务。command 使用虚拟环境中 python.exe 的完整路径。
+args 依次填入安装目录下 pilot\agent_workbench.py 的完整路径、--workspace、
+画稿目录的完整路径、--engine、安装目录下 dezirobroso.exe 的完整路径。
+工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
+部分 Inochi2D 模型验证工具另需 inochi2d-toolkit。
+布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置
+和支持该配置的播放器。运行 dezirobroso-cloth.exe run -help 查看运行器参数。
+
+仓库与版本更新
+https://github.com/qiyuanhuakai/dezirobroso

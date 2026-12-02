@@ -1,0 +1,8 @@
+/out/
+/AI_Painting_Workbench_Spec_v0_3/
+/README.development.local.md
+__pycache__/
+*.py[cod]
+.venv/
+.env
+/.codex/

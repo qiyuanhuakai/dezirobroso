@@ -1,0 +1,575 @@
+package pilot
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+)
+
+const (
+	Width              = 512
+	Height             = 560
+	MaxCanvasDimension = 4096
+	Format             = "dezirobroso-p0b-v1"
+	RenderProfile      = "p0b-vector-v1+srgb-src-over-v1"
+	FringeShape        = "fringe"
+	FringeShadeShape   = "fringe-shade-guide"
+	FringeGenerator    = "fringe.v1"
+	FringeMinLength    = 16
+	FringeMaxLength    = 72
+)
+
+func supportedCanvas(width, height int) bool {
+	return width > 0 && height > 0 && width <= MaxCanvasDimension && height <= MaxCanvasDimension
+}
+
+type Stage string
+
+const (
+	Lineart Stage = "lineart"
+	Base    Stage = "base"
+	Shade   Stage = "shade"
+)
+
+type Brief struct {
+	Title         string            `json:"title"`
+	Prompt        string            `json:"prompt"`
+	Anchors       map[string][2]int `json:"anchors"`
+	Guides        []Guide           `json:"guides,omitempty"`
+	PaintStudy    *PaintStudy       `json:"paint_study,omitempty"`
+	PixelCellSize int               `json:"pixel_cell_size,omitempty"`
+}
+
+type Guide struct {
+	Path   string  `json:"path"`
+	Stroke float32 `json:"stroke,omitempty"`
+}
+
+type Shape struct {
+	Path   string `json:"path"`
+	Rule   string `json:"rule,omitempty"`
+	Length int    `json:"length,omitempty"`
+}
+
+// Mark records the source used to freeze one independently identifiable operation.
+type Mark struct {
+	ID           string          `json:"id"`
+	Stage        Stage           `json:"stage"`
+	Source       string          `json:"source,omitempty"`
+	Clip         string          `json:"clip,omitempty"`
+	OccludedBy   []string        `json:"occluded_by,omitempty"`
+	Path         string          `json:"path,omitempty"`
+	OverridePath string          `json:"override_path,omitempty"`
+	Color        string          `json:"color"`
+	Opacity      *uint16         `json:"opacity_q16,omitempty"`
+	Stroke       float32         `json:"stroke,omitempty"`
+	Pressure     *PressureStroke `json:"pressure_stroke,omitempty"`
+	Hatch        *Hatch          `json:"hatch,omitempty"`
+	Dry          *DryBrush       `json:"dry_brush,omitempty"`
+}
+
+func (m Mark) DependsOnFringe() bool {
+	return m.UsesShape(FringeShape) || m.UsesShape(FringeShadeShape)
+}
+
+func (m Mark) UsesShape(id string) bool {
+	return id != "" && (m.Source == id || m.Clip == id || slices.Contains(m.OccludedBy, id))
+}
+
+func (m Mark) ShapeInputs() []string {
+	return append([]string{m.Source, m.Clip}, m.OccludedBy...)
+}
+
+func (m Mark) HasUniformStroke() bool {
+	return m.Stroke > 0 && m.Pressure == nil && m.Hatch == nil && m.Dry == nil
+}
+
+type Layer struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	ReferenceOnly bool   `json:"reference_only,omitempty"`
+	Locked        bool   `json:"locked,omitempty"`
+	Marks         []Mark `json:"marks"`
+}
+
+type Operation struct {
+	ID              string     `json:"id"`
+	Stage           Stage      `json:"stage"`
+	Path            string     `json:"path"`
+	ClipPath        string     `json:"clip_path,omitempty"`
+	OcclusionPaths  []string   `json:"occlusion_paths,omitempty"`
+	Color           string     `json:"color"`
+	Opacity         *uint16    `json:"opacity_q16,omitempty"`
+	Stroke          float32    `json:"stroke,omitempty"`
+	PressureBinding string     `json:"pressure_binding,omitempty"`
+	HatchBinding    string     `json:"hatch_binding,omitempty"`
+	HatchSlots      []int      `json:"hatch_slots,omitempty"`
+	DryBinding      string     `json:"dry_binding,omitempty"`
+	DryGrains       []DryGrain `json:"dry_grains,omitempty"`
+}
+
+func (op Operation) Equal(other Operation) bool {
+	return op.ID == other.ID && op.Stage == other.Stage && op.Path == other.Path &&
+		op.ClipPath == other.ClipPath && slices.Equal(op.OcclusionPaths, other.OcclusionPaths) &&
+		op.Color == other.Color && op.opacity() == other.opacity() && op.Stroke == other.Stroke &&
+		op.PressureBinding == other.PressureBinding && op.HatchBinding == other.HatchBinding &&
+		slices.Equal(op.HatchSlots, other.HatchSlots) && op.DryBinding == other.DryBinding &&
+		slices.Equal(op.DryGrains, other.DryGrains)
+}
+
+func (op Operation) opacity() uint16 {
+	if op.Opacity == nil {
+		return 65535
+	}
+	return *op.Opacity
+}
+
+type Edit struct {
+	Request            string   `json:"request"`
+	Shape              string   `json:"shape,omitempty"`
+	OldLength          int      `json:"old_length,omitempty"`
+	NewLength          int      `json:"new_length,omitempty"`
+	Recomputed         []string `json:"recomputed"`
+	PathIDs            []string `json:"path_ids,omitempty"`
+	AddedLayers        []string `json:"added_layers,omitempty"`
+	RemovedLayers      []string `json:"removed_layers,omitempty"`
+	StrokeIDs          []string `json:"stroke_ids,omitempty"`
+	HatchIDs           []string `json:"hatch_ids,omitempty"`
+	DryIDs             []string `json:"dry_ids,omitempty"`
+	MotionPartIDs      []string `json:"motion_part_ids,omitempty"`
+	MotionOrderChanged bool     `json:"motion_order_changed,omitempty"`
+}
+
+type Revision struct {
+	ID          string           `json:"id"`
+	Parent      string           `json:"parent,omitempty"`
+	Width       int              `json:"width"`
+	Height      int              `json:"height"`
+	Profile     string           `json:"render_profile"`
+	Brief       Brief            `json:"brief"`
+	Shapes      map[string]Shape `json:"shapes"`
+	Layers      []Layer          `json:"layers"`
+	MotionParts []MotionPart     `json:"motion_parts,omitempty"`
+	Frozen      []Operation      `json:"frozen"`
+	Edit        *Edit            `json:"edit,omitempty"`
+}
+
+type Project struct {
+	Format    string     `json:"format"`
+	Current   string     `json:"current"`
+	Revisions []Revision `json:"revisions"`
+}
+
+func (rev Revision) Status() (string, string) {
+	if err := rev.Validate(); err != nil {
+		return "stale", err.Error()
+	}
+	return "accepted", ""
+}
+
+func New() Project {
+	rev := portrait()
+	if err := rev.freezeAll(); err != nil {
+		panic(err) // Invalid built-in development geometry.
+	}
+	return Project{Format: Format, Current: rev.ID, Revisions: []Revision{rev}}
+}
+
+func (rev *Revision) freezeAll() error {
+	return rev.freezeFrom(nil)
+}
+
+func (rev *Revision) freezeFrom(previous map[string]Operation) error {
+	for _, layer := range rev.Layers {
+		for _, mark := range layer.Marks {
+			op, err := compileOperation(*rev, mark, previous[mark.ID])
+			if err != nil {
+				return err
+			}
+			rev.Frozen = append(rev.Frozen, op)
+		}
+	}
+	return nil
+}
+
+func (p Project) Find(id string) (Revision, error) {
+	if p.Format != Format {
+		return Revision{}, fmt.Errorf("unsupported project format %q", p.Format)
+	}
+	if id == "" {
+		id = p.Current
+	}
+	for _, rev := range p.Revisions {
+		if rev.ID == id {
+			return rev, nil
+		}
+	}
+	return Revision{}, fmt.Errorf("revision %q not found", id)
+}
+
+func (p *Project) SetFringe(length int) error {
+	if length < FringeMinLength || length > FringeMaxLength {
+		return fmt.Errorf("fringe length must be in [%d, %d] pixels", FringeMinLength, FringeMaxLength)
+	}
+	old, err := p.Find("")
+	if err != nil {
+		return err
+	}
+	if err := old.checkFrozen(); err != nil {
+		return err
+	}
+	shape, ok := old.Shapes[FringeShape]
+	if !ok || shape.Rule != FringeGenerator {
+		return errors.New("fringe.v1 construction unavailable")
+	}
+	if shape.Length == length {
+		return nil
+	}
+	next := p.next(old, Edit{Request: "set fringe length", Shape: FringeShape, OldLength: shape.Length, NewLength: length})
+	next.Shapes = maps.Clone(old.Shapes)
+	next.Shapes[FringeShape] = makeFringe(length)
+	next.Shapes[FringeShadeShape] = makeFringeShade(length)
+	idx := 0
+	for _, layer := range next.Layers {
+		for _, mark := range layer.Marks {
+			if mark.DependsOnFringe() {
+				if mark.OverridePath != "" {
+					return fmt.Errorf("E_OVERRIDE_CONFLICT: %s retains a manual path on revision %s", mark.ID, old.ID)
+				}
+				if err := next.updateOperation(idx, mark); err != nil {
+					return err
+				}
+			}
+			idx++
+		}
+	}
+	p.accept(next)
+	return nil
+}
+
+// HasFringeBinding checks that the versioned generator owns the saved cage and
+// shade guide. Frozen data can still replay when the binding is unavailable.
+func (rev Revision) HasFringeBinding() bool {
+	shape := rev.Shapes[FringeShape]
+	return shape.Length >= FringeMinLength && shape.Length <= FringeMaxLength &&
+		shape == makeFringe(shape.Length) && rev.Shapes[FringeShadeShape] == makeFringeShade(shape.Length)
+}
+
+func (rev Revision) StretchFringeGeometry(length int) (Shape, Shape, error) {
+	if !rev.HasFringeBinding() {
+		return Shape{}, Shape{}, errors.New("E_UNSUPPORTED_GENERATOR: saved fringe cage and shade guide do not match fringe.v1")
+	}
+	if length < FringeMinLength || length > FringeMaxLength {
+		return Shape{}, Shape{}, errors.New("E_PARAMETER_RANGE: fringe length is out of range")
+	}
+	return makeFringe(length), makeFringeShade(length), nil
+}
+
+func IsFreeformShape(shapes map[string]Shape, id string) bool {
+	shape, ok := shapes[id]
+	return ok && shape.Rule == "" && (id != FringeShadeShape || shapes[FringeShape].Rule == "")
+}
+
+func (rev Revision) ShapeWriteIDs() map[string][]string {
+	targets := make(map[string][]string)
+	for id := range rev.Shapes {
+		if IsFreeformShape(rev.Shapes, id) {
+			targets[id] = []string{id}
+		}
+	}
+	for _, layer := range rev.Layers {
+		for _, mark := range layer.Marks {
+			for _, id := range mark.ShapeInputs() {
+				if writes, ok := targets[id]; ok && !slices.Contains(writes, mark.ID) {
+					targets[id] = append(writes, mark.ID)
+				}
+			}
+		}
+	}
+	return targets
+}
+
+func (rev Revision) FringeWriteIDs() []string {
+	ids := []string{FringeShape, FringeShadeShape}
+	for _, layer := range rev.Layers {
+		for _, mark := range layer.Marks {
+			if mark.DependsOnFringe() && !slices.Contains(ids, mark.ID) {
+				ids = append(ids, mark.ID)
+			}
+		}
+	}
+	return ids
+}
+
+func (p Project) next(old Revision, edit Edit) Revision {
+	next := old
+	next.ID = fmt.Sprintf("r%03d", len(p.Revisions)+1)
+	next.Parent = old.ID
+	next.Frozen = slices.Clone(old.Frozen)
+	next.Edit = &edit
+	return next
+}
+
+func (p *Project) accept(rev Revision) {
+	p.Revisions = append(p.Revisions, rev)
+	p.Current = rev.ID
+}
+
+func (rev *Revision) updateOperation(index int, mark Mark) error {
+	op, err := compileOperation(*rev, mark, rev.Frozen[index])
+	if err != nil {
+		return err
+	}
+	rev.Frozen[index] = op
+	rev.Edit.Recomputed = append(rev.Edit.Recomputed, op.ID)
+	return nil
+}
+
+func resolve(rev Revision, mark Mark) (Operation, error) {
+	return compileOperation(rev, mark, Operation{})
+}
+
+func compileOperation(rev Revision, mark Mark, prior Operation) (Operation, error) {
+	if (mark.Pressure == nil && mark.Hatch == nil && mark.Dry == nil) || mark.OverridePath != "" {
+		return bindOperation(rev, mark, Operation{})
+	}
+	if prior.ID == mark.ID && ((mark.Pressure != nil && prior.PressureBinding != "") ||
+		(mark.Hatch != nil && prior.HatchBinding != "") || (mark.Dry != nil && prior.DryBinding != "")) {
+		draft, err := bindOperation(rev, mark, prior)
+		if err != nil {
+			return Operation{}, err
+		}
+		if draft.PressureBinding == prior.PressureBinding && draft.HatchBinding == prior.HatchBinding && draft.DryBinding == prior.DryBinding {
+			return draft, nil
+		}
+	}
+	if mark.Hatch != nil {
+		path, slots, err := mark.Hatch.outlineForClip(rev.Shapes[mark.Clip].Path)
+		if err != nil {
+			return Operation{}, fmt.Errorf("hatch operation %q: %w", mark.ID, err)
+		}
+		return bindOperation(rev, mark, Operation{Path: path, HatchSlots: slots})
+	}
+	if mark.Dry != nil {
+		grains, err := mark.Dry.freeze(mark.ID)
+		if err != nil {
+			return Operation{}, fmt.Errorf("dry operation %q: %w", mark.ID, err)
+		}
+		return bindOperation(rev, mark, Operation{DryGrains: grains})
+	}
+	path, err := mark.Pressure.outline()
+	if err != nil {
+		return Operation{}, fmt.Errorf("pressure operation %q: %w", mark.ID, err)
+	}
+	return bindOperation(rev, mark, Operation{Path: path})
+}
+
+// bindOperation checks explicit inputs without executing a generator.
+func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error) {
+	op := Operation{ID: mark.ID, Stage: mark.Stage, Path: mark.Path, Color: mark.Color, Opacity: mark.Opacity, Stroke: mark.Stroke}
+	if mark.Source != "" {
+		op.Path = rev.Shapes[mark.Source].Path
+		if op.Path == "" {
+			return Operation{}, fmt.Errorf("operation %q has no source shape %q", mark.ID, mark.Source)
+		}
+	}
+	if mark.Pressure != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Hatch != nil || mark.Dry != nil {
+			return Operation{}, fmt.Errorf("pressure operation %q cannot also declare a path, shape source or constant stroke", mark.ID)
+		}
+		if err := mark.Pressure.validate(); err != nil {
+			return Operation{}, fmt.Errorf("pressure operation %q: %w", mark.ID, err)
+		}
+		op.Path = frozen.Path
+	}
+	if mark.Hatch != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Clip == "" || mark.Dry != nil {
+			return Operation{}, fmt.Errorf("hatch operation %q needs a shape mask and its own geometry", mark.ID)
+		}
+		if err := mark.Hatch.validate(); err != nil {
+			return Operation{}, fmt.Errorf("hatch operation %q: %w", mark.ID, err)
+		}
+		if mark.OverridePath == "" {
+			if err := validateHatchSlots(frozen.Path, frozen.HatchSlots); err != nil {
+				return Operation{}, err
+			}
+			op.Path, op.HatchSlots = frozen.Path, frozen.HatchSlots
+		}
+	}
+	if mark.Dry != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 {
+			return Operation{}, fmt.Errorf("dry operation %q needs its own geometry", mark.ID)
+		}
+		if mark.Opacity != nil {
+			return Operation{}, fmt.Errorf("dry operation %q uses opacity in its grain recipe", mark.ID)
+		}
+		if err := mark.Dry.validate(); err != nil {
+			return Operation{}, fmt.Errorf("dry operation %q: %w", mark.ID, err)
+		}
+		if mark.OverridePath == "" {
+			op.Path, op.DryGrains = dryEmptyPath, frozen.DryGrains
+		}
+	}
+	if mark.OverridePath != "" {
+		op.Path = mark.OverridePath
+	}
+	if op.Path == "" {
+		return Operation{}, fmt.Errorf("operation %q has no path", mark.ID)
+	}
+	if mark.Pressure != nil {
+		var err error
+		op.PressureBinding, err = mark.Pressure.binding(op.Path)
+		if err != nil {
+			return Operation{}, err
+		}
+	}
+	if mark.Dry != nil {
+		var err error
+		op.DryBinding, err = mark.Dry.binding(mark.ID, op.Path, op.DryGrains)
+		if err != nil {
+			return Operation{}, err
+		}
+	}
+	if mark.Clip != "" {
+		op.ClipPath = rev.Shapes[mark.Clip].Path
+		if op.ClipPath == "" {
+			return Operation{}, fmt.Errorf("operation %q has no clip %q", mark.ID, mark.Clip)
+		}
+	}
+	if mark.Hatch != nil {
+		var err error
+		op.HatchBinding, err = mark.Hatch.binding(op.Path, op.HatchSlots, op.ClipPath)
+		if err != nil {
+			return Operation{}, err
+		}
+	}
+	if len(mark.OccludedBy) > MaxOccludingShapes {
+		return Operation{}, fmt.Errorf("operation %q has more than %d occluding shapes", mark.ID, MaxOccludingShapes)
+	}
+	for i, id := range mark.OccludedBy {
+		shape := rev.Shapes[id]
+		if id == "" || shape.Path == "" || id == mark.Clip || slices.Contains(mark.OccludedBy[:i], id) {
+			return Operation{}, fmt.Errorf("operation %q has an invalid or repeated occluding shape %q", mark.ID, id)
+		}
+		op.OcclusionPaths = append(op.OcclusionPaths, shape.Path)
+	}
+	return op, nil
+}
+
+func (rev Revision) checkFrozen() error {
+	return rev.checkDrawing(nil)
+}
+
+// checkDrawing verifies index identity before checking the selected bindings.
+// A nil selector checks the complete revision.
+func (rev Revision) checkDrawing(selected func(Layer, Mark) bool) error {
+	if err := rev.checkDrawingIndex(); err != nil {
+		return err
+	}
+	i := 0
+	for _, layer := range rev.Layers {
+		for _, mark := range layer.Marks {
+			if selected == nil || selected(layer, mark) {
+				if err := rev.checkOperation(mark, rev.Frozen[i]); err != nil {
+					return err
+				}
+			}
+			i++
+		}
+	}
+	return nil
+}
+
+func (rev Revision) checkDrawingIndex() error {
+	if !supportedCanvas(rev.Width, rev.Height) || rev.Profile != RenderProfile {
+		return errors.New("unsupported canvas or rendering profile")
+	}
+	if len(rev.Layers) == 0 {
+		return errors.New("plan requires drawing layers")
+	}
+	ids := make(map[string]bool)
+	layerIDs := make(map[string]bool)
+	i := 0
+	for _, layer := range rev.Layers {
+		if layer.ID == "" || layerIDs[layer.ID] {
+			return fmt.Errorf("missing or duplicate layer ID %q", layer.ID)
+		}
+		layerIDs[layer.ID] = true
+		for _, mark := range layer.Marks {
+			if mark.ID == "" || ids[mark.ID] {
+				return fmt.Errorf("missing or duplicate operation ID %q", mark.ID)
+			}
+			ids[mark.ID] = true
+			switch mark.Stage {
+			case Lineart, Base, Shade:
+			default:
+				return fmt.Errorf("unsupported stage %q", mark.Stage)
+			}
+			if i >= len(rev.Frozen) {
+				return fmt.Errorf("missing frozen operation %q", mark.ID)
+			}
+			if rev.Frozen[i].ID != mark.ID {
+				return fmt.Errorf("stale frozen operation order at %q", mark.ID)
+			}
+			i++
+		}
+	}
+	if i != len(rev.Frozen) {
+		return errors.New("unexpected frozen operations")
+	}
+	return nil
+}
+
+func (rev Revision) checkOperation(mark Mark, frozen Operation) error {
+	want, err := bindOperation(rev, mark, frozen)
+	if err != nil {
+		return err
+	}
+	if mark.Dry != nil && mark.OverridePath == "" {
+		if err := mark.Dry.checkFrozen(want.DryGrains); err != nil {
+			return fmt.Errorf("operation %q: %w", mark.ID, err)
+		}
+	}
+	if !want.Equal(frozen) {
+		return fmt.Errorf("stale or missing frozen operation %q", mark.ID)
+	}
+	if mark.Source != "" && mark.OverridePath != "" {
+		if _, err := parsePath(rev.Shapes[mark.Source].Path); err != nil {
+			return fmt.Errorf("operation %q source shape %q: %w", mark.ID, mark.Source, err)
+		}
+	}
+	return validatePaint(frozen)
+}
+
+func Load(path string) (Project, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Project{}, err
+	}
+	var p Project
+	err = json.Unmarshal(data, &p)
+	return p, err
+}
+
+// Save creates a fresh pilot artifact. Every edit keeps its parent in the new file.
+func (p Project) Save(path string) error {
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(append(data, '\n')); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	return file.Close()
+}
