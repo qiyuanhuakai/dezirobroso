@@ -83,6 +83,8 @@ try {
         '--noconfirm', '--noupx', '--name', 'dezirobroso-mcp',
         '--distpath', $payload, '--workpath', (Join-Path $mcpBuild 'work'), '--specpath', $mcpBuild,
         '--copy-metadata', 'mcp', '--collect-submodules', 'skimage.measure',
+        '--collect-submodules', 'skimage.feature', '--collect-submodules', 'skimage.color',
+        '--collect-submodules', 'skimage.registration',
         '--collect-submodules', 'inochi2d_toolkit', 'pilot/agent_workbench.py'
     )
     & $mcpPython -m PyInstaller @freezeArgs

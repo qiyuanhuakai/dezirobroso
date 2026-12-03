@@ -19,6 +19,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 UninstallDisplayIcon={app}\dezirobroso-workbench.exe
 OutputBaseFilename=dezirobroso-{#AppVersion}-windows-x64-setup
+SetupIconFile=..\assets\dezirobroso.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

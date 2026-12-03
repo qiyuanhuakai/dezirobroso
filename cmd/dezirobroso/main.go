@@ -40,6 +40,7 @@ const usage = `dezirobroso
   pixel-animation -format aseprite|spritesheet|mp4 [-action NAME | -all-frames | -frames FIRST:LAST] [-timings JSON] -out FILE INPUT
   pixel-sequence -recipe JSON -out FILE INPUT
   pixel-frame-diff -reference FRAME -current FRAME -out FILE INPUT
+  pixel-review -rule RULE.json INPUT
   pixel-frame-project -frame FRAME [-cell-size N] -out DIRECTORY INPUT
   pixel-frame-copy -frame FRAME -project DIRECTORY [-rev ID] -out FILE INPUT
   diff -from ID [-to ID] PROJECT PNG

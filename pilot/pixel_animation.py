@@ -9,7 +9,7 @@ import struct
 import tempfile
 import zlib
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from pixel_art import read_pixel_layers, validate_size
 
@@ -108,9 +108,32 @@ def read_animation(path):
                 raise ValueError(f"Pose {name} must reference named layers")
             cache[name] = tuple(read_cel(folder, sources[layer], dimensions) if layer in sources else None
                                 for layer in layers)
+            check_contacts(data.get("contacts", []), layers, cache[name], name)
         return cache[name]
 
     return Animation(dimensions, tuple(layers), tuple(Frame(pose_cels(name), ms) for name, ms in frames), tuple(tags))
+
+
+def check_contacts(rules, layers, cels, pose):
+    if not isinstance(rules, list):
+        raise ValueError("contacts must be a list")
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise ValueError("Invalid contact rule")
+        part, joint, minimum = (rule.get(k) for k in ("part", "joint", "min_visible"))
+        if (part not in layers or joint not in layers or part == joint
+                or type(minimum) is not int or minimum < 1):
+            raise ValueError("Contact needs two distinct layers and a positive min_visible")
+        index = layers.index(part)
+        a, b = cels[index], cels[layers.index(joint)]
+        if a is None or b is None or not ImageChops.multiply(a.getchannel("A"), b.getchannel("A")).getbbox():
+            raise ValueError(f"{pose}: {part} disconnected from {joint}")
+        visible = a.getchannel("A")
+        for above in cels[index + 1:]:
+            if above is not None:
+                visible = ImageChops.subtract(visible, above.getchannel("A"))
+        if visible.histogram()[255] < minimum:
+            raise ValueError(f"{pose}: {part} needs at least {minimum} visible pixels")
 
 
 def pixel_layer_image(layer, size):

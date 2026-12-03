@@ -44,6 +44,7 @@ type studioAnimation struct {
 	compareStep   int
 	compareBitmap *ui.Bitmap
 	comparison    pilot.PixelFrameDifference
+	review        *animationReview
 	joining       bool
 	sequence      []pilot.PixelSequenceSegment
 }
@@ -594,7 +595,11 @@ func (s *studio) animationView(c *ui.Context) {
 	disabled := s.busy || s.opening || s.outputBusy
 	ui.Row(c).Grow(1).MinHeight(0).WidthPercent(100).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Children(func() {
-			ui.Box(c.Key("animation-canvas")).Grow(1).MinHeight(0).WidthPercent(100).Draw(func(p *ui.Painter, viewport ui.Rect) {
+			canvas := ui.Box(c.Key("animation-canvas")).Grow(1).MinHeight(0).WidthPercent(100)
+			if r := v.review; r != nil && r.picking && !disabled && !v.playing {
+				canvas.Cursor(ui.CursorCrosshair).HandleInput(func(ev ui.InputEvent) bool { return r.pick(ev, v.frame) })
+			}
+			canvas.Draw(func(p *ui.Painter, viewport ui.Rect) {
 				doc, scale := documentRect(viewport, image.Rectangle{Max: model.Size}, 1, ui.Point{})
 				if scale > 0 {
 					if pixelScale := float32(math.Floor(float64(scale))); pixelScale >= 1 {
@@ -609,6 +614,9 @@ func (s *studio) animationView(c *ui.Context) {
 						bitmap = comparison
 					}
 					p.Image(bitmap, doc, ui.FillBox)
+					if r := v.review; r != nil {
+						r.draw(p, doc, scale, v.frame)
+					}
 				}
 			})
 			ui.Row(c).Height(48).Padding(0, 12).Gap(8).AlignItems(ui.Center).Background(barColor).Children(func() {
@@ -640,7 +648,7 @@ func (s *studio) animationView(c *ui.Context) {
 					selected := v.compareStep == choice.step
 					_, hasFrame := v.comparisonFrame(choice.step)
 					if button(c, fmt.Sprintf("animation-compare-%d", choice.step), choice.label, selected).
-						Disabled(disabled || v.playing || !hasFrame && !selected).Clicked() {
+						Disabled(disabled || v.playing || v.review != nil || !hasFrame && !selected).Clicked() {
 						v.compareStep = choice.step
 						if selected {
 							v.compareStep = 0
@@ -656,6 +664,16 @@ func (s *studio) animationView(c *ui.Context) {
 		ui.Column(c).Width(278).MinHeight(0).AlignItems(ui.Stretch).Gap(8).Padding(12, 10).Background(panelColor).Children(func() {
 			ui.Text(c, filepath.Base(v.path)).Bold().Wrap()
 			caption(c, fmt.Sprintf("%d × %d px · %d 层 · %d 帧", model.Size.X, model.Size.Y, len(model.Layers), len(model.Frames)))
+			if v.review != nil {
+				s.animationReviewPanel(c, v, disabled)
+				return
+			}
+			if button(c, "animation-review", "动作体检", false).Disabled(disabled).Clicked() {
+				v.pause()
+				v.compareStep = 0
+				s.message = ""
+				v.review = newAnimationReview(model.Layers)
+			}
 			s.animationSelection(c, v, disabled)
 			if v.joining {
 				s.animationSequence(c, v, disabled)

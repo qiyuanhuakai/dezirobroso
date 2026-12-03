@@ -2,4 +2,5 @@ mcp>=1.30,<2
 Pillow>=12,<14
 numpy>=2,<3
 scikit-image>=0.25,<1
+scipy>=1.11,<2
 typing-extensions>=4.12,<5

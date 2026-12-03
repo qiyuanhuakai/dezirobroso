@@ -25,7 +25,7 @@ func workspaceCommand(args []string) bool {
 	}
 	switch args[0] {
 	case "init", "migrate", "fork", "capabilities", "observe", "pick", "export", "preview", "commit", "restore",
-		"ora-layers", "ora-split", "pixel-animation", "pixel-frame-diff", "pixel-frame-project", "pixel-frame-copy", "pixel-sequence":
+		"ora-layers", "ora-split", "pixel-animation", "pixel-review", "pixel-frame-diff", "pixel-frame-project", "pixel-frame-copy", "pixel-sequence":
 		return true
 	case "plan":
 		for _, arg := range args[1:] {
@@ -127,6 +127,8 @@ func runWorkspace(args []string) error {
 		cmd.IntVar(&referenceFrame, "reference", 0, "one-based source frame to compare against")
 		cmd.IntVar(&currentFrame, "current", 0, "one-based source frame to show")
 		cmd.StringVar(&out, "out", "", "new difference .png file")
+	case "pixel-review":
+		cmd.StringVar(&requestFile, "rule", "", "pixel review rule JSON")
 	case "pixel-frame-project":
 		cmd.IntVar(&currentFrame, "frame", 0, "one-based source frame to edit")
 		cmd.IntVar(&cellSize, "cell-size", 1, "drawing pixels per original cell")
@@ -164,6 +166,35 @@ func runWorkspace(args []string) error {
 		return listRasterLayers(cmd.Arg(0))
 	case "ora-split":
 		return splitRasterFile(ctx, cmd.Arg(0), raster)
+	case "pixel-review":
+		data, err := os.ReadFile(requestFile)
+		if err != nil {
+			return err
+		}
+		var rule pilot.PixelReviewRule
+		if !json.Valid(data) {
+			return errors.New("检查规则须为 JSON 对象")
+		}
+		decoder := json.NewDecoder(strings.NewReader(string(data)))
+		decoder.DisallowUnknownFields()
+		if err = decoder.Decode(&rule); err != nil {
+			return err
+		}
+		model, err := pilot.OpenPixelAnimation(ctx, cmd.Arg(0))
+		if err != nil {
+			return err
+		}
+		report, err := model.ReviewPixels(ctx, rule)
+		if err != nil {
+			return err
+		}
+		if err = printJSON(report); err != nil {
+			return err
+		}
+		if len(report.Issues) > 0 {
+			return fmt.Errorf("动作检查发现 %d 帧需复核", len(report.Issues))
+		}
+		return nil
 	case "pixel-frame-diff":
 		animation, err := pilot.OpenPixelAnimation(ctx, cmd.Arg(0))
 		if err != nil {

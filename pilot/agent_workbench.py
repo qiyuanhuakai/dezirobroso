@@ -52,6 +52,8 @@ from wardrobe_review import compare_wardrobe
 SESSION_BINDINGS = "com.inochi2d.inochi-session.bindings"
 OBS_SCENE_FILENAME = "obs-scene.json"
 REFERENCE_INK_WORKER = "--reference-ink-worker"
+LIKENESS_REVIEW_WORKER = "--likeness-review-worker"
+MOTION_REVIEW_WORKER = "--motion-review-worker"
 
 
 class PixelFrameTiming(TypedDict):
@@ -77,6 +79,22 @@ def with_revision(revision):
 
 def fields(data, *keys):
     return {key: data[key] for key in keys if key in data}
+
+
+def run_image_worker(script, switch, args, description):
+    if getattr(sys, "frozen", False):
+        worker = [sys.executable, switch]
+    else:
+        worker = [sys.executable, "-E", "-X", "utf8", str(Path(__file__).with_name(script))]
+    try:
+        result = subprocess.run([*worker, *(str(arg) for arg in args)], stdin=subprocess.DEVNULL,
+                                capture_output=True, encoding="utf-8", errors="replace", timeout=160,
+                                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f"{description} timed out") from error
+    if result.returncode:
+        lines = result.stderr.strip().splitlines()
+        raise ValueError(lines[-1] if lines else f"{description} failed")
 
 
 @dataclass(frozen=True)
@@ -547,21 +565,8 @@ def make_server(workspace):
             sample, guide = Path(temp) / "reference", Path(temp) / "guide.json"
             sample.write_bytes(data)
             write_json(guide, guides)
-            if getattr(sys, "frozen", False):
-                worker = [sys.executable, REFERENCE_INK_WORKER]
-            else:
-                script = Path(__file__).with_name("reference_ink.py").resolve()
-                worker = [sys.executable, "-E", "-X", "utf8", str(script)]
-            try:
-                traced = subprocess.run([*worker, str(sample), str(guide), str(plan_path)],
-                                        stdin=subprocess.DEVNULL, capture_output=True,
-                                        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-                                        encoding="utf-8", errors="replace", timeout=160)
-            except subprocess.TimeoutExpired as error:
-                raise RuntimeError("Reference ink extraction timed out") from error
-            if traced.returncode:
-                error_lines = traced.stderr.strip().splitlines()
-                raise ValueError(error_lines[-1] if error_lines else "Reference ink extraction failed")
+            run_image_worker("reference_ink.py", REFERENCE_INK_WORKER, (sample, guide, plan_path),
+                             "Reference ink extraction")
         plan = read_json(plan_path)
         project = out / "project"
         result = workspace.run("init", "-plan", plan_path, project)
@@ -719,6 +724,48 @@ def make_server(workspace):
         return register_reference(workspace.path(reference), workspace.path(aligned_to),
                                   landmarks, workspace.output("reference-registration"), sample_scale=sample_scale,
                                   source_artwork_box=source_artwork_box, canvas_box=canvas_box)
+
+    @mcp.tool()
+    def workbench_review_likeness(
+        reference: str, draft: str, regions: dict[str, tuple[int, int, int, int]],
+        previous: str | None = None, line_tolerance_px: float = 2,
+    ) -> dict[str, Any]:
+        """Review already aligned artwork. Compare silhouette, missed or extra strokes, and interior color per region.
+
+        Supply named [left, top, right, bottom] rectangles on the shared canvas. Use previous to place an
+        earlier draft beside the current one. The report includes a color-coded image and a crop board.
+        """
+        ref_path, draft_path = workspace.path(reference), workspace.path(draft)
+        old_path = workspace.path(previous) if previous else None
+        out = workspace.output("likeness-review")
+        region_path = out / "regions.json"
+        write_json(region_path, regions)
+        args = [ref_path, draft_path, out, "--regions", region_path, "--line-tolerance", line_tolerance_px]
+        if old_path:
+            args.extend(("--previous", old_path))
+        run_image_worker("likeness_review.py", LIKENESS_REVIEW_WORKER, args, "Likeness review")
+        report = out / "likeness.json"
+        return {"report": str(report), **read_json(report)}
+
+    @mcp.tool()
+    def workbench_review_motion(
+        neutral: str, poses: dict[str, str], regions: dict[str, tuple[int, int, int, int]],
+        attachments: dict[str, dict[str, Any]] | None = None, margin_px: int = 16, alpha_floor: int = 240,
+    ) -> dict[str, Any]:
+        """Review transparent runtime captures for silhouette-interior seams and detached moving details.
+
+        Pose captures must share canvas coordinates with the neutral. Provide consecutive captures in
+        playback order to measure intermittent thinning. Each optional attachment has driver and follower
+        rectangles and an optional search_px. Choose neighboring textured patches expected to move together.
+        """
+        baseline = workspace.path(neutral)
+        files = {name: str(workspace.path(path)) for name, path in poses.items()}
+        out = workspace.output("motion-review")
+        config = out / "captures.json"
+        write_json(config, {"poses": files, "regions": regions, "attachments": attachments,
+                            "margin_px": margin_px, "alpha_floor": alpha_floor})
+        run_image_worker("motion_review.py", MOTION_REVIEW_WORKER, (baseline, config, out), "Motion review")
+        return read_json(out / "motion-review.json")
 
     @mcp.tool()
     def workbench_diagnose_reference(
@@ -1755,5 +1802,15 @@ if __name__ == "__main__":
 
         del sys.argv[1]
         extract_reference_ink()
+    elif len(sys.argv) > 1 and sys.argv[1] == LIKENESS_REVIEW_WORKER:
+        from likeness_review import main as review_likeness
+
+        del sys.argv[1]
+        review_likeness()
+    elif len(sys.argv) > 1 and sys.argv[1] == MOTION_REVIEW_WORKER:
+        from motion_review import main as review_motion
+
+        del sys.argv[1]
+        review_motion()
     else:
         main()

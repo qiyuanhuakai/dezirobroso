@@ -117,11 +117,12 @@ func (p *PixelAnimation) SetFrameTimings(changes []PixelFrameTiming) error {
 }
 
 type pixelTimeline struct {
-	Format  string                       `json:"format"`
-	Size    []int                        `json:"size"`
-	Layers  []string                     `json:"layers"`
-	Poses   map[string]map[string]string `json:"poses"`
-	Actions []struct {
+	Contacts []pixelContact               `json:"contacts,omitempty"`
+	Format   string                       `json:"format"`
+	Size     []int                        `json:"size"`
+	Layers   []string                     `json:"layers"`
+	Poses    map[string]map[string]string `json:"poses"`
+	Actions  []struct {
 		Name   string          `json:"name"`
 		Loop   json.RawMessage `json:"loop"`
 		Frames []struct {
@@ -210,6 +211,9 @@ func OpenPixelAnimation(ctx context.Context, path string) (*PixelAnimation, erro
 						cels[path] = cel
 					}
 					pose[index] = cel
+				}
+				if err := checkPixelContacts(timeline.Contacts, layerIndices, pose); err != nil {
+					return nil, fmt.Errorf("动作 %q 第 %d 帧（%s）：%w", action.Name, len(result.Frames)-from+1, frame.Pose, err)
 				}
 				poses[frame.Pose] = pose
 			}

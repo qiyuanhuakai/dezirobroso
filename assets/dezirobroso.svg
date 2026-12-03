@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
+  <title>Dezirobroso</title>
+  <desc>Three staggered sheets with a sweeping ink stroke on the top sheet.</desc>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#342858"/>
+      <stop offset="1" stop-color="#16162e"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#fff9ff"/>
+      <stop offset="1" stop-color="#e4dbff"/>
+    </linearGradient>
+    <path id="sheet" d="M115 62C122 56 130 55 138 59L196 85C205 89 207 96 200 102L145 146C138 152 130 153 122 149L61 122C52 118 50 111 57 105Z"/>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="59" fill="url(#tile)"/>
+  <rect x="9" y="9" width="238" height="238" rx="58" fill="none" stroke="#6e6192" stroke-opacity=".58" stroke-width="2"/>
+  <use xlink:href="#sheet" transform="translate(0 52)" fill="#0b0921" opacity=".38"/>
+  <use xlink:href="#sheet" transform="translate(0 44)" fill="#5ed0c5"/>
+  <use xlink:href="#sheet" transform="translate(0 22)" fill="#ab93f3"/>
+  <use xlink:href="#sheet" fill="url(#paper)"/>
+  <path fill="#372455" d="M85 115C105 117 116 106 126 94C138 79 151 77 169 85C154 84 148 92 140 102C126 120 107 126 85 115Z"/>
+  <circle cx="170" cy="98" r="5" fill="#8663dc"/>
+</svg>

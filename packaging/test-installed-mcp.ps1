@@ -21,6 +21,18 @@ try {
     $graphics.Dispose()
     $image.Dispose()
 }
+$motionImage = [Drawing.Bitmap]::new(48, 32)
+$motionGraphics = [Drawing.Graphics]::FromImage($motionImage)
+try {
+    $motionGraphics.Clear([Drawing.Color]::Transparent)
+    $motionGraphics.FillRectangle([Drawing.Brushes]::Wheat, 4, 3, 40, 26)
+    $motionImage.Save((Join-Path $Workspace 'motion.png'), [Drawing.Imaging.ImageFormat]::Png)
+    $motionGraphics.FillRectangle([Drawing.Brushes]::SaddleBrown, 22, 9, 3, 13)
+    $motionImage.Save((Join-Path $Workspace 'motion-seam.png'), [Drawing.Imaging.ImageFormat]::Png)
+} finally {
+    $motionGraphics.Dispose()
+    $motionImage.Dispose()
+}
 
 $start = [Diagnostics.ProcessStartInfo]::new()
 $start.FileName = Join-Path (Resolve-Path -LiteralPath $InstallDir).Path 'dezirobroso-mcp/dezirobroso-mcp.exe'
@@ -92,6 +104,20 @@ try {
     $export = Invoke-Tool 'workbench_export_drawing' @{ project = $drawing.project; format = 'ora' }
     $ora = Invoke-Tool 'workbench_inspect_ora' @{ source = $export.path }
     if (!$ora.layers) { throw 'MCP could not read back the exported ORA' }
+    $likeness = Invoke-Tool 'workbench_review_likeness' @{
+        reference = 'reference.png'; draft = 'reference.png'; regions = @{ ink = @(5, 2, 43, 31) }
+    }
+    if ($likeness.regions.ink.color.delta_e00_p95 -ne 0 -or !(Test-Path -LiteralPath $likeness.evidence)) {
+        throw 'The bundled likeness worker could not compare aligned paintings'
+    }
+    $motion = Invoke-Tool 'workbench_review_motion' @{
+        neutral = 'motion.png'; poses = @{ hold = 'motion.png'; seam = 'motion-seam.png' }
+        regions = @{ body = @(9, 9, 39, 23) }; margin_px = 3
+    }
+    if ($motion.frames.hold.whole.thinned_px -ne 0 -or $motion.frames.hold.whole.protected_px -lt 1 -or
+        $motion.frames.seam.regions.body.new_dark_stroke_px -lt 1 -or !(Test-Path -LiteralPath $motion.evidence)) {
+        throw 'The bundled motion worker could not review transparent captures'
+    }
     if ($InochiModel) {
         $verification = Invoke-Tool 'workbench_verify_inochi' @{ artifact = 'model.inp' }
         if (!$verification.ok) { throw 'The bundled toolkit could not verify the test INP model' }
