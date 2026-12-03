@@ -54,6 +54,9 @@ type readOptions struct {
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		if errors.Is(err, errPixelReviewFindings) {
+			os.Exit(1) // The full, machine-readable findings are already on stdout.
+		}
 		if workspaceCommand(os.Args[1:]) {
 			printWorkspaceError(err)
 		} else {

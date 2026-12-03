@@ -19,6 +19,8 @@ import (
 	"dezirobroso/internal/workspace"
 )
 
+var errPixelReviewFindings = errors.New("动作检查发现需复核的帧")
+
 func workspaceCommand(args []string) bool {
 	if len(args) == 0 {
 		return false
@@ -192,7 +194,7 @@ func runWorkspace(args []string) error {
 			return err
 		}
 		if len(report.Issues) > 0 {
-			return fmt.Errorf("动作检查发现 %d 帧需复核", len(report.Issues))
+			return errPixelReviewFindings
 		}
 		return nil
 	case "pixel-frame-diff":

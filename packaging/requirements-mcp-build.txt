@@ -1,2 +1,3 @@
 -r ../pilot/requirements-agent.txt
 pyinstaller==6.22.3
+setuptools>=82
