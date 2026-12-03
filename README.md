@@ -12,6 +12,8 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 - **Agent Skill**提供参考诊断、分层绘画和动画导出的操作流程。可以直接调用 CLI，也可配置本地 MCP。
 - **布料运行器**随应用安装，可用于配套的 Inochi2D 实时布料包。
 
+桌面窗口底部可以在 **平白** 和 **液态玻璃** 之间切换，并独立开关深色模式。选择即时生效，下次启动时自动恢复。两个主题使用 deziro-ui v0.4.1 的原生组件与官方预设。
+
 ## 快速开始
 
 打开开始菜单中的 **Dezirobroso CLI**。
@@ -88,7 +90,7 @@ MCP 会自动找到同一安装中的 CLI。升级时，把原有 MCP 服务项�
 ```powershell
 go test ./cmd/... ./internal/... ./pilot/development/cloth/live
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.2.0
+./packaging/build-windows.ps1 -Version 0.2.1
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.2.0`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.2.1`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

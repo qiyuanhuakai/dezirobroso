@@ -106,13 +106,13 @@ func (s *studio) swatchInspector(c *ui.Context, swatch *referenceSwatchView) {
 		property(c, "原图色样", fmt.Sprintf("#%02X%02X%02X", result.RGB.R, result.RGB.G, result.RGB.B))
 		property(c, "取样坐标", fmt.Sprintf("%d, %d", swatch.point.X, swatch.point.Y))
 		caption(c, fmt.Sprintf("每通道容差 %d", int(math.Round(swatch.tolerance)))).Wrap()
-		ui.Slider(c.Key("swatch-tolerance"), &swatch.tolerance, 0, 255).WidthPercent(100).Label("色样容差")
+		viewKit(c).Slider(c.Key("swatch-tolerance"), &swatch.tolerance, 0, 255, "色样容差").WidthPercent(100)
 		caption(c, fmt.Sprintf("检查半径 %d px", int(math.Round(swatch.radius)))).Wrap()
-		ui.Slider(c.Key("swatch-radius"), &swatch.radius, 2, 96).WidthPercent(100).Label("检查半径")
+		viewKit(c).Slider(c.Key("swatch-radius"), &swatch.radius, 2, 96, "检查半径").WidthPercent(100)
 		property(c, "颜色重合", fmt.Sprintf("%d / %d 像素", result.Shared,
 			result.ReferenceMatches+result.DraftMatches-result.Shared))
-		ui.Text(c, fmt.Sprintf("缺少 %d 像素", result.ReferenceMatches-result.Shared)).FontSize(12).TextColor(ui.Hex("#31dbca"))
-		ui.Text(c, fmt.Sprintf("多出 %d 像素", result.DraftMatches-result.Shared)).FontSize(12).TextColor(ui.Hex("#ff537b"))
+		ui.Text(c, fmt.Sprintf("缺少 %d 像素", result.ReferenceMatches-result.Shared)).FontSize(12).TextColor(feedbackInk(c, "#096962", "#31dbca"))
+		ui.Text(c, fmt.Sprintf("多出 %d 像素", result.DraftMatches-result.Shared)).FontSize(12).TextColor(feedbackInk(c, "#ac254b", "#ff537b"))
 		if button(c, "locate-swatch", "放大查看色样区域", false).Clicked() {
 			s.focusHotspot(swatch.area)
 		}
@@ -143,5 +143,5 @@ func (swatch *referenceSwatchView) draw(p *ui.Painter, ref *studioReference, doc
 		p.Image(swatch.opaqueCrop, local, ui.FillBox)
 	}
 	p.Image(swatch.overlay, local, ui.FillBox)
-	p.StrokeDashed(local, accentColor, 0, 1)
+	p.StrokeDashed(local, p.Theme().Accent, 0, 1)
 }

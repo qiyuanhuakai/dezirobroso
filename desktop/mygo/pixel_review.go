@@ -84,7 +84,7 @@ func (s *studio) animationReviewPanel(c *ui.Context, v *studioAnimation, disable
 	}
 	modes := []string{"固定轮廓", "仅比较面积", "图层连接"}
 	previous := r.mode
-	ui.Select(c.Key("review-mode"), &r.mode, modes).WidthPercent(100).Label("检查方式").Disabled(disabled)
+	selectControl(c.Key("review-mode"), &r.mode, modes, "检查方式", disabled).WidthPercent(100)
 	if previous != r.mode {
 		r.report = nil
 		if r.picking {
@@ -96,10 +96,10 @@ func (s *studio) animationReviewPanel(c *ui.Context, v *studioAnimation, disable
 	contact := r.mode == modes[2]
 	if contact {
 		caption(c, "活动部件 / 与它交叠的图层")
-		ui.Select(c.Key("review-part"), &r.part, v.animation.Layers).WidthPercent(100).Label("活动部件").Disabled(disabled)
-		ui.Select(c.Key("review-joint"), &r.joint, v.animation.Layers).WidthPercent(100).Label("连接图层").Disabled(disabled)
+		selectControl(c.Key("review-part"), &r.part, v.animation.Layers, "活动部件", disabled).WidthPercent(100)
+		selectControl(c.Key("review-joint"), &r.joint, v.animation.Layers, "连接图层", disabled).WidthPercent(100)
 		caption(c, "活动部件最少露出格数")
-		ui.TextInput(c.Key("review-visible"), &r.minVisible).Label("可见格数").WidthPercent(100).Disabled(disabled)
+		viewKit(c).TextField(c.Key("review-visible"), &r.minVisible, "可见格数").WidthPercent(100).Disabled(disabled)
 	} else {
 		if button(c, "review-pick", "在当前帧框选并取色", false).Disabled(disabled).Clicked() {
 			v.pause()
@@ -116,9 +116,9 @@ func (s *studio) animationReviewPanel(c *ui.Context, v *studioAnimation, disable
 		}
 		caption(c, "随哪个图层的边界平移")
 		choices := append([]string{"（固定画布）"}, v.animation.Layers...)
-		ui.Select(c.Key("review-anchor"), &r.anchor, choices).WidthPercent(100).Label("对齐层").Disabled(disabled)
+		selectControl(c.Key("review-anchor"), &r.anchor, choices, "对齐层", disabled).WidthPercent(100)
 		caption(c, "取色容差（每个 RGB 通道 0–255）")
-		ui.TextInput(c.Key("review-tolerance"), &r.tolerance).Label("取色容差").WidthPercent(100).Disabled(disabled)
+		viewKit(c).TextField(c.Key("review-tolerance"), &r.tolerance, "取色容差").WidthPercent(100).Disabled(disabled)
 	}
 	if button(c, "run-pixel-review", "检查全部原稿帧", true).Disabled(disabled || !contact && (r.rect.Empty() || r.picking)).Clicked() {
 		v.pause()

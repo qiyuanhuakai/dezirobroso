@@ -94,8 +94,7 @@ func scalingInputs(c *ui.Context, edit *studioEdit) {
 			}{{firstLabel, first}, {secondLabel, second}} {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					caption(c, field.label)
-					if ui.TextInput(c.Key(field.label), field.value).WidthPercent(100).Height(32).
-						Label(field.label + "输入框").Disabled(disabled).Changed() {
+					if viewKit(c).TextField(c.Key(field.label), field.value, field.label+"输入框").WidthPercent(100).Height(32).Disabled(disabled).Changed() {
 						edit.region.outside, edit.message = pilot.PixelDiff{}, ""
 					}
 				})
@@ -126,8 +125,8 @@ func (s *studio) scaleOriginInput(edit *studioEdit, canvas ui.Rect, ev ui.InputE
 
 func drawScaleOrigin(p *ui.Painter, origin pilot.PathPoint, doc ui.Rect, scale float32) {
 	pt := positionOnCanvas(origin, doc, scale)
-	p.Line(pt.X-7, pt.Y, pt.X+7, pt.Y, 3, windowColor)
-	p.Line(pt.X, pt.Y-7, pt.X, pt.Y+7, 3, windowColor)
-	p.Line(pt.X-7, pt.Y, pt.X+7, pt.Y, 1, accentColor)
-	p.Line(pt.X, pt.Y-7, pt.X, pt.Y+7, 1, accentColor)
+	p.Line(pt.X-7, pt.Y, pt.X+7, pt.Y, 3, p.Theme().Background)
+	p.Line(pt.X, pt.Y-7, pt.X, pt.Y+7, 3, p.Theme().Background)
+	p.Line(pt.X-7, pt.Y, pt.X+7, pt.Y, 1, p.Theme().Accent)
+	p.Line(pt.X, pt.Y-7, pt.X, pt.Y+7, 1, p.Theme().Accent)
 }

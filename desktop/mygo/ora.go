@@ -233,7 +233,7 @@ func (s *studio) rasterView(c *ui.Context) {
 		canSplit = !layer.Group && (layer.Blend == "" || layer.Blend == "svg:src-over")
 	}
 	ui.Row(c).Grow(1).MinHeight(0).WidthPercent(100).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(252).MinHeight(0).AlignItems(ui.Stretch).Padding(12, 10).Gap(8).Background(panelColor).Children(func() {
+		ui.Column(c).Width(252).MinHeight(0).AlignItems(ui.Stretch).Padding(12, 10).Gap(8).Background(c.Theme().Surface).Children(func() {
 			ui.Text(c, filepath.Base(view.path)).Bold().Wrap()
 			caption(c, fmt.Sprintf("%d × %d px", bounds.Dx(), bounds.Dy()))
 			ui.Scroll(c.Key("ora-layers")).Grow(1).MinHeight(0).WidthPercent(100).Children(func() {
@@ -270,7 +270,7 @@ func (s *studio) rasterView(c *ui.Context) {
 				if !layer.Group {
 					caption(c, fmt.Sprintf("偏移 %d, %d px · 不透明度 %.0f%%", layer.Offset.X, layer.Offset.Y, layer.Opacity*100))
 				}
-				ui.TextInput(c.Key("ora-name"), &view.name).Height(32).WidthPercent(100).Label("图层名").Disabled(disabled)
+				viewKit(c).TextField(c.Key("ora-name"), &view.name, "图层名").Height(32).WidthPercent(100).Disabled(disabled)
 				if button(c, "ora-rename", "应用名称", false).Disabled(disabled || layer.Name == view.name).Clicked() {
 					_ = view.document.SetName(view.selected, view.name)
 					view.layers = view.document.Layers()

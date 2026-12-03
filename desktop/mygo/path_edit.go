@@ -159,18 +159,18 @@ func (d *pathDraft) draw(p *ui.Painter, doc ui.Rect, scale float32) {
 			outline.Close()
 		}
 	}
-	p.StrokePath(&outline, 1.7, accentColor)
+	p.StrokePath(&outline, 1.7, p.Theme().Accent)
 	for i, handle := range d.handles {
 		pt := positionOnCanvas(*d.point(handle.index), doc, scale)
 		radius, ink := float32(3.5), control
 		if handle.anchor {
-			radius, ink = 0, accentColor
+			radius, ink = 0, p.Theme().Accent
 		}
 		dot := ui.Rect{X: pt.X - 4, Y: pt.Y - 4, W: 8, H: 8}
 		if d.drag != nil && d.drag.handle == i {
-			ink = typeColor
+			ink = p.Theme().Text
 		}
-		p.Fill(dot, windowColor, radius)
+		p.Fill(dot, p.Theme().Background, radius)
 		p.Stroke(dot, ink, radius, 1.5)
 	}
 }

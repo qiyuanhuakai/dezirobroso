@@ -552,11 +552,9 @@ func (s *studio) animationSelection(c *ui.Context, v *studioAnimation, disabled 
 	if v.selectingClip {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			caption(c, "从")
-			ui.TextInput(c.Key("animation-clip-from"), &v.clipFrom).Grow(1).MinWidth(0).Height(32).
-				Label("起始帧").Disabled(disabled)
+			viewKit(c).TextField(c.Key("animation-clip-from"), &v.clipFrom, "起始帧").Grow(1).MinWidth(0).Height(32).Disabled(disabled)
 			caption(c, "到")
-			ui.TextInput(c.Key("animation-clip-to"), &v.clipTo).Grow(1).MinWidth(0).Height(32).
-				Label("结束帧").Disabled(disabled)
+			viewKit(c).TextField(c.Key("animation-clip-to"), &v.clipTo, "结束帧").Grow(1).MinWidth(0).Height(32).Disabled(disabled)
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			if button(c, "apply-animation-clip", "预览片段", true).Disabled(disabled).Clicked() {
@@ -577,7 +575,7 @@ func (s *studio) animationSelection(c *ui.Context, v *studioAnimation, disabled 
 		names[i] = action.Name
 	}
 	selected := v.current().Name
-	ui.Select(c.Key("animation-action"), &selected, names).WidthPercent(100).Label("动作").Disabled(disabled)
+	selectControl(c.Key("animation-action"), &selected, names, "动作", disabled).WidthPercent(100)
 	if selected != v.current().Name {
 		if action := slices.Index(names, selected); action >= 0 {
 			v.selectAction(action)
@@ -619,7 +617,7 @@ func (s *studio) animationView(c *ui.Context) {
 					}
 				}
 			})
-			ui.Row(c).Height(48).Padding(0, 12).Gap(8).AlignItems(ui.Center).Background(barColor).Children(func() {
+			ui.Row(c).Height(48).Padding(0, 12).Gap(8).AlignItems(ui.Center).Background(c.Theme().Surface).Children(func() {
 				if button(c, "animation-back", "上一帧", false).Disabled(disabled || v.slot == 0).Clicked() {
 					v.selectSlot(v.slot - 1)
 				}
@@ -660,8 +658,8 @@ func (s *studio) animationView(c *ui.Context) {
 				animationComparisonLegend(c, stats)
 			}
 		})
-		ui.Box(c).Width(1).Background(lineColor)
-		ui.Column(c).Width(278).MinHeight(0).AlignItems(ui.Stretch).Gap(8).Padding(12, 10).Background(panelColor).Children(func() {
+		ui.Box(c).Width(1).Background(c.Theme().Border)
+		ui.Column(c).Width(278).MinHeight(0).AlignItems(ui.Stretch).Gap(8).Padding(12, 10).Background(c.Theme().Surface).Children(func() {
 			ui.Text(c, filepath.Base(v.path)).Bold().Wrap()
 			caption(c, fmt.Sprintf("%d × %d px · %d 层 · %d 帧", model.Size.X, model.Size.Y, len(model.Layers), len(model.Frames)))
 			if v.review != nil {
@@ -698,8 +696,7 @@ func (s *studio) animationView(c *ui.Context) {
 			caption(c, fmt.Sprintf("原稿第 %d 帧 · 停留时间（毫秒）", v.frame+1))
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				editingDisabled := disabled || v.playing
-				ui.TextInput(c.Key("animation-duration"), &v.durationDraft).Grow(1).MinWidth(0).Height(32).
-					Label("帧时长（毫秒）").Disabled(editingDisabled)
+				viewKit(c).TextField(c.Key("animation-duration"), &v.durationDraft, "帧时长（毫秒）").Grow(1).MinWidth(0).Height(32).Disabled(editingDisabled)
 				current := strconv.Itoa(model.Frames[v.frame].DurationMS)
 				if button(c, "apply-animation-duration", "应用时长", false).
 					Disabled(editingDisabled || strings.TrimSpace(v.durationDraft) == current).Clicked() {
@@ -760,7 +757,7 @@ func (s *studio) animationView(c *ui.Context) {
 }
 
 func animationComparisonLegend(c *ui.Context, stats pilot.PixelFrameDifference) {
-	ui.Row(c).Height(30).Padding(0, 12).Gap(12).AlignItems(ui.Center).Background(barColor).Children(func() {
+	ui.Row(c).Height(30).Padding(0, 12).Gap(12).AlignItems(ui.Center).Background(c.Theme().Surface).Children(func() {
 		caption(c, fmt.Sprintf("对照原稿第 %d 帧", stats.Reference))
 		if stats.Total() == 0 {
 			caption(c, "两帧画面相同")

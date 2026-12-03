@@ -61,7 +61,7 @@ func (s *studio) localReferenceCanvas(c *ui.Context, review *localReferenceRevie
 			ui.Row(c).Grow(1).MinHeight(0).WidthPercent(100).Gap(9).AlignItems(ui.Stretch).Children(func() {
 				for i := start; i < start+2; i++ {
 					label, bitmap, isDiff := labels[i], bitmaps[i], i == 3
-					ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Radius(7).Background(panelColor).Padding(6, 8).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Radius(7).Background(c.Theme().Surface).Padding(6, 8).Children(func() {
 						caption(c, label)
 						ui.Box(c.Key("local-preview-" + label)).Label(label + "图像").Grow(1).MinHeight(0).WidthPercent(100).
 							Draw(func(p *ui.Painter, r ui.Rect) {
@@ -81,8 +81,8 @@ func (s *studio) localReferenceCanvas(c *ui.Context, review *localReferenceRevie
 			})
 		}
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "青色 · 更接近原图").FontSize(12).TextColor(ui.Hex("#31dbca"))
-			ui.Text(c, "红色 · 更偏离原图").FontSize(12).TextColor(ui.Hex("#ff537b"))
+			ui.Text(c, "青色 · 更接近原图").FontSize(12).TextColor(feedbackInk(c, "#096962", "#31dbca"))
+			ui.Text(c, "红色 · 更偏离原图").FontSize(12).TextColor(feedbackInk(c, "#ac254b", "#ff537b"))
 			ui.Spacer(c)
 			caption(c, fmt.Sprintf("%d × %d px", bounds.Dx(), bounds.Dy()))
 		})

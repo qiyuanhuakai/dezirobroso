@@ -48,11 +48,9 @@ func (s *studio) translationButton(c *ui.Context, object pilot.ScopedObject) {
 func translationInputs(c *ui.Context, edit *studioEdit) {
 	disabled := edit.pending || edit.conflicted || edit.region.choosing
 	caption(c, "水平偏移（px）")
-	xChanged := ui.TextInput(c.Key("offset-x"), &edit.translation.horizontal).WidthPercent(100).Height(32).
-		Label("水平偏移输入框").Disabled(disabled).Changed()
+	xChanged := viewKit(c).TextField(c.Key("offset-x"), &edit.translation.horizontal, "水平偏移输入框").WidthPercent(100).Height(32).Disabled(disabled).Changed()
 	caption(c, "垂直偏移（px）")
-	yChanged := ui.TextInput(c.Key("offset-y"), &edit.translation.vertical).WidthPercent(100).Height(32).
-		Label("垂直偏移输入框").Disabled(disabled).Changed()
+	yChanged := viewKit(c).TextField(c.Key("offset-y"), &edit.translation.vertical, "垂直偏移输入框").WidthPercent(100).Height(32).Disabled(disabled).Changed()
 	caption(c, "正值向右或向下，负值反向。").Wrap()
 	if xChanged || yChanged {
 		edit.region.outside, edit.message = pilot.PixelDiff{}, ""

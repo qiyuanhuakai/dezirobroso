@@ -350,8 +350,7 @@ func (s *studio) editInspector(c *ui.Context) {
 					property(c, "关联绘制", fmt.Sprint(len(edit.object.Uses)))
 				case edit.strokeWidth != nil:
 					caption(c, "新线宽（px）")
-					if ui.TextInput(c.Key("new-stroke-width"), edit.strokeWidth).WidthPercent(100).Height(32).
-						Label("新线宽输入框").Disabled(edit.pending || edit.conflicted || edit.region.choosing).Changed() {
+					if viewKit(c).TextField(c.Key("new-stroke-width"), edit.strokeWidth, "新线宽输入框").WidthPercent(100).Height(32).Disabled(edit.pending || edit.conflicted || edit.region.choosing).Changed() {
 						edit.region.outside, edit.message = pilot.PixelDiff{}, ""
 					}
 				case edit.translation != nil:
@@ -360,8 +359,7 @@ func (s *studio) editInspector(c *ui.Context) {
 					scalingInputs(c, edit)
 				default:
 					caption(c, "新"+colorLabel)
-					if ui.TextInput(c.Key("new-color"), &edit.color).WidthPercent(100).Height(32).
-						Label("新" + colorLabel + "输入框").Placeholder("#527A91").Disabled(edit.pending || edit.conflicted || edit.region.choosing).Changed() {
+					if viewKit(c).TextField(c.Key("new-color"), &edit.color, "新"+colorLabel+"输入框").WidthPercent(100).Height(32).Placeholder("#527A91").Disabled(edit.pending || edit.conflicted || edit.region.choosing).Changed() {
 						edit.region.outside, edit.message = pilot.PixelDiff{}, ""
 					}
 				}
@@ -426,7 +424,7 @@ func (s *studio) editInspector(c *ui.Context) {
 				caption(c, "在画布上拖出允许变化的矩形。").Wrap()
 			}
 			if edit.message != "" {
-				ui.Text(c, edit.message).FontSize(12).TextColor(ui.Hex("#ffb3a7")).Wrap()
+				ui.Text(c, edit.message).FontSize(12).TextColor(feedbackInk(c, "#a72e27", "#ffb3a7")).Wrap()
 			}
 		})
 	})
@@ -464,6 +462,6 @@ func paintColorLabel(stage pilot.Stage) string {
 func localPreview(c *ui.Context, label string, bitmap *ui.Bitmap) {
 	ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 		caption(c, label)
-		ui.Image(c, bitmap).WidthPercent(100).Height(55).Fit(ui.Contain).Background(windowColor).Radius(4)
+		ui.Image(c, bitmap).WidthPercent(100).Height(55).Fit(ui.Contain).Background(c.Theme().Background).Radius(4)
 	})
 }

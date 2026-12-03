@@ -243,5 +243,5 @@ func (s *studio) drawDiagnosticFocus(p *ui.Painter, doc ui.Rect, scale float32) 
 	}
 	area := s.diagnostics.selected.area
 	p.StrokeDashed(ui.Rect{X: doc.X + float32(area.Min.X)*scale, Y: doc.Y + float32(area.Min.Y)*scale,
-		W: float32(area.Dx()) * scale, H: float32(area.Dy()) * scale}, accentColor, 0, 2)
+		W: float32(area.Dx()) * scale, H: float32(area.Dy()) * scale}, p.Theme().Accent, 0, 2)
 }

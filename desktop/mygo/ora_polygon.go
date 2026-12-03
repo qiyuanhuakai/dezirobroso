@@ -65,7 +65,7 @@ func (p *rasterPolygonSelection) draw(painter *ui.Painter, doc ui.Rect, scale fl
 	for _, vertex := range p.vertices {
 		x, y := doc.X+float32(vertex.X)*scale, doc.Y+float32(vertex.Y)*scale
 		rect := ui.Rect{X: x - 3, Y: y - 3, W: 6, H: 6}
-		painter.Fill(rect, windowColor, 3)
+		painter.Fill(rect, painter.Theme().Background, 3)
 		painter.Stroke(rect, ink, 3, 1.2)
 	}
 }

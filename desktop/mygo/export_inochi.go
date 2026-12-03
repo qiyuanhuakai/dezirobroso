@@ -11,7 +11,7 @@ func (s *studio) inochiStageInput(c *ui.Context) {
 	e := s.export
 	dir := filepath.Dir(e.path)
 	previous, suggested := e.stageZoom, e.suggestPath(dir)
-	ui.Checkbox(c.Key("inochi-stage-zoom"), &e.stageZoom, "2× Session 舞台采样").Disabled(s.outputBusy)
+	viewKit(c).Checkbox(c.Key("inochi-stage-zoom"), &e.stageZoom, "2× Session 舞台采样").Disabled(s.outputBusy)
 	if e.stageZoom != previous && e.path == suggested {
 		e.path = e.suggestPath(dir)
 	}
@@ -23,8 +23,7 @@ func (s *studio) inochiStageInput(c *ui.Context) {
 func (s *studio) inochiRigInput(c *ui.Context) {
 	selection := s.export
 	caption(c, "动作与追踪配置（可选）")
-	ui.TextInput(c.Key("inochi-rig-path"), &selection.inochiRig).WidthPercent(100).Height(32).
-		Label("Inochi2D 动作配置路径").Disabled(s.outputBusy)
+	viewKit(c).TextField(c.Key("inochi-rig-path"), &selection.inochiRig, "Inochi2D 动作配置路径").WidthPercent(100).Height(32).Disabled(s.outputBusy)
 	if button(c, "choose-inochi-rig", "选择动作配置…", false).Disabled(s.outputBusy).Clicked() {
 		s.chooseInochiRig()
 	}

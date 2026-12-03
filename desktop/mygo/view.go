@@ -7,37 +7,22 @@ import (
 
 	"dezirobroso/internal/pilot"
 	"github.com/egoist/mygo/ui"
-)
-
-var (
-	windowColor = ui.Hex("#13171b")
-	panelColor  = ui.Hex("#1b2026")
-	barColor    = ui.Hex("#191e24")
-	lineColor   = ui.Hex("#303842")
-	activeColor = ui.Hex("#254341")
-	typeColor   = ui.Hex("#edf2f1")
-	quietColor  = ui.Hex("#9caab3")
-	accentColor = ui.Hex("#85d0c0")
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
 func caption(c *ui.Context, text string) ui.Element {
-	return ui.Text(c, text).FontSize(12).TextColor(quietColor)
+	return ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
 }
 
 func button(c *ui.Context, key, text string, selected bool) ui.Element {
-	bg := ui.Hex("#272f37")
-	fg := typeColor
-	if selected {
-		bg, fg = activeColor, accentColor
-	}
-	return ui.Button(c.Key(key), text).Height(32).Radius(7).Background(bg).TextColor(fg)
+	return viewKit(c).Button(c.Key(key), uikit.ButtonOptions{Label: text, Selected: selected}).Height(32)
 }
 
-func (s *studio) view(c *ui.Context) {
-	c.Root().Background(windowColor).Font("Microsoft YaHei UI").TextColor(typeColor)
+func (s *studio) workspaceView(c *ui.Context) {
+
 	ui.Column(c).Fill().Children(func() {
 		s.header(c)
-		ui.Box(c).Height(1).WidthPercent(100).Background(lineColor)
+		ui.Box(c).Height(1).WidthPercent(100).Background(c.Theme().Border)
 		if s.raster != nil {
 			s.rasterView(c)
 			return
@@ -64,24 +49,24 @@ func (s *studio) view(c *ui.Context) {
 		}
 		ui.Row(c).Grow(1).MinHeight(0).WidthPercent(100).AlignItems(ui.Stretch).Children(func() {
 			s.layerList(c)
-			ui.Box(c).Width(1).Background(lineColor)
+			ui.Box(c).Width(1).Background(c.Theme().Border)
 			ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Children(func() {
 				s.tools(c)
 				s.referenceBar(c)
 				s.canvas(c)
 				s.status(c)
 			})
-			ui.Box(c).Width(1).Background(lineColor)
+			ui.Box(c).Width(1).Background(c.Theme().Border)
 			s.inspector(c)
 		})
 	})
 }
 
 func (s *studio) header(c *ui.Context) {
-	ui.Row(c).WidthPercent(100).Height(61).AlignItems(ui.Center).Padding(0, 18).Gap(10).Background(barColor).Children(func() {
-		ui.Text(c, "dezirobroso").Font("Segoe UI").FontSize(17).Bold().TextColor(accentColor)
+	ui.Row(c).WidthPercent(100).Height(61).AlignItems(ui.Center).Padding(0, 18).Gap(10).Background(c.Theme().Surface).Children(func() {
+		ui.Text(c, "dezirobroso").Font("Segoe UI").FontSize(17).Bold().TextColor(c.Theme().Accent)
 		if s.frame != nil {
-			ui.Box(c).Width(1).Height(21).Background(lineColor).Margin(0, 4)
+			ui.Box(c).Width(1).Height(21).Background(c.Theme().Border).Margin(0, 4)
 			ui.Text(c, s.frame.snapshot.Revision.Brief.Title).FontSize(17).Bold()
 		}
 		ui.Spacer(c)
@@ -130,7 +115,7 @@ func (s *studio) versions(c *ui.Context) {
 		selected = choices[0]
 	}
 	previous := selected
-	ui.Select(c.Key("revision"), &selected, choices).Width(117).Label("版本").Disabled(s.edit != nil || s.restore != nil)
+	selectControl(c.Key("revision"), &selected, choices, "版本", s.edit != nil || s.restore != nil).Width(117)
 	if selected == previous || s.edit != nil || s.restore != nil {
 		return
 	}
@@ -149,7 +134,7 @@ func (s *studio) versions(c *ui.Context) {
 }
 
 func (s *studio) layerList(c *ui.Context) {
-	ui.Column(c).Width(206).MinHeight(0).AlignItems(ui.Stretch).Padding(12, 10).Gap(8).Background(panelColor).Children(func() {
+	ui.Column(c).Width(206).MinHeight(0).AlignItems(ui.Stretch).Padding(12, 10).Gap(8).Background(c.Theme().Surface).Children(func() {
 		ui.Row(c).Gap(6).Children(func() {
 			if button(c, "tree-layers", "绘画图层", !s.motionTree).Grow(1).Disabled(s.edit != nil).Clicked() {
 				s.motionTree = false
@@ -245,7 +230,7 @@ func (s *studio) selectScope(scope pilot.Scope, canIsolate bool) {
 }
 
 func (s *studio) tools(c *ui.Context) {
-	ui.Row(c).WidthPercent(100).Height(50).AlignItems(ui.Center).Padding(0, 12).Gap(5).Background(barColor).Children(func() {
+	ui.Row(c).WidthPercent(100).Height(50).AlignItems(ui.Center).Padding(0, 12).Gap(5).Background(c.Theme().Surface).Children(func() {
 		edit := s.edit
 		if edit != nil && edit.candidate != nil {
 			if button(c, "candidate-full", "修改预览", !edit.showDiff && !edit.showLocal).Clicked() {
@@ -301,7 +286,7 @@ func (s *studio) canvas(c *ui.Context) {
 		s.localReferenceCanvas(c, edit.localReview)
 		return
 	}
-	box := ui.Box(c.Key("canvas")).Grow(1).MinHeight(0).WidthPercent(100).Background(windowColor).Clip().Label("绘画画布")
+	box := ui.Box(c.Key("canvas")).Grow(1).MinHeight(0).WidthPercent(100).Background(c.Theme().Background).Clip().Label("绘画画布")
 	s.canvasViewport = box.Bounds()
 	edit := s.edit
 	swatch := s.activeSwatch()
@@ -347,7 +332,7 @@ func (s *studio) canvas(c *ui.Context) {
 			return
 		}
 		p.Clip(r, 0, func() {
-			p.Fill(ui.Rect{X: doc.X - 1, Y: doc.Y - 1, W: doc.W + 2, H: doc.H + 2}, lineColor, 0)
+			p.Fill(ui.Rect{X: doc.X - 1, Y: doc.Y - 1, W: doc.W + 2, H: doc.H + 2}, p.Theme().Border, 0)
 			if swatch != nil {
 				swatch.draw(p, reference, doc, scale, bitmap)
 				return
@@ -403,7 +388,7 @@ func checker(p *ui.Painter, doc ui.Rect, scale float32) {
 }
 
 func (s *studio) status(c *ui.Context) {
-	ui.Row(c).WidthPercent(100).Height(31).AlignItems(ui.Center).Padding(0, 10).Gap(10).Background(barColor).Children(func() {
+	ui.Row(c).WidthPercent(100).Height(31).AlignItems(ui.Center).Padding(0, 10).Gap(10).Background(c.Theme().Surface).Children(func() {
 		caption(c, s.frame.snapshot.Revision.ID)
 		bounds := s.frame.image.Bounds()
 		caption(c, fmt.Sprintf("%d × %d px", bounds.Dx(), bounds.Dy()))
@@ -444,7 +429,7 @@ func (s *studio) status(c *ui.Context) {
 }
 
 func (s *studio) inspector(c *ui.Context) {
-	ui.Column(c).Width(216).MinHeight(0).AlignItems(ui.Stretch).Padding(15, 13).Gap(12).Background(panelColor).Children(func() {
+	ui.Column(c).Width(216).MinHeight(0).AlignItems(ui.Stretch).Padding(15, 13).Gap(12).Background(c.Theme().Surface).Children(func() {
 		if swatch := s.activeSwatch(); swatch != nil {
 			s.swatchInspector(c, swatch)
 			return
@@ -510,8 +495,7 @@ func (s *studio) comparisonBaseline(c *ui.Context) {
 	before := selected
 	ui.Column(c).Gap(4).Children(func() {
 		caption(c, "比较基线")
-		ui.Select(c.Key("comparison-baseline"), &selected, choices).WidthPercent(100).Label("选择比较基线").
-			Disabled(s.busy || len(choices) == 1)
+		selectControl(c.Key("comparison-baseline"), &selected, choices, "选择比较基线", s.busy || len(choices) == 1).WidthPercent(100)
 	})
 	if selected != before && !s.busy {
 		req := s.request

@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -13,11 +14,13 @@ import (
 )
 
 type studio struct {
-	window     *mygo.Window
-	jobs       chan renderJob
-	cancel     context.CancelFunc
-	generation uint64
-	shut       bool
+	appearance     appearanceChoice
+	appearancePath string
+	window         *mygo.Window
+	jobs           chan renderJob
+	cancel         context.CancelFunc
+	generation     uint64
+	shut           bool
 
 	frame                    *frame
 	raster                   *studioRaster
@@ -206,11 +209,15 @@ func main() {
 		log.Fatal("-proposal requires -project")
 	}
 	s := newStudio()
+	if dir, err := os.UserConfigDir(); err == nil {
+		s.appearancePath = filepath.Join(dir, "Dezirobroso", "appearance.json")
+		s.appearance = readAppearance(s.appearancePath)
+	}
 	s.initialReference = *reference
 	s.initialDiagnostics = *diagnostics
 	s.initialProposal = *proposal
 	mygo.App.WhenReady(func() {
-		mygo.Theme.SetSource(mygo.ThemeDark)
+		mygo.Theme.SetSource(s.appearance.normalized().platformMode())
 		window := mygo.NewWindow(mygo.WindowOptions{
 			Title: "dezirobroso", Width: 1180, Height: 776, MinWidth: 960, MinHeight: 560, Content: ui.View(s.view),
 		})

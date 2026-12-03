@@ -184,7 +184,7 @@ func (s *studio) referenceBar(c *ui.Context) {
 	if reference == nil {
 		return
 	}
-	ui.Row(c).Height(42).WidthPercent(100).Padding(0, 12).Gap(5).AlignItems(ui.Center).Background(barColor).Children(func() {
+	ui.Row(c).Height(42).WidthPercent(100).Padding(0, 12).Gap(5).AlignItems(ui.Center).Background(c.Theme().Surface).Children(func() {
 		diff := s.edit != nil && s.edit.showDiff
 		local := s.edit != nil && s.edit.showLocal
 		swatch := s.activeSwatch() != nil
@@ -203,9 +203,9 @@ func (s *studio) referenceBar(c *ui.Context) {
 				}
 			}
 		}
-		ui.Slider(c.Key("reference-divider"), &reference.divider, 0, 1).Width(110).Label("分屏位置").
+		viewKit(c).Slider(c.Key("reference-divider"), &reference.divider, 0, 1, "分屏位置").Width(110).
 			Disabled(diff || local || swatch || reference.mode != referenceSplit || s.restore != nil)
-		ui.Checkbox(c.Key("reference-rgb"), &reference.ignoreAlpha, "忽略原图透明度").
+		viewKit(c).Checkbox(c.Key("reference-rgb"), &reference.ignoreAlpha, "忽略原图透明度").Width(135).
 			Disabled(diff || (reference.mode == referenceDraft && !local && !swatch) || s.restore != nil)
 		ui.Spacer(c)
 		if button(c, "close-reference", "关闭对照", false).Disabled(s.referenceLoading || s.restore != nil).Clicked() {
@@ -234,5 +234,5 @@ func (r *studioReference) draw(p *ui.Painter, doc ui.Rect, draft *ui.Bitmap) {
 	p.Clip(ui.Rect{X: doc.X, Y: doc.Y, W: width, H: doc.H}, 0, func() { p.Image(bitmap, doc, ui.FillBox) })
 	edge := doc.X + width
 	p.Clip(ui.Rect{X: edge, Y: doc.Y, W: doc.W - width, H: doc.H}, 0, func() { p.Image(draft, doc, ui.FillBox) })
-	p.Line(edge, doc.Y, edge, doc.Y+doc.H, 1, accentColor)
+	p.Line(edge, doc.Y, edge, doc.Y+doc.H, 1, p.Theme().Accent)
 }

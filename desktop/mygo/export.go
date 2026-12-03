@@ -235,7 +235,7 @@ func (s *studio) exportInspector(c *ui.Context) {
 						labels = append(labels, preset.label)
 					}
 					previous := e.selected
-					ui.Select(c.Key("output-format"), &e.selected, labels).WidthPercent(100).Label("导出格式").Disabled(s.outputBusy)
+					selectControl(c.Key("output-format"), &e.selected, labels, "导出格式", s.outputBusy).WidthPercent(100)
 					if e.selected != previous {
 						e.path, e.message = e.suggestPath(filepath.Dir(e.path)), ""
 					}
@@ -252,7 +252,7 @@ func (s *studio) exportInspector(c *ui.Context) {
 					}
 					dir := filepath.Dir(e.path)
 					previous, suggested := e.rasterSize, e.suggestPath(dir)
-					ui.Select(c.Key("output-raster-size"), &e.rasterSize, choices).WidthPercent(100).Label("图像尺寸").Disabled(s.outputBusy)
+					selectControl(c.Key("output-raster-size"), &e.rasterSize, choices, "图像尺寸", s.outputBusy).WidthPercent(100)
 					if e.rasterSize != previous && e.path == suggested {
 						e.path = e.suggestPath(dir)
 					}
@@ -261,8 +261,7 @@ func (s *studio) exportInspector(c *ui.Context) {
 					s.inochiStageInput(c)
 				}
 				caption(c, "文件路径")
-				ui.TextInput(c.Key("output-path"), &e.path).WidthPercent(100).Height(32).
-					Label("导出文件路径").Disabled(s.outputBusy)
+				viewKit(c).TextField(c.Key("output-path"), &e.path, "导出文件路径").WidthPercent(100).Height(32).Disabled(s.outputBusy)
 				if button(c, "pick-output", "另选路径…", false).Disabled(s.outputBusy).Clicked() {
 					s.chooseExportPath()
 				}
@@ -271,7 +270,7 @@ func (s *studio) exportInspector(c *ui.Context) {
 				property(c, "报告文件", e.reportPath)
 			}
 			if e.message != "" {
-				ui.Text(c, e.message).FontSize(12).TextColor(ui.Hex("#ffb3a7")).Wrap()
+				ui.Text(c, e.message).FontSize(12).TextColor(feedbackInk(c, "#a72e27", "#ffb3a7")).Wrap()
 			} else if s.outputBusy {
 				caption(c, "正在处理导出…")
 			}
