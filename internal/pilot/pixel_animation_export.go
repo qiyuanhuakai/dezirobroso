@@ -46,7 +46,13 @@ func (p *PixelAnimation) WriteAseprite(ctx context.Context, w io.Writer) error {
 				body := binary.LittleEndian.AppendUint16(header[:], original)
 				appendAsepriteChunk(&chunks, 0x2005, body)
 			} else {
-				appendAsepriteCel(&chunks, cel, uint16(index))
+				if p.Scene {
+					if err := appendCompressedSceneCel(&chunks, cel, index); err != nil {
+						return err
+					}
+				} else {
+					appendAsepriteCel(&chunks, cel, uint16(index))
+				}
 				previous[index][cel] = uint16(frameIndex)
 			}
 			count++
@@ -54,6 +60,23 @@ func (p *PixelAnimation) WriteAseprite(ctx context.Context, w io.Writer) error {
 		appendAsepriteFrame(&frames, &chunks, count, uint16(frame.DurationMS))
 	}
 	return writeAseprite(w, p.Size, len(p.Frames), uint16(p.Frames[0].DurationMS), &frames)
+}
+
+func appendCompressedSceneCel(chunks *bytes.Buffer, cel *image.NRGBA, layer int) error {
+	rect := cel.Bounds()
+	raw := make([]byte, 0, rect.Dx()*rect.Dy()*4)
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		start := cel.PixOffset(rect.Min.X, y)
+		raw = append(raw, cel.Pix[start:start+rect.Dx()*4]...)
+	}
+	body, err := packEditedCel(aseCel{
+		position: rect.Min, size: rect.Size(), pixels: raw, opacity: 255,
+	}, layer)
+	if err != nil {
+		return err
+	}
+	appendAsepriteChunk(chunks, 0x2005, body)
+	return nil
 }
 
 // Preserve the original container, updating only frame headers whose effective
