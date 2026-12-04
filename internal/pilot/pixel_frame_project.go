@@ -13,12 +13,12 @@ func (p *PixelAnimation) FrameProject(ctx context.Context, frame, cellSize int, 
 	if _, err := p.FrameRange(frame, frame); err != nil {
 		return Project{}, err
 	}
-	if cellSize < 1 || cellSize > 64 || p.Size.X > 128 || p.Size.Y > 128 ||
+	if cellSize < 1 || cellSize > 64 || p.Size.X > maxPixelSceneSide || p.Size.Y > maxPixelSceneSide ||
 		!supportedCanvas(p.Size.X*cellSize, p.Size.Y*cellSize) {
-		return Project{}, fmt.Errorf("像素工程最多 128 × 128 格，格长须为 1–64，画布不得超过 4096 × 4096。")
+		return Project{}, fmt.Errorf("像素工程最多 %d × %d 格，格长须为 1–64，画布不得超过 4096 × 4096。", maxPixelSceneSide, maxPixelSceneSide)
 	}
-	if len(p.Layers) == 0 || len(p.Layers) > 16 {
-		return Project{}, fmt.Errorf("像素工程须有 1–16 个可见图层。")
+	if len(p.Layers) == 0 || len(p.Layers) > maxPixelSceneLayers {
+		return Project{}, fmt.Errorf("像素工程须有 1–%d 个可见图层。", maxPixelSceneLayers)
 	}
 	order, cels, err := p.editableFrameCels(frame - 1)
 	if err != nil {

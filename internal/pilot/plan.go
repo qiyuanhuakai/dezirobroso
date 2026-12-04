@@ -86,8 +86,8 @@ func (rev Revision) validateBrief() error {
 	}
 	if size := rev.Brief.PixelCellSize; size != 0 {
 		if size < 1 || size > 64 || rev.Width%size != 0 || rev.Height%size != 0 ||
-			rev.Width/size > 128 || rev.Height/size > 128 {
-			return errors.New("E_PIXEL_GRID: canvas must contain at most 128 by 128 whole pixel cells")
+			rev.Width/size > maxPixelSceneSide || rev.Height/size > maxPixelSceneSide {
+			return fmt.Errorf("E_PIXEL_GRID: canvas must contain at most %d by %d whole pixel cells", maxPixelSceneSide, maxPixelSceneSide)
 		}
 	}
 	for _, guide := range rev.Brief.Guides {

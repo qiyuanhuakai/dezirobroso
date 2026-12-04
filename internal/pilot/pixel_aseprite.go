@@ -101,7 +101,7 @@ func pixelDrawingCels(ctx context.Context, rev Revision) (image.Point, []pixelDr
 		}
 	}
 	if cell < 1 || cell > 64 || rev.Width%cell != 0 || rev.Height%cell != 0 ||
-		rev.Width/cell > 128 || rev.Height/cell > 128 {
+		rev.Width/cell > maxPixelSceneSide || rev.Height/cell > maxPixelSceneSide {
 		return empty, nil, errors.New("E_PIXEL_GRID: a valid cell size is required for Aseprite export")
 	}
 	bounds := image.Rect(0, 0, rev.Width/cell, rev.Height/cell)
@@ -118,9 +118,9 @@ func pixelDrawingCels(ctx context.Context, rev Revision) (image.Point, []pixelDr
 		if err != nil || number < 0 || !strings.HasPrefix(layer.ID, "pixel-layer-") {
 			return empty, nil, fmt.Errorf("E_PIXEL_GRID: layer %q is not a pixel layer", layer.ID)
 		}
-		if len(layers) == 16 || strings.TrimSpace(layer.Name) == "" || len(layer.Name) > 65535 ||
+		if len(layers) == maxPixelSceneLayers || strings.TrimSpace(layer.Name) == "" || len(layer.Name) > 65535 ||
 			!utf8.ValidString(layer.Name) || names[layer.Name] {
-			return empty, nil, errors.New("E_PIXEL_GRID: expected at most 16 distinctly named pixel layers")
+			return empty, nil, fmt.Errorf("E_PIXEL_GRID: expected at most %d distinctly named pixel layers", maxPixelSceneLayers)
 		}
 		names[layer.Name] = true
 		pixels := image.NewNRGBA(bounds)

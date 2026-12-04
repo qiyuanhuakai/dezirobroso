@@ -113,6 +113,9 @@ func openAseprite(ctx context.Context, path string) (*PixelAnimation, error) {
 	result, err := reader.animation(ctx, size, frames)
 	if err == nil {
 		result.asepriteSource = data
+		// Timelines beyond the workbench's original sprite limits use the
+		// full-story view when reopened as Aseprite.
+		result.Scene = len(frames) > 512 || max(size.X, size.Y) > 512
 	}
 	return result, err
 }
@@ -123,8 +126,8 @@ func decodeAseprite(ctx context.Context, data []byte) (*aseReader, image.Point, 
 	}
 	size := image.Pt(ase16(data[8:]), ase16(data[10:]))
 	count := ase16(data[6:])
-	if count < 1 || count > 512 || min(size.X, size.Y) < 1 || max(size.X, size.Y) > 512 {
-		return nil, size, nil, errors.New("Aseprite 动画须不超过 512 帧，画布须不超过 512 × 512。")
+	if count < 1 || count > maxPixelSceneFrames || min(size.X, size.Y) < 1 || max(size.X, size.Y) > maxPixelSceneSide {
+		return nil, size, nil, fmt.Errorf("Aseprite 动画须不超过 %d 帧，画布须不超过 %d × %d。", maxPixelSceneFrames, maxPixelSceneSide, maxPixelSceneSide)
 	}
 	depth := ase16(data[12:])
 	if depth != 8 && depth != 16 && depth != 32 {
@@ -447,6 +450,16 @@ func (r *aseReader) animation(ctx context.Context, size image.Point, frames []as
 		return nil, errors.New("Aseprite 文件没有可见的绘画图层。")
 	}
 	groups, root := r.paintScopes()
+	type previewKey struct {
+		pixels   *byte
+		position image.Point
+		layer    int
+		opacity  byte
+	}
+	// Linked RGBA cels in flat timelines share identical render bytes.
+	// Group rendering can change the pixels, and indexed colors use the
+	// current frame's palette, so those paths keep separate previews.
+	previews := make(map[previewKey]*image.NRGBA)
 	var previewBytes int
 	for i, frame := range frames {
 		if err := ctx.Err(); err != nil {
@@ -476,6 +489,14 @@ func (r *aseReader) animation(ctx context.Context, size image.Point, frames []as
 			if bounds.Empty() {
 				continue
 			}
+			var key previewKey
+			if r.depth == 32 && len(groups) == 0 && tileset == nil && len(cel.pixels) != 0 {
+				key = previewKey{&cel.pixels[0], placement.position, index, placement.opacity}
+				if preview := previews[key]; preview != nil {
+					painted[index] = preview
+					continue
+				}
+			}
 			previewBytes += bounds.Dx() * bounds.Dy() * 4
 			if previewBytes > aseDataLimit {
 				return nil, errors.New("Aseprite 预览像素超过 96 MiB。")
@@ -484,6 +505,9 @@ func (r *aseReader) animation(ctx context.Context, size image.Point, frames []as
 				painted[index] = r.renderTileCel(cel, placement, bounds, &frame.palette, layer, tileset)
 			} else {
 				painted[index] = r.renderCel(cel, placement, bounds, &frame.palette, layer)
+				if key.pixels != nil {
+					previews[key] = painted[index]
+				}
 			}
 		}
 		for _, group := range groups {

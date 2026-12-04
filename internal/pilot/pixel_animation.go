@@ -20,6 +20,9 @@ import (
 const pixelTimelineFormat = "dezirobroso-pixel-animation-v1"
 const pixelSceneFormat = "dezirobroso-pixel-scene-v1"
 const maxPixelFrameDurationMS = 65535
+const maxPixelSceneFrames = 2400
+const maxPixelSceneSide = 1024
+const maxPixelSceneLayers = 32
 
 type PixelAction struct {
 	Name      string `json:"name"`
@@ -160,7 +163,7 @@ func OpenPixelAnimation(ctx context.Context, path string) (*PixelAnimation, erro
 	scene := timeline.Format == pixelSceneFormat
 	canvasLimit, layerLimit, poseLimit, frameLimit := 128, 16, 256, 512
 	if scene {
-		canvasLimit, layerLimit, poseLimit, frameLimit = 1024, 32, 2400, 2400
+		canvasLimit, layerLimit, poseLimit, frameLimit = maxPixelSceneSide, maxPixelSceneLayers, maxPixelSceneFrames, maxPixelSceneFrames
 	}
 	if len(timeline.Size) != 2 || min(timeline.Size[0], timeline.Size[1]) < 1 || max(timeline.Size[0], timeline.Size[1]) > canvasLimit ||
 		len(timeline.Layers) < 1 || len(timeline.Layers) > layerLimit || len(timeline.Poses) < 1 || len(timeline.Poses) > poseLimit ||
