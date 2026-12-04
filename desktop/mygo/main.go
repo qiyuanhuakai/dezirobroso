@@ -16,6 +16,7 @@ import (
 type studio struct {
 	appearance     appearanceChoice
 	appearancePath string
+	updater        *studioUpdate
 	window         *mygo.Window
 	jobs           chan renderJob
 	cancel         context.CancelFunc
@@ -210,8 +211,10 @@ func main() {
 	}
 	s := newStudio()
 	if dir, err := os.UserConfigDir(); err == nil {
-		s.appearancePath = filepath.Join(dir, "Dezirobroso", "appearance.json")
+		settings := filepath.Join(dir, "Dezirobroso")
+		s.appearancePath = filepath.Join(settings, "appearance.json")
 		s.appearance = readAppearance(s.appearancePath)
+		s.updater = loadUpdate(settings)
 	}
 	s.initialReference = *reference
 	s.initialDiagnostics = *diagnostics
@@ -229,6 +232,16 @@ func main() {
 			}
 		})
 		window.OnClosed(func() {
+			if u := s.updater; u != nil {
+				if u.cancel != nil {
+					u.cancel()
+				}
+				if u.automatic && u.installer != "" && s.safeToUpdate() {
+					if err := u.startInstaller(false); err != nil {
+						log.Print(err)
+					}
+				}
+			}
 			s.shut = true
 			s.stopAnimation()
 			if s.cancel != nil {
@@ -240,6 +253,7 @@ func main() {
 			close(s.jobs)
 		})
 		go s.worker(window)
+		s.checkUpdate()
 		if *animation != "" {
 			s.openAnimation(*animation)
 			window.Invalidate()

@@ -89,8 +89,13 @@ func exportPixelVideo(ctx context.Context, animation *pilot.PixelAnimation, acti
 	}
 	// An even scale keeps each logical pixel on the chroma sampling grid.
 	zoom := 2 * max(1, (pixelVideoSide*9/10)/(2*max(animation.Size.X, animation.Size.Y)))
+	width, height := pixelVideoSide, pixelVideoSide
+	if animation.Scene {
+		zoom = 2 * max(1, (2560+2*max(animation.Size.X, animation.Size.Y)-1)/(2*max(animation.Size.X, animation.Size.Y)))
+		width, height = animation.Size.X*zoom, animation.Size.Y*zoom
+	}
 	filter := fmt.Sprintf("scale=%d:%d:flags=neighbor,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=0x%s,setsar=1",
-		animation.Size.X*zoom, animation.Size.Y*zoom, pixelVideoSide, pixelVideoSide, pixelVideoMatte)
+		animation.Size.X*zoom, animation.Size.Y*zoom, width, height, pixelVideoMatte)
 	cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
 		"-f", "concat", "-safe", "0", "-protocol_whitelist", "file", "-i", "frames.ffconcat",
 		"-vf", filter, "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "13", "-pix_fmt", "yuv420p", "-bf", "0",
@@ -116,7 +121,7 @@ func exportPixelVideo(ctx context.Context, animation *pilot.PixelAnimation, acti
 	if err := saveExportStream(path, encoded); err != nil {
 		return empty, err
 	}
-	return PixelVideoExport{File: path, Action: action.Name, Size: [2]int{pixelVideoSide, pixelVideoSide},
+	return PixelVideoExport{File: path, Action: action.Name, Size: [2]int{width, height},
 		Scale: zoom, Frames: frameCount, DurationMS: duration}, nil
 }
 

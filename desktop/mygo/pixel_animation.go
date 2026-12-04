@@ -97,6 +97,12 @@ func (v *studioAnimation) selectAction(action int) {
 	v.resetPlayback()
 }
 
+func (v *studioAnimation) selectStory() {
+	v.selectingClip = false
+	v.clip = &pilot.PixelAction{Name: "整部短片", To: len(v.animation.Frames) - 1}
+	v.resetPlayback()
+}
+
 func (v *studioAnimation) beginClip() {
 	v.pause()
 	action := v.current()
@@ -306,7 +312,11 @@ func (s *studio) showAnimation(path string, model *pilot.PixelAnimation) {
 	s.frame, s.bitmap, s.export, s.reference, s.diagnostics, s.raster = nil, nil, nil, nil, nil, nil
 	s.request = viewRequest{}
 	s.animation = &studioAnimation{path: path, animation: model}
-	s.animation.selectAction(0)
+	if model.Scene {
+		s.animation.selectStory()
+	} else {
+		s.animation.selectAction(0)
+	}
 }
 
 func animationVideoSuffix(action string) string {
@@ -570,15 +580,25 @@ func (s *studio) animationSelection(c *ui.Context, v *studioAnimation, disabled 
 		})
 		return
 	}
-	names := make([]string, len(v.animation.Actions))
-	for i, action := range v.animation.Actions {
-		names[i] = action.Name
+	names := make([]string, 0, len(v.animation.Actions)+1)
+	if v.animation.Scene {
+		names = append(names, "整部短片")
+	}
+	for _, action := range v.animation.Actions {
+		names = append(names, action.Name)
 	}
 	selected := v.current().Name
 	selectControl(c.Key("animation-action"), &selected, names, "动作", disabled).WidthPercent(100)
 	if selected != v.current().Name {
-		if action := slices.Index(names, selected); action >= 0 {
-			v.selectAction(action)
+		if v.animation.Scene && selected == "整部短片" {
+			v.selectStory()
+		} else {
+			for i, action := range v.animation.Actions {
+				if selected == action.Name {
+					v.selectAction(i)
+					break
+				}
+			}
 		}
 	}
 	if button(c, "select-animation-clip", "截取片段", false).Disabled(disabled).Clicked() {

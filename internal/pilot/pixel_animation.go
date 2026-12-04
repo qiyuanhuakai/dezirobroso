@@ -18,6 +18,7 @@ import (
 )
 
 const pixelTimelineFormat = "dezirobroso-pixel-animation-v1"
+const pixelSceneFormat = "dezirobroso-pixel-scene-v1"
 const maxPixelFrameDurationMS = 65535
 
 type PixelAction struct {
@@ -75,6 +76,7 @@ type PixelFrame struct {
 
 type PixelAnimation struct {
 	Size           image.Point
+	Scene          bool
 	Layers         []string
 	Frames         []PixelFrame
 	Actions        []PixelAction
@@ -117,11 +119,11 @@ func (p *PixelAnimation) SetFrameTimings(changes []PixelFrameTiming) error {
 }
 
 type pixelTimeline struct {
-	Contacts []pixelContact               `json:"contacts,omitempty"`
-	Format   string                       `json:"format"`
-	Size     []int                        `json:"size"`
-	Layers   []string                     `json:"layers"`
-	Poses    map[string]map[string]string `json:"poses"`
+	Contacts []pixelContact                        `json:"contacts,omitempty"`
+	Format   string                                `json:"format"`
+	Size     []int                                 `json:"size"`
+	Layers   []string                              `json:"layers"`
+	Poses    map[string]map[string]json.RawMessage `json:"poses"`
 	Actions  []struct {
 		Name   string          `json:"name"`
 		Loop   json.RawMessage `json:"loop"`
@@ -151,16 +153,22 @@ func OpenPixelAnimation(ctx context.Context, path string) (*PixelAnimation, erro
 	}
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	var timeline pixelTimeline
-	if !utf8.Valid(data) || json.Unmarshal(data, &timeline) != nil || timeline.Format != pixelTimelineFormat {
+	if !utf8.Valid(data) || json.Unmarshal(data, &timeline) != nil ||
+		(timeline.Format != pixelTimelineFormat && timeline.Format != pixelSceneFormat) {
 		return nil, errors.New("请选择工作台生成的像素动画时间表 JSON。")
 	}
-	if len(timeline.Size) != 2 || min(timeline.Size[0], timeline.Size[1]) < 1 || max(timeline.Size[0], timeline.Size[1]) > 128 ||
-		len(timeline.Layers) < 1 || len(timeline.Layers) > 16 || len(timeline.Poses) < 1 || len(timeline.Poses) > 256 ||
+	scene := timeline.Format == pixelSceneFormat
+	canvasLimit, layerLimit, poseLimit, frameLimit := 128, 16, 256, 512
+	if scene {
+		canvasLimit, layerLimit, poseLimit, frameLimit = 1024, 32, 2400, 2400
+	}
+	if len(timeline.Size) != 2 || min(timeline.Size[0], timeline.Size[1]) < 1 || max(timeline.Size[0], timeline.Size[1]) > canvasLimit ||
+		len(timeline.Layers) < 1 || len(timeline.Layers) > layerLimit || len(timeline.Poses) < 1 || len(timeline.Poses) > poseLimit ||
 		len(timeline.Actions) == 0 {
 		return nil, errors.New("像素动画需要原生画布尺寸、图层、姿势和动作。")
 	}
 
-	result := &PixelAnimation{Size: image.Pt(timeline.Size[0], timeline.Size[1]), Layers: timeline.Layers}
+	result := &PixelAnimation{Size: image.Pt(timeline.Size[0], timeline.Size[1]), Scene: scene, Layers: timeline.Layers}
 	layerIndices := make(map[string]int)
 	for i, name := range timeline.Layers {
 		_, duplicate := layerIndices[name]
@@ -171,6 +179,10 @@ func OpenPixelAnimation(ctx context.Context, path string) (*PixelAnimation, erro
 	}
 	poses := make(map[string][]*image.NRGBA)
 	cels := make(map[string]*image.NRGBA)
+	sceneCels := sceneCelCache{
+		sources: make(map[string]*image.NRGBA),
+		placed:  make(map[sceneCelKey]*image.NRGBA),
+	}
 	actions := make(map[string]bool)
 	for _, action := range timeline.Actions {
 		loop := true
@@ -180,8 +192,8 @@ func OpenPixelAnimation(ctx context.Context, path string) (*PixelAnimation, erro
 		if !validTimelineName(action.Name) || actions[action.Name] || len(action.Frames) == 0 {
 			return nil, errors.New("每个动作须有不同的名称和至少一帧。")
 		}
-		if len(result.Frames)+len(action.Frames) > 512 {
-			return nil, errors.New("一份像素动画最多包含 512 帧。")
+		if len(result.Frames)+len(action.Frames) > frameLimit {
+			return nil, fmt.Errorf("这份像素动画最多包含 %d 帧。", frameLimit)
 		}
 		actions[action.Name] = true
 		from := len(result.Frames)
@@ -196,10 +208,22 @@ func OpenPixelAnimation(ctx context.Context, path string) (*PixelAnimation, erro
 			pose, loaded := poses[frame.Pose]
 			if !loaded {
 				pose = make([]*image.NRGBA, len(timeline.Layers))
-				for layer, path := range paths {
+				for layer, spec := range paths {
 					index, ok := layerIndices[layer]
 					if !ok {
 						return nil, fmt.Errorf("姿势 %q 引用了未知图层 %q。", frame.Pose, layer)
+					}
+					if scene {
+						cel, err := sceneCels.load(root, spec, result.Size)
+						if err != nil {
+							return nil, fmt.Errorf("姿势 %q 的图层 %q：%w", frame.Pose, layer, err)
+						}
+						pose[index] = cel
+						continue
+					}
+					var path string
+					if json.Unmarshal(spec, &path) != nil || path == "" {
+						return nil, fmt.Errorf("姿势 %q 的图层 %q 须引用 PNG 路径。", frame.Pose, layer)
 					}
 					path = filepath.Clean(path)
 					cel, cached := cels[path]

@@ -98,7 +98,9 @@ func (s *studio) view(c *ui.Context) {
 	c.Root().Font("Microsoft YaHei UI").TextColor(c.Theme().Text).Background(c.Theme().Background)
 	ui.Column(c).Fill().Children(func() {
 		kit.WindowContent(c, func() { s.workspaceView(c) })
+		s.updatePanel(c)
 		ui.Row(c).WidthPercent(100).Height(40).Gap(8).PaddingX(12).AlignItems(ui.Center).Background(c.Theme().Surface).Children(func() {
+			s.updateFooter(c)
 			ui.Spacer(c)
 			caption(c, "主题")
 			theme := choice.Theme

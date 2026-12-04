@@ -51,7 +51,8 @@ try {
     $modules = & $Go list -deps -f $packageFormat ./cmd/dezirobroso ./pilot/development/cloth/live
     Push-Location desktop/mygo
     try {
-        & $Go build -trimpath -tags mygo_noinspector -ldflags '-s -w -H windowsgui -X github.com/egoist/mygo.production=1' -o (Join-Path $payload 'dezirobroso-workbench.exe') .
+        & $Go build -trimpath -tags mygo_noinspector -ldflags "-s -w -H windowsgui -X github.com/egoist/mygo.production=1 -X main.appVersion=$Version" -o (Join-Path $payload 'dezirobroso-workbench.exe') .
+        Set-Content -LiteralPath (Join-Path $payload 'install-version.txt') -Value $Version -Encoding ascii
         $modules += & $Go list -deps -tags mygo_noinspector -f $packageFormat .
     } finally { Pop-Location }
 
