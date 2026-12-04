@@ -10,25 +10,32 @@ import (
 
 // Rect contains exclusive right/bottom edges. Reference is one-based.
 type PixelReviewRule struct {
-	Mode       string `json:"mode"`
-	Reference  int    `json:"reference,omitempty"`
-	Rect       []int  `json:"rect,omitempty"`
-	Sample     []int  `json:"sample,omitempty"`
-	Tolerance  int    `json:"tolerance,omitempty"`
-	Anchor     string `json:"anchor,omitempty"`
-	Part       string `json:"part,omitempty"`
-	Joint      string `json:"joint,omitempty"`
-	MinVisible int    `json:"min_visible,omitempty"`
+	Mode        string   `json:"mode"`
+	Reference   int      `json:"reference,omitempty"`
+	Rect        []int    `json:"rect,omitempty"`
+	Sample      []int    `json:"sample,omitempty"`
+	Tolerance   int      `json:"tolerance,omitempty"`
+	Anchor      string   `json:"anchor,omitempty"`
+	Part        string   `json:"part,omitempty"`
+	Joint       string   `json:"joint,omitempty"`
+	MinVisible  int      `json:"min_visible,omitempty"`
+	Metric      string   `json:"metric,omitempty"`
+	Limit       *float64 `json:"limit,omitempty"`
+	FrameRange  []int    `json:"frame_range,omitempty"`
+	IncludeCuts bool     `json:"include_cuts,omitempty"`
 }
 
 type PixelReviewIssue struct {
 	Frame  int    `json:"frame"`
 	Reason string `json:"reason"`
+	Before int    `json:"before,omitempty"`
+	TimeMS int64  `json:"time_ms,omitempty"`
 }
 
 type PixelReviewResult struct {
-	Frames int                `json:"frames"`
-	Issues []PixelReviewIssue `json:"issues"`
+	Frames      int                `json:"frames"`
+	Issues      []PixelReviewIssue `json:"issues"`
+	SkippedCuts int                `json:"skipped_cuts,omitempty"`
 }
 
 func (p *PixelAnimation) reviewLayer(name string) (int, error) {
@@ -68,7 +75,12 @@ func reviewMask(img *image.NRGBA, box image.Rectangle, sample color.NRGBA, toler
 
 func (p *PixelAnimation) ReviewPixels(ctx context.Context, rule PixelReviewRule) (PixelReviewResult, error) {
 	result := PixelReviewResult{Frames: len(p.Frames), Issues: []PixelReviewIssue{}}
-	issue := func(i int, reason string) { result.Issues = append(result.Issues, PixelReviewIssue{i + 1, reason}) }
+	issue := func(i int, reason string) {
+		result.Issues = append(result.Issues, PixelReviewIssue{Frame: i + 1, Reason: reason})
+	}
+	if rule.Mode == "continuity" {
+		return p.reviewContinuity(ctx, rule)
+	}
 	if rule.Mode == "contact" {
 		part, err := p.reviewLayer(rule.Part)
 		if err != nil {
@@ -103,7 +115,7 @@ func (p *PixelAnimation) ReviewPixels(ctx context.Context, rule PixelReviewRule)
 		return result, nil
 	}
 	if rule.Mode != "contour" && rule.Mode != "area" {
-		return result, fmt.Errorf("检查方式须为 contact、contour 或 area")
+		return result, fmt.Errorf("检查方式须为 contact、contour、area 或 continuity")
 	}
 	if rule.Reference < 1 || rule.Reference > len(p.Frames) || len(rule.Rect) != 4 || len(rule.Sample) != 2 || rule.Tolerance < 0 || rule.Tolerance > 255 {
 		return result, fmt.Errorf("请检查参照帧、像素选区、取色点和色差（0–255）")

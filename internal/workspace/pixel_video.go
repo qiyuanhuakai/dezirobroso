@@ -96,11 +96,22 @@ func exportPixelVideo(ctx context.Context, animation *pilot.PixelAnimation, acti
 	}
 	filter := fmt.Sprintf("scale=%d:%d:flags=neighbor,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=0x%s,setsar=1",
 		animation.Size.X*zoom, animation.Size.Y*zoom, width, height, pixelVideoMatte)
-	cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
-		"-f", "concat", "-safe", "0", "-protocol_whitelist", "file", "-i", "frames.ffconcat",
-		"-vf", filter, "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "13", "-pix_fmt", "yuv420p", "-bf", "0",
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin",
+		"-f", "concat", "-safe", "0", "-protocol_whitelist", "file", "-i", "frames.ffconcat"}
+	audioArgs := []string{"-an"}
+	if len(animation.Soundtrack) != 0 && passes == 1 && finalSlots == 0 && (action.Direction == "" || action.Direction == "forward") {
+		if err := os.WriteFile(filepath.Join(dir, "soundtrack.wav"), animation.Soundtrack, 0600); err != nil {
+			return empty, err
+		}
+		start := animation.FrameStartMS(action.From)
+		args = append(args, "-ss", videoSeconds(start), "-f", "wav", "-protocol_whitelist", "file", "-i", "soundtrack.wav")
+		audioArgs = []string{"-map", "0:v:0", "-map", "1:a:0", "-af", "apad", "-t", videoSeconds(duration), "-c:a", "aac", "-b:a", "160k"}
+	}
+	args = append(args, audioArgs...)
+	args = append(args, "-vf", filter, "-c:v", "libx264", "-preset", "fast", "-crf", "13", "-pix_fmt", "yuv420p", "-bf", "0",
 		"-fps_mode", "passthrough", "-enc_time_base", "1:1000", "-video_track_timescale", "1000",
 		"-movflags", "+faststart", "animation.mp4")
+	cmd := exec.CommandContext(ctx, ffmpeg, args...)
 	cmd.Dir = dir
 	hideVideoEncoderWindow(cmd)
 	output, err := cmd.CombinedOutput()
@@ -124,6 +135,8 @@ func exportPixelVideo(ctx context.Context, animation *pilot.PixelAnimation, acti
 	return PixelVideoExport{File: path, Action: action.Name, Size: [2]int{width, height},
 		Scale: zoom, Frames: frameCount, DurationMS: duration}, nil
 }
+
+func videoSeconds(ms int64) string { return fmt.Sprintf("%d.%03d", ms/1000, ms%1000) }
 
 func writeVideoFrames(ctx context.Context, dir string, animation *pilot.PixelAnimation, order []int, frameCount int) (int64, error) {
 	file, err := os.Create(filepath.Join(dir, "frames.ffconcat"))

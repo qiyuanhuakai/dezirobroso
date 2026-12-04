@@ -78,6 +78,7 @@ type PixelFrame struct {
 }
 
 type PixelAnimation struct {
+	Soundtrack     []byte
 	Size           image.Point
 	Scene          bool
 	Layers         []string
@@ -122,12 +123,13 @@ func (p *PixelAnimation) SetFrameTimings(changes []PixelFrameTiming) error {
 }
 
 type pixelTimeline struct {
-	Contacts []pixelContact                        `json:"contacts,omitempty"`
-	Format   string                                `json:"format"`
-	Size     []int                                 `json:"size"`
-	Layers   []string                              `json:"layers"`
-	Poses    map[string]map[string]json.RawMessage `json:"poses"`
-	Actions  []struct {
+	Soundtrack string                                `json:"soundtrack,omitempty"`
+	Contacts   []pixelContact                        `json:"contacts,omitempty"`
+	Format     string                                `json:"format"`
+	Size       []int                                 `json:"size"`
+	Layers     []string                              `json:"layers"`
+	Poses      map[string]map[string]json.RawMessage `json:"poses"`
+	Actions    []struct {
 		Name   string          `json:"name"`
 		Loop   json.RawMessage `json:"loop"`
 		Frames []struct {
@@ -172,6 +174,12 @@ func OpenPixelAnimation(ctx context.Context, path string) (*PixelAnimation, erro
 	}
 
 	result := &PixelAnimation{Size: image.Pt(timeline.Size[0], timeline.Size[1]), Scene: scene, Layers: timeline.Layers}
+	if scene && timeline.Soundtrack != "" {
+		result.Soundtrack, err = readSceneSoundtrack(root, timeline.Soundtrack)
+		if err != nil {
+			return nil, err
+		}
+	}
 	layerIndices := make(map[string]int)
 	for i, name := range timeline.Layers {
 		_, duplicate := layerIndices[name]

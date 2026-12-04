@@ -8,9 +8,37 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 )
+
+func readSceneSoundtrack(root *os.Root, path string) ([]byte, error) {
+	if !filepath.IsLocal(path) {
+		return nil, errors.New("声音文件须位于分镜时间表目录内。")
+	}
+	f, err := root.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("读取分镜声音：%w", err)
+	}
+	defer f.Close()
+	stat, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	const limit = 64 << 20
+	if !stat.Mode().IsRegular() || stat.Size() > limit {
+		return nil, errors.New("分镜声音需要不超过 64 MiB 的普通 WAV 文件。")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) < 12 || len(data) > limit || string(data[:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
+		return nil, errors.New("分镜声音需要不超过 64 MiB 的 WAV 文件。")
+	}
+	return data, nil
+}
 
 // Each scene cel can reuse a cropped PNG at a new integer grid position.
 // Placed images share the same immutable pixel buffer with their source.

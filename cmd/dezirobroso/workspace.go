@@ -131,6 +131,7 @@ func runWorkspace(args []string) error {
 		cmd.StringVar(&out, "out", "", "new difference .png file")
 	case "pixel-review":
 		cmd.StringVar(&requestFile, "rule", "", "pixel review rule JSON")
+		cmd.DurationVar(&timeout, "timeout", timeout, "time limit for this review")
 	case "pixel-frame-project":
 		cmd.IntVar(&currentFrame, "frame", 0, "one-based source frame to edit")
 		cmd.IntVar(&cellSize, "cell-size", 1, "drawing pixels per original cell")

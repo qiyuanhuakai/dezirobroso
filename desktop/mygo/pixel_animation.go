@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -15,10 +16,14 @@ import (
 	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/workspace"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 )
 
 type studioAnimation struct {
+	sound         *audio.Player
+	soundMuted    bool
+	soundError    bool
 	path          string
 	animation     *pilot.PixelAnimation
 	bitmap        *ui.Bitmap
@@ -37,6 +42,7 @@ type studioAnimation struct {
 	frameTime     time.Duration
 	finished      bool
 	durationDraft string
+	timeDraft     string
 	selectingClip bool
 	clipFrom      string
 	clipTo        string
@@ -90,6 +96,32 @@ func (v *studioAnimation) pause() {
 	}
 	v.ticket++
 	v.playing = false
+	if v.sound != nil {
+		v.sound.Pause()
+	}
+}
+
+func (v *studioAnimation) playSound(frame int, within time.Duration) {
+	action := v.current()
+	if len(v.animation.Soundtrack) == 0 || v.soundMuted || v.soundError ||
+		(action.Direction != "" && action.Direction != "forward") {
+		return
+	}
+	if v.sound == nil {
+		var err error
+		v.sound, err = audio.OpenStream(bytes.NewReader(v.animation.Soundtrack))
+		if err != nil {
+			v.soundError = true
+			return
+		}
+	}
+	within += time.Duration(v.animation.FrameStartMS(frame)) * time.Millisecond
+	if duration := v.sound.Duration(); duration > 0 && within >= duration {
+		v.sound.Pause()
+		return
+	}
+	v.sound.Seek(within)
+	v.sound.Play()
 }
 
 func (v *studioAnimation) selectAction(action int) {
@@ -147,6 +179,49 @@ func (v *studioAnimation) selectSlot(slot int) {
 	v.showSlot(min(max(slot, 0), len(v.order)-1))
 }
 
+func (v *studioAnimation) gotoSourceFrame(frame int) {
+	if !slices.Contains(v.order, frame) {
+		for i, action := range v.animation.Actions {
+			if action.From <= frame && frame <= action.To {
+				v.selectAction(i)
+				break
+			}
+		}
+	}
+	if slot := slices.Index(v.order, frame); slot >= 0 {
+		v.selectSlot(slot)
+	}
+}
+
+func (v *studioAnimation) seekSourceTime() error {
+	value := strings.TrimSpace(v.timeDraft)
+	minutes, seconds := 0, value
+	if prefix, tail, ok := strings.Cut(value, ":"); ok {
+		m, err := strconv.Atoi(prefix)
+		if err != nil || m < 0 {
+			return errors.New("请输入秒数或 分:秒，例如 46.72 或 00:46.72。")
+		}
+		minutes, seconds = m, tail
+	}
+	s, err := strconv.ParseFloat(seconds, 64)
+	if err != nil || s < 0 || math.IsNaN(s) || math.IsInf(s, 0) || strings.Contains(value, ":") && s >= 60 {
+		return errors.New("请输入秒数或 分:秒，例如 46.72 或 00:46.72。")
+	}
+	target := math.Round((float64(minutes)*60 + s) * 1000)
+	if target >= float64(v.animation.FrameStartMS(len(v.animation.Frames))) {
+		return errors.New("定位时间须在原稿时长内。")
+	}
+	var end int64
+	for frame, item := range v.animation.Frames {
+		end += int64(item.DurationMS)
+		if target < float64(end) {
+			v.gotoSourceFrame(frame)
+			return nil
+		}
+	}
+	return errors.New("定位时间须在原稿时长内。")
+}
+
 func (v *studioAnimation) showSlot(slot int) {
 	v.slot = slot
 	v.show(v.order[slot])
@@ -168,6 +243,9 @@ func (v *studioAnimation) comparisonFrame(step int) (int, bool) {
 
 func (v *studioAnimation) frameComparison() (*ui.Bitmap, pilot.PixelFrameDifference) {
 	frame, ok := v.comparisonFrame(v.compareStep)
+	if r := v.review; r != nil && r.before > 0 && r.after == v.frame+1 && !r.hideDifference {
+		frame, ok = r.before-1, true
+	}
 	if !ok || v.playing {
 		return nil, pilot.PixelFrameDifference{}
 	}
@@ -213,6 +291,7 @@ func (v *studioAnimation) play(now time.Time) {
 	}
 	v.start = now.Add(-startOffset - v.frameTime - time.Duration(v.cycle)*v.duration)
 	v.playing, v.finished = true, false
+	v.playSound(v.frame, v.frameTime)
 }
 
 // tick derives the display frame from elapsed time, so a late window refresh
@@ -225,6 +304,7 @@ func (v *studioAnimation) tick(now time.Time) time.Duration {
 		v.finished = true
 		return 0
 	}
+	previousCycle := v.cycle
 	v.cycle = int(elapsed / v.duration)
 	elapsed %= v.duration
 	for i, frame := range v.order {
@@ -232,6 +312,9 @@ func (v *studioAnimation) tick(now time.Time) time.Duration {
 		if elapsed < hold {
 			v.showSlot(i)
 			v.frameTime = elapsed
+			if previousCycle != v.cycle {
+				v.playSound(frame, elapsed)
+			}
 			return hold - elapsed
 		}
 		elapsed -= hold
@@ -242,6 +325,10 @@ func (v *studioAnimation) tick(now time.Time) time.Duration {
 func (s *studio) stopAnimation() {
 	if s.animation != nil {
 		s.animation.pause()
+		if s.animation.sound != nil {
+			s.animation.sound.Close()
+			s.animation.sound = nil
+		}
 	}
 }
 
@@ -674,6 +761,18 @@ func (s *studio) animationView(c *ui.Context) {
 					}
 				}
 			})
+			if model.Scene || len(model.Frames) > 60 {
+				ui.Row(c).Height(40).PaddingX(12).Gap(8).AlignItems(ui.Center).Background(c.Theme().Surface).Children(func() {
+					caption(c, pixelTimecode(model.FrameStartMS(v.frame)))
+					viewKit(c).TextField(c.Key("animation-source-time"), &v.timeDraft, "秒或 分:秒").Width(127).Height(30).Disabled(disabled)
+					if button(c, "animation-seek-time", "定位", false).Disabled(disabled).Clicked() {
+						s.message = ""
+						if err := v.seekSourceTime(); err != nil {
+							s.message = err.Error()
+						}
+					}
+				})
+			}
 			if overlay, stats := v.frameComparison(); overlay != nil {
 				animationComparisonLegend(c, stats)
 			}
@@ -713,7 +812,26 @@ func (s *studio) animationView(c *ui.Context) {
 				mode = fmt.Sprintf("重复 %d 次", action.Repeat)
 			}
 			caption(c, mode)
-			caption(c, fmt.Sprintf("原稿第 %d 帧 · 停留时间（毫秒）", v.frame+1))
+			if len(model.Soundtrack) != 0 {
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					if v.soundError {
+						caption(c, "无法预览声音")
+						return
+					}
+					muted := v.soundMuted
+					viewKit(c).SettingsToggle(c.Key("scene-audio-mute"), &muted, "静音预览").Width(130)
+					if muted != v.soundMuted {
+						v.soundMuted = muted
+						if muted && v.sound != nil {
+							v.sound.Pause()
+						}
+						if !muted && v.playing {
+							v.playSound(v.frame, v.frameTime)
+						}
+					}
+				})
+			}
+			caption(c, fmt.Sprintf("原稿第 %d 帧 · %s", v.frame+1, pixelTimecode(model.FrameStartMS(v.frame))))
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				editingDisabled := disabled || v.playing
 				viewKit(c).TextField(c.Key("animation-duration"), &v.durationDraft, "帧时长（毫秒）").Grow(1).MinWidth(0).Height(32).Disabled(editingDisabled)
@@ -774,6 +892,10 @@ func (s *studio) animationView(c *ui.Context) {
 			}
 		})
 	})
+}
+
+func pixelTimecode(ms int64) string {
+	return fmt.Sprintf("%02d:%02d.%03d", ms/60000, ms/1000%60, ms%1000)
 }
 
 func animationComparisonLegend(c *ui.Context, stats pilot.PixelFrameDifference) {

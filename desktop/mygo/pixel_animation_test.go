@@ -14,6 +14,68 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestStudioContinuityFindsAndOpensTransition(t *testing.T) {
+	dir := t.TempDir()
+	for i, name := range []string{"first.png", "second.png"} {
+		img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+		for y := 0; y < 8; y++ {
+			for x := 0; x < 8; x++ {
+				img.SetNRGBA(x, y, color.NRGBA{R: byte(100 + i*85), A: 255})
+			}
+		}
+		var data bytes.Buffer
+		if err := png.Encode(&data, img); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	timeline := `{
+		"format":"dezirobroso-pixel-scene-v1","size":[8,8],"layers":["背景"],
+		"poses":{
+			"first":{"背景":{"png":"first.png","at":[0,0]}},
+			"second":{"背景":{"png":"second.png","at":[0,0]}}
+		},
+		"actions":[
+			{"name":"原镜头","loop":false,"frames":[{"pose":"first","duration_ms":100},{"pose":"first","duration_ms":80}]},
+			{"name":"下一镜头","loop":false,"frames":[{"pose":"second","duration_ms":100}]}
+		]
+	}`
+	path := filepath.Join(dir, "scene.json")
+	if err := os.WriteFile(path, []byte(timeline), 0600); err != nil {
+		t.Fatal(err)
+	}
+	model, err := pilot.OpenPixelAnimation(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newStudio()
+	s.showAnimation(path, model)
+	tester := ui.NewTester(s.view, 960, 560)
+	for _, label := range []string{"动作体检", "检查方式", "分镜连续性", "检查分镜交界", "检查连续性", "00:00.180 · 第 3 帧"} {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := s.animation
+	if overlay, diff := v.frameComparison(); overlay == nil || diff.Reference != 2 || diff.Current != 3 {
+		t.Fatalf("expected the two original frames around the edit: %+v", diff)
+	}
+	for _, label := range []string{"查看原画", "返回动画", "秒或 分:秒"} {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tester.Type("0.1")
+	if err := tester.Click("定位"); err != nil {
+		t.Fatal(err)
+	}
+	if v.frame != 1 {
+		t.Fatalf("wanted second source frame at 100 ms; got %d", v.frame+1)
+	}
+}
+
 func TestStudioPixelAnimationUsesActionClockAndFrameControls(t *testing.T) {
 	dir := t.TempDir()
 	for i, name := range []string{"stand.png", "reach.png"} {
