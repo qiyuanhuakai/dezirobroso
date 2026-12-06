@@ -2,6 +2,8 @@
 
 Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作台。桌面应用、CLI 和 Agent Skill 共用绘画引擎。
 
+**虚拟主播模型使用 Inochi2D。** 项目中提到的「L2D 虚拟主播」沿用这条制作流程：从分层原稿建立网格和参数绑定，交付内含贴图的 `.inp` 模型。用 Inochi Creator 检查和调整绑定，用 Inochi Session 测试面捕和直播取景。
+
 ## 作品示例
 
 ### 桃花精灵像素短片
@@ -94,6 +96,17 @@ dezirobroso pixel-review -rule shoulder.json animation.aseprite
 
 `metric` 还可用 `change` 检查像素变化比例、`step` 检查相邻帧中心位移，或 `size` 检查宽度或高度的最大变化比例。`change` 和 `size` 的阈值单位是百分比，`step` 和 `drift` 的单位是原稿像素格。选中图层时，`change` 按两帧可见像素的并集计比例。
 
+## Inochi2D 直播验收
+
+在桌面工作台打开工程，进入「导出」并选择 Inochi2D 模型或直播包。用「检查已有 INP 网格」选择单独的 `.inp` 文件。用「核对回放记录」依次选择模型和记录 JSON。两项检查都只读，不会启动摄像头或录制软件。
+
+```powershell
+dezirobroso rig-audit model.inp
+dezirobroso capture-check model.inp capture.json timeline.json
+```
+
+网格报告会列出风险所在的部件、参数、三角形和归一化轴位置。回放报告会指出模型或输入摘要不符、样本缺失和跳帧。时间线可选，桌面入口仅检查模型和记录。通过后仍需在 Inochi Session 对照真人回放检查脸型、头发遮挡和肩颈连接。详见[制作与验收指南](skills/dezirobroso/references/inochi-review.md)。
+
 ## Agent Skill 和 MCP
 
 把安装目录 `skills\dezirobroso` 复制到 Codex 的用户 skills 目录（通常为 `%USERPROFILE%\.codex\skills`）。重启后用 `$dezirobroso` 调用。也可以从仓库复制同名 [Skill 目录](skills/dezirobroso)。
@@ -128,7 +141,7 @@ MCP 会自动找到同一安装中的 CLI。升级时，把原有 MCP 服务项�
 ```powershell
 go test ./cmd/... ./internal/... ./pilot/development/cloth/live
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.2.3
+./packaging/build-windows.ps1 -Version 0.2.4
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.2.3`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.2.4`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

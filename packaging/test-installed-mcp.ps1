@@ -119,6 +119,12 @@ try {
         throw 'The bundled motion worker could not review transparent captures'
     }
     if ($InochiModel) {
+        $audit = Invoke-Tool 'workbench_audit_inochi_rig' @{ artifact = 'model.inp' }
+        $digest = (Get-FileHash (Join-Path $Workspace 'model.inp') -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($audit.model_sha256 -ne $digest -or $audit.parts -lt 1) { throw 'Rig audit readback failed' }
+        @{model_sha256=$digest; feed=@{samples=1}; dropped=@{renderSkippedFrames=1;outputSkippedFrames=0}} | ConvertTo-Json | Set-Content (Join-Path $Workspace 'capture.json') -Encoding utf8NoBOM
+        $capture = Invoke-Tool 'workbench_check_inochi_capture' @{ artifact='model.inp'; receipt='capture.json' }
+        if ($capture.consistent -or $capture.issues -notcontains 'renderSkippedFrames=1') { throw 'Capture skip not detected' }
         $verification = Invoke-Tool 'workbench_verify_inochi' @{ artifact = 'model.inp' }
         if (!$verification.ok) { throw 'The bundled toolkit could not verify the test INP model' }
     }

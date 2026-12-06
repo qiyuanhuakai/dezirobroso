@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"dezirobroso/internal/pilot"
+	"dezirobroso/internal/rigreview"
 	"dezirobroso/internal/workspace"
 )
 
@@ -20,6 +21,8 @@ const usage = `dezirobroso
   init [-plan FILE] DIRECTORY
   migrate PILOT_JSON DIRECTORY
   capabilities
+  rig-audit MODEL.inp
+  capture-check MODEL.inp RECEIPT.json [TIMELINE.json]
   observe [-rev ID] [-from ID] -scope layer:ID|shape:ID|mark:ID [-context PX] -out DIRECTORY PROJECT
   pick (-at X,Y | -points FILE) [-rev ID | -proposal FILE] [-mode full|lineart|base] [-scale N] [-limit N] [-include-occluded] DIRECTORY
   export -format png|ora|svg|psd|inp|zip|aseprite [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-inochi-stage-zoom N] [-layer ID | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE PROJECT
@@ -70,6 +73,30 @@ func run(args []string) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		fmt.Println(usage)
 		return nil
+	}
+	switch args[0] {
+	case "rig-audit":
+		if len(args) != 2 {
+			return errors.New("usage: rig-audit MODEL.inp")
+		}
+		report, err := rigreview.Audit(args[1])
+		if err != nil {
+			return err
+		}
+		return printJSON(report)
+	case "capture-check":
+		if len(args) != 3 && len(args) != 4 {
+			return errors.New("usage: capture-check MODEL.inp RECEIPT.json [TIMELINE.json]")
+		}
+		timeline := ""
+		if len(args) == 4 {
+			timeline = args[3]
+		}
+		report, err := rigreview.CheckCapture(args[1], args[2], timeline)
+		if err != nil {
+			return err
+		}
+		return printJSON(report)
 	}
 	if workspaceCommand(args) {
 		return runWorkspace(args)

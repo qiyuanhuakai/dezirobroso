@@ -1,6 +1,6 @@
 ---
 name: dezirobroso
-description: Use the Dezirobroso workbench CLI or MCP to create and revise layered drawings, diagnose a reference study, edit OpenRaster layers, or assemble and export pixel animation. Use when the task calls for editable Dezirobroso artwork, reference review, or a supported animation export.
+description: Use the Dezirobroso workbench CLI or MCP for layered drawing, reference studies, OpenRaster editing, pixel animation, and Inochi2D VTuber model production, mesh diagnostics and capture verification.
 ---
 
 # Dezirobroso
@@ -15,7 +15,11 @@ Use the installed CLI or connected Dezirobroso MCP server. Start with `dezirobro
 - Preview changes against the working revision. Inspect the affected area and its surroundings at working scale. Commit a preview only after it passes the user's quality criteria. Keep source projects and earlier revisions available for comparison.
 - Export to a new path and open the result or read it back. For layered files, check order, dimensions and transparency. For animations, check timing, looping, crop and pixel edges.
 
-## Livestream rigs
+## Inochi2D livestream rigs
+
+For head turns, unstable tracking or a release review, read [the rig and capture guide](references/inochi-review.md). Use `workbench_audit_inochi_rig` on the exported INP, then `workbench_check_inochi_capture` when a recording receipt exists. Report the tested range, skipped checks and remaining visual uncertainty.
+
+Use Inochi2D for Dezirobroso VTuber requests, including requests phrased as “L2D” or “虚拟主播”. Build from the approved layered art, bind meshes and parameters in the Inochi2D model, and deliver the self-contained `.inp`. Use Inochi Creator for rig editing and Inochi Session for tracking and broadcast playback. State which runtime and tracking input were actually tested.
 
 - Mark attachment points and hidden overlap while drawing the linework and base colors. Keep each connected hair root and visible lock on the same motion chain. Test seams between independently moving pieces with their full planned range of motion.
 - Capture the model from the actual runtime on a transparent background at a fixed resolution and crop. Include the neutral pose, both turns, a blink, speech, garment motion, and the return to neutral. Sample combined motions and transitions as well as held poses.

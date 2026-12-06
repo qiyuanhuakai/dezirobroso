@@ -1600,6 +1600,17 @@ def make_server(workspace):
         return {"report": str(report_path), **report}
 
     @mcp.tool()
+    def workbench_audit_inochi_rig(artifact: str) -> dict[str, Any]:
+        """Check 1D local mesh intervals for folds, collapse and part travel. Inspect unsupported_bindings and review combinations in Session."""
+        return workspace.run("rig-audit", workspace.path(artifact))
+
+    @mcp.tool()
+    def workbench_check_inochi_capture(artifact: str, receipt: str, timeline: str | None = None) -> dict[str, Any]:
+        """Check model and optional timeline hashes, feed.samples and capture skip counters. Does not evaluate video appearance."""
+        args = [workspace.path(timeline)] if timeline else []
+        return workspace.run("capture-check", workspace.path(artifact), workspace.path(receipt), *args)
+
+    @mcp.tool()
     def workbench_verify_inochi(artifact: str) -> dict[str, Any]:
         """Check a model with the independent Inochi2D toolkit. Stream bundle manifests are checked before readback."""
         path = workspace.path(artifact)

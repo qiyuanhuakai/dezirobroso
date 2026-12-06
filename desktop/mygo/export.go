@@ -36,6 +36,7 @@ type studioExport struct {
 	selected   string
 	path       string
 	inochiRig  string
+	rigReview  string
 	rasterSize string
 	stageZoom  bool
 	message    string
