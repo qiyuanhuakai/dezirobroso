@@ -28,9 +28,9 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 - **Agent Skill**提供参考诊断、分层绘画和动画导出的操作流程。可以直接调用 CLI，也可配置本地 MCP。
 - **布料运行器**随应用安装，可用于配套的 Inochi2D 实时布料包。
 
-桌面窗口底部可以在 **平白** 和 **液态玻璃** 之间切换，并独立开关深色模式。选择即时生效，下次启动时自动恢复。两个主题使用 deziro-ui v0.4.1 的原生组件与官方预设。
+打开工作台右上角的「设置」，可以在 **平白** 和 **液态玻璃** 之间切换，并独立开关深色模式。选择即时生效，下次启动时自动恢复。两个主题使用 deziro-ui v0.4.1 的原生组件与官方预设。
 
-Windows 安装器提供简体中文和英文。v0.2.2 起可在工作台左下角查看版本和检查更新。开启「自动下载安装」后，工作台在启动时检查正式发布版，通过 GitHub 提供的 SHA-256 校验下载结果，在正常关闭且没有进行中的编辑或导出时安装。也可选择「安装并重新打开」。
+Windows 安装器提供简体中文和英文。在「设置」的「软件更新」中可以查看版本和检查更新。开启「自动下载安装」后，工作台在启动时检查正式发布版，通过 GitHub 提供的 SHA-256 校验下载结果，在正常关闭且没有进行中的编辑或导出时安装。也可选择「安装并重新打开」。
 
 ## 快速开始
 
@@ -123,7 +123,7 @@ dezirobroso capture-check model.inp capture.json timeline.json
 | [`$dezirobroso-pixel`](skills/dezirobroso-pixel) | 像素画、Aseprite、逐帧动作、分镜检查和视频导出 |
 | [`$dezirobroso-inochi`](skills/dezirobroso-inochi) | Inochi2D 绑定、INP 导出、动作修复和直播验收 |
 
-三个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.0 安装包在 skills 目录分别提供这三个技能。桌宠制作与验收使用 dezirobroso-inochi。
+三个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.1 安装包在 skills 目录分别提供这三个技能。桌宠制作与验收使用 dezirobroso-inochi。
 
 安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -159,7 +159,7 @@ MCP 会自动找到同一安装中的 CLI。升级时，把原有 MCP 服务项�
 ```powershell
 go test ./cmd/... ./internal/... ./pilot/development/cloth/live
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.3.0
+./packaging/build-windows.ps1 -Version 0.3.1
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.0`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.1`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

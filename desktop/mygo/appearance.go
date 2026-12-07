@@ -96,36 +96,47 @@ func (s *studio) view(c *ui.Context) {
 	kit.Apply(c)
 	*viewKit(c) = kit
 	c.Root().Font("Microsoft YaHei UI").TextColor(c.Theme().Text).Background(c.Theme().Background)
-	ui.Column(c).Fill().Children(func() {
-		kit.WindowContent(c, func() { s.workspaceView(c) })
-		s.updatePanel(c)
-		ui.Row(c).WidthPercent(100).Height(40).Gap(8).PaddingX(12).AlignItems(ui.Center).Background(c.Theme().Surface).Children(func() {
-			s.updateFooter(c)
+	kit.WindowContent(c, func() { s.workspaceView(c) })
+	kit.Dialog(c.Key("settings-dialog"), &s.settingsOpen, "工作台设置", "关闭设置", false, func() {
+		ui.Text(c, "外观").FontSize(14).Bold()
+		theme := choice.Theme
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "主题").FontSize(13)
 			ui.Spacer(c)
-			caption(c, "主题")
-			theme := choice.Theme
-			kit.Select(c.Key("appearance-theme"), &theme, "界面主题", []uikit.SelectOption{{Value: flatWhite, Label: "平白"}, {Value: liquidGlass, Label: "液态玻璃"}}, false).Width(116)
-			dark := choice.Mode == "dark"
-			kit.SettingsToggle(c.Key("appearance-mode"), &dark, "深色模式").Width(116)
-			mode := "light"
-			if dark {
-				mode = "dark"
-			}
-			next := appearanceChoice{theme, mode}
-			if next != choice {
-				s.appearance = next
-				if s.appearancePath != "" {
-					if err := next.save(s.appearancePath); err != nil {
-						s.message = "无法保存外观设置：" + err.Error()
-					}
-				}
-				if s.window != nil {
-					if mode != choice.Mode {
-						mygo.Theme.SetSource(next.platformMode())
-					}
-					s.window.Invalidate()
-				}
-			}
+			kit.Select(c.Key("appearance-theme"), &theme, "界面主题", []uikit.SelectOption{{Value: flatWhite, Label: "平白"}, {Value: liquidGlass, Label: "液态玻璃"}}, false).Width(144)
 		})
+		dark := choice.Mode == "dark"
+		kit.SettingsToggle(c.Key("appearance-mode"), &dark, "深色模式").FillWidth()
+		mode := "light"
+		if dark {
+			mode = "dark"
+		}
+		next := appearanceChoice{theme, mode}
+		if next != choice {
+			s.appearance = next
+			s.appearanceError = ""
+			if s.appearancePath != "" {
+				if err := next.save(s.appearancePath); err != nil {
+					s.appearanceError = "无法保存外观设置：" + err.Error()
+				}
+			}
+			if s.window != nil {
+				if mode != choice.Mode {
+					mygo.Theme.SetSource(next.platformMode())
+				}
+				s.window.Invalidate()
+			}
+		}
+		if s.appearanceError != "" {
+			caption(c, s.appearanceError).Wrap()
+		}
+		ui.Box(c).Height(1).FillWidth().Background(c.Theme().Border)
+		s.updatePanel(c)
 	})
+}
+
+func (s *studio) settingsButton(c *ui.Context) {
+	if button(c, "settings", "设置", s.settingsOpen).Clicked() {
+		s.settingsOpen = true
+	}
 }

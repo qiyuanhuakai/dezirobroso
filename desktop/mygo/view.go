@@ -67,11 +67,18 @@ func (s *studio) workspaceView(c *ui.Context) {
 }
 
 func (s *studio) header(c *ui.Context) {
-	ui.Row(c).WidthPercent(100).Height(61).AlignItems(ui.Center).Padding(0, 18).Gap(10).Background(c.Theme().Surface).Children(func() {
+	width, _ := c.Size()
+	compact := s.frame != nil && width < 1360
+	height, titleWidth := float32(61), width-1220
+	if compact {
+		height, titleWidth = 46, width-580
+	}
+	ui.Row(c).WidthPercent(100).Height(height).AlignItems(ui.Center).Padding(0, 18).Gap(10).Background(c.Theme().Surface).Children(func() {
 		ui.Text(c, "dezirobroso").Font("Segoe UI").FontSize(17).Bold().TextColor(c.Theme().Accent)
 		if s.frame != nil {
 			ui.Box(c).Width(1).Height(21).Background(c.Theme().Border).Margin(0, 4)
-			ui.Text(c, s.frame.snapshot.Revision.Brief.Title).FontSize(17).Bold()
+			title := s.frame.snapshot.Revision.Brief.Title
+			ui.Text(c, title).FontSize(17).Bold().MaxWidth(titleWidth).Clip().Tooltip(title)
 		}
 		ui.Spacer(c)
 		if s.frame != nil {
@@ -80,36 +87,46 @@ func (s *studio) header(c *ui.Context) {
 				s.load(s.request)
 			}
 		}
-		if button(c, "open", "打开工程", false).Disabled(s.opening || s.outputBusy || s.edit != nil || s.restore != nil).Clicked() {
-			s.chooseProject()
-		}
-		if button(c, "open-ora", "打开 ORA", false).Disabled(s.busy || s.opening || s.outputBusy || s.edit != nil || s.restore != nil).Clicked() {
-			s.chooseRaster()
-		}
-		if s.frame == nil && button(c, "open-inp", "Inochi2D", false).Disabled(!s.canOpenAnimation()).Clicked() {
-			s.stageDialog("model")
-		}
-		if button(c, "open-animation", "打开像素动画", false).Disabled(!s.canOpenAnimation()).Clicked() {
-			s.chooseAnimation()
-		}
-		if s.frame != nil {
-			if button(c, "open-proposal", "打开候选", false).Disabled(!s.canReviewProposal()).Clicked() {
-				s.chooseProposal()
-			}
-			label := "打开参考图"
-			if s.reference != nil {
-				label = "更换参考图"
-			}
-			if button(c, "open-reference", label, false).Disabled(!s.canChooseReference()).Clicked() {
-				s.chooseReference()
-			}
-			s.diagnosticsHeader(c)
+		if !compact {
+			s.fileActions(c)
 		}
 		if s.frame != nil && button(c, "export", "导出", s.export != nil).
 			Disabled(s.busy || s.outputBusy || s.opening || s.edit != nil || s.export != nil || s.restore != nil).Clicked() {
 			s.beginExport(nil)
 		}
+		s.settingsButton(c)
 	})
+	if compact {
+		ui.Row(c).FillWidth().Height(42).AlignItems(ui.Center).PaddingX(18).Gap(10).Background(c.Theme().Surface).Children(func() { s.fileActions(c) })
+	}
+}
+
+func (s *studio) fileActions(c *ui.Context) {
+	if button(c, "open", "打开工程", false).Disabled(s.opening || s.outputBusy || s.edit != nil || s.restore != nil).Clicked() {
+		s.chooseProject()
+	}
+	if button(c, "open-ora", "打开 ORA", false).Disabled(s.busy || s.opening || s.outputBusy || s.edit != nil || s.restore != nil).Clicked() {
+		s.chooseRaster()
+	}
+	if s.frame == nil && button(c, "open-inp", "Inochi2D", false).Disabled(!s.canOpenAnimation()).Clicked() {
+		s.stageDialog("model")
+	}
+	if button(c, "open-animation", "打开像素动画", false).Disabled(!s.canOpenAnimation()).Clicked() {
+		s.chooseAnimation()
+	}
+	if s.frame != nil {
+		if button(c, "open-proposal", "打开候选", false).Disabled(!s.canReviewProposal()).Clicked() {
+			s.chooseProposal()
+		}
+		label := "打开参考图"
+		if s.reference != nil {
+			label = "更换参考图"
+		}
+		if button(c, "open-reference", label, false).Disabled(!s.canChooseReference()).Clicked() {
+			s.chooseReference()
+		}
+		s.diagnosticsHeader(c)
+	}
 }
 
 func (s *studio) versions(c *ui.Context) {

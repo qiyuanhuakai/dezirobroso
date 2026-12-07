@@ -463,6 +463,7 @@ func (s *studio) stagePanel(c *ui.Context, v *stageView) {
 			if s.outputBusy && button(c, "stage-cancel", "取消", false).Clicked() {
 				s.outputCancel()
 			}
+			s.settingsButton(c)
 		})
 		ui.Row(c).Grow(1).MinHeight(0).WidthPercent(100).AlignItems(ui.Stretch).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Children(func() {

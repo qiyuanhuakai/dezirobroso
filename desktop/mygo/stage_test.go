@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"dezirobroso/internal/inochi"
+	"dezirobroso/internal/petmotion"
 	"github.com/egoist/mygo/ui"
 	"testing"
 )
@@ -14,9 +15,20 @@ func TestInochiPanel(t *testing.T) {
 		m := &inochi.Model{Parameters: []inochi.Parameter{{Name: "头部左右", ID: 9, Min: inochi.Pair{-1, 0}, Max: inochi.Pair{1, 1}}}}
 		v := &stageView{ctx: ctx, cancel: cancel, actors: []*stageModel{{model: m, path: "sample.inp"}}, physics: true, zoom: 1}
 		m.Hash = "0123456789"
+		m.Actions = &petmotion.Player{}
 		v.resetValues()
 		s.stage = v
 		tester := ui.NewTester(s.view, w, 620)
+		if err := tester.Click("设置"); err != nil {
+			t.Fatal(err)
+		}
+		tester.Frame()
+		if err := tester.Click("关闭设置"); err != nil {
+			t.Fatal(err)
+		}
+		// Continue with an unmapped INP to exercise the mapping editor.
+		m.Actions = nil
+		tester.Frame()
 		for _, label := range []string{"并排对照", "载入回放", "导出透明帧", "复位", "鼠标驱动"} {
 			if !tester.HasText(label) {
 				t.Fatal(label)

@@ -6,7 +6,7 @@ Dezirobroso | Windows x64
 
 从开始菜单打开 Dezirobroso CLI，再运行 dezirobroso capabilities。
 默认安装目录为 %LOCALAPPDATA%\Programs\Dezirobroso。
-窗口左下角的「更新」显示版本、检查结果以及「自动下载安装」选项。
+窗口右上角的「设置」可切换主题和深色模式。「软件更新」显示版本、检查结果以及「自动下载安装」选项。
 打开自动更新后，工作台启动时检查 GitHub，下载并校验新版本。
 可以选择「安装并重新打开」，也可以正常关闭工作台后让安装器继续。
 

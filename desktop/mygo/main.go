@@ -15,15 +15,17 @@ import (
 )
 
 type studio struct {
-	stage          *stageView
-	appearance     appearanceChoice
-	appearancePath string
-	updater        *studioUpdate
-	window         *mygo.Window
-	jobs           chan renderJob
-	cancel         context.CancelFunc
-	generation     uint64
-	shut           bool
+	stage           *stageView
+	appearance      appearanceChoice
+	appearancePath  string
+	settingsOpen    bool
+	appearanceError string
+	updater         *studioUpdate
+	window          *mygo.Window
+	jobs            chan renderJob
+	cancel          context.CancelFunc
+	generation      uint64
+	shut            bool
 
 	frame                    *frame
 	raster                   *studioRaster

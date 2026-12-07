@@ -30,6 +30,23 @@ func TestShellNotesSleeveSeam(t *testing.T) {
 		{"0baefce1-7ee0-519c-bc11-481e96bc0a80", "175ee2e6-8368-58f2-91c5-7170daef9fbd", "37e1b6bf-b8b3-5564-b409-952275f14a96"},
 		{"5c029bfc-f311-5ee7-aa79-8edcefbb3600", "cba64d42-47b9-55c4-b77b-4da7a05b8f30", "636695f5-44b5-5e7a-8b0c-cf531bfa2d9e"},
 	}
+	// The eyebrow follows the facial features and stays behind all hair
+	// in both the static source and the SDK drawing order.
+	order := map[string]int{}
+	for i, part := range project.Revisions[0].MotionParts {
+		for _, mark := range part.Marks {
+			order[mark] = i
+		}
+	}
+	layers := map[string]int{}
+	for i, layer := range project.Revisions[0].Layers {
+		layers[layer.ID] = i
+	}
+	for hair, mark := range map[string]string{"fringe": "fringe-shape", "temple-l": "temple-l-01", "temple-r": "temple-r-01"} {
+		if order["brow-front-01"] == 0 || layers["brow-front"] == 0 || order["brow-front-01"] >= order[mark] || layers["brow-front"] >= layers[hair] {
+			t.Fatal("eyebrow overlaps hair", hair)
+		}
+	}
 	for _, chain := range chainIDs {
 		shoulder, elbow, wrist := groups[chain[0]], groups[chain[1]], groups[chain[2]]
 		expectedHands := 2
@@ -37,6 +54,7 @@ func TestShellNotesSleeveSeam(t *testing.T) {
 			expectedHands = 8
 			// Relax turns the hand over once. All fingers must change
 			// visibility together, opposite to the back of the hand.
+			const index = "47762ee2-4449-5b6e-b672-f683feb7527a"
 			const back = "c365200e-7391-5ab0-b6a5-896845238d9c"
 			faces := map[string][]float32{}
 			fingers := map[string]bool{}
@@ -45,7 +63,7 @@ func TestShellNotesSleeveSeam(t *testing.T) {
 					if !slices.Contains(wrist.Parts, ch.PartID) {
 						continue
 					}
-					if ch.Property == "opacity" && param.Name != "Point" {
+					if ch.Property == "opacity" {
 						if param.Name != "Relax" {
 							t.Fatalf("%s swaps hand artwork", param.Name)
 						}
@@ -57,11 +75,11 @@ func TestShellNotesSleeveSeam(t *testing.T) {
 				}
 			}
 			v := faces[back]
-			if len(faces) != 7 || len(v) < 2 || v[0] != 0 || v[len(v)-1] != 1 || !slices.IsSorted(v) {
+			if len(faces) != 8 || !slices.Equal(faces[index], v) || len(v) < 2 || v[0] != 0 || v[len(v)-1] != 1 || !slices.IsSorted(v) {
 				t.Fatal("invalid hand turn", v)
 			}
 			for id, opacity := range faces {
-				if id == back {
+				if id == back || id == index {
 					continue
 				}
 				for i, value := range opacity {

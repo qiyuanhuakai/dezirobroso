@@ -83,7 +83,7 @@ try {
         go test -count=1 -v -run '^(TestExamplePicking|TestMaskStack)$' ./internal/petpack
         ffmpeg -v error -i "$d/reactions/hat-12.png" -i "$d/reactions/shell-18.png" -i "$d/reactions/star-18.png" -filter_complex "hstack=inputs=3,scale=864:320" -frames:v 1 "$u/reactions.png"
         ffmpeg -v error -framerate 30 -i "$d/reactions/hat-%02d.png" -framerate 30 -i "$d/reactions/shell-%02d.png" -framerate 30 -i "$d/reactions/star-%02d.png" -filter_complex "hstack=inputs=3,scale=972:360,tpad=stop_mode=clone:stop_duration=0.35" -loop 0 -c:v libwebp_anim -quality 93 "$u/reactions.webp"
-        Copy-Item "$d/reactions/hat.json","$d/reactions/shell.json","$d/reactions/bow.json" "$u/shell-notes"
+        Copy-Item "$d/reactions/hat.json","$d/reactions/shell.json","$d/reactions/bow.json","$d/reactions/step.json","$d/reactions/charm.json","$d/reactions/cheek.json","$d/reactions/kick.json","$d/reactions/hop.json","$d/reactions/point.json" "$u/shell-notes"
         Copy-Item "$d/reactions/star.json" "$u/tide-light"
     } finally {
         $env:DEZIROBROSO_PICK_SEQUENCE = $savedSequence

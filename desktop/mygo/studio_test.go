@@ -1047,3 +1047,35 @@ func TestStudioMatchesCLIProjectPNG(t *testing.T) {
 	t.Logf("%s diff: %d, PNG SHA-256: %s, render digest: %s",
 		sample.Revision, difference.diff.Changed, report.SHA256, document.digest)
 }
+
+func TestSettingsInProject(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "project")
+	store := workspace.Store{Dir: path}
+	if _, err := store.Init(pilot.New()); err != nil {
+		t.Fatal(err)
+	}
+	s := newStudio()
+	s.open(path, "")
+	t.Cleanup(func() { s.cancel() })
+	runStudioJob(t, s)
+	s.frame.snapshot.Revision.Brief.Title = strings.Repeat("长工程名", 30)
+	for _, width := range []int{960, 1180, 1360, 1600} {
+		view := ui.NewTester(s.view, width, 560)
+		for _, label := range []string{"设置", "导出", "差异热点"} {
+			b, ok := view.Find(label)
+			if !ok || b.X < 0 || b.X+b.W > float32(width) || b.W < 24 {
+				t.Errorf("%s unreachable: %+v", label, b)
+			}
+		}
+		if err := view.Click("设置"); err != nil {
+			t.Fatal(err)
+		}
+		view.Frame()
+		if !s.settingsOpen || !view.HasText("软件更新") {
+			t.Fatal("settings unavailable with an open project")
+		}
+		if err := view.Click("关闭设置"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

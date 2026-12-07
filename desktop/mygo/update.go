@@ -21,7 +21,7 @@ var appVersion = "development"
 
 type studioUpdate struct {
 	dir, cache, preference string
-	open, automatic, busy  bool
+	automatic, busy        bool
 	status                 string
 	release                *update.Release
 	installer              string
@@ -169,48 +169,42 @@ func (u *studioUpdate) startInstaller(restart bool) error {
 	return nil
 }
 
-func (s *studio) updateFooter(c *ui.Context) {
-	u := s.updater
-	if u == nil {
-		return
-	}
-	label := "更新 · v" + appVersion
-	if u.release != nil {
-		label = "有可用更新"
-	}
-	if button(c, "update-panel", label, u.open).Clicked() {
-		u.open = !u.open
-	}
-}
-
 func (s *studio) updatePanel(c *ui.Context) {
 	u := s.updater
-	if u == nil || !u.open {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "软件更新").FontSize(14).Bold()
+		ui.Spacer(c)
+		if appVersion == "development" {
+			caption(c, "开发版")
+		} else {
+			caption(c, "v"+appVersion)
+		}
+	})
+	if u == nil {
+		caption(c, "安装版支持在线更新")
 		return
 	}
-	ui.Column(c).WidthPercent(100).PaddingX(12).PaddingY(6).Gap(3).Background(c.Theme().Surface).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if button(c, "check-release", "检查更新", false).Disabled(u.busy).Clicked() {
-				s.checkUpdate()
+	caption(c, u.status).Wrap()
+	auto := u.automatic
+	viewKit(c).SettingsToggle(c.Key("automatic-update"), &auto, "自动下载安装").FillWidth()
+	if auto != u.automatic {
+		s.setAutoUpdate(auto)
+	}
+	ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+		if button(c, "check-release", "检查更新", false).Disabled(u.busy).Clicked() {
+			s.checkUpdate()
+		}
+		if u.release != nil && u.installer == "" &&
+			button(c, "download-release", "下载安装包", false).Disabled(u.busy).Clicked() {
+			s.downloadUpdate()
+		}
+		if u.installer != "" &&
+			button(c, "restart-install", "安装并重新打开", false).Disabled(!s.safeToUpdate()).Clicked() {
+			if err := u.startInstaller(true); err != nil {
+				u.status = fmt.Sprintf("启动安装器失败：%v", err)
+			} else {
+				s.window.Close()
 			}
-			auto := u.automatic
-			viewKit(c).SettingsToggle(c.Key("automatic-update"), &auto, "自动下载安装").Width(142)
-			if auto != u.automatic {
-				s.setAutoUpdate(auto)
-			}
-			if u.release != nil && u.installer == "" &&
-				button(c, "download-release", "下载安装包", false).Disabled(u.busy).Clicked() {
-				s.downloadUpdate()
-			}
-			if u.installer != "" &&
-				button(c, "restart-install", "安装并重新打开", false).Disabled(!s.safeToUpdate()).Clicked() {
-				if err := u.startInstaller(true); err != nil {
-					u.status = fmt.Sprintf("启动安装器失败：%v", err)
-				} else {
-					s.window.Close()
-				}
-			}
-		})
-		caption(c, u.status)
+		}
 	})
 }

@@ -54,6 +54,10 @@ func TestAppearanceSwitchesAndRestores(t *testing.T) {
 			}
 		}
 	}
+	if view.HasText("深色模式") || view.HasText("主题") {
+		t.Fatal("settings leaked into workspace")
+	}
+	click("设置")
 	capture(flatWhite, "light")
 	click("深色模式")
 	capture(flatWhite, "dark")
@@ -66,5 +70,53 @@ func TestAppearanceSwitchesAndRestores(t *testing.T) {
 	click("平白")
 	if got := readAppearance(s.appearancePath); got != (appearanceChoice{flatWhite, "light"}) {
 		t.Fatalf("could not return to default: %+v", got)
+	}
+	click("关闭设置")
+	if s.settingsOpen || view.HasText("深色模式") {
+		t.Fatal("settings did not close")
+	}
+}
+
+func TestSettingsUpdates(t *testing.T) {
+	s := newStudio()
+	u := &studioUpdate{preference: filepath.Join(t.TempDir(), "auto-update"), status: "当前已是最新版本"}
+	s.updater = u
+	view := ui.NewTester(s.view, 960, 560)
+	click := func(label string) {
+		t.Helper()
+		if err := view.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		view.Frame()
+	}
+	if view.HasText("检查更新") || view.HasText(u.status) {
+		t.Fatal("update controls outside settings")
+	}
+	click("设置")
+	for _, label := range []string{"检查更新", "自动下载安装", "深色模式", u.status} {
+		b, ok := view.Find(label)
+		if !ok || b.Y < 0 || b.Y+b.H > 560 || b.X < 0 || b.X+b.W > 960 {
+			t.Fatalf("%s missing or clipped: %+v", label, b)
+		}
+	}
+	if dir := os.Getenv("DEZIRO_APPEARANCE_SNAPSHOTS"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "settings.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, view.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("自动下载安装")
+	if _, err := os.Stat(u.preference); err != nil || !u.automatic {
+		t.Fatalf("auto update not saved: %v", err)
+	}
+	click("关闭设置")
+	click("设置")
+	click("自动下载安装")
+	if _, err := os.Stat(u.preference); !os.IsNotExist(err) || u.automatic {
+		t.Fatal("auto update not cleared")
 	}
 }
