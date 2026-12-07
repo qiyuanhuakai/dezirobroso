@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 
 const protocolVersion = "0.1"
 const MaxProposalBytes = 32 << 20
+const RigMappingID = "inochi-rig"
 const MotionMappingID = "motion-parts"
 const MaxRequestOperations = 256
 const MaxDeclaredWriteIDs = 1024
@@ -42,6 +44,7 @@ type EditOperation struct {
 	Dry           *pilot.DryBrush       `json:"dry_brush,omitempty"`
 	ExpectedEpoch *uint32               `json:"expected_epoch,omitempty"`
 	NewEpoch      *uint32               `json:"new_epoch,omitempty"`
+	Rig           *pilot.InochiRig      `json:"inochi_rig,omitempty"`
 	MotionParts   *[]pilot.MotionPart   `json:"motion_parts,omitempty"`
 }
 
@@ -205,6 +208,21 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 		case "reseed":
 			if _, err := objectFields(raw, "op", "part_id", "expected_epoch", "new_epoch"); err != nil {
 				return err
+			}
+			continue
+		case "set_inochi_rig", "clear_inochi_rig":
+			keys := []string{"op", "part_id"}
+			if tag.Op == "set_inochi_rig" {
+				keys = append(keys, "inochi_rig")
+			}
+			fields, err := objectFields(raw, keys...)
+			if err != nil {
+				return err
+			}
+			if tag.Op == "set_inochi_rig" {
+				if _, err = pilot.ReadInochiRig(bytes.NewReader(fields["inochi_rig"])); err != nil {
+					return err
+				}
 			}
 			continue
 		case "set_motion_parts":
@@ -576,6 +594,9 @@ func (op EditOperation) validate() error {
 		((op.ExpectedEpoch != nil || op.NewEpoch != nil) && op.Op != "reseed") {
 		return errors.New("E_SCHEMA: dry brush fields do not match the operation")
 	}
+	if op.Rig != nil && op.Op != "set_inochi_rig" {
+		return errors.New("E_SCHEMA: inochi_rig requires set_inochi_rig")
+	}
 	if op.MotionParts != nil && op.Op != "set_motion_parts" {
 		return errors.New("E_SCHEMA: motion_parts requires set_motion_parts")
 	}
@@ -700,6 +721,10 @@ func (op EditOperation) validate() error {
 			op.ExpectedEpoch == nil || op.NewEpoch == nil || *op.ExpectedEpoch == *op.NewEpoch {
 			return errors.New("E_SCHEMA: reseed requires distinct expected_epoch and new_epoch")
 		}
+	case "set_inochi_rig", "clear_inochi_rig":
+		if op.PartID != RigMappingID || (op.Rig != nil) != (op.Op == "set_inochi_rig") || material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
+			return errors.New("E_SCHEMA: expected inochi-rig and matching rig operation")
+		}
 	case "set_motion_parts":
 		if op.PartID != MotionMappingID || op.MotionParts == nil || *op.MotionParts == nil ||
 			material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
@@ -813,7 +838,7 @@ func (s Store) Plan(ctx context.Context, request Request) (Proposal, error) {
 	if err := matchBase(head, request); err != nil {
 		return Proposal{}, err
 	}
-	effects, err := requestedEffects(before, request)
+	effects, err := requestedEffects(ctx, before, request)
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -835,6 +860,7 @@ func (s Store) Plan(ctx context.Context, request Request) (Proposal, error) {
 	}
 	after.ID, after.Parent, after.Edit = revisionID(head.Current.Number+1), before.ID, nil
 	after.MotionParts = effects.motionParts
+	after.Rig = effects.rig
 	delta, err := auditCandidate(before, request, after, effects)
 	if err != nil {
 		var scope *WriteScopeViolation
@@ -970,7 +996,7 @@ func (s Store) auditProposal(ctx context.Context, head Head, p Proposal) (transi
 	if err != nil {
 		return transition{}, nil, err
 	}
-	effects, err := requestedEffects(before, p.Request)
+	effects, err := requestedEffects(ctx, before, p.Request)
 	if err != nil {
 		return transition{}, nil, err
 	}

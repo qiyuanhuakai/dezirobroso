@@ -88,7 +88,7 @@ func PickDrawingPixels(ctx context.Context, rev Revision, points []image.Point, 
 	for i := len(rev.Layers) - 1; i >= 0; i-- {
 		layer := rev.Layers[i]
 		offset -= len(layer.Marks)
-		if layer.ReferenceOnly {
+		if layer.ReferenceOnly || layer.Alternate {
 			continue
 		}
 		for j := len(layer.Marks) - 1; j >= 0; j-- {

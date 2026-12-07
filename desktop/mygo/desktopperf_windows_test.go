@@ -18,6 +18,13 @@ import (
 
 // The native event loop needs the process's main goroutine.
 func TestMain(m *testing.M) {
+	if root := os.Getenv("DEZIROBROSO_STAGE_TEST"); root != "" {
+		if err := measureStage(root); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	project := os.Getenv("DEZIROBROSO_DESKTOP_PERF_PROJECT")
 	if project == "" {
 		os.Exit(m.Run())

@@ -1,6 +1,7 @@
 package pilot
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,12 +16,13 @@ type Plan struct {
 	Brief       Brief            `json:"brief"`
 	Shapes      map[string]Shape `json:"shapes"`
 	Layers      []Layer          `json:"layers"`
+	Rig         *InochiRig       `json:"inochi_rig,omitempty"`
 	MotionParts []MotionPart     `json:"motion_parts,omitempty"`
 }
 
 func (rev Revision) Plan() Plan {
 	return Plan{Format: PlanFormat, Canvas: [2]int{rev.Width, rev.Height}, Brief: rev.Brief,
-		Shapes: rev.Shapes, Layers: rev.Layers, MotionParts: rev.MotionParts}
+		Shapes: rev.Shapes, Layers: rev.Layers, Rig: rev.Rig, MotionParts: rev.MotionParts}
 }
 
 func ReadPlan(r io.Reader) (Project, error) {
@@ -42,12 +44,19 @@ func projectFromPlan(plan Plan) (Project, error) {
 		return Project{}, errors.New("unsupported plan format or canvas")
 	}
 	rev := Revision{ID: "r001", Width: plan.Canvas[0], Height: plan.Canvas[1], Profile: RenderProfile,
-		Brief: plan.Brief, Shapes: plan.Shapes, Layers: plan.Layers, MotionParts: plan.MotionParts}
+		Brief: plan.Brief, Shapes: plan.Shapes, Layers: plan.Layers, Rig: plan.Rig, MotionParts: plan.MotionParts}
 	if plan.Brief.PaintStudy != nil && rev.studyStage() != Lineart {
 		return Project{}, errors.New("E_PAINT_STUDY: start with a lineart-only plan and add color to a saved revision")
 	}
 	if err := rev.freezeAll(); err != nil {
 		return Project{}, err
+	}
+	if rev.Rig != nil {
+		rig, err := rev.BindInochiRig(context.Background(), *rev.Rig)
+		if err != nil {
+			return Project{}, err
+		}
+		rev.Rig = rig
 	}
 	if err := rev.Validate(); err != nil {
 		return Project{}, err
@@ -72,6 +81,9 @@ func (rev Revision) Validate() error {
 	}
 	if err := rev.validatePaintStudy(); err != nil {
 		return err
+	}
+	if rev.Rig != nil {
+		return rev.validateRig()
 	}
 	if len(rev.MotionParts) != 0 {
 		_, err := rev.resolveMotion()

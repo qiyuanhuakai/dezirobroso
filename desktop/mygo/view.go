@@ -19,6 +19,10 @@ func button(c *ui.Context, key, text string, selected bool) ui.Element {
 }
 
 func (s *studio) workspaceView(c *ui.Context) {
+	if s.stage != nil {
+		s.stagePanel(c, s.stage)
+		return
+	}
 
 	ui.Column(c).Fill().Children(func() {
 		s.header(c)
@@ -81,6 +85,9 @@ func (s *studio) header(c *ui.Context) {
 		}
 		if button(c, "open-ora", "打开 ORA", false).Disabled(s.busy || s.opening || s.outputBusy || s.edit != nil || s.restore != nil).Clicked() {
 			s.chooseRaster()
+		}
+		if s.frame == nil && button(c, "open-inp", "Inochi2D", false).Disabled(!s.canOpenAnimation()).Clicked() {
+			s.stageDialog("model")
 		}
 		if button(c, "open-animation", "打开像素动画", false).Disabled(!s.canOpenAnimation()).Clicked() {
 			s.chooseAnimation()

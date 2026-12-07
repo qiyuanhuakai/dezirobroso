@@ -235,7 +235,7 @@ func RenderAtScale(ctx context.Context, rev Revision, mode, layerID string, scal
 		return renderLayout(ctx, rev)
 	}
 	return renderDrawingAtScale(ctx, rev, mode, scale, func(layer Layer, _ int) bool {
-		return selectsLayer(layer, layerID)
+		return selectsLayer(layer, layerID) && (layerID != "" || !layer.Alternate)
 	})
 }
 

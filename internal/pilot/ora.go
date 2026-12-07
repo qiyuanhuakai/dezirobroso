@@ -110,6 +110,9 @@ func WriteORAAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 			XMLName: xml.Name{Local: "layer"}, Name: layer.Name, Source: source, X: bounds.Min.X, Y: bounds.Min.Y,
 			Opacity: "1.0", Visibility: "visible", CompositeOp: "svg:src-over",
 		}
+		if layer.Alternate {
+			entryLayer.Visibility = "hidden"
+		}
 		group := groups[layer.ID]
 		if group.ID == "" {
 			root.Items = append(root.Items, entryLayer)

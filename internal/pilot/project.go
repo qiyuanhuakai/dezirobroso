@@ -89,6 +89,8 @@ func (m Mark) HasUniformStroke() bool {
 }
 
 type Layer struct {
+	// Alternate art is editable and riggable, but hidden in the default composite.
+	Alternate     bool   `json:"alternate,omitempty"`
 	ID            string `json:"id"`
 	Name          string `json:"name"`
 	ReferenceOnly bool   `json:"reference_only,omitempty"`
@@ -141,6 +143,7 @@ type Edit struct {
 	HatchIDs           []string `json:"hatch_ids,omitempty"`
 	DryIDs             []string `json:"dry_ids,omitempty"`
 	MotionPartIDs      []string `json:"motion_part_ids,omitempty"`
+	RigChanged         bool     `json:"rig_changed,omitempty"`
 	MotionOrderChanged bool     `json:"motion_order_changed,omitempty"`
 }
 
@@ -153,6 +156,7 @@ type Revision struct {
 	Brief       Brief            `json:"brief"`
 	Shapes      map[string]Shape `json:"shapes"`
 	Layers      []Layer          `json:"layers"`
+	Rig         *InochiRig       `json:"inochi_rig,omitempty"`
 	MotionParts []MotionPart     `json:"motion_parts,omitempty"`
 	Frozen      []Operation      `json:"frozen"`
 	Edit        *Edit            `json:"edit,omitempty"`

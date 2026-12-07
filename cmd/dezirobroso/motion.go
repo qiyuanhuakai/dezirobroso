@@ -14,8 +14,9 @@ func printMotionMapping(rev pilot.Revision, head *workspace.Head, selected *work
 		Revision   *workspace.RevisionRef `json:"revision,omitempty"`
 		ProjectID  string                 `json:"project_id,omitempty"`
 		WriteID    string                 `json:"mapping_write_id"`
+		Rig        *pilot.InochiRig       `json:"inochi_rig,omitempty"`
 		Parts      []pilot.MotionPart     `json:"motion_parts"`
-	}{RevisionID: rev.ID, WriteID: workspace.MotionMappingID, Parts: rev.MotionParts}
+	}{RevisionID: rev.ID, WriteID: workspace.MotionMappingID, Rig: rev.Rig, Parts: rev.MotionParts}
 	if selected != nil {
 		result.Revision, result.ProjectID = &selected.Ref, head.ProjectID
 	}

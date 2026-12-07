@@ -1,0 +1,172 @@
+{
+  "fps": 30,
+  "frames": [
+    {
+      "pose": {}
+    },
+    {
+      "pose": {
+        "HeadYaw": [
+          -1,
+          0
+        ],
+        "HeadPitch": [
+          -0.6,
+          0
+        ],
+        "GazeX": [
+          -1,
+          0
+        ],
+        "GazeY": [
+          -1,
+          0
+        ],
+        "GazeXY": [
+          -1,
+          -1
+        ],
+        "BowFollow": [
+          -1,
+          -1
+        ]
+      }
+    },
+    {
+      "pose": {
+        "HeadYaw": [
+          0.5,
+          0
+        ],
+        "BlinkLeft": [
+          0.5,
+          0
+        ],
+        "BlinkRight": [
+          0.5,
+          0
+        ]
+      }
+    },
+    {
+      "pose": {
+        "HeadYaw": [
+          1,
+          0
+        ],
+        "BlinkLeft": [
+          1,
+          0
+        ],
+        "BlinkRight": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "pose": {
+        "HeadYaw": [
+          1,
+          0
+        ],
+        "HeadRoll": [
+          0.4,
+          0
+        ],
+        "GazeX": [
+          1,
+          0
+        ],
+        "GazeY": [
+          0.6,
+          0
+        ],
+        "GazeXY": [
+          1,
+          0.6
+        ],
+        "Wave": [
+          1,
+          0
+        ],
+        "Smile": [
+          1,
+          0
+        ],
+        "Wrist": [
+          1,
+          0
+        ],
+        "BlinkLeft": [
+          1,
+          0
+        ],
+        "BowFollow": [
+          0.8,
+          1
+        ]
+      }
+    },
+    {
+      "pose": {
+        "Sleep": [
+          1,
+          0
+        ],
+        "HeadRoll": [
+          0.48,
+          0
+        ],
+        "HeadPitch": [
+          0.6,
+          0
+        ],
+        "BlinkLeft": [
+          1,
+          0
+        ],
+        "BlinkRight": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "pose": {
+        "BowFollow": [
+          0.5,
+          -0.5
+        ],
+        "Wave": [
+          0.75,
+          0
+        ],
+        "Wrist": [
+          -1,
+          0
+        ]
+      }
+    },
+    {
+      "pose": {
+        "HeadYaw": [
+          -1,
+          0
+        ],
+        "HeadPitch": [
+          1,
+          0
+        ],
+        "MouthOpen": [
+          1,
+          0
+        ],
+        "Smile": [
+          1,
+          0
+        ]
+      }
+    }
+  ]
+}

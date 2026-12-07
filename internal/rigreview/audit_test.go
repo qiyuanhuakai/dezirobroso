@@ -89,3 +89,18 @@ func TestCapture(t *testing.T) {
 		t.Fatal(r, e)
 	}
 }
+
+func TestCaptureControllerIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "receipt.json")
+	if err := os.WriteFile(path, []byte(`{"model_sha256":"abc","desktop_controls_sha256":"def","feed":{"samples":1},"dropped":{"renderSkippedFrames":0,"outputSkippedFrames":0}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := CheckCaptureDigest("abc", "def", path, "")
+	if err != nil || !c.ControlsChecked || !c.Consistent {
+		t.Fatal(c, err)
+	}
+	c, err = CheckCaptureDigest("abc", "changed", path, "")
+	if err != nil || c.Consistent || len(c.Issues) != 1 {
+		t.Fatal(c, err)
+	}
+}

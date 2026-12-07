@@ -139,7 +139,11 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 		if !selectsLayer(layer, layerID) {
 			continue
 		}
-		doc.start("g", "data-layer-id", layer.ID, "aria-label", layer.Name)
+		attrs := []string{"data-layer-id", layer.ID, "aria-label", layer.Name}
+		if layer.Alternate && layerID == "" {
+			attrs = append(attrs, "style", "display:none")
+		}
+		doc.start("g", attrs...)
 		for _, op := range ops {
 			if err := ctx.Err(); err != nil {
 				return report, err

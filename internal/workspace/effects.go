@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,13 +15,14 @@ import (
 type editEffects struct {
 	shapes        map[string]pilot.Shape
 	layers        []pilot.Layer
+	rig           *pilot.InochiRig
 	motionParts   []pilot.MotionPart
 	fringeLength  int
 	removedLayers map[string]bool
 }
 
-func requestedEffects(before pilot.Revision, request Request) (editEffects, error) {
-	e := editEffects{shapes: maps.Clone(before.Shapes), layers: slices.Clone(before.Layers), motionParts: before.MotionParts}
+func requestedEffects(ctx context.Context, before pilot.Revision, request Request) (editEffects, error) {
+	e := editEffects{shapes: maps.Clone(before.Shapes), layers: slices.Clone(before.Layers), rig: before.Rig, motionParts: before.MotionParts}
 	for i := range e.layers {
 		e.layers[i].Marks = slices.Clone(e.layers[i].Marks)
 	}
@@ -70,9 +72,22 @@ func requestedEffects(before pilot.Revision, request Request) (editEffects, erro
 			err = e.removeLayer(op.PartID)
 		case "set_layer_lock":
 			err = e.setLayerLock(op)
+		case "set_inochi_rig", "clear_inochi_rig":
+			e.rig = op.Rig
 		case "set_motion_parts":
 			e.motionParts = copyMotionParts(*op.MotionParts)
 		}
+		if err != nil {
+			return editEffects{}, err
+		}
+	}
+	if e.rig != nil && e.rig != before.Rig {
+		rev, err := before.RebuildDrawing(e.shapes, e.layers)
+		if err != nil {
+			return editEffects{}, err
+		}
+		rev.MotionParts = e.motionParts
+		e.rig, err = rev.BindInochiRig(ctx, *e.rig)
 		if err != nil {
 			return editEffects{}, err
 		}
@@ -453,7 +468,7 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 	if after.ID != revisionID(req.BaseRevision+1) || after.Parent != before.ID ||
 		after.Width != before.Width || after.Height != before.Height || after.Profile != before.Profile ||
 		!reflect.DeepEqual(after.Brief, before.Brief) || len(after.Shapes) != len(effects.shapes) ||
-		!reflect.DeepEqual(after.Layers, effects.layers) || !reflect.DeepEqual(after.MotionParts, effects.motionParts) {
+		!reflect.DeepEqual(after.Rig, effects.rig) || !reflect.DeepEqual(after.Layers, effects.layers) || !reflect.DeepEqual(after.MotionParts, effects.motionParts) {
 		return t, errors.New("E_WRITE_SCOPE: candidate changes metadata or drawing structure outside the request")
 	}
 	if err := after.Validate(); err != nil {
@@ -580,6 +595,13 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 	}
 	if len(summary.PathIDs)+len(summary.AddedLayers)+len(summary.RemovedLayers)+len(summary.StrokeIDs)+len(summary.HatchIDs)+len(summary.DryIDs) != 0 {
 		summary.Request = "edit drawing geometry"
+	}
+	if !reflect.DeepEqual(before.Rig, after.Rig) {
+		summary.RigChanged = true
+		if summary.Request == "" {
+			summary.Request = "edit Inochi rig"
+		}
+		t.writes = append(t.writes, RigMappingID)
 	}
 	summary.MotionPartIDs, summary.MotionOrderChanged = motionChanges(before.MotionParts, after.MotionParts)
 	if len(summary.MotionPartIDs) != 0 || summary.MotionOrderChanged {

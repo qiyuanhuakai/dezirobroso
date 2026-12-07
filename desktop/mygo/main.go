@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"dezirobroso/internal/petpack"
 	"flag"
 	"log"
 	"os"
@@ -14,6 +15,7 @@ import (
 )
 
 type studio struct {
+	stage          *stageView
 	appearance     appearanceChoice
 	appearancePath string
 	updater        *studioUpdate
@@ -193,7 +195,7 @@ func (s *studio) chooseProject() {
 }
 
 func main() {
-	start := flag.String("project", "", "project directory, OpenRaster or Aseprite file to open")
+	start := flag.String("project", "", "project directory, Inochi2D, OpenRaster or Aseprite file to open")
 	animation := flag.String("animation", "", "Aseprite or pixel animation timeline to open")
 	revision := flag.String("rev", "", "initial revision; defaults to the latest")
 	reference := flag.String("reference", "", "same-sized PNG reference for the first project")
@@ -202,6 +204,9 @@ func main() {
 	flag.Parse()
 	if *start == "" && *animation == "" && flag.NArg() == 1 && pilot.IsAsepriteFile(flag.Arg(0)) {
 		*animation = flag.Arg(0)
+	}
+	if *start == "" && *animation == "" && flag.NArg() == 1 && petpack.IsModel(flag.Arg(0)) {
+		*start = flag.Arg(0)
 	}
 	if *start != "" && *animation != "" {
 		log.Fatal("choose either -project or -animation")
@@ -226,9 +231,19 @@ func main() {
 		})
 		s.window = window
 		window.OnFileDrop(func(event *mygo.FileDropEvent) {
+			if len(event.Paths) == 1 && petpack.IsModel(event.Paths[0]) {
+				path := event.Paths[0]
+				window.Update(func() { s.openStage(path, false) })
+				return
+			}
 			if len(event.Paths) == 1 && pilot.IsAsepriteFile(event.Paths[0]) {
 				path := event.Paths[0]
-				window.Update(func() { s.openAnimation(path) })
+				window.Update(func() {
+					if s.canOpenAnimation() {
+						s.closeStage()
+						s.openAnimation(path)
+					}
+				})
 			}
 		})
 		window.OnClosed(func() {
@@ -243,6 +258,7 @@ func main() {
 				}
 			}
 			s.shut = true
+			s.closeStage()
 			s.stopAnimation()
 			if s.cancel != nil {
 				s.cancel()
@@ -258,7 +274,9 @@ func main() {
 			s.openAnimation(*animation)
 			window.Invalidate()
 		} else if *start != "" {
-			if pilot.IsAsepriteFile(*start) {
+			if petpack.IsModel(*start) {
+				s.openStage(*start, false)
+			} else if pilot.IsAsepriteFile(*start) {
 				s.openAnimation(*start)
 			} else if strings.EqualFold(filepath.Ext(*start), ".ora") {
 				s.openRaster(*start)

@@ -1,0 +1,6 @@
+name "dezirobroso-inochi"
+targetType "executable"
+targetPath "../../out/inochi-sdk"
+dependency "inochi2d" path="../../out/inochi-sdk/stable"
+versions "InDoesRender" "GL_32" "GL_ARB_gl_spirv" "GL_KHR_blend_equation_advanced" "GL_ARB_texture_filter_anisotropic"
+libs "X11" "GL" platform="linux"

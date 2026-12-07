@@ -1,6 +1,7 @@
 package main
 
 import (
+	"dezirobroso/internal/petpack"
 	"dezirobroso/internal/rigreview"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,19 @@ func (s *studio) inochiStageInput(c *ui.Context) {
 
 func (s *studio) inochiRigInput(c *ui.Context) {
 	selection := s.export
-	if button(c, "audit-inochi-model", "检查已有 INP 网格…", false).Disabled(s.outputBusy).Clicked() {
+	if selection.source.snapshot.Revision.Rig != nil && strings.TrimSpace(selection.inochiRig) == "" {
+		if button(c, "preview-project-rig", "预览本版绑定", true).Disabled(!s.canOpenAnimation()).Clicked() {
+			s.previewProjectRig()
+		}
+	}
+	if rig := selection.source.snapshot.Revision.Rig; selection.inochiRig != "" || rig != nil && rig.HasControllers() {
+		viewKit(c).Checkbox(c.Key("cloth-controls-only"), &selection.allowControllerLoss, "允许省略桌宠控制器").Disabled(s.outputBusy)
+		caption(c, "INP 保留参数键，动作、组合驱动、动态附着和布料求解需使用桌宠包。").Wrap()
+	}
+	if button(c, "preview-inp", "打开 INP 预览…", false).Disabled(!s.canOpenAnimation()).Clicked() {
+		s.stageDialog("model")
+	}
+	if button(c, "audit-inochi-model", "检查模型网格…", false).Disabled(s.outputBusy).Clicked() {
 		s.auditInochi(false)
 	}
 	if button(c, "check-inochi-capture", "核对回放记录…", false).Disabled(s.outputBusy).Clicked() {
@@ -39,7 +52,7 @@ func (s *studio) inochiRigInput(c *ui.Context) {
 		s.chooseInochiRig()
 	}
 	if selection.inochiRig == "" {
-		caption(c, "留空时导出可继续绑定的中性姿态模型。").Wrap()
+		caption(c, "留空时使用本版工程绑定。未绑定的工程导出中性姿态。").Wrap()
 	}
 }
 
@@ -75,14 +88,14 @@ func (s *studio) auditInochi(capture bool) {
 	}
 	s.outputBusy = true
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Title: "检查 Inochi2D 模型", Filters: []mygo.FileFilter{{Name: "Inochi2D", Extensions: []string{"inp"}}}})
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Title: "检查 Inochi2D 模型", Filters: []mygo.FileFilter{{Name: "Inochi2D / Dezirobroso", Extensions: []string{"inp", "dzpet"}}}})
 		summary := ""
 		if err == nil && len(paths) > 0 && capture {
 			var receipts []string
 			receipts, err = mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Title: "选择 Session 回放记录", Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}}})
 			if err == nil && len(receipts) > 0 {
 				var result rigreview.Check
-				result, err = rigreview.CheckCapture(paths[0], receipts[0], "")
+				result, err = petpack.CheckCapture(paths[0], receipts[0], "")
 				if err == nil {
 					summary = filepath.Base(paths[0]) + " · "
 					if result.Consistent {
@@ -94,7 +107,7 @@ func (s *studio) auditInochi(capture bool) {
 			}
 		} else if err == nil && len(paths) > 0 {
 			var r rigreview.Report
-			r, err = rigreview.Audit(paths[0])
+			r, err = petpack.Audit(paths[0])
 			if err == nil {
 				summary = filepath.Base(paths[0]) + " · " + r.Summary()
 			}

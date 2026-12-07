@@ -2,6 +2,7 @@ package pilot
 
 import (
 	"bytes"
+	"dezirobroso/internal/petmotion"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,20 +11,80 @@ import (
 	"strings"
 )
 
-// InochiRig describes one-dimensional controls and optional part pivots.
+// InochiRig describes one- and two-dimensional controls and optional part pivots.
 type InochiRig struct {
-	Parameters []InochiParameter     `json:"parameters"`
-	Pivots     map[string][]float32  `json:"pivots_xy_px,omitempty"`
-	Groups     []InochiGroup         `json:"groups,omitempty"`
-	Meshes     map[string]InochiGrid `json:"meshes,omitempty"`
+	Masks       map[string][]InochiMaskSource `json:"masks,omitempty"`
+	Attachments []Attachment                  `json:"attachments,omitempty"`
+	Correctives []petmotion.Corrective        `json:"correctives,omitempty"`
+	Actions     petmotion.Program             `json:"actions,omitempty"`
+	Rest        map[string]InochiRest         `json:"rest_v1,omitempty"`
+	Pendulums   []InochiPendulum              `json:"pendulums,omitempty"`
+	Parameters  []InochiParameter             `json:"parameters"`
+	Pivots      map[string][]float32          `json:"pivots_xy_px,omitempty"`
+	Groups      []InochiGroup                 `json:"groups,omitempty"`
+	Meshes      map[string]InochiGrid         `json:"meshes,omitempty"`
+}
+
+// InochiMaskSource addresses the independent alpha of another part.
+// Mask entries add coverage, subsequent DodgeMask entries remove coverage.
+type InochiMaskSource struct {
+	Part string `json:"part_id"`
+	Mode string `json:"mode"`
+}
+
+func (rig InochiRig) checkMasks(layout motionLayout) error {
+	parts := map[string]MotionPart{}
+	for _, d := range layout.drawings {
+		parts[d.part.ID] = d.part
+	}
+	for id, part := range parts {
+		if part.Clip != nil && len(rig.Masks[part.Clip.TargetPartID]) != 0 {
+			return fmt.Errorf("E_INOCHI_RIG: mask source for %s must be independent", id)
+		}
+	}
+	for id, list := range rig.Masks {
+		dst, ok := parts[id]
+		if !ok || len(list) == 0 || len(list) > 32 {
+			return fmt.Errorf("E_INOCHI_RIG: expected enabled mask destination %q and 1-32 sources", id)
+		}
+		seen := map[string]bool{id: true}
+		if dst.Clip != nil {
+			seen[dst.Clip.TargetPartID] = true
+		}
+		dodge := false
+		for _, src := range list {
+			p, ok := parts[src.Part]
+			if !ok || seen[src.Part] || p.Clip != nil || len(rig.Masks[src.Part]) > 0 {
+				return fmt.Errorf("E_INOCHI_RIG: mask %s requires unique independent part %q", id, src.Part)
+			}
+			seen[src.Part] = true
+			switch src.Mode {
+			case "Mask":
+				if dodge {
+					return fmt.Errorf("E_INOCHI_RIG: %s Mask must precede DodgeMask", id)
+				}
+			case "DodgeMask":
+				dodge = true
+			default:
+				return fmt.Errorf("E_INOCHI_RIG: %s unknown mask mode %q", id, src.Mode)
+			}
+		}
+	}
+	return nil
 }
 
 type InochiGrid struct {
-	Columns int `json:"columns"`
-	Rows    int `json:"rows"`
+	Topology *InochiTopology `json:"topology,omitempty"`
+	Columns  int             `json:"columns"`
+	Rows     int             `json:"rows"`
 }
 
 type InochiParameter struct {
+	// Values and offsets are flattened in X-major order (Y varies fastest).
+	KeysY        []float32           `json:"keys_y,omitempty"`
+	DefaultY     *float32            `json:"default_y,omitempty"`
+	PetRole      string              `json:"pet_role,omitempty"`
+	ID           string              `json:"id,omitempty"`
 	Name         string              `json:"name"`
 	Translations []InochiTranslation `json:"translations,omitempty"`
 	Keys         []float32           `json:"keys,omitempty"`
@@ -95,11 +156,11 @@ type inochiParameter struct {
 }
 
 type inochiBinding struct {
-	NodeID       uint32            `json:"node"`
-	Name         string            `json:"param_name"`
-	Values       [][1]float32      `json:"values"`
-	IsSet        [][1]bool         `json:"isSet"`
-	DeformValues [][1][][2]float32 `json:"-"`
+	NodeID       uint32           `json:"node"`
+	Name         string           `json:"param_name"`
+	Values       [][]float32      `json:"values"`
+	IsSet        [][]bool         `json:"isSet"`
+	DeformValues [][][][2]float32 `json:"-"`
 }
 
 func (binding inochiBinding) MarshalJSON() ([]byte, error) {
@@ -109,7 +170,7 @@ func (binding inochiBinding) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(struct {
 		wire
-		Offsets [][1][][2]float32 `json:"values"`
+		Offsets [][][][2]float32 `json:"values"`
 	}{wire(binding), binding.DeformValues})
 }
 
@@ -128,13 +189,25 @@ func (rig InochiRig) compile(targets map[string]inochiTarget) ([]inochiParameter
 	result := make([]inochiParameter, 0, len(rig.Parameters))
 	var tracking []inochiSessionBinding
 	names := make(map[string]bool, len(rig.Parameters))
+	ids := map[uint32]bool{}
 	for index, source := range rig.Parameters {
 		name := strings.TrimSpace(source.Name)
 		if name == "" || name != source.Name || strings.ContainsRune(name, 0) || names[name] {
 			return nil, nil, fmt.Errorf("E_INOCHI_RIG: parameter %q needs a unique nonempty name", source.Name)
 		}
 		names[name] = true
-		parameter, err := source.compile(1<<31+uint32(index), targets)
+		id := 1<<31 + uint32(index)
+		if source.ID != "" {
+			if strings.TrimSpace(source.ID) != source.ID || strings.ContainsRune(source.ID, 0) {
+				return nil, nil, fmt.Errorf("E_INOCHI_RIG: invalid parameter id %q", source.ID)
+			}
+			id = 1<<31 | psdFileID("inochi-parameter", source.ID)
+		}
+		if ids[id] || id >= inochiUnsetID-2 {
+			return nil, nil, fmt.Errorf("E_INOCHI_RIG: duplicate or reserved parameter ID for %q", name)
+		}
+		ids[id] = true
+		parameter, err := source.compile(id, targets)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -156,6 +229,37 @@ func (rig InochiRig) compile(targets map[string]inochiTarget) ([]inochiParameter
 			})
 		}
 	}
+	params := map[string]petmotion.Range{}
+	for i, source := range rig.Parameters {
+		if source.PetRole == "ClothVertex" || source.ID == "" {
+			continue
+		}
+		p := result[i]
+		r := petmotion.Range{Name: source.Name, Dual: len(source.KeysY) > 0}
+		for k := range 2 {
+			r.Min[k] = float64(p.Min[k])
+			r.Max[k] = float64(p.Max[k])
+			r.Default[k] = float64(p.Defaults[k])
+		}
+		params[source.ID] = r
+	}
+	for _, a := range rig.Actions {
+		for _, id := range a.HitParts {
+			if t, ok := targets[id]; !ok || t.Group {
+				return nil, nil, fmt.Errorf("E_INOCHI_RIG: action %q needs an enabled hit part %q", a.ID, id)
+			}
+		}
+	}
+	player, err := petmotion.New(rig.Actions, params)
+	if err == nil {
+		err = player.Bind(rig.Correctives)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("E_INOCHI_RIG: %w", err)
+	}
+	if err := rig.checkAttachments(targets); err != nil {
+		return nil, nil, err
+	}
 	return result, tracking, nil
 }
 
@@ -167,32 +271,43 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 	if len(keys) < 2 {
 		return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q needs at least two keys", source.Name)
 	}
-	for i, value := range keys {
-		if !finiteInochi(value) || (i > 0 && keys[i-1] >= value) {
-			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q keys must be finite and strictly increasing", source.Name)
+	parameter := inochiParameter{ID: id, Name: source.Name, Max: [2]float32{1, 1}, Axes: [2][]float32{nil, {0}}}
+	if len(source.KeysY) == 0 && source.DefaultY != nil {
+		return parameter, fmt.Errorf("E_INOCHI_RIG: %q default_y requires keys_y", source.Name)
+	}
+	parameter.Vector = len(source.KeysY) > 0
+	if parameter.Vector && (len(source.KeysY) < 2 || source.Tracking != nil || len(source.Translations) > 0) {
+		return parameter, fmt.Errorf("E_INOCHI_RIG: %q needs at least two Y keys and explicit channels without scalar tracking", source.Name)
+	}
+	if len(source.Translations) > 0 && (len(source.Keys) > 0 || source.Default != nil && *source.Default != 0) {
+		return parameter, fmt.Errorf("E_INOCHI_RIG: %q endpoint translations require default keys and neutral value", source.Name)
+	}
+	for k, points := range [][]float32{keys, source.KeysY} {
+		if len(points) == 0 {
+			continue
 		}
-	}
-	minimum, maximum := keys[0], keys[len(keys)-1]
-	neutral := float32(0)
-	if source.Default != nil {
-		neutral = *source.Default
-	}
-	if !(neutral >= minimum && neutral <= maximum) || !finiteInochi(maximum-minimum) {
-		return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q has invalid default or key range", source.Name)
-	}
-	if len(source.Translations) > 0 && (len(source.Keys) > 0 || neutral != 0) {
-		return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q endpoint translations require the default keys and neutral value", source.Name)
-	}
-	axis := make([]float32, len(keys))
-	for i, key := range keys {
-		axis[i] = (key - minimum) / (maximum - minimum)
-		if i > 0 && axis[i-1] >= axis[i] {
-			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q keys lose precision when normalized", source.Name)
+		lo, hi := points[0], points[len(points)-1]
+		neutral := float32(0)
+		if value := []*float32{source.Default, source.DefaultY}[k]; value != nil {
+			neutral = *value
 		}
+		if !(lo < hi && neutral >= lo && neutral <= hi && finiteInochi(hi-lo)) {
+			return parameter, fmt.Errorf("E_INOCHI_RIG: %q invalid axis %d range/default", source.Name, k)
+		}
+		axis := make([]float32, len(points))
+		for i, key := range points {
+			axis[i] = (key - lo) / (hi - lo)
+			if !finiteInochi(axis[i]) || i > 0 && axis[i] <= axis[i-1] {
+				return parameter, fmt.Errorf("E_INOCHI_RIG: %q axis %d keys must increase after normalization", source.Name, k)
+			}
+		}
+		parameter.Min[k], parameter.Max[k], parameter.Defaults[k], parameter.Axes[k] = lo, hi, neutral, axis
 	}
-	parameter := inochiParameter{ID: id, Name: source.Name, Min: [2]float32{minimum, 0},
-		Max: [2]float32{maximum, 1}, Defaults: [2]float32{neutral, 0}, Axes: [2][]float32{axis, {0}}}
-
+	ny := len(parameter.Axes[1])
+	count := len(keys) * ny
+	if count > 65536 {
+		return parameter, fmt.Errorf("E_RESOURCE_LIMIT: too many keys for %q", source.Name)
+	}
 	channels := append([]InochiChannel(nil), source.Channels...)
 	translations := make(map[string]bool)
 	for _, translation := range source.Translations {
@@ -213,29 +328,34 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 		target := targets[channel.PartID]
 		key := [2]string{channel.PartID, channel.Property}
 		property, low, high := inochiChannelProperty(channel.Property)
-		if target.ID == 0 || property == "" || (target.Group && property == "opacity") || seen[key] || len(channel.Values) != len(keys) {
+		if target.ID == 0 || property == "" || (target.Group && property == "opacity") || seen[key] || len(channel.Values) != count {
 			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q has an invalid or repeated %q channel for %q", source.Name, channel.Property, channel.PartID)
 		}
 		seen[key] = true
 		binding := inochiBinding{NodeID: target.ID, Name: property}
-		for _, value := range channel.Values {
+		for i, value := range channel.Values {
 			if !(value >= low && value <= high) {
 				return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q channel %q value is outside [%g, %g]", source.Name, channel.Property, low, high)
 			}
-			binding.Values = append(binding.Values, [1]float32{value})
-			binding.IsSet = append(binding.IsSet, [1]bool{true})
+			if i%ny == 0 {
+				binding.Values = append(binding.Values, append([]float32(nil), channel.Values[i:i+ny]...))
+			}
+			if i%ny == 0 {
+				binding.IsSet = append(binding.IsSet, make([]bool, ny))
+			}
+			binding.IsSet[i/ny][i%ny] = true
 		}
 		parameter.Bindings = append(parameter.Bindings, binding)
 	}
 	deformed := make(map[string]bool, len(source.Deformations))
 	for _, deform := range source.Deformations {
 		target := targets[deform.PartID]
-		if target.MeshVertices == 0 || deformed[deform.PartID] || len(deform.Offsets) != len(keys) {
+		if target.MeshVertices == 0 || deformed[deform.PartID] || len(deform.Offsets) != count {
 			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q needs one deformation per key for a unique gridded part %q", source.Name, deform.PartID)
 		}
 		deformed[deform.PartID] = true
 		binding := inochiBinding{NodeID: target.ID, Name: "deform"}
-		for _, frame := range deform.Offsets {
+		for i, frame := range deform.Offsets {
 			if len(frame) != target.MeshVertices {
 				return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: deformation for %q needs %d vertex offsets per key", deform.PartID, target.MeshVertices)
 			}
@@ -247,8 +367,14 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 				}
 				offsets = append(offsets, [2]float32{offset[0], offset[1]})
 			}
-			binding.DeformValues = append(binding.DeformValues, [1][][2]float32{offsets})
-			binding.IsSet = append(binding.IsSet, [1]bool{true})
+			if i%ny == 0 {
+				binding.DeformValues = append(binding.DeformValues, make([][][2]float32, ny))
+			}
+			binding.DeformValues[i/ny][i%ny] = offsets
+			if i%ny == 0 {
+				binding.IsSet = append(binding.IsSet, make([]bool, ny))
+			}
+			binding.IsSet[i/ny][i%ny] = true
 		}
 		parameter.Bindings = append(parameter.Bindings, binding)
 	}

@@ -1,0 +1,61 @@
+# Inochi2D 工作台
+
+## 打开和预览
+
+Windows 版使用官方 Inochi2D SDK 0.8.7，要求 OpenGL 3.2。工作台通过本地管道连接随包的 `dezirobroso-inochi.exe`。每个同时预览的模型有独立的物理状态，关闭预览时释放。播放器不启动 OBS 或 Session，不读取摄像头，也不监听网络端口。
+
+- 在起始页选「Inochi2D」，或把自带贴图的 0.8 系列 `.inp` 拖进窗口。也可以直接运行 `dezirobroso-workbench.exe model.inp`。绘画工程的导出面板提供「打开 INP 预览」。
+- 选择半身或全身，拖动参数，切换物理。鼠标驱动识别「头部左右」「头部俯仰」及常用英文名。其他命名可用参数滑块或载入时间线。
+- 「并排对照」把第二个模型放在右边。手动模式按同名参数的各自范围映射。真人回放按各模型的 Session 绑定独立映射。导出对照时建议使用两个模型共有的参数名或同一份跟踪输入。
+- 「载入回放」接受下文 JSON。播放中可暂停和逐帧检查。「手动调参」退出时间线。交互播放按时钟取样，较慢的机器可能略过中间帧。要逐样本复核动态，使用「导出透明帧」。它以固定时间步从头渲染，在所选目录下创建新文件夹，保存 PNG 和 `capture.json`。未加载时间线时导出当前参数姿势，物理从初始状态计算。
+- 预览窗口和离线序列不能证明直播环境没有跳帧。交付前在 Inochi Creator 复核绑定，在 Inochi Session 用相同输入复播，参见[动作验收](../skills/dezirobroso-inochi/references/inochi-review.md)。
+
+## 修改已有模型
+
+在「绑定编辑」选部件或物理节点。选「网格顶点」可切换基础网格与已有形变关键点，拖动小视图中的顶点。主画布显示原有关键姿势，小视图显示当前修改。选「挂点位置」调整节点相对父节点的平移。四顶点、完整 UV、没有形变绑定的部件可以细分。替换遮罩会重设该部件的整组遮罩。
+
+每项改完按「加入修改」。可撤销最近一项。另存时顺序执行列表，网格修改在写入前检查基础三角形和独立一维形变的翻折，并对完整二维形变的每个单元采样 25 个位置，报告不涵盖多参数叠加。选择新文件名。单模型编辑时右侧打开候选，保留左侧原件。关闭窗口前需另存，否则临时修改不会写入文件。
+
+工程绑定随版本保存，可在导出面板直接预览。参见[桌宠制作和配准](desktop-pet.md)。单次覆盖仍可使用 `export -format inp -inochi-rig rig.json`。网格和参数配置由工程中的运动部件 ID 定位。原稿改动后可从同一配置重新导出，或用下文同步单张已配准的贴图。
+
+## 命令行与 Agent
+
+```powershell
+dezirobroso inochi-info model.inp
+dezirobroso inochi-edit model.inp
+dezirobroso inochi-edit -node 10000 model.inp
+dezirobroso inochi-edit -recipe changes.json -out edited.inp model.inp
+dezirobroso inochi-render -half -width 1280 -height 1440 -timeline take.json -compare edited.inp -out review model.inp
+dezirobroso capture-check model.inp review/capture.json take.json
+```
+
+`inochi-info` 返回参数范围和 Session 映射。`inochi-edit` 不带修改文件时列出节点，加上节点编号可读取顶点、三角形和关键形态偏移。示例中的摘要、编号和坐标要换成当前模型的值。
+
+```json
+{"model_sha256":"<原件 SHA-256>","changes":[
+  {"node":10000,"field":"opacity","value":0.95},
+  {"node":10000,"field":"deform","parameter":2147483655,"key":[0,0],"vertex":1,"point":[1.5,-2]}
+]}
+```
+
+`key` 和 `vertex` 均从零编号。`deform` 的点是相对基础网格的最终偏移，`vertex` 为基础顶点的绝对坐标。批量修改用 `changes` 数组，输出路径必须尚不存在。不要将临时检查稿覆盖到已验收的模型上。
+
+`take.json` 示例使用参数名，也可以用 `#` 加参数 UUID。一维参数第二项填写默认 Y 值。可直接用 `-pose` 传入单帧的参数对象。
+
+```json
+{"fps":30,"frames":[{"pose":{}},{"pose":{"头部左右":[0.3,0]}},{"pose":{"头部左右":[0.6,0]}}]}
+```
+
+已有真人跟踪数据可使用每帧的 `angles`（侧倾、俯仰、左右，角度制）和 `weights`（Blendshape 名称到数值的映射）。支持 Session 扩展中的 RatioBinding、Head 旋转，以及项目回放约定的 chestLean、shoulderLeft、shoulderRight。阻尼使用工作台的指数平滑近似。其他跟踪器可转换成显式 `pose`。时间线限制为 4–240 fps、最多 216000 帧和 64 MiB，实际可导出的长度还受磁盘空间限制。
+
+## 更新贴图
+
+```powershell
+dezirobroso inochi-sync -node 10009 -source drawing.svg -group spring-cape-back -canvas-width 2048 -crop '[565,583,1474,1091]' -out revised.inp model.inp
+```
+
+使用自包含 SVG，需在 PATH 上有 `resvg`。按原始配准宽度栅格化，裁切坐标从左上角量起，右边和下边不包含在内。仅替换目标专用的 PNG 贴图，保留其他贴图、网格、参数和扩展。共享图集和尺寸不匹配会被拒绝。已有等尺寸透明 PNG 时省略 SVG 的分组和裁切参数。
+
+## 构建
+
+运行 `./packaging/build-inochi.ps1 -Destination out/runtime` 构建原生工作进程。完整 Windows 打包脚本会自动执行这一步。首次构建需要 PowerShell 7、Git、tar 和网络，脚本下载并校验固定版本的 LDC，检出固定提交的 SDK 并通过 DUB 构建。开发时将 `DEZIROBROSO_INOCHI_RUNTIME` 设为工作进程的绝对路径，或将其放在 CLI、工作台程序旁边。安装版不需要 D 编译器。

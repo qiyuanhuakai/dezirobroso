@@ -26,6 +26,7 @@ const (
 var psdSRGB []byte
 
 type PSDLayerInfo struct {
+	Hidden      bool             `json:"hidden,omitempty"`
 	LayerID     string           `json:"layer_id,omitempty"`
 	PartID      string           `json:"part_id,omitempty"`
 	Name        string           `json:"name"`
@@ -136,7 +137,7 @@ func WritePSDAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 		if name == "" {
 			name = layer.ID
 		}
-		info := PSDLayerInfo{LayerID: layer.ID, Name: name, FileID: psdFileID("drawing-layer", layer.ID)}
+		info := PSDLayerInfo{Hidden: layer.Alternate, LayerID: layer.ID, Name: name, FileID: psdFileID("drawing-layer", layer.ID)}
 		if err := doc.add(ctx, layer.ID, info, full, alphaBounds(full)); err != nil {
 			return PSDReport{}, err
 		}
@@ -186,7 +187,7 @@ func (doc *psdDocument) add(ctx context.Context, id string, info PSDLayerInfo, f
 		channelSizes[channel] = 2 + dataSize
 		totalChannelSize += channelSizes[channel]
 	}
-	layer.record = psdLayerRecord(bounds, info.Name, info.FileID, channelSizes, psdPaintLayer)
+	layer.record = psdLayerRecord(bounds, info.Name, info.FileID, channelSizes, psdPaintLayer, info.Hidden)
 	if needsRaw {
 		layer.pixels = image.NewNRGBA(bounds)
 		draw.Draw(layer.pixels, bounds, full, bounds.Min, draw.Src)
@@ -220,7 +221,7 @@ func (doc *psdDocument) addSection(objectID, name string, fileID uint32, kind ps
 	// Empty channels consist of their two-byte compression selector only.
 	const channelBytes = 2
 	empty := image.Rectangle{}
-	record := psdLayerRecord(empty, name, fileID, [4]int{channelBytes, channelBytes, channelBytes, channelBytes}, kind)
+	record := psdLayerRecord(empty, name, fileID, [4]int{channelBytes, channelBytes, channelBytes, channelBytes}, kind, false)
 	return doc.addRecord(objectID, fileID, psdLayer{pixels: image.NewNRGBA(empty), record: record}, 4*channelBytes)
 }
 
@@ -306,7 +307,7 @@ func psdResources() []byte {
 	return append(resource, psdSRGB...) // embedded profile has even length
 }
 
-func psdLayerRecord(r image.Rectangle, name string, fileID uint32, channelSizes [4]int, section psdSectionKind) []byte {
+func psdLayerRecord(r image.Rectangle, name string, fileID uint32, channelSizes [4]int, section psdSectionKind, hidden bool) []byte {
 	be := binary.BigEndian
 	var record []byte
 	for _, edge := range []int{r.Min.Y, r.Min.X, r.Max.Y, r.Max.X} {
@@ -319,6 +320,9 @@ func psdLayerRecord(r image.Rectangle, name string, fileID uint32, channelSizes 
 	}
 	record = append(record, "8BIMnorm"...)
 	flags := byte(0)
+	if hidden {
+		flags |= 2
+	}
 	if section != psdPaintLayer {
 		flags = 0x18 // Flag validity and pixel data irrelevant for a section record.
 	}

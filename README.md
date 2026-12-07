@@ -96,6 +96,12 @@ dezirobroso pixel-review -rule shoulder.json animation.aseprite
 
 `metric` 还可用 `change` 检查像素变化比例、`step` 检查相邻帧中心位移，或 `size` 检查宽度或高度的最大变化比例。`change` 和 `size` 的阈值单位是百分比，`step` 和 `drift` 的单位是原稿像素格。选中图层时，`change` 按两帧可见像素的并集计比例。
 
+## Inochi2D 预览和编辑
+
+可直接打开或拖入自带贴图的 `.inp`。在工作台内调整参数、预览物理、修改网格和关键形态，或加载同一段面捕数据并排对照两份模型。透明 PNG 序列和回放记录可供 Agent 复核。详见[工作台操作、CLI 示例和格式限制](docs/inochi-studio.md)。
+
+Windows 安装版包含官方 Inochi2D SDK 0.8.7 渲染组件，需 OpenGL 3.2。指定 SVG 图层同步需要可在 PATH 找到的 resvg，直接替换等尺寸 PNG 无需额外程序。
+
 ## Inochi2D 直播验收
 
 在桌面工作台打开工程，进入「导出」并选择 Inochi2D 模型或直播包。用「检查已有 INP 网格」选择单独的 `.inp` 文件。用「核对回放记录」依次选择模型和记录 JSON。两项检查都只读，不会启动摄像头或录制软件。
@@ -105,11 +111,19 @@ dezirobroso rig-audit model.inp
 dezirobroso capture-check model.inp capture.json timeline.json
 ```
 
-网格报告会列出风险所在的部件、参数、三角形和归一化轴位置。回放报告会指出模型或输入摘要不符、样本缺失和跳帧。时间线可选，桌面入口仅检查模型和记录。通过后仍需在 Inochi Session 对照真人回放检查脸型、头发遮挡和肩颈连接。详见[制作与验收指南](skills/dezirobroso/references/inochi-review.md)。
+网格报告会列出风险所在的部件、参数、三角形和归一化轴位置。回放报告会指出模型或输入摘要不符、样本缺失和跳帧。时间线可选，桌面入口仅检查模型和记录。通过后仍需在 Inochi Session 对照真人回放检查脸型、头发遮挡和肩颈连接。详见[制作与验收指南](skills/dezirobroso-inochi/references/inochi-review.md)。
 
 ## Agent Skill 和 MCP
 
-把安装目录 `skills\dezirobroso` 复制到 Codex 的用户 skills 目录（通常为 `%USERPROFILE%\.codex\skills`）。重启后用 `$dezirobroso` 调用。也可以从仓库复制同名 [Skill 目录](skills/dezirobroso)。
+从[仓库的 skills 目录](skills)或含有以下目录的安装包中选择需要的文件夹，分别复制到 `%USERPROFILE%\.codex\skills` 下。每个文件夹都应直接包含 `SKILL.md`，并保留其中的 `references`。重启 Codex 后可以按任务自动选择，也可以显式调用。
+
+| 入口 | 适用任务 |
+| --- | --- |
+| [`$dezirobroso`](skills/dezirobroso) | 工程编辑、临摹、线稿和风格诊断、ORA 分层 |
+| [`$dezirobroso-pixel`](skills/dezirobroso-pixel) | 像素画、Aseprite、逐帧动作、分镜检查和视频导出 |
+| [`$dezirobroso-inochi`](skills/dezirobroso-inochi) | Inochi2D 绑定、INP 导出、动作修复和直播验收 |
+
+三个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.0 安装包在 skills 目录分别提供这三个技能。桌宠制作与验收使用 dezirobroso-inochi。
 
 安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -122,6 +136,10 @@ args = ['--workspace', 'D:\Art']
 MCP 会自动找到同一安装中的 CLI。升级时，把原有 MCP 服务项更新为上述配置。生成的文件默认写入画稿工作区下的 `out\agent-workbench`。
 
 参考图和画稿已对齐时，`workbench_review_likeness` 可按面部、发束等自定义区域核对。它分别报告外轮廓、笔线方向与位置、共同可见区域的色差，并输出初稿与修订稿对照。填写 `previous` 可同时核对上一版。
+
+### 查看桌宠动作
+
+安装目录的 `examples` 提供「拾贝手记」与「潮汐灯」的可编辑计划、INP、桌宠包、演示时间线和连帧图。「拾贝手记」还附有分层 SVG。把示例复制到可写目录后，打开工作台中的 `.dzpet`，载入同目录的 `demo.json`，暂停在换手或关节转折处，点击「导出当前帧前后九格图…」。CLI 与 MCP 还可以只看指定区域。详见[桌宠制作与回放](docs/desktop-pet.md)。
 
 ### 直播稿的创作与验收
 
@@ -141,7 +159,7 @@ MCP 会自动找到同一安装中的 CLI。升级时，把原有 MCP 服务项�
 ```powershell
 go test ./cmd/... ./internal/... ./pilot/development/cloth/live
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.2.4
+./packaging/build-windows.ps1 -Version 0.3.0
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.2.4`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.0`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

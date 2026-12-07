@@ -10,9 +10,18 @@ Dezirobroso | Windows x64
 打开自动更新后，工作台启动时检查 GitHub，下载并校验新版本。
 可以选择「安装并重新打开」，也可以正常关闭工作台后让安装器继续。
 
+Inochi2D 模型
+打开或拖入 .inp，选择半身或全身，载入 JSON 时间线，使用并排对照和透明帧导出。
+绑定编辑可修改基础网格、已有关键形态、遮罩、层级、挂点和物理节点。先加入修改，
+再另存新模型。渲染需要 OpenGL 3.2。离线回放使用本地管道，不需要摄像头。
+操作和命令行示例见安装目录 inochi-studio.md。同步 SVG 贴图需另装 resvg。
+
 Agent Skill
-把安装目录 skills\dezirobroso 文件夹复制到 Codex 的用户 skills 目录
-（通常为 %USERPROFILE%\.codex\skills），重启 Codex 后用 $dezirobroso 调用。
+按需把安装目录 skills 下的以下文件夹分别复制到 %USERPROFILE%\.codex\skills，
+保留各自的子目录。重启 Codex 后使用对应入口。
+dezirobroso          $dezirobroso          分层绘画、参考临摹、ORA
+dezirobroso-pixel    $dezirobroso-pixel    像素画、Aseprite、动画分镜
+dezirobroso-inochi   $dezirobroso-inochi   Inochi2D 绑定、直播回放和验收
 Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 
 可选 MCP
@@ -33,3 +42,5 @@ https://github.com/qiyuanhuakai/dezirobroso
 
 界面外观
 在工作台底部选择「平白」或「液态玻璃」。右侧可独立切换深色模式；下次启动会恢复所选外观。
+
+安装目录 examples 下有 shell-notes 和 tide-light。请先复制到可写目录。用工作台打开 .dzpet，载入 demo.json 后可逐帧查看并导出九格图。分层原稿和导出步骤见 desktop-pet.md。

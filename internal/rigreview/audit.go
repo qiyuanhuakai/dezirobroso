@@ -39,12 +39,13 @@ type model struct {
 	Param []parameter
 }
 type Finding struct {
-	Part      string  `json:"part"`
-	ID        uint32  `json:"node_id"`
-	Parameter string  `json:"parameter"`
-	Triangle  int     `json:"triangle"`
-	At        float64 `json:"axis_position"`
-	Ratio     float64 `json:"signed_area_ratio"`
+	Part      string   `json:"part"`
+	ID        uint32   `json:"node_id"`
+	Parameter string   `json:"parameter"`
+	Triangle  int      `json:"triangle"`
+	At        float64  `json:"axis_position"`
+	Ratio     float64  `json:"signed_area_ratio"`
+	AtY       *float64 `json:"axis_position_y,omitempty"`
 }
 type Motion struct {
 	Part      string  `json:"part"`
@@ -57,6 +58,8 @@ type Motion struct {
 	Width     float64 `json:"peak_width_change_pct"`
 }
 type Report struct {
+	Cells    int       `json:"sampled_2d_cells"`
+	Samples  int       `json:"sampled_2d_poses"`
 	Hash     string    `json:"model_sha256"`
 	Parts    int       `json:"parts"`
 	Checked  int       `json:"checked_bindings"`
@@ -86,6 +89,13 @@ func Audit(path string) (Report, error) {
 		return r, e
 	}
 	defer f.Close()
+	return AuditReader(f)
+}
+
+// AuditReader also supports validating in-memory edits before writing them.
+func AuditReader(f io.Reader) (Report, error) {
+	var r Report
+	var e error
 	var head [12]byte
 	if _, e = io.ReadFull(f, head[:]); e != nil || string(head[:8]) != "TRNSRTS\x00" {
 		return r, fmt.Errorf("invalid INP signature")
@@ -109,7 +119,7 @@ func Audit(path string) (Report, error) {
 		return r, e
 	}
 	r.Hash = fmt.Sprintf("%x", h.Sum(nil))
-	r.Scope = "Independent 1D linear deform intervals in local mesh units. Check masks, combined poses, physics and appearance in Inochi Session."
+	r.Scope = "Independent local linear 1D intervals and 5x5 bilinear samples per 2D cell (not exhaustive). Check masks, combined poses, physics and appearance in Inochi Session."
 	parts := map[uint32]*Part{}
 	var visit func(*Part) error
 	visit = func(p *Part) error {
@@ -152,6 +162,12 @@ func Audit(path string) (Report, error) {
 				continue
 			}
 			part := parts[b.Node]
+			if part != nil && len(p.Axis) == 2 && len(p.Axis[0]) >= 2 && len(p.Axis[1]) >= 2 {
+				if err := inspectGrid(&r, part, p, b, &budget); err != nil {
+					return r, err
+				}
+				continue
+			}
 			if part == nil || len(p.Axis) != 2 || len(p.Axis[1]) != 1 || len(p.Axis[0]) < 2 {
 				r.Skipped++
 				continue
@@ -283,7 +299,7 @@ func inspect(r *Report, p *Part, name string, axis []float64, frames [][][][]flo
 				if ratio <= 1e-6 {
 					r.Risks++
 					if len(r.Findings) < 32 {
-						r.Findings = append(r.Findings, Finding{p.Name, p.ID, name, j / 3, axis[k-1] + t*(axis[k]-axis[k-1]), ratio})
+						r.Findings = append(r.Findings, Finding{p.Name, p.ID, name, j / 3, axis[k-1] + t*(axis[k]-axis[k-1]), ratio, nil})
 					}
 				}
 			}
@@ -299,13 +315,17 @@ func (r Report) Summary() string {
 		f := r.Findings[0]
 		s += fmt.Sprintf("先检查 %s · %s · 轴 %.3f · 三角形 %d。", f.Part, f.Parameter, f.At, f.Triangle)
 	}
+	if r.Cells > 0 {
+		s += fmt.Sprintf(" 二维网格采样 %d 个单元，每个单元 25 个位置。", r.Cells)
+	}
 	if r.Checked == 0 {
-		s += "没有可检查的一维形变。"
+		s += "没有可检查的形变。"
 	}
 	return s + " 组合动作和遮挡请在 Session 回放复核。"
 }
 
 type Evidence struct {
+	Controls string         `json:"desktop_controls_sha256,omitempty"`
 	Model    string         `json:"model_sha256"`
 	Timeline string         `json:"timeline_sha256,omitempty"`
 	Dropped  map[string]int `json:"dropped"`
@@ -314,12 +334,21 @@ type Evidence struct {
 	} `json:"feed"`
 }
 type Check struct {
+	ControlsChecked bool     `json:"desktop_controls_checked,omitempty"`
 	Issues          []string `json:"issues"`
 	TimelineChecked bool     `json:"timeline_checked"`
 	Consistent      bool     `json:"consistent"`
 }
 
 func CheckCapture(modelPath, receipt, timeline string) (Check, error) {
+	h, err := digest(modelPath)
+	if err != nil {
+		return Check{}, err
+	}
+	return CheckCaptureDigest(h, "", receipt, timeline)
+}
+
+func CheckCaptureDigest(h, controls, receipt, timeline string) (Check, error) {
 	c := Check{Issues: []string{}}
 	f, err := os.Open(receipt)
 	if err != nil {
@@ -337,9 +366,11 @@ func CheckCapture(modelPath, receipt, timeline string) (Check, error) {
 	if err = json.Unmarshal(buf, &e); err != nil {
 		return c, err
 	}
-	h, err := digest(modelPath)
-	if err != nil {
-		return c, err
+	if controls != "" {
+		c.ControlsChecked = true
+		if !strings.EqualFold(controls, e.Controls) {
+			c.Issues = append(c.Issues, "desktop_controls_sha256 missing or mismatched")
+		}
 	}
 	if !strings.EqualFold(h, e.Model) {
 		c.Issues = append(c.Issues, "model_sha256 mismatch")

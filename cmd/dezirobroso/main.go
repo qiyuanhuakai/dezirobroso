@@ -12,8 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"dezirobroso/internal/inochi"
+	"dezirobroso/internal/petpack"
 	"dezirobroso/internal/pilot"
-	"dezirobroso/internal/rigreview"
 	"dezirobroso/internal/workspace"
 )
 
@@ -21,11 +22,17 @@ const usage = `dezirobroso
   init [-plan FILE] DIRECTORY
   migrate PILOT_JSON DIRECTORY
   capabilities
-  rig-audit MODEL.inp
-  capture-check MODEL.inp RECEIPT.json [TIMELINE.json]
+  inochi-info MODEL.inp|PET.dzpet
+  pet-import [-roles FILE] -out NEW.dzpet MODEL.inp|MODEL.inx
+  inochi-sync -node ID -source SVG_OR_PNG [-group ID -canvas-width N -crop JSON] -out NEW.inp MODEL.inp
+  inochi-edit [-node ID | -recipe REQUEST -out NEW.inp] MODEL.inp
+  inochi-render [-zoom N] [-half] [-width N] [-height N] [-no-physics] [-pose JSON | -timeline FILE | -pet-demo NEW.json | -pet-idle NEW.json] [-compare FILE] -out NEW_DIR MODEL.inp|PET.dzpet
+  inochi-render -strip FRAME [-crop "[x,y,width,height]"] -timeline FILE -out NEW.png MODEL.inp|PET.dzpet
+  rig-audit [-sdk] [-timeline FILE] MODEL.inp|MODEL.inx|PET.dzpet
+  capture-check MODEL.inp|PET.dzpet RECEIPT.json [TIMELINE.json]
   observe [-rev ID] [-from ID] -scope layer:ID|shape:ID|mark:ID [-context PX] -out DIRECTORY PROJECT
   pick (-at X,Y | -points FILE) [-rev ID | -proposal FILE] [-mode full|lineart|base] [-scale N] [-limit N] [-include-occluded] DIRECTORY
-  export -format png|ora|svg|psd|inp|zip|aseprite [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-inochi-stage-zoom N] [-layer ID | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE PROJECT
+  export -format png|ora|svg|psd|inp|dzpet|zip|aseprite [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-allow-controller-loss] [-inochi-stage-zoom N] [-layer ID | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE PROJECT
   plan -request FILE [-timeout DURATION] DIRECTORY
   preview -request FILE [-timeout DURATION] -out CANDIDATE_DIR DIRECTORY
   commit -proposal FILE [-timeout DURATION] DIRECTORY
@@ -75,11 +82,56 @@ func run(args []string) error {
 		return nil
 	}
 	switch args[0] {
-	case "rig-audit":
+	case "pet-import":
+		return runPetImport(args[1:])
+	case "inochi-edit":
+		return runRigEdit(args[1:])
+	case "inochi-sync":
+		return runInochiSync(args[1:])
+	case "inochi-render":
+		return runInochi(args[1:])
+	case "inochi-info":
 		if len(args) != 2 {
-			return errors.New("usage: rig-audit MODEL.inp")
+			return errors.New("usage: inochi-info MODEL.inp")
 		}
-		report, err := rigreview.Audit(args[1])
+		model, err := petpack.Load(args[1])
+		if err != nil {
+			return err
+		}
+		return printJSON(model)
+	case "rig-audit":
+		flags := flag.NewFlagSet("rig-audit", flag.ContinueOnError)
+		sdk := flags.Bool("sdk", false, "sample actual SDK mesh deformation with physics, requires -timeline")
+		take := flags.String("timeline", "", "check combined mesh offsets at each recorded frame")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 1 || *sdk && *take == "" {
+			return errors.New("usage: rig-audit [-sdk -timeline FILE] MODEL.inp|MODEL.inx|PET.dzpet")
+		}
+		if *take != "" {
+			m, err := petpack.Load(flags.Arg(0))
+			if err != nil {
+				return err
+			}
+			t, err := inochi.ReadTimeline(*take)
+			if err != nil {
+				return err
+			}
+			if *sdk {
+				report, err := m.AuditSDK(context.Background(), t)
+				if err != nil {
+					return err
+				}
+				return printJSON(report)
+			}
+			combined, err := m.AuditPoses(t)
+			if err != nil {
+				return err
+			}
+			return printJSON(combined)
+		}
+		report, err := petpack.Audit(flags.Arg(0))
 		if err != nil {
 			return err
 		}
@@ -92,7 +144,7 @@ func run(args []string) error {
 		if len(args) == 4 {
 			timeline = args[3]
 		}
-		report, err := rigreview.CheckCapture(args[1], args[2], timeline)
+		report, err := petpack.CheckCapture(args[1], args[2], timeline)
 		if err != nil {
 			return err
 		}

@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"dezirobroso/internal/petpack"
 	"dezirobroso/internal/pilot"
 )
 
 type ExportOptions struct {
+	AllowControllerLoss                            bool
 	Format, Profile, Revision, Compare, Layer, Out string
 	MotionPart                                     string
 	CubismMeshDump, CubismMeshMap                  string
@@ -53,9 +55,9 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 		return ExportReport{}, errors.New("E_SCHEMA: export requires -out")
 	}
 	drawingPreview := options.Format == "png" && options.MotionPart == ""
-	if options.Proposal != nil && ((!drawingPreview && options.Format != "inp") || options.Revision != "" ||
+	if options.Proposal != nil && ((!drawingPreview && options.Format != "inp" && options.Format != "dzpet") || options.Revision != "" ||
 		options.ExpectedRevision != nil || options.ExpectedProjectID != "") {
-		return ExportReport{}, errors.New("E_SCHEMA: -proposal requires drawing PNG or INP export without a saved revision")
+		return ExportReport{}, errors.New("E_SCHEMA: -proposal requires drawing PNG, INP or dzpet export without a saved revision")
 	}
 	if options.InochiRig != "" && options.Format != "inp" && options.Format != "zip" {
 		return ExportReport{}, errors.New("E_SCHEMA: -inochi-rig requires INP or Inochi2D bundle export")
@@ -64,7 +66,7 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 		return ExportReport{}, errors.New("E_SCHEMA: -motion-part requires PNG and cannot be combined with -layer")
 	}
 	if (options.Format == "ora" || options.Format == "psd" || options.Format == "inp" || options.Format == "zip" ||
-		options.Format == "aseprite") && options.Layer != "" {
+		options.Format == "aseprite" || options.Format == "dzpet") && options.Layer != "" {
 		return ExportReport{}, fmt.Errorf("E_SCHEMA: %s exports the drawing stack", options.Format)
 	}
 	switch options.Format {
@@ -89,6 +91,11 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 		if options.Profile != pilot.InochiProfile {
 			return ExportReport{}, fmt.Errorf("E_UNSUPPORTED_PROFILE: INP profile %q is unavailable", options.Profile)
 		}
+	case "dzpet":
+		if !strings.EqualFold(filepath.Ext(options.Out), ".dzpet") || (options.Profile != "" && options.Profile != petpack.Profile) || options.InochiStageZoom > 1 {
+			return ExportReport{}, errors.New("E_SCHEMA: use a .dzpet file at native stage zoom")
+		}
+		options.Profile = petpack.Profile
 	case "zip":
 		if !strings.EqualFold(filepath.Ext(options.Out), ".zip") {
 			return ExportReport{}, errors.New("E_SCHEMA: Inochi2D bundle requires the .zip file extension")
@@ -108,7 +115,7 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 			return ExportReport{}, errors.New("E_SCHEMA: Aseprite export requires a .aseprite file without a profile")
 		}
 	default:
-		return ExportReport{}, errors.New("E_SCHEMA: export format must be png, ora, svg, psd, inp, zip or aseprite")
+		return ExportReport{}, errors.New("E_SCHEMA: export format must be png, ora, svg, psd, inp, dzpet, zip or aseprite")
 	}
 	scale := options.RasterScale
 	if scale == 0 {
@@ -117,7 +124,7 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 	if scale < 1 || scale > pilot.MaxRasterExportScale {
 		return ExportReport{}, fmt.Errorf("E_SCHEMA: raster scale must be 1 to %d", pilot.MaxRasterExportScale)
 	}
-	inochi := options.Format == "inp" || options.Format == "zip"
+	inochi := options.Format == "dzpet" || options.Format == "inp" || options.Format == "zip"
 	drawingRaster := options.Format == "png" || options.Format == "ora" ||
 		(options.Format == "psd" && options.Profile == pilot.PSDDrawingProfile)
 	if scale != 1 && !drawingRaster && !inochi {
@@ -261,8 +268,11 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 			return ExportReport{}, err
 		}
 		result.PSDReport = &report
-	case "inp", "zip":
+	case "inp", "zip", "dzpet":
 		var rig pilot.InochiRig
+		if rev.Rig != nil {
+			rig = *rev.Rig
+		}
 		if options.InochiRig != "" {
 			file, err := os.Open(options.InochiRig)
 			if err != nil {
@@ -273,11 +283,25 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 				return ExportReport{}, err
 			}
 		}
+		if options.Format != "dzpet" && !options.AllowControllerLoss && rig.HasControllers() {
+			return ExportReport{}, errors.New("E_CONTROLLER_LOSS: INP retains parameter keys but cannot run desktop actions, corrective drivers, attachments or the cloth solver. Export dzpet or select -allow-controller-loss for a controls-only model")
+		}
 		report, err := pilot.WriteInochiAtScale(ctx, &data, rev, rig, scale, stageZoom)
 		if err != nil {
 			return ExportReport{}, err
 		}
+		report.Compatibility = report.CompatibilityFor(rig, options.Format == "dzpet")
 		result.Inochi = &report
+		if options.Format == "dzpet" {
+			if rev.Rig == nil {
+				return ExportReport{}, errors.New("E_INOCHI_RIG: save a rig in the project before exporting a desktop pet")
+			}
+			roles, controls := petpack.FromRig(rig)
+			bundle, err = petpack.BuildWithControls(data.Bytes(), roles, controls)
+			if err != nil {
+				return ExportReport{}, err
+			}
+		}
 		if options.Format == "zip" {
 			bundle, err = buildInochiBundle(rev.Brief.Title, result, rig, data.Bytes())
 			if err != nil {

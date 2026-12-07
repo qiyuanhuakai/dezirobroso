@@ -119,12 +119,26 @@ try {
         throw 'The bundled motion worker could not review transparent captures'
     }
     if ($InochiModel) {
+        '{"fps":30,"frames":[{"pose":{}},{"pose":{}},{"pose":{}}]}' | Set-Content (Join-Path $Workspace 'strip.json') -Encoding utf8NoBOM
+        $strip = Invoke-Tool 'workbench_inochi_strip' @{artifact='model.inp';timeline='strip.json';frame=2;width=240;height=300;crop=@(20,30,180,240)}
+        if ($strip.frames.Count -ne 3 -or $strip.focus -ne 2 -or !(Test-Path -LiteralPath $strip.sheet)) { throw 'MCP motion strip failed' }
         $audit = Invoke-Tool 'workbench_audit_inochi_rig' @{ artifact = 'model.inp' }
         $digest = (Get-FileHash (Join-Path $Workspace 'model.inp') -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($audit.model_sha256 -ne $digest -or $audit.parts -lt 1) { throw 'Rig audit readback failed' }
         @{model_sha256=$digest; feed=@{samples=1}; dropped=@{renderSkippedFrames=1;outputSkippedFrames=0}} | ConvertTo-Json | Set-Content (Join-Path $Workspace 'capture.json') -Encoding utf8NoBOM
         $capture = Invoke-Tool 'workbench_check_inochi_capture' @{ artifact='model.inp'; receipt='capture.json' }
         if ($capture.consistent -or $capture.issues -notcontains 'renderSkippedFrames=1') { throw 'Capture skip not detected' }
+        $info = Invoke-Tool 'workbench_inspect_inochi' @{artifact='model.inp'}
+        if ($info.model_sha256 -ne $digest) { throw 'INP inspection digest mismatch' }
+        $nodes = Invoke-Tool 'workbench_inochi_nodes' @{artifact='model.inp'}
+        $part = $nodes.nodes | Where-Object type -eq Part | Select-Object -First 1
+        if (!$part) { throw 'INP contains no drawable part' }
+        $changed = Invoke-Tool 'workbench_edit_inochi' @{artifact='model.inp';model_sha256=$digest;changes=@(@{node=$part.uuid;field='opacity';value=0.2})}
+        if (!(Test-Path -LiteralPath $changed.file) -or $changed.model_sha256 -eq $digest -or !(Test-Path -LiteralPath $changed.audit)) { throw 'Edit candidate or audit is missing' }
+        $preview = Invoke-Tool 'workbench_render_inochi' @{artifact='model.inp';compare=$changed.file;width=256;height=384}
+        if ($preview.width -ne 512 -or $preview.compare_sha256 -ne $changed.model_sha256 -or !(Test-Path -LiteralPath $preview.first_frame)) { throw 'SDK comparison preview failed' }
+        $match = Invoke-Tool 'workbench_check_inochi_capture' @{artifact='model.inp';receipt=$preview.receipt}
+        if (!$match.consistent) { throw 'Offline render receipt failed verification' }
         $verification = Invoke-Tool 'workbench_verify_inochi' @{ artifact = 'model.inp' }
         if (!$verification.ok) { throw 'The bundled toolkit could not verify the test INP model' }
     }

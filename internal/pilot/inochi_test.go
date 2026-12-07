@@ -6,7 +6,8 @@ import (
 	"encoding/json"
 	"image/color"
 	"image/png"
-	"slices"
+	"reflect"
+
 	"testing"
 )
 
@@ -48,6 +49,22 @@ func TestInochiTextureRegistrationAndMask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rows := report.CompatibilityFor(rig, false)
+	var textures, masks int
+	for _, r := range rows {
+		if r.Outcome == "baked" {
+			textures++
+			if r.Bake == nil || r.Bake.Samples != r.Bake.Crop[2]*r.Bake.Crop[3] || r.Bake.Scale != 1 || r.Bake.MaxError > 0.5 {
+				t.Fatalf("invalid texture metrics %+v", r.Bake)
+			}
+		}
+		if r.Feature == "Mask: "+whiteID && r.Outcome == "direct" {
+			masks++
+		}
+	}
+	if textures != 2 || masks != 1 {
+		t.Fatalf("incomplete report: %+v", rows)
+	}
 	file := out.Bytes()
 	if string(file[:8]) != "TRNSRTS\x00" {
 		t.Fatal("invalid INP magic")
@@ -86,8 +103,8 @@ func TestInochiTextureRegistrationAndMask(t *testing.T) {
 	}
 	binding := payload.Parameters[0].Bindings[0]
 	if binding.NodeID != iris.ID || binding.Name != "transform.t.x" ||
-		!slices.Equal(binding.Values, [][1]float32{{-4}, {0}, {5}}) ||
-		!slices.Equal(binding.IsSet, [][1]bool{{true}, {true}, {true}}) {
+		!reflect.DeepEqual(binding.Values, [][]float32{{-4}, {0}, {5}}) ||
+		!reflect.DeepEqual(binding.IsSet, [][]bool{{true}, {true}, {true}}) {
 		t.Fatalf("incorrect gaze keys: %+v", binding)
 	}
 	if white.Name != "眼白" || iris.Name != "虹膜" || iris.ZSort >= white.ZSort ||

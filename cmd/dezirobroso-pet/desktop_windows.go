@@ -1,0 +1,218 @@
+//go:build windows && amd64
+
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+type placement struct {
+	Pos    pt
+	Height int32
+	DPI    int32 `json:",omitempty"`
+}
+
+func stateFile(path string) string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "dezirobroso", "pets", fmt.Sprintf("%x.json", sha256.Sum256([]byte(abs))))
+}
+
+func (h *host) loadPlacement(path string, explicitSize bool) {
+	data, err := os.ReadFile(path)
+	var saved placement
+	if err != nil || json.Unmarshal(data, &saved) != nil || saved.Height < 180 || saved.Height > 900 {
+		return
+	}
+	size := h.size
+	if !explicitSize {
+		size = pt{saved.Height * 9 / 10, saved.Height}
+	}
+	center := pt{saved.Pos.X + size.X/2, saved.Pos.Y + size.Y/2}
+	if area, ok := workArea(center); ok {
+		h.pos, h.size = fitWorkArea(saved.Pos, size, area), size
+		if !explicitSize && validDPI(saved.DPI) {
+			h.baseHeight, h.baseDPI = size.Y, saved.DPI
+		}
+	}
+}
+
+func (h *host) savePlacement(path string) {
+	if path == "" || os.MkdirAll(filepath.Dir(path), 0700) != nil {
+		return
+	}
+	data, _ := json.Marshal(placement{Pos: h.pos, Height: h.size.Y, DPI: h.dpi})
+	_ = os.WriteFile(path, data, 0600)
+}
+
+// Keep the foot position when changing scale. Allocate first so that a
+// failed allocation leaves the previous surface intact.
+func (h *host) resize(height int32) error {
+	height = max(180, min(900, height))
+	if err := h.resizeSurface(height); err != nil {
+		return err
+	}
+	h.baseHeight, h.baseDPI = h.size.Y, h.dpi
+	h.recoverPosition = true
+	return h.tick()
+}
+
+func (h *host) resizeSurface(height int32) error {
+	if height == h.size.Y {
+		return nil
+	}
+	next := host{size: pt{height * 9 / 10, height}}
+	if err := next.surface(); err != nil {
+		next.release()
+		return err
+	}
+	h.release()
+	h.pos, h.at = scalePosition(h.pos, h.at, h.down, h.size, next.size, h.held)
+	h.size, h.dc, h.dib, h.old, h.pix = next.size, next.dc, next.dib, next.old, next.pix
+	return nil
+}
+
+func validDPI(d int32) bool { return d >= 48 && d <= 960 }
+
+func windowDPI(win uintptr) int32 {
+	get := user.NewProc("GetDpiForWindow")
+	if get.Find() == nil {
+		d, _, _ := get.Call(win)
+		if validDPI(int32(d)) {
+			return int32(d)
+		}
+	}
+	return 96
+}
+
+func workArea(center pt) (rect, bool) {
+	monitor, _, _ := user.NewProc("MonitorFromPoint").Call(uintptr(uint32(center.X))|uintptr(uint32(center.Y))<<32, 2)
+	var info struct {
+		Size          uint32
+		Monitor, Work rect
+		Flags         uint32
+	}
+	info.Size = uint32(unsafe.Sizeof(info))
+	ok, _, _ := user.NewProc("GetMonitorInfoW").Call(monitor, uintptr(unsafe.Pointer(&info)))
+	a := info.Work
+	return a, ok != 0 && a.R > a.L && a.B > a.T
+}
+
+func fitWorkArea(pos, size pt, area rect) pt {
+	return pt{max(area.L, min(area.R-size.X, pos.X)), max(area.T, min(area.B-size.Y, pos.Y))}
+}
+
+func scalePosition(pos, at, down, old, next pt, held bool) (pt, pt) {
+	if !held {
+		return pt{pos.X + old.X/2 - next.X/2, pos.Y + old.Y - next.Y}, at
+	}
+	// Keep the grabbed texture location below the cursor, including on
+	// monitors with negative coordinates. Rebase later drag deltas too.
+	x, y := down.X-at.X, down.Y-at.Y
+	dx, dy := x-(x*next.X+old.X/2)/old.X, y-(y*next.Y+old.Y/2)/old.Y
+	return pt{pos.X + dx, pos.Y + dy}, pt{at.X + dx, at.Y + dy}
+}
+
+func scaledHeight(base, from, to int32) int32 {
+	if !validDPI(from) || !validDPI(to) {
+		return base
+	}
+	return max(180, min(900, (base*to+from/2)/from))
+}
+
+// Recreate the DIB on the next visible frame. A DPI notification may
+// arrive synchronously from SetWindowPos or UpdateLayeredWindow.
+func (h *host) applyLayout() error {
+	if validDPI(h.pendingDPI) {
+		d := h.pendingDPI
+		h.pendingDPI = 0
+		if err := h.resizeSurface(scaledHeight(h.baseHeight, h.baseDPI, d)); err != nil {
+			return err
+		}
+		h.dpi = d
+		h.recoverPosition = true
+	}
+	if h.recoverPosition && !h.held {
+		center := pt{h.pos.X + h.size.X/2, h.pos.Y + h.size.Y/2}
+		if area, ok := workArea(center); ok {
+			h.pos = fitWorkArea(h.pos, h.size, area)
+		}
+		h.recoverPosition = false
+	}
+	return nil
+}
+
+const trayEvent = 0x8001
+
+// NOTIFYICONDATAW v2 through the tooltip. cbSize uses the v1-compatible
+// prefix ending at the first 64 UTF-16 characters of szTip.
+type trayIcon struct {
+	Size                uint32
+	Window              uintptr
+	ID, Flags, Callback uint32
+	Icon                uintptr
+	Tip                 [64]uint16
+}
+
+func (h *host) tray(op uintptr) bool {
+	icon, _, _ := user.NewProc("LoadIconW").Call(0, 32512)
+	n := trayIcon{Window: h.hwnd, ID: 1, Flags: 7, Callback: trayEvent, Icon: icon}
+	n.Size = uint32(unsafe.Sizeof(n))
+	copy(n.Tip[:], syscall.StringToUTF16("Dezirobroso · 桌宠"))
+	ok, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("Shell_NotifyIconW").Call(op, uintptr(unsafe.Pointer(&n)))
+	return ok != 0
+}
+
+// A single outstanding frame avoids both WM_TIMER rounding (33 ms can
+// become 47 ms) and accumulating a queue when rendering is slow.
+// Only the window thread accesses the host. Ignore already posted callbacks
+// after a visibility, session, or cadence change.
+const frameEvent = 0x8000 + 71
+
+func (h *host) stopFrame() {
+	h.generation++
+	if h.timer != nil {
+		h.timer.Stop()
+		h.timer = nil
+	}
+}
+
+func (h *host) schedule() {
+	h.stopFrame()
+	if h.hidden || h.suspended || h.locked {
+		return
+	}
+	period := time.Second / 30
+	if h.asleep {
+		period = time.Second / 10
+	}
+	win, generation := h.hwnd, h.generation
+	h.timer = time.AfterFunc(period, func() {
+		postMessage.Call(win, frameEvent, generation, 0)
+	})
+}
+
+func (h *host) toggleVisible() {
+	h.hidden = !h.hidden
+	if h.hidden {
+		user.NewProc("ShowWindow").Call(h.hwnd, 0)
+	} else {
+		h.last = time.Time{}
+		h.pin()
+		user.NewProc("ShowWindow").Call(h.hwnd, 4)
+	}
+	h.schedule()
+}

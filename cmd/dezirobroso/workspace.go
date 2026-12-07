@@ -82,13 +82,14 @@ func runWorkspace(args []string) error {
 		cmd.StringVar(&pickOptions.Mode, "mode", "full", "full, lineart or base")
 		cmd.IntVar(&pickOptions.Scale, "scale", 1, "sample the drawing at an integer multiple of the canvas")
 	case "export":
-		cmd.StringVar(&export.Format, "format", "", "png, ora, svg, psd, inp, zip (Inochi2D bundle) or aseprite")
+		cmd.StringVar(&export.Format, "format", "", "png, ora, svg, psd, inp, dzpet, zip (Inochi2D bundle) or aseprite")
 		cmd.StringVar(&export.Profile, "profile", "", "SVG, PSD or INP profile")
 		cmd.StringVar(&export.Revision, "rev", "", "revision (default current)")
 		cmd.StringVar(&proposalFile, "proposal", "", "frozen proposal to export as a drawing PNG or INP preview")
 		cmd.StringVar(&export.Compare, "compare-rev", "", "motion PSD comparison revision")
 		cmd.StringVar(&export.CubismMeshDump, "cubism-mesh-dump", "", "legacy Cubism: neutral ArtMesh triangle dump for coverage")
 		cmd.StringVar(&export.CubismMeshMap, "cubism-mesh-map", "", "legacy Cubism: map motion part IDs to ArtMesh IDs")
+		cmd.BoolVar(&export.AllowControllerLoss, "allow-controller-loss", false, "export parameter keys without desktop actions, corrective drivers or cloth simulation")
 		cmd.StringVar(&export.InochiRig, "inochi-rig", "", "JSON with Inochi2D pose keys and Session tracking")
 		cmd.IntVar(&export.InochiStageZoom, "inochi-stage-zoom", 1, "Inochi Session stage zoom, 1 or 2")
 		cmd.StringVar(&export.Layer, "layer", "", "drawing layer for PNG or SVG")
@@ -367,7 +368,7 @@ func runWorkspace(args []string) error {
 			InochiTrackingKinds     []string             `json:"inp_tracking_kinds"`
 			ZIPProfiles             []string             `json:"zip_profiles"`
 		}{
-			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion", "edit_path_length", "set_path", "translate_path", "scale_path", "add_shape", "add_layer", "add_marks", "remove_mark", "remove_layer", "set_layer_lock", "set_pressure_stroke", "set_hatch", "set_dry_brush", "reseed", "set_motion_parts"},
+			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion", "edit_path_length", "set_path", "translate_path", "scale_path", "add_shape", "add_layer", "add_marks", "remove_mark", "remove_layer", "set_layer_lock", "set_pressure_stroke", "set_hatch", "set_dry_brush", "reseed", "set_motion_parts", "set_inochi_rig", "clear_inochi_rig"},
 			RequestOperationLimit: workspace.MaxRequestOperations, DeclaredWriteIDLimit: workspace.MaxDeclaredWriteIDs,
 			MaxCanvasDimension: pilot.MaxCanvasDimension, PathCoordinateLimit: pilot.PathCoordinateLimit,
 			BrushCoordinateLimit: pilot.BrushCoordinateLimit,
@@ -397,7 +398,7 @@ func runWorkspace(args []string) error {
 			MotionPartPNG:           true,
 			DrawingRasterScaleMax:   pilot.MaxRasterExportScale,
 			MotionPSDMeshCoverage:   true,
-			ExportFormats:           []string{"png", "ora", "svg", "psd", "inp", "zip", "aseprite"}, SVGProfiles: []string{pilot.SVGStrictVector, pilot.SVGHybrid},
+			ExportFormats:           []string{"png", "ora", "svg", "psd", "inp", "zip", "aseprite", "dzpet"}, SVGProfiles: []string{pilot.SVGStrictVector, pilot.SVGHybrid},
 			SVGOutputLimit: pilot.MaxSVGBytes,
 			PSDProfiles:    []string{pilot.PSDDrawingProfile, pilot.PSDCubismProfile}, PSDOutputLimit: pilot.MaxPSDBytes,
 			InochiProfiles: []string{pilot.InochiProfile}, InochiOutputLimit: pilot.MaxInochiBytes,

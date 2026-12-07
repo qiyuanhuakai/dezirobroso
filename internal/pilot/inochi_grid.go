@@ -1,6 +1,14 @@
 package pilot
 
 func (grid InochiGrid) mesh(x0, y0, x1, y1 float64) inochiMesh {
+	if t := grid.Topology; t != nil {
+		m := inochiMesh{Vertices: make([]float64, len(t.XY)), UV: t.UV, Indices: t.Indices}
+		for i := 0; i < len(t.XY); i += 2 {
+			m.Vertices[i] = x0 + t.XY[i]*(x1-x0)
+			m.Vertices[i+1] = y0 + t.XY[i+1]*(y1-y0)
+		}
+		return m
+	}
 	vertexCount := grid.Rows * grid.Columns
 	mesh := inochiMesh{
 		Vertices: make([]float64, 0, vertexCount*2),

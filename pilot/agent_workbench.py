@@ -46,6 +46,8 @@ from reference_project import (
 from reference_registration import register_reference
 from study_reentry import review_paint_replay, saved_paint_layer, split_study_plan
 import suggest_paint_color
+from pet_authoring import accessory_template, repair_folds
+from pet_rig import attach_part, contour_mesh, edit_mesh, transfer_shape
 from wardrobe_review import compare_wardrobe
 
 
@@ -263,6 +265,7 @@ def make_server(workspace):
             "workspace": str(workspace.root),
             "artifacts": str(workspace.artifacts),
             "animation_backend": "inochi2d",
+            "inochi_renderer_available": workspace.engine.with_name("dezirobroso-inochi.exe").is_file(),
             "engine": engine,
             "inochi_toolkit_available": importlib.util.find_spec("inochi2d_toolkit") is not None,
             "live_cloth_driver_available": workspace.engine.with_name(
@@ -602,7 +605,7 @@ def make_server(workspace):
         return {
             **fields(drawing, "project_id", "revision_id", "revision", "layout", "canvas", "status",
                      "render_profile", "export_ready", "stages", "paint_study", "paint_study_stage"),
-            **fields(motion, "motion_parts"),
+            **fields(motion, "motion_parts", "inochi_rig"),
         }
 
     @mcp.tool()
@@ -1396,10 +1399,10 @@ def make_server(workspace):
 
     @mcp.tool()
     def workbench_export_drawing(
-        project: str, format: Literal["png", "ora", "psd"], revision: str | None = None, scale: int = 1,
+        project: str, format: Literal["png", "ora", "psd", "svg"], revision: str | None = None, scale: int = 1,
         layer: str | None = None,
     ) -> dict[str, Any]:
-        """Render PNG, layered ORA or PSD from source geometry at 1–4×.
+        """Render PNG, layered ORA or PSD at 1–4×, or strict vector SVG at 1×.
 
         ORA and PSD keep saved painting object groups. A layer can be selected for PNG.
         """
@@ -1417,31 +1420,205 @@ def make_server(workspace):
 
     @mcp.tool()
     def workbench_preview_inochi(project: str, proposal: str, rig: str | None = None,
-                               scale: int = 1, stage_zoom: int = 1) -> dict[str, Any]:
-        """Export a frozen, current edit as a trial model.inp for Inochi Session without committing it."""
+                               scale: int = 1, stage_zoom: int = 1, pose: dict[str, list[float]] | None = None,
+                               timeline: str | None = None, width: int = 640, height: int = 800,
+                               render: bool = True) -> dict[str, Any]:
+        """Preview a frozen proposal as INP and transparent PNGs. Use pose or timeline, or render=False for INP only."""
         project_path, frozen = workspace.path(project), workspace.path(proposal)
         flags = ("-inochi-rig", workspace.path(rig)) if rig else ()
         out = workspace.output("inochi-preview")
-        result = workspace.run("export", "-format", "inp", "-timeout", "3m", "-proposal", frozen,
+        result = workspace.run("export", "-format", "inp", "-allow-controller-loss", "-timeout", "3m", "-proposal", frozen,
                                "-scale", scale, "-inochi-stage-zoom", stage_zoom,
                                *flags, "-out", out / "preview.inp", project_path)
         report = out / "export.json"
         write_json(report, result)
+        preview = workbench_render_inochi(str(out / "preview.inp"), pose=pose, timeline=timeline,
+                                          width=width, height=height) if render else None
         return {
-            "report": str(report),
+            "report": str(report), "render": preview,
             **fields(result, "path", "project_id", "base", "candidate_digest", "blob_sha256"),
             **fields(result["inochi"], "canvas_px", "raster_scale", "stage_zoom", "parameter_count", "tracking_binding_count"),
         }
 
     @mcp.tool()
+    def workbench_preview_pet_accessory(
+        project: str, parts: dict[str, str], anchor: list[float], strength: float = .08,
+        mirror: bool = False,
+    ) -> dict[str, Any]:
+        """Bind a hanging ornament with editable tap motion. Map support and ornament to enabled part IDs.
+        Anchor is normalized XY on the support. Mirror reflects the anchor and the swing direction.
+        This template replaces an existing generated attachment on the same ornament.
+        """
+        state = workbench_inspect(project)
+        enabled = {part["id"] for part in state["motion_parts"] if part["export_enabled"]}
+        if set(parts.values()) - enabled or not state.get("inochi_rig"):
+            raise ValueError("Choose enabled parts of a saved rig")
+        rig, assignment = accessory_template(state["inochi_rig"], parts, anchor, strength=strength, mirror=mirror)
+        proposal = preview_pet_rig(project, state, rig, {assignment["parameter"]: [1, 0]})
+        package = proposal["preview"]["path"]
+        motion = workbench_render_inochi(package, pet_demo=True, width=360, height=400)
+        return {**proposal, "assignment": assignment, "motion": motion}
+
+    @mcp.tool()
+    def workbench_preview_pet_repair(project: str, minimum_ratio: float = .08) -> dict[str, Any]:
+        """Audit the saved rig and preview a reversible reduction of folded deformation fields.
+        The comparison is original on the left, candidate on the right. No edits are committed.
+        Each pass processes the first 32 independent local findings. Review remaining risks and skipped bindings.
+        """
+        state = workbench_inspect(project)
+        if not state.get("inochi_rig"):
+            raise ValueError("Save a rig before checking its deformation keys")
+        out = workspace.output("pet-repair")
+        path = workspace.path(project)
+        rev = state["revision_id"]
+        base = workspace.run("export", "-format", "inp", "-allow-controller-loss", "-rev", rev,
+                             "-out", out / "before.inp", path)
+        before = workspace.run("rig-audit", out / "before.inp")
+        write_json(out / "before.json", before)
+        if before["model_sha256"] != base["blob_sha256"] or base["revision"] != state["revision"]:
+            raise ValueError("The audit does not match the requested revision")
+        ids = {p["node_id"]: p["part_id"] for p in base["inochi"]["parts"]}
+        rig, changes, skipped, frames = repair_folds(state["inochi_rig"], before, ids, floor=minimum_ratio)
+        result = {"before": str(out / "before.json"), "risks_before": before["at_risk_intervals"],
+                  "unsupported": before["unsupported_bindings"], "changes": changes, "skipped": skipped,
+                  "scope": before["scope"], "base": state["revision"]}
+        if not changes:
+            return {**result, "status": "no_candidate"}
+        proposal = preview_pet_rig(project, state, rig, frames[0]["pose"])
+        workspace.run("export", "-format", "inp", "-allow-controller-loss",
+                      "-proposal", workspace.path(proposal["proposal_path"]), "-out", out / "after.inp", path)
+        after = workspace.run("rig-audit", out / "after.inp")
+        write_json(out / "after.json", after)
+        if (after["at_risk_intervals"] >= before["at_risk_intervals"]
+                or after["unsupported_bindings"] != before["unsupported_bindings"]
+                or after["checked_bindings"] != before["checked_bindings"]):
+            raise ValueError("Recheck failed to confirm improvement with equal coverage")
+        original = workbench_export_pet(project, revision=rev)
+        write_json(out / "findings.json", {"fps": 30, "frames": frames})
+        pair = workbench_render_inochi(original["path"], timeline=str(out / "findings.json"),
+                                      compare=proposal["preview"]["path"], width=480, height=540, physics=False)
+        return {**proposal, **result, "after": str(out / "after.json"),
+                "risks_after": after["at_risk_intervals"], "comparison": pair,
+                "timeline": str(out / "findings.json")}
+
+    @mcp.tool()
+    def workbench_restore_revision(project: str, project_id: str, base: dict[str, Any],
+                                   source: dict[str, Any], request_id: str) -> dict[str, Any]:
+        """Append a restored revision after explicit selection. Base and source are exact inspect revision
+        objects (number and blob_sha256). Reuse request_id to retry the identical restore.
+        """
+        document = workspace.output("restore") / "request.json"
+        write_json(document, {"protocol_version": "0.1", "project_id": project_id, "request_id": request_id,
+                              "base": base, "source": source})
+        return workspace.run("restore", "-request", document, workspace.path(project))
+
+    @mcp.tool()
+    def workbench_preview_pet_attachment(
+        project: str, source_part: str, target_part: str, point: list[float],
+        travel: float = 32.0, pose: dict[str, list[float]] | None = None,
+    ) -> dict[str, Any]:
+        """Attach an accessory pivot to a point on another animated part, preserving the rest offset.
+        Point uses normalized coordinates in the source crop. Travel is the per-axis limit in art pixels.
+        """
+        state = workbench_inspect(project)
+        enabled = {p["id"] for p in state["motion_parts"] if p["export_enabled"]}
+        if {source_part, target_part} - enabled:
+            raise ValueError("Select two enabled parts")
+        rig = attach_part(state["inochi_rig"], source_part, target_part, point, travel)
+        return preview_pet_rig(project, state, rig, pose)
+
+    @mcp.tool()
+    def workbench_preview_pet_shape(
+        project: str, parameter: str, source_part: str, target_part: str,
+        mirror: bool = False, anchor: dict[str, float] | None = None,
+        vertices: list[int] | None = None, center: list[float] | None = None,
+        radius: float = 1.0, strength: float = 1.0,
+        pose: dict[str, list[float]] | None = None,
+    ) -> dict[str, Any]:
+        """Transfer all keys of a parameter by stable ID. Optionally pin a seam to weighted vertex IDs
+        on one triangle. This bakes local offsets only. Check that both parts share the same frame.
+        """
+        state = workbench_inspect(project)
+        enabled = {p["id"] for p in state["motion_parts"] if p["export_enabled"]}
+        if {source_part, target_part} - enabled:
+            raise ValueError("Select enabled motion parts")
+        weights = None if anchor is None else {int(k): w for k, w in anchor.items()}
+        rig = transfer_shape(state["inochi_rig"], parameter, source_part, target_part,
+                             mirror=mirror, anchor=weights, vertices=vertices, center=center,
+                             radius=radius, strength=strength)
+        if pose is None:
+            param = next(p for p in rig["parameters"] if p["id"] == parameter)
+            pose = {param["name"]: [param.get("keys", [-1, 0, 1])[-1], param.get("keys_y", [0])[-1]]}
+        return preview_pet_rig(project, state, rig, pose)
+
+    @mcp.tool()
+    def workbench_preview_pet_mesh(
+        project: str, part_id: str, triangles: list[int] | None = None,
+        mirror: bool = False, free_vertices: list[int] | None = None, travel: float = 5.0,
+        contour: list[list[float]] | None = None,
+        pose: dict[str, list[float]] | None = None,
+    ) -> dict[str, Any]:
+        """Refine selected triangles, mirror the deformation field and optionally pin all but free_vertices.
+        Re-register the mesh and preview an editable rig proposal. Cloth responds in the desktop host.
+        """
+        state = workbench_inspect(project)
+        if part_id not in {p["id"] for p in state["motion_parts"] if p["export_enabled"]}:
+            raise ValueError("Select an enabled motion part")
+        if not state.get("inochi_rig"):
+            raise ValueError("Save a project rig first")
+        source = state["inochi_rig"]
+        if contour is not None:
+            source = contour_mesh(source, part_id, contour)
+        rig = edit_mesh(source, part_id, triangles or [], mirror, free_vertices or [], travel)
+        return preview_pet_rig(project, state, rig, pose)
+
+    def preview_pet_rig(project, state, rig, pose):
+        proposal = workbench_preview_edit(project, {
+            "protocol_version": "0.1", "project_id": state["project_id"], "request_id": uuid4().hex,
+            "base_revision": state["revision"]["number"], "allowed_write_ids": ["inochi-rig"],
+            "ops": [{"op": "set_inochi_rig", "part_id": "inochi-rig", "inochi_rig": rig}],
+        })
+        out = workspace.output("pet-proposal")
+        package = workspace.run("export", "-format", "dzpet", "-proposal", workspace.path(proposal["proposal_path"]),
+                                "-timeout", "3m", "-out", out / "preview.dzpet", workspace.path(project))
+        write_json(out / "export.json", package)
+        render = workbench_render_inochi(package["path"], pose=pose, width=640, height=800)
+        return {**proposal, "preview": {"path": package["path"], "render": render, "report": str(out / "export.json")}}
+
+    @mcp.tool()
+    def workbench_import_pet(artifact: str, roles: dict[str, str] | None = None) -> dict[str, Any]:
+        """Check a trusted INP or Creator INX at seven poses and wrap it unchanged in a desktop package.
+        Optional roles use unique parameter names or #UUID. HeadXY controls yaw and pitch, EyeOpenLeft/Right close toward the minimum. No source art is reconstructed.
+        """
+        out = workspace.output("pet-import")
+        flags = []
+        if roles is not None:
+            write_json(out / "roles.json", roles)
+            flags = ["-roles", out / "roles.json"]
+        result = workspace.run("pet-import", *flags, "-out", out / "model.dzpet", workspace.path(artifact))
+        write_json(out / "report.json", result)
+        return {**result, "report": str(out / "report.json")}
+
+    @mcp.tool()
+    def workbench_export_pet(project: str, revision: str | None = None, scale: int = 1) -> dict[str, Any]:
+        """Compile the saved revision and desktop control assignments into a standalone .dzpet."""
+        out = workspace.output("desktop-pet")
+        result = workspace.run("export", "-format", "dzpet", "-scale", scale, "-timeout", "3m",
+                               *with_revision(revision), "-out", out / "character.dzpet", workspace.path(project))
+        write_json(out / "export.json", result)
+        return {"report": str(out / "export.json"), **fields(result, "path", "profile", "revision_id", "blob_sha256")}
+
+    @mcp.tool()
     def workbench_export_inochi(
         project: str, rig: str | None = None, revision: str | None = None, bundle: bool = True,
-        scale: int = 1, stage_zoom: int = 1,
+        scale: int = 1, stage_zoom: int = 1, allow_controller_loss: bool = False,
     ) -> dict[str, Any]:
-        """Export a saved revision as an Inochi2D model or stream bundle with optional tracking rig."""
+        """Export a revision as INP or stream bundle. allow_controller_loss keeps keys without desktop actions, corrective drivers or cloth simulation."""
         path = workspace.path(project)
         flags = ("-inochi-rig", workspace.path(rig)) if rig else ()
         out = workspace.output("inochi")
+        if allow_controller_loss:
+            flags += ("-allow-controller-loss",)
         kind = "zip" if bundle else "inp"
         destination = out / ("model." + kind)
         result = workspace.run("export", "-format", kind, "-timeout", "3m", *with_revision(revision),
@@ -1568,7 +1745,7 @@ def make_server(workspace):
         path = out / "rig.json"
         write_json(path, updated)
         if proposal is not None:
-            trial = workbench_preview_inochi(project, proposal, str(path), scale=scale, stage_zoom=stage_zoom)
+            trial = workbench_preview_inochi(project, proposal, str(path), scale=scale, stage_zoom=stage_zoom, render=False)
         else:
             trial = workbench_export_inochi(project, str(path), revision, bundle=False, scale=scale, stage_zoom=stage_zoom)
         report = out / "retarget.json"
@@ -1600,9 +1777,198 @@ def make_server(workspace):
         return {"report": str(report_path), **report}
 
     @mcp.tool()
-    def workbench_audit_inochi_rig(artifact: str) -> dict[str, Any]:
-        """Check 1D local mesh intervals for folds, collapse and part travel. Inspect unsupported_bindings and review combinations in Session."""
-        return workspace.run("rig-audit", workspace.path(artifact))
+    def workbench_inochi_nodes(artifact: str, node: int | None = None) -> dict[str, Any]:
+        """List INP nodes, or inspect one node by UUID with its vertices, UV coordinates and triangles."""
+        flags = ["-node", node] if node is not None else []
+        return workspace.run("inochi-edit", *flags, workspace.path(artifact))
+
+    @mcp.tool()
+    def workbench_edit_inochi(artifact: str, model_sha256: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
+        """Create a separate INP candidate and run a mesh audit. Changes use node UUID and field:
+        opacity/zsort/frequency/angle_damping/length_damping/gravity/length use value,
+        anchor or vertex use point [x,y], vertex needs a zero-based vertex index.
+        For deform also supply parameter UUID and key [xIndex,yIndex]; point is the absolute offset.
+        masks takes masks [{source,mode}], grid takes grid [nx,ny] for an unrigged quad.
+        """
+        source = workspace.path(artifact)
+        out = workspace.output("inochi-edit")
+        request = out / "changes.json"
+        write_json(request, {"model_sha256": model_sha256, "changes": changes})
+        candidate = out / "model.inp"
+        result = workspace.run("inochi-edit", "-recipe", request, "-out", candidate, source)
+        audit = workspace.run("rig-audit", candidate)
+        write_json(out / "audit.json", audit)
+        return {**result, "recipe": str(request), "audit": str(out / "audit.json"),
+                "at_risk_intervals": audit["at_risk_intervals"],
+                "unsupported_bindings": audit["unsupported_bindings"]}
+
+    @mcp.tool()
+    def workbench_sync_inochi_texture(
+        artifact: str, model_sha256: str, node: int, source: str,
+        group: str = "", canvas_width: int = 0, crop: tuple[int, int, int, int] | None = None,
+    ) -> dict[str, Any]:
+        """Replace one dedicated INP Part texture from a same-sized PNG or registered SVG group.
+        SVG uses resvg and [left,top,right,bottom] raster coordinates on the original page.
+        Only use trusted, self-contained SVGs. Returns a new model; shared slots are rejected.
+        """
+        flags = ["-base", model_sha256, "-node", node, "-source", workspace.path(source)]
+        if group:
+            flags.extend(["-group", group])
+        if canvas_width:
+            flags.extend(["-canvas-width", canvas_width])
+        if crop:
+            flags.extend(["-crop", json.dumps(crop)])
+        out = workspace.output("inochi-sync") / "model.inp"
+        return workspace.run("inochi-sync", *flags, "-out", out, workspace.path(artifact))
+
+    @mcp.tool()
+    def workbench_sweep_inochi(
+        artifact: str, parameters: list[str], regions: dict[str, tuple[int, int, int, int]],
+        attachments: dict[str, dict[str, Any]] | None = None,
+        width: int = 720, height: int = 780, half: bool = True,
+        combinations: list[dict[str, list[float]]] | None = None,
+    ) -> dict[str, Any]:
+        """Render each selected parameter from neutral to both extremes, review seams and attachment motion.
+        Select 1..6 exact names. Scan both axes and each 2D cell center, plus explicit combinations.
+        Finite samples only, physics disabled.
+        """
+        if not 1 <= len(parameters) <= 6 or len(set(parameters)) != len(parameters):
+            raise ValueError("Choose 1..6 unique parameter names")
+        info = workbench_inspect_inochi(artifact)
+        frames = [{"pose": {}}]
+        labels = []
+        for name in parameters:
+            matches = [p for p in info["param"] if p["name"] == name]
+            if len(matches) != 1:
+                raise ValueError(f"Missing or ambiguous parameter {name}")
+            p = matches[0]
+            for axis in range(2 if p["is_vec2"] else 1):
+                for side in ("min", "max"):
+                    target = p[side][axis]
+                    if target == p["defaults"][axis]:
+                        continue
+                    for step in (0.5, 1.0, 0.5, 0.0):
+                        point = list(p["defaults"])
+                        point[axis] += step * (target - point[axis])
+                        frames.append({"pose": {name: point}})
+                        labels.append({"parameter": name, "axis": axis, "value": point[axis]})
+            if p["is_vec2"]:
+                axes = p.get("axis_points")
+                if not axes or len(axes) != 2 or min(map(len, axes)) < 2:
+                    raise ValueError(f"Missing 2D key grid for {name}")
+                if (len(axes[0])-1)*(len(axes[1])-1) > 128:
+                    raise ValueError("More than 128 cells, use an explicit timeline")
+                for i, (x, xx) in enumerate(zip(axes[0], axes[0][1:])):
+                    for j, (y, yy) in enumerate(zip(axes[1], axes[1][1:])):
+                        point = [p["min"][k] + v*(p["max"][k]-p["min"][k])
+                                 for k, v in enumerate(((x+xx)/2, (y+yy)/2))]
+                        frames.append({"pose": {name: point}})
+                        labels.append({"parameter": name, "cell": [i, j], "center": point})
+        if len(combinations or []) > 64:
+            raise ValueError("Choose at most 64 combinations")
+        for pose in combinations or []:
+            if not pose or any(len(value) != 2 for value in pose.values()):
+                raise ValueError("Expected nonempty poses with [x,y] pairs")
+            frames.append({"pose": pose})
+            labels.append({"combination": pose})
+        if not labels:
+            raise ValueError("Selected parameters have no travel")
+        if width * height * len(frames) > 64_000_000:
+            raise ValueError("Reduce resolution or scan fewer parameters (64 MP total)")
+        root = workspace.output("inochi-sweep")
+        timeline = root / "timeline.json"
+        write_json(timeline, {"fps": 30, "frames": frames})
+        render = workbench_render_inochi(artifact, timeline=str(timeline), width=width, height=height,
+                                         half=half, physics=False)
+        if render["model_sha256"] != info["model_sha256"]:
+            raise ValueError("The model changed during the scan")
+        directory = Path(render["directory"])
+        poses = {f"pose-{i:03}": str(directory / f"{i:06}.png") for i in range(2, len(frames)+1)}
+        track = dict(zip(poses, labels))
+        write_json(root / "poses.json", track)
+        review = workbench_review_motion(render["first_frame"], poses, regions, attachments)
+        write_json(root / "review.json", review)
+        return {"render": render, "poses": str(root / "poses.json"), "review": str(root / "review.json"),
+                "evidence": review.get("evidence"), "timeline": str(timeline), "samples": len(frames),
+                "coverage": {"cell_centers": sum("cell" in x for x in labels),
+                             "combinations": len(combinations or []), "exhaustive": False}}
+
+    @mcp.tool()
+    def workbench_inspect_inochi(artifact: str) -> dict[str, Any]:
+        """Read the INP hash, parameter names, limits, IDs and embedded Session bindings."""
+        return workspace.run("inochi-info", workspace.path(artifact))
+
+    @mcp.tool()
+    def workbench_render_inochi(
+        artifact: str, pose: dict[str, list[float]] | None = None,
+        timeline: str | None = None, compare: str | None = None,
+        width: int = 1280, height: int = 1440, half: bool = False, physics: bool = True,
+        pet_demo: bool = False,
+    ) -> dict[str, Any]:
+        """Render transparent PNGs with the local Inochi2D SDK. Use [x,y] pairs by parameter name or #UUID,
+        or a timeline JSON with fps and frames (pose, or angles and weights). Optional right-hand comparison.
+        Set pet_demo for a .dzpet desktop animation with a replayable timeline.
+        Offline results do not verify realtime Session tracking or performance.
+        """
+        if pose is not None and timeline is not None:
+            raise ValueError("Choose pose or timeline")
+        if not (1 <= width <= 4096 and 1 <= height <= 4096):
+            raise ValueError("Expected 1..4096 pixels per side")
+        if pose is not None and any(len(pair) != 2 for pair in pose.values()):
+            raise ValueError("Expected [x, y] per parameter")
+        flags = ["-width", width, "-height", height]
+        if half:
+            flags.append("-half")
+        if not physics:
+            flags.append("-no-physics")
+        if timeline is not None:
+            flags.extend(["-timeline", workspace.path(timeline)])
+        elif pose is not None:
+            flags.extend(["-pose", json.dumps(pose, allow_nan=False, separators=(",", ":"))])
+        if compare is not None:
+            flags.extend(["-compare", workspace.path(compare)])
+        out = workspace.output("inochi-render") / "frames"
+        if pet_demo:
+            if any(item is not None for item in (timeline, pose, compare)):
+                raise ValueError("The desktop demo requires a single .dzpet without other inputs")
+            flags.extend(["-pet-demo", out.parent / "demo.json", "-zoom", 0.94])
+        result = workspace.run("inochi-render", *flags, "-out", out, workspace.path(artifact))
+        if pet_demo:
+            result["timeline"] = str(out.parent / "demo.json")
+        return {**result, "first_frame": str(out / "000001.png"), "receipt": str(out / "capture.json")}
+
+    @mcp.tool()
+    def workbench_inochi_strip(
+        artifact: str, timeline: str, frame: int, crop: list[int] | None = None,
+        width: int = 720, height: int = 780, zoom: float = 1.0,
+        half: bool = False, physics: bool = True,
+    ) -> dict[str, Any]:
+        """Review up to nine consecutive frames around a one-based frame of an INP or DZPET replay.
+        Crop is [left, top, width, height] in rendered pixels. Match the original viewport and zoom.
+        The PNG highlights the selected frame. Use the full capture separately for delivery checks.
+        """
+        if frame < 1 or not (1 <= width <= 4096 and 1 <= height <= 4096 and 0 < zoom <= 64):
+            raise ValueError("Expected a positive frame, 1..4096 dimensions and zoom in (0,64]")
+        flags = ["-strip", frame, "-width", width, "-height", height, "-zoom", zoom,
+                 "-timeline", workspace.path(timeline)]
+        if crop is not None:
+            flags.extend(["-crop", json.dumps(crop, separators=(",", ":"))])
+        if half:
+            flags.append("-half")
+        if not physics:
+            flags.append("-no-physics")
+        out = workspace.output("inochi-strip") / "strip.png"
+        return workspace.run("inochi-render", *flags, "-out", out, workspace.path(artifact))
+
+    @mcp.tool()
+    def workbench_audit_inochi_rig(artifact: str, timeline: str | None = None, sdk: bool = False) -> dict[str, Any]:
+        """Check 1D local intervals and 5x5 samples per 2D cell for folds, collapse and part travel. With a timeline, check simultaneous deformations at its recorded frames instead. Set sdk=True with a timeline to evaluate actual SDK mesh vertices with physics."""
+        flags = ["-timeline", workspace.path(timeline)] if timeline else []
+        if sdk:
+            if not timeline:
+                raise ValueError("Provide a timeline for the SDK audit")
+            flags.append("-sdk")
+        return workspace.run("rig-audit", *flags, workspace.path(artifact))
 
     @mcp.tool()
     def workbench_check_inochi_capture(artifact: str, receipt: str, timeline: str | None = None) -> dict[str, Any]:

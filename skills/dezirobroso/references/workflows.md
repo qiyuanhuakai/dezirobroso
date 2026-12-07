@@ -13,14 +13,3 @@ In MCP the corresponding tools include `workbench_inspect`, `workbench_pick`, `w
 ## OpenRaster
 
 Inspect with `ora-layers input.ora`. Use the returned layer ID with `ora-split -layer ID -rect L,T,R,B -out separated.ora input.ora`, or supply `-mask` or `-polygon` for an irregular selection. Read back the layer stack and check the composed pixels. The desktop workbench can open the new ORA directly.
-
-## Pixel animation
-
-Open an Aseprite file in the workbench or inspect and export via CLI. CLI frame indices start at 1 with inclusive ranges.
-
-```text
-dezirobroso pixel-animation -format aseprite -all-frames -out animation.aseprite source.aseprite
-dezirobroso pixel-animation -format mp4 -frames 1:8 -out clip.mp4 source.aseprite
-```
-
-Use `pixel-sequence` to assemble segments from a recipe and `pixel-frame-diff` to inspect intentional changes. Use FFmpeg on PATH for MP4. Preserve the editable Aseprite file or source frame projects as the source of the video.

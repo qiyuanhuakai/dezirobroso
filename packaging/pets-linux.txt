@@ -1,0 +1,17 @@
+Dezirobroso Pets · Linux x86_64 · X11 实验版
+
+解压 tar.gz 后进入 Dezirobroso-Pets，在终端中运行
+./dezirobroso-pet shell-notes/shell-notes.dzpet
+./dezirobroso-pet tide-light/tide-light.dzpet
+
+左键单击招呼或唤醒，按住拖动，右键切换休息，滚轮缩放，中键退出。
+需要支持 GLX 的 X11 显示器、OpenGL 3.2、ARGB32、XRender 和 SHAPE 1.1。
+有合成器时使用半透明窗口，无合成器时使用二值边界。默认不监听网络。
+支持 -size、-input、-demo、-events 和可选的本机 -osc 端口。
+本版验证环境为 Ubuntu 24.04 x86_64 的 Xvfb、Mesa 软件渲染、Openbox 和 xcompmgr。
+原生 Wayland、托盘、窗口位置记忆和锁屏调度不在这个 Linux 实验版的支持范围内。
+
+点拾贝的帽子或蝴蝶结，她会闭眼轻轻点头。点手里的海螺，她会侧头听。点潮汐灯的星星，它会左右摇摆。
+
+指针停留几秒后，角色会偶尔移开视线。移动指针即可重新吸引它。
+可选参数 -osf 11573 接收本机 OpenSeeFace 的头部、眨眼和张口数据，只跟随编号 0。跟踪器需另行启动。可用不同端口的 -osc 覆盖对应通道。默认不开启摄像头或监听端口。

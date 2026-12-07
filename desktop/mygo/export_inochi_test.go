@@ -45,7 +45,7 @@ func TestStudioExportsHighResolutionInochiStage(t *testing.T) {
 		t.Fatal("the animation export menu must present only Inochi2D")
 	}
 	click("Inochi2D 直播包")
-	if !tester.HasText("检查已有 INP 网格…") || !tester.HasText("核对回放记录…") {
+	if !tester.HasText("检查模型网格…") || !tester.HasText("核对回放记录…") {
 		t.Fatal("missing rig review actions")
 	}
 	click("图像尺寸")

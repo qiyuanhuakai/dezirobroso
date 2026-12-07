@@ -30,18 +30,19 @@ var exportPresets = []exportPreset{
 }
 
 type studioExport struct {
-	source     *frame
-	motionPart *pilot.MotionPart
-	presets    []exportPreset
-	selected   string
-	path       string
-	inochiRig  string
-	rigReview  string
-	rasterSize string
-	stageZoom  bool
-	message    string
-	report     *workspace.ExportReport
-	reportPath string
+	allowControllerLoss bool
+	source              *frame
+	motionPart          *pilot.MotionPart
+	presets             []exportPreset
+	selected            string
+	path                string
+	inochiRig           string
+	rigReview           string
+	rasterSize          string
+	stageZoom           bool
+	message             string
+	report              *workspace.ExportReport
+	reportPath          string
 }
 
 func (s *studio) beginExport(motionPart *pilot.MotionPart) {
@@ -60,6 +61,9 @@ func (s *studio) beginExport(motionPart *pilot.MotionPart) {
 		rev := source.snapshot.Revision
 		if !slices.ContainsFunc(rev.MotionParts, func(p pilot.MotionPart) bool { return p.ExportEnabled }) {
 			presets = slices.DeleteFunc(slices.Clone(presets), exportPreset.isInochi)
+		}
+		if rev.Rig != nil {
+			presets = append(slices.Clone(presets), exportPreset{"桌宠运行包", "dzpet", "", "pet"})
 		}
 		if rev.IsPixelGrid() {
 			presets = append(slices.Clone(presets), exportPreset{"Aseprite 像素画", "aseprite", "", "sprite"})
@@ -98,7 +102,7 @@ func (p exportPreset) isInochi() bool {
 func (e *studioExport) rasterSizes() []string {
 	preset := e.preset()
 	rev := e.source.snapshot.Revision
-	supported := preset.format == "png" || preset.format == "ora" || preset.profile == pilot.PSDDrawingProfile ||
+	supported := preset.format == "dzpet" || preset.format == "png" || preset.format == "ora" || preset.profile == pilot.PSDDrawingProfile ||
 		preset.isInochi()
 	if !supported {
 		return nil
@@ -141,6 +145,7 @@ func (e *studioExport) options() (workspace.ExportOptions, error) {
 		options.RasterScale = scale
 	}
 	if preset.isInochi() {
+		options.AllowControllerLoss = e.allowControllerLoss
 		options.InochiRig = strings.TrimSpace(e.inochiRig)
 		if e.stageZoom {
 			options.InochiStageZoom = 2

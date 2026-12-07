@@ -47,6 +47,8 @@ Push-Location $repo
 try {
     & $Go build -trimpath -ldflags '-s -w' -o (Join-Path $payload 'dezirobroso.exe') ./cmd/dezirobroso
     & $Go build -trimpath -ldflags '-s -w' -o (Join-Path $payload 'dezirobroso-cloth.exe') ./pilot/development/cloth/live
+    & $Go build -trimpath -ldflags '-s -w -H windowsgui' -o (Join-Path $payload 'dezirobroso-pet.exe') ./cmd/dezirobroso-pet
+    & "$PSScriptRoot/build-inochi.ps1" -Destination $payload
     $packageFormat = '{{with .Module}}{{if and .Dir (not .Main)}}{{.Path}}@{{.Version}}|{{.Dir}}{{end}}{{end}}'
     $modules = & $Go list -deps -f $packageFormat ./cmd/dezirobroso ./pilot/development/cloth/live
     Push-Location desktop/mygo
@@ -59,23 +61,24 @@ try {
     $goRoot = & $Go env GOROOT
     New-Item -ItemType Directory -Path (Join-Path $notices 'go') | Out-Null
     Copy-Item -LiteralPath @((Join-Path $goRoot 'LICENSE'), (Join-Path $goRoot 'PATENTS')) -Destination (Join-Path $notices 'go')
-    $modules | Where-Object { $_ -and $_ -notmatch '^dezirobroso@' } | Sort-Object -Unique | ForEach-Object {
-        $module, $path = $_ -split '\|', 2
-        $destination = Join-Path $notices $module
-        $licenseFiles = @(Get-ChildItem -LiteralPath $path -File | Where-Object Name -Match '^(LICENSE|LICENCE|COPYING|NOTICE|PATENTS)([.-]|$)')
-        if (!$licenseFiles) { throw "License file not found for $module" }
-        New-Item -ItemType Directory -Path $destination -Force | Out-Null
-        $licenseFiles | Copy-Item -Destination $destination
-        if ($module.StartsWith('github.com/egoist/mygo@')) {
-            Copy-Item -LiteralPath (Join-Path $path 'internal/shader/LICENSE') -Destination (Join-Path $destination 'shader-LICENSE.txt')
-        }
-    }
-    Copy-Item -LiteralPath 'internal/pilot/rastervector/LICENSE' -Destination (Join-Path $notices 'rastervector-LICENSE.txt')
-    Copy-Item -LiteralPath 'internal/pilot/rastervector/PATENTS' -Destination (Join-Path $notices 'rastervector-PATENTS.txt')
-    Copy-Item -LiteralPath 'internal/pilot/ASEPRITE_BLEND_LICENSE.txt' -Destination $notices
+    & "$PSScriptRoot/copy-go-notices.ps1" -Modules $modules -Notices $notices
     Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $Iscc) 'license.txt') -Destination (Join-Path $notices 'InnoSetup-LICENSE.txt')
-    Copy-Item -LiteralPath @('packaging/cli.cmd', 'packaging/使用说明.txt') -Destination $payload
+    Copy-Item -LiteralPath @('packaging/cli.cmd', 'packaging/使用说明.txt', 'docs/inochi-studio.md', 'docs/desktop-pet.md') -Destination $payload
     Copy-Item -LiteralPath 'skills' -Destination $payload -Recurse
+    # Compile from the same layered examples shipped with this build.
+    foreach ($name in 'shell-notes','tide-light') {
+        $sample = Join-Path $payload "examples/$name"
+        New-Item -ItemType Directory -Path $sample | Out-Null
+        Copy-Item -LiteralPath "examples/$name/plan.json" -Destination $sample
+        $project = Join-Path $mcpBuild "$name-project"
+        $cli = Join-Path $payload 'dezirobroso.exe'
+        & $cli init -plan "$sample/plan.json" $project | Out-Null
+        & $cli export -format dzpet -scale 2 -out "$sample/$name.dzpet" $project | Out-Null
+        & $cli export -format inp -allow-controller-loss -scale 2 -out "$sample/$name.inp" $project | Out-Null
+        & "$payload/dezirobroso-pet.exe" -demo "$sample/demo.json" "$sample/$name.dzpet" | Out-Null
+        & $cli inochi-render -width 432 -height 480 -zoom .94 -timeline "$sample/demo.json" -strip 30 -out "$sample/strip.png" "$sample/$name.dzpet" | Out-Null
+    }
+    Copy-Item -LiteralPath 'examples/shell-notes/poses.json','examples/shell-notes/shell-notes.svg' -Destination "$payload/examples/shell-notes"
     & $Python -c 'import sys, sysconfig; sys.exit(sys.platform != "win32" or sysconfig.get_platform() != "win-amd64" or sys.version_info[:2] != (3, 11))'
     & $Python -m venv (Join-Path $mcpBuild 'venv')
     $mcpPython = Join-Path $mcpBuild 'venv/Scripts/python.exe'
@@ -83,6 +86,7 @@ try {
     $freezeArgs = @(
         '--noconfirm', '--noupx', '--name', 'dezirobroso-mcp',
         '--distpath', $payload, '--workpath', (Join-Path $mcpBuild 'work'), '--specpath', $mcpBuild,
+        '--add-data', "$repo/pilot/start_inochi_session.ps1;.", '--add-data', "$repo/pilot/start_inochi_session_v2.ps1;.",
         '--copy-metadata', 'mcp', '--collect-submodules', 'skimage.measure',
         '--collect-submodules', 'skimage.feature', '--collect-submodules', 'skimage.color',
         '--collect-submodules', 'skimage.registration',

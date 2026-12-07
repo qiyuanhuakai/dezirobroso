@@ -1,0 +1,23 @@
+Dezirobroso 桌宠 · Windows x64
+
+解压整个文件夹。双击 Start-Shell.cmd 启动《拾贝手记》，或双击 Start-Tide.cmd 启动《潮汐灯》。
+保留同目录的程序文件，需要支持 OpenGL 3.2 的显卡驱动。
+
+指针移动时眼神先跟随，头部随后转动。单击角色打招呼，按住可拖动，滚轮缩放。
+右键可以休息、隐藏、调整置顶或退出。单击托盘图标恢复显示。
+
+每个角色目录里有可直接观看的 preview.webp、可编辑的 project 和 plan.json、
+完整桌宠角色包 .dzpet、交换模型 .inp、回放输入 demo.json 和检查记录。
+《拾贝手记》附有分层原画 shell-notes.svg，两个角色均使用工程内的矢量几何。
+INP 内嵌贴图和布料控制点。独立桌宠负责实时行为和布料求解。
+将 .dzpet 拖到 dezirobroso-workbench.exe 图标，载入同目录 demo.json 后可预览动作并审核回放网格。
+将可信的 .inp 或 .inx 拖到工作台，点「桌宠输入映射」可以预览并另存桌宠包。
+同目录附有 dezirobroso.exe 命令行工具和 desktop-pet.md 制作说明。
+
+动作和表情可在 plan.json 的 inochi_rig.actions 里编辑。默认不读取摄像头、不监听网络端口。
+可选本机 VMC 跟踪和 OSC 口型输入，启动示例
+dezirobroso-pet.exe -osc 39540 shell-notes\shell-notes.dzpet
+
+独立 INP 不会执行桌宠动作、组合驱动、动态附着或实时布料。exchange.json 按项目列出了交换结果。
+
+点拾贝的帽子或蝴蝶结，她会闭眼轻轻点头。点手里的海螺，她会侧头听。点潮汐灯的星星，它会左右摇摆。

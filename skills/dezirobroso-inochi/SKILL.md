@@ -1,0 +1,38 @@
+---
+name: dezirobroso-inochi
+description: 用 Dezirobroso 制作或修复 Inochi2D 虚拟主播（L2D）直播模型，制作与检查 .dzpet 桌宠、手势切换和连帧图，处理 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
+---
+
+# Inochi2D 虚拟主播
+
+从已认可的分层原稿制作原生网格、参数绑定和物理节点，交付内含贴图的 `.inp`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作。已有模型可直接从检查环节开始。
+
+## 桌宠动作与换手
+
+- 有现成 .dzpet 时用 `workbench_render_inochi(pet_demo=true)` 保存时间线。INP 可通过 `workbench_import_pet` 指定驱动，再用 `workbench_inspect_inochi` 检查参数。交付桌宠使用 `workbench_export_pet`，另存可编辑 INP 时说明桌宠动作控制器需要桌宠包。
+- 先看全身，再用 `workbench_inochi_strip` 检查同一时间线。frame 从 1 起，crop 为渲染像素 [左,上,宽,高]，宽高与 zoom 必须匹配原渲染。桌宠演示用 zoom=0.94。检查抬手和收手两个方向，核对肩缝、肘心、袖底与衣摆之间的空隙、袖口遮挡和指根位置。
+- 上下袖共用肘心，外描边放在两段填色下方，阴影沿布料边缘收窄。手背和掌心需要换图时，在手形较窄的侧转姿态切换，五指与掌心同时显隐，确认垂手时手背朝外。只在手势确实需要时采用换图。
+- 结合 `workbench_audit_inochi_rig(sdk=true)` 检查组合动作。网格正常仍可能有断线或阴影穿帮。网格、附着和局部修复分别使用 `workbench_preview_pet_mesh`、`workbench_preview_pet_attachment`、`workbench_preview_pet_repair`，先预览再提交。图集只用于定位，完整回放另验。
+
+## 建模与导出
+
+- 在原稿上标明挂点，补全遮挡区域。确认发根和对应发束处于同一运动链。独立活动的部件检查全行程接缝。
+- 用 `workbench_preview_inochi` 从待提交方案导出试模。保存版本后用 `workbench_export_inochi` 选择单模型（`bundle=false`）或直播包。CLI 单模型示例为 `dezirobroso export -format inp -inochi-rig rig.json -out model.inp PROJECT`。
+- 用 `workbench_verify_inochi` 读回模型。直播包可用 `workbench_verify_inochi_source` 与保存版本核对贴图和动态遮罩。
+
+## 工作台内置 SDK
+
+先用 `workbench_inspect_inochi` 获取摘要、范围、跟踪映射。用 `workbench_inochi_nodes` 先列部件，指定 UUID 后再读取该部件的网格和关键形态。仅在当前 MCP 提供这些工具时使用。
+
+- `workbench_render_inochi` 传入参数名到 [x,y] 的映射或时间线文件。时间线含 fps 和 frames，每帧可用 pose，或 angles 与 weights。用 compare 指定同源对照模型。
+- `workbench_sweep_inochi` 按名称扫描 1–6 个参数。提供画面坐标中的 regions 或连接点，按 poses.json 找出异常姿势。单轴扫描关闭物理，之后再复核组合动作。
+- `workbench_edit_inochi` 按摘要另存修订稿。deform 修改要使用原始偏移、参数 UUID、从零开始的 key 和 vertex。若出现翻折，依据报告缩小该处改动或重新布线。
+- `workbench_sync_inochi_texture` 按配准裁切替换专用 PNG 贴图。用自包含 SVG 时需要 resvg 和原始画布宽度。同步后重渲染相同动作，比较修订前后。离线序列的零跳帧不代表实时直播性能。
+
+## 验收与排查
+
+检查网格、处理异常或验收交付时读[修复方法和回放记录格式](references/inochi-review.md)。用 `workbench_audit_inochi_rig` 检查 INP。有回放记录时用 `workbench_check_inochi_capture` 核对文件与跳帧。
+
+- 固定输入、取景和分辨率，从实际播放器获取透明帧。用同一段动作对照旧版和新版。检查静止、左右转头、眨眼、说话、衣物运动和回正，覆盖中间帧与组合动作。
+- 原尺寸对照眼唇边缘，叠加转头、半闭眼与闭眼检查虹膜和睫毛残线。站姿还要用全身镜头核对领口、胸衣、腿脚和裙摆，关闭独立风力后检查急停回摆与腰部连接。
+- 按播放顺序把透明帧传给 `workbench_review_motion`。用 `regions` 指定接缝，用 `attachments` 跟踪连接两侧。复看间歇性告警和低置信匹配，报告实际使用的播放器、输入、测试范围、跳过项和待确认的观感。

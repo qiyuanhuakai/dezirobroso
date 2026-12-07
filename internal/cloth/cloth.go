@@ -129,14 +129,23 @@ func NewStripWithPins(columns, rows int, origin, size Point, stretchCompliance, 
 
 // Step advances a fixed timestep and returns the number of capsule contact projections.
 func (m *Mesh) Step(input Controls) int {
+	return m.step(input, nil)
+}
+func (m *Mesh) step(input Controls, targets []Point) int {
 	contacts := 0
 	velocityRetention := 0.986 * math.Exp(-input.DampingPerSecond*TimeStep)
 	for i, p := range m.Points {
 		if m.pinned[i] {
 			m.Points[i] = m.rest[i].Add(input.AnchorOffset)
+			if targets != nil {
+				m.Points[i] = targets[i]
+			}
 		} else {
 			velocity := p.Sub(m.previous[i]).Mul(velocityRetention)
 			m.Points[i] = p.Add(velocity).Add(input.Acceleration.Mul(TimeStep * TimeStep))
+			if targets != nil {
+				m.Points[i] = m.Points[i].Add(targets[i].Sub(p).Mul(180 * TimeStep * TimeStep))
+			}
 		}
 		m.previous[i] = p
 	}
