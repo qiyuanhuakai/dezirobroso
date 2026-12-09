@@ -122,8 +122,9 @@ dezirobroso capture-check model.inp capture.json timeline.json
 | [`$dezirobroso`](skills/dezirobroso) | 工程编辑、临摹、线稿和风格诊断、ORA 分层 |
 | [`$dezirobroso-pixel`](skills/dezirobroso-pixel) | 像素画、Aseprite、逐帧动作、分镜检查和视频导出 |
 | [`$dezirobroso-inochi`](skills/dezirobroso-inochi) | Inochi2D 绑定、INP 导出、动作修复和直播验收 |
+| [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 
-三个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.1 安装包在 skills 目录分别提供这三个技能。桌宠制作与验收使用 dezirobroso-inochi。
+四个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.2 安装包在 skills 目录提供这四个技能。桌宠制作与验收使用 dezirobroso-inochi。
 
 安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -159,7 +160,7 @@ MCP 会自动找到同一安装中的 CLI。升级时，把原有 MCP 服务项�
 ```powershell
 go test ./cmd/... ./internal/... ./pilot/development/cloth/live
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.3.1
+./packaging/build-windows.ps1 -Version 0.3.2
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.1`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.2`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
