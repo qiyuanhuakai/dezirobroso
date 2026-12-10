@@ -5,6 +5,7 @@ Dezirobroso Pets · Linux x86_64 · X11 实验版
 ./dezirobroso-pet tide-light/tide-light.dzpet
 
 左键单击招呼或唤醒，按住拖动，右键切换休息，滚轮缩放，中键退出。
+拖动时角色被拎起，松手后落地；不按鼠标在帽子或头发上抚摸会闭眼微笑。Linux 版没有窗口摆动旋转，也没有自主走动和下落。
 需要支持 GLX 的 X11 显示器、OpenGL 3.2、ARGB32、XRender 和 SHAPE 1.1。
 有合成器时使用半透明窗口，无合成器时使用二值边界。默认不监听网络。
 支持 -size、-input、-demo、-events 和可选的本机 -osc 端口。

@@ -32,3 +32,24 @@ func TestMixedDPIPosition(t *testing.T) {
 		t.Fatal("DPI conversion or cap")
 	}
 }
+
+// Each menu command must change only its own setting.
+func TestMenuCommands(t *testing.T) {
+	for _, c := range []struct {
+		id            uintptr
+		walk, fall    bool
+		hidden, sleep bool
+	}{
+		{8, false, true, false, false},
+		{9, true, false, false, false},
+		{10, true, true, true, false},
+		{2, true, true, false, true},
+		{3, true, true, false, false},
+	} {
+		h := &host{walk: true, fall: true, follow: true, hasTray: true}
+		h.command(c.id)
+		if h.walk != c.walk || h.fall != c.fall || h.hidden != c.hidden || h.asleep != c.sleep {
+			t.Fatalf("command %d: walk=%v fall=%v hidden=%v asleep=%v", c.id, h.walk, h.fall, h.hidden, h.asleep)
+		}
+	}
+}

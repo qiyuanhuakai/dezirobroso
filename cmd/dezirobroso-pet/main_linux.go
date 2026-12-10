@@ -78,6 +78,8 @@ func play() error {
 	var tap time.Time
 	first := C.int(1)
 	asleep := false
+	carried, wasHeld := false, false
+	lastX, lastY := 0, 0
 	for {
 		flags := C.pet_events(win, C.int(max(0, (time.Until(next)+time.Millisecond-1).Milliseconds())))
 		if flags&C.PET_QUIT != 0 {
@@ -119,12 +121,35 @@ func play() error {
 		if asleep && dt < .12 {
 			next = now.Add(time.Second / 15)
 		}
+		// Carrying starts once the pointer really drags and ends on release.
+		held := win.held != 0
+		if held && win.moved != 0 && !carried {
+			carried, asleep = true, false
+			mix.Grab()
+		}
+		if !held && wasHeld && carried {
+			carried = false
+			// Without gravity the Linux pet lands where it was let go.
+			mix.Land()
+		}
+		wasHeld = held
+		vx, vy := 0., 0.
+		if carried && dt < .25 {
+			vx = float64(int(win.x)-lastX) / dt / float64(win.width)
+			vy = float64(int(win.y)-lastY) / dt / float64(win.height)
+		}
+		lastX, lastY = int(win.x), int(win.y)
 		x, y := 0., 0.
-		if win.held == 0 {
+		if !held {
 			x = pet.Clamp((float64(win.pointerX)/float64(win.width) - .5) * .95)
 			y = pet.Clamp((float64(win.pointerY)/float64(win.height) - .31) * .85)
+			if started, err := mix.Rub(renderer, int(win.pointerX), int(win.pointerY), int(win.width), dt); err != nil {
+				return err
+			} else if started {
+				asleep = false
+			}
 		}
-		pose := mix.Step(now.Sub(start).Seconds(), dt, now.Sub(tap).Seconds(), x, y, asleep)
+		pose := mix.Drive(now.Sub(start).Seconds(), dt, pet.Drive{Tap: now.Sub(tap).Seconds(), X: x, Y: y, Sleep: asleep, VX: vx, VY: vy})
 		img, e := renderer.Render(inochi.Frame{Width: int(win.width), Height: h, Pose: pose, Delta: float32(min(.08, dt)), Zoom: .94, Reset: first != 0 || dt > .25})
 		if e != nil {
 			return e

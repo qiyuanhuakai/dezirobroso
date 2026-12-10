@@ -80,11 +80,11 @@ try {
         $env:DEZIROBROSO_PICK_OUTPUT = "$d/reactions"
         $env:DEZIROBROSO_PICK_SEQUENCE = "1"
         $null = New-Item -ItemType Directory "$d/reactions"
-        go test -count=1 -v -run '^(TestExamplePicking|TestMaskStack)$' ./internal/petpack
-        ffmpeg -v error -i "$d/reactions/hat-12.png" -i "$d/reactions/shell-18.png" -i "$d/reactions/star-18.png" -filter_complex "hstack=inputs=3,scale=864:320" -frames:v 1 "$u/reactions.png"
-        ffmpeg -v error -framerate 30 -i "$d/reactions/hat-%02d.png" -framerate 30 -i "$d/reactions/shell-%02d.png" -framerate 30 -i "$d/reactions/star-%02d.png" -filter_complex "hstack=inputs=3,scale=972:360,tpad=stop_mode=clone:stop_duration=0.35" -loop 0 -c:v libwebp_anim -quality 93 "$u/reactions.webp"
-        Copy-Item "$d/reactions/hat.json","$d/reactions/shell.json","$d/reactions/bow.json","$d/reactions/step.json","$d/reactions/charm.json","$d/reactions/cheek.json","$d/reactions/kick.json","$d/reactions/hop.json","$d/reactions/point.json" "$u/shell-notes"
-        Copy-Item "$d/reactions/star.json" "$u/tide-light"
+        go test -count=1 -v -run '^(TestExamplePicking|TestCarriedExamples|TestMaskStack)$' ./internal/petpack
+        ffmpeg -v error -i "$d/reactions/hat-12.png" -i "$d/reactions/shell-18.png" -i "$d/reactions/grab-45.png" -i "$d/reactions/star-18.png" -filter_complex "hstack=inputs=4,scale=1152:320" -frames:v 1 "$u/reactions.png"
+        ffmpeg -v error -framerate 30 -i "$d/reactions/hat-%02d.png" -framerate 30 -i "$d/reactions/shell-%02d.png" -framerate 30 -i "$d/reactions/grab-%02d.png" -framerate 30 -i "$d/reactions/star-%02d.png" -filter_complex "hstack=inputs=4,scale=1296:360,tpad=stop_mode=clone:stop_duration=0.35" -loop 0 -c:v libwebp_anim -quality 93 "$u/reactions.webp"
+        Copy-Item "$d/reactions/hat.json","$d/reactions/shell.json","$d/reactions/bow.json","$d/reactions/step.json","$d/reactions/charm.json","$d/reactions/cheek.json","$d/reactions/kick.json","$d/reactions/hop.json","$d/reactions/point.json","$d/reactions/grab.json","$d/reactions/drop.json","$d/reactions/rub.json","$d/reactions/wake.json","$d/reactions/walk.json","$d/reactions/blink.json" "$u/shell-notes"
+        Copy-Item "$d/reactions/star.json","$d/reactions/tide-grab.json","$d/reactions/tide-drop.json","$d/reactions/tide-walk.json" "$u/tide-light"
     } finally {
         $env:DEZIROBROSO_PICK_SEQUENCE = $savedSequence
         $env:DEZIROBROSO_PICK_EXAMPLES = $savedExamples

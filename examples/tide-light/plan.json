@@ -2753,6 +2753,588 @@
             ]
           }
         ]
+      },
+      {
+        "id": "held",
+        "trigger": "hold",
+        "priority": 50,
+        "duration": 2,
+        "tracks": [
+          {
+            "parameter": "HeadRoll",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                -0.45
+              ],
+              [
+                1,
+                0.45
+              ],
+              [
+                2,
+                -0.45
+              ]
+            ]
+          },
+          {
+            "parameter": "Wave",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.55
+              ],
+              [
+                1,
+                0.8
+              ],
+              [
+                2,
+                0.55
+              ]
+            ]
+          },
+          {
+            "parameter": "Wrist",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.5
+              ],
+              [
+                1,
+                -0.5
+              ],
+              [
+                2,
+                0.5
+              ]
+            ]
+          },
+          {
+            "parameter": "MouthOpen",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.55
+              ],
+              [
+                2,
+                0.55
+              ]
+            ]
+          },
+          {
+            "parameter": "Smile",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "BlinkLeft",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "BlinkRight",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "id": "landing",
+        "trigger": "drop",
+        "priority": 60,
+        "duration": 1.2,
+        "fade": 0.1,
+        "tracks": [
+          {
+            "parameter": "HeadRoll",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                -0.3
+              ],
+              [
+                0.15,
+                0.6
+              ],
+              [
+                0.45,
+                -0.35
+              ],
+              [
+                0.8,
+                0.15
+              ],
+              [
+                1.2,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "Wave",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.5
+              ],
+              [
+                0.2,
+                0.9
+              ],
+              [
+                0.6,
+                0.25
+              ],
+              [
+                1.2,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "Wrist",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.3
+              ],
+              [
+                0.3,
+                -0.4
+              ],
+              [
+                0.7,
+                0.2
+              ],
+              [
+                1.2,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "BlinkLeft",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0
+              ],
+              [
+                0.08,
+                1
+              ],
+              [
+                0.35,
+                1
+              ],
+              [
+                0.55,
+                0
+              ],
+              [
+                1.2,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "BlinkRight",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0
+              ],
+              [
+                0.08,
+                1
+              ],
+              [
+                0.35,
+                1
+              ],
+              [
+                0.55,
+                0
+              ],
+              [
+                1.2,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "MouthOpen",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.5
+              ],
+              [
+                0.3,
+                0.2
+              ],
+              [
+                1.2,
+                0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "id": "glide",
+        "trigger": "walk",
+        "priority": 35,
+        "duration": 1.6,
+        "stride": 0.12,
+        "float": false,
+        "tracks": [
+          {
+            "parameter": "HeadRoll",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                -0.22
+              ],
+              [
+                0.8,
+                0.22
+              ],
+              [
+                1.6,
+                -0.22
+              ]
+            ]
+          },
+          {
+            "parameter": "Wave",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.3
+              ],
+              [
+                0.8,
+                0.55
+              ],
+              [
+                1.6,
+                0.3
+              ]
+            ]
+          },
+          {
+            "parameter": "Wrist",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.3
+              ],
+              [
+                0.8,
+                -0.3
+              ],
+              [
+                1.6,
+                0.3
+              ]
+            ]
+          },
+          {
+            "parameter": "MouthOpen",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.15
+              ],
+              [
+                1.6,
+                0.15
+              ]
+            ]
+          },
+          {
+            "parameter": "Smile",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.6
+              ],
+              [
+                1.6,
+                0.6
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "id": "hover",
+        "trigger": "walk",
+        "priority": 35,
+        "duration": 1.6,
+        "stride": 0.12,
+        "float": true,
+        "tracks": [
+          {
+            "parameter": "HeadRoll",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                -0.22
+              ],
+              [
+                0.8,
+                0.22
+              ],
+              [
+                1.6,
+                -0.22
+              ]
+            ]
+          },
+          {
+            "parameter": "Wave",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.45
+              ],
+              [
+                0.8,
+                0.7
+              ],
+              [
+                1.6,
+                0.45
+              ]
+            ]
+          },
+          {
+            "parameter": "Wrist",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.3
+              ],
+              [
+                0.8,
+                -0.3
+              ],
+              [
+                1.6,
+                0.3
+              ]
+            ]
+          },
+          {
+            "parameter": "MouthOpen",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.15
+              ],
+              [
+                1.6,
+                0.15
+              ]
+            ]
+          },
+          {
+            "parameter": "Smile",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.6
+              ],
+              [
+                1.6,
+                0.6
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "id": "blink-in",
+        "trigger": "blink",
+        "priority": 45,
+        "duration": 0.9,
+        "fade": 0.06,
+        "tracks": [
+          {
+            "parameter": "Wave",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                1
+              ],
+              [
+                0.3,
+                0.7
+              ],
+              [
+                0.9,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "HeadRoll",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                0.7
+              ],
+              [
+                0.3,
+                -0.5
+              ],
+              [
+                0.6,
+                0.2
+              ],
+              [
+                0.9,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "Wrist",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                1
+              ],
+              [
+                0.3,
+                -0.8
+              ],
+              [
+                0.6,
+                0.3
+              ],
+              [
+                0.9,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "MouthOpen",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                1
+              ],
+              [
+                0.35,
+                0.4
+              ],
+              [
+                0.9,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "BlinkLeft",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                1
+              ],
+              [
+                0.15,
+                0
+              ],
+              [
+                0.9,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "BlinkRight",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                1
+              ],
+              [
+                0.15,
+                0
+              ],
+              [
+                0.9,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "Smile",
+            "mode": "replace",
+            "keys": [
+              [
+                0,
+                1
+              ],
+              [
+                0.7,
+                1
+              ],
+              [
+                0.9,
+                0
+              ]
+            ]
+          }
+        ]
       }
     ]
   }

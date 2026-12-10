@@ -1,0 +1,216 @@
+package pet
+
+import (
+	"math"
+	"math/rand"
+)
+
+// Mode is what the pet is doing on its own.
+type Mode int
+
+const (
+	Still Mode = iota
+	Falling
+	Walking
+)
+
+// Wander moves the pet without the pointer: a released pet falls to the
+// floor, lands, and strolls along it, turning at the edges. It works in the
+// coordinates of the pet frame, not of the layered window that hosts it.
+type Wander struct {
+	Mode               Mode
+	Direction          int // +1 walks right, -1 walks left
+	X, Y               float64
+	Width, Height      float64
+	Left, Right, Floor float64
+	VY                 float64 // fall speed in pixels per second
+	// Period is the length of the model's walking loop in seconds and Phase
+	// the position inside it. Stride is the distance one cycle covers, as a
+	// fraction of the pet's height, and Travel the share of it covered by
+	// each phase; the walk action declares both, so the feet and the body
+	// move together.
+	Period, Phase float64
+	Stride        float64
+	Travel        [][2]float64
+	// Float keeps the pet in the air: it never falls and strolls at whatever
+	// height the pointer left it.
+	Float bool
+	// BlinkEvery is the average number of seconds of walking between two
+	// blinks, and BlinkGap the least time between them. A blink teleports
+	// the pet to another place at the same height. A blink is a rare treat:
+	// about two minutes of walking apart, never closer than half a minute.
+	BlinkEvery, BlinkGap float64
+	walked, wait         float64
+	blinkWait            float64
+	random               *rand.Rand
+}
+
+// NewWander returns a pet that stands still for a few seconds before it
+// first sets off on its own.
+func NewWander(seed int64) Wander {
+	w := Wander{random: rand.New(rand.NewSource(seed)), Period: .7, Stride: .12, BlinkEvery: 120, BlinkGap: 30}
+	w.wait = w.pause(3, 6)
+	return w
+}
+
+func (w *Wander) pause(low, high float64) float64 { return low + (high-low)*w.random.Float64() }
+
+// SetBounds records the area the pet frame may use. Right and Floor are the
+// far edges of that area, not the last usable coordinate.
+func (w *Wander) SetBounds(left, right, floor float64) {
+	w.Left, w.Right, w.Floor = left, right, floor
+	w.settle()
+}
+
+// Place records where the pointer put the pet.
+func (w *Wander) Place(x, y float64) {
+	w.X, w.Y = x, y
+	w.settle()
+}
+
+func (w *Wander) settle() {
+	if w.Right-w.Left > w.Width {
+		w.X = max(w.Left, min(w.Right-w.Width, w.X))
+	}
+	if w.Floor > w.Height {
+		w.Y = min(w.Floor-w.Height, w.Y)
+	}
+}
+
+// Release is the pointer letting go: the pet falls if it is above the floor,
+// unless it floats.
+func (w *Wander) Release() {
+	w.VY = 0
+	if !w.Float && w.Y+w.Height < w.Floor-1 {
+		w.Mode = Falling
+		return
+	}
+	w.Mode = Still
+	w.wait = w.pause(1.5, 4)
+}
+
+// Interrupt makes the pet stand still for a while, for a tap or a menu
+// action that should not be walked away from.
+func (w *Wander) Interrupt(seconds float64) {
+	if w.Mode == Walking {
+		w.Mode = Still
+	}
+	w.wait = max(w.wait, seconds)
+}
+
+// Step advances the pet. It reports the frame in which a fall ends and the
+// frame in which the pet blinks somewhere else. A held pet never moves on
+// its own, and a model without a walking loop only falls.
+func (w *Wander) Step(dt float64, held, canWalk bool) (landed, blinked bool) {
+	if held || dt <= 0 {
+		return false, false
+	}
+	switch w.Mode {
+	case Falling:
+		if w.Float {
+			// Falling was switched off in mid-air: hover from here.
+			w.Mode, w.VY, w.wait = Still, 0, w.pause(1.5, 4)
+			return false, false
+		}
+		w.VY = min(w.VY+2*w.Height*dt, 3.2*w.Height)
+		w.Y += w.VY * dt
+		if w.Y+w.Height >= w.Floor {
+			w.Y, w.VY, w.Mode = w.Floor-w.Height, 0, Still
+			w.wait = w.pause(1.2, 3.5)
+			return true, false
+		}
+	case Walking:
+		// The walk action says how far the body has come by each phase, so
+		// the body moves exactly when the animation says it does.
+		before := w.travel(w.Phase)
+		w.Phase = math.Mod(w.Phase+dt/max(.2, w.Period), 1)
+		after := w.travel(w.Phase)
+		if after < before {
+			after++
+		}
+		w.X += float64(w.Direction) * (after - before) * w.Stride * w.Height
+		w.walked -= dt
+		if w.BlinkEvery > 0 {
+			w.blinkWait -= dt
+			if w.blinkWait <= 0 && w.random.Float64() < dt/w.BlinkEvery {
+				w.blinkWait = w.BlinkGap
+				if w.teleport() {
+					blinked = true
+				}
+			}
+		}
+		if w.X <= w.Left {
+			w.X, w.Direction = w.Left, 1
+		}
+		if w.X+w.Width >= w.Right {
+			w.X, w.Direction = w.Right-w.Width, -1
+		}
+		if w.walked <= 0 {
+			w.Mode = Still
+			w.wait = w.pause(2, 6)
+		}
+	case Still:
+		w.wait -= dt
+		if w.wait > 0 {
+			return false, false
+		}
+		if !canWalk || w.Right-w.Left <= w.Width {
+			w.wait = w.pause(2, 6)
+			return false, false
+		}
+		w.Mode = Walking
+		w.Direction = w.pick()
+		w.Phase = 0
+		w.walked = w.pause(1.5, 4)
+	}
+	return false, blinked
+}
+
+// travel returns the share of a stride covered by a phase of the cycle.
+func (w *Wander) travel(phase float64) float64 {
+	if len(w.Travel) == 0 {
+		return phase
+	}
+	for i := 1; i < len(w.Travel); i++ {
+		a, b := w.Travel[i-1], w.Travel[i]
+		if phase <= b[0] {
+			return a[1] + (b[1]-a[1])*(phase-a[0])/(b[0]-a[0])
+		}
+	}
+	return 1
+}
+
+// Blink teleports the pet on demand, for a menu command or a showcase.
+// It reports whether there was room to do so.
+func (w *Wander) Blink() bool { return w.teleport() }
+
+// teleport moves the pet to another place at the same height, far enough
+// to read as a blink. It reports whether it found room to do so.
+func (w *Wander) teleport() bool {
+	span := w.Right - w.Width - w.Left
+	if span < 2*w.Width {
+		return false
+	}
+	for range 12 {
+		x := w.Left + w.random.Float64()*span
+		if math.Abs(x-w.X) >= 1.5*w.Width {
+			w.X = x
+			return true
+		}
+	}
+	return false
+}
+
+// pick walks away from a nearby edge and otherwise chooses at random.
+func (w *Wander) pick() int {
+	if w.X-w.Left < w.Width {
+		return 1
+	}
+	if w.Right-w.Width-w.X < w.Width {
+		return -1
+	}
+	if w.random.Intn(2) == 0 {
+		return -1
+	}
+	return 1
+}

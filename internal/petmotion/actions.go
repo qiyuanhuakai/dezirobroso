@@ -9,6 +9,21 @@ import (
 	"sort"
 )
 
+// Looping triggers run for as long as their weight is positive and need
+// matching endpoints. One-shot triggers run from their own clock and fade at
+// both ends. Tap and Stroke select a part-specific response.
+const (
+	Idle   = "idle"
+	Rest   = "rest"
+	Hold   = "hold"
+	Walk   = "walk"
+	Tap    = "tap"
+	Drop   = "drop"
+	Stroke = "stroke"
+	Wake   = "wake"
+	Blink  = "blink"
+)
+
 type Action struct {
 	HitParts []string `json:"hit_parts,omitempty"`
 	ID       string   `json:"id"`
@@ -16,13 +31,27 @@ type Action struct {
 	Priority int      `json:"priority"`
 	Duration float64  `json:"duration"`
 	Fade     float64  `json:"fade,omitempty"`
-	Tracks   []Track  `json:"tracks"`
+	// Direction limits a walk action to one way of travel: 1 for the right
+	// of the screen, -1 for the left, 0 for both.
+	Direction int `json:"direction,omitempty"`
+	// Float marks a walk action for a pet that hovers instead of standing
+	// on the floor.
+	Float bool `json:"float,omitempty"`
+	// Stride is the distance a walk covers per cycle, as a fraction of the
+	// pet's height, and Travel the share of it covered by each phase, from
+	// [0,0] to [1,1]. Without Travel the pet moves at a constant speed.
+	Stride float64      `json:"stride,omitempty"`
+	Travel [][2]float64 `json:"travel,omitempty"`
+	Tracks []Track      `json:"tracks"`
 }
 type Track struct {
-	Parameter string       `json:"parameter"`
-	Axis      int          `json:"axis,omitempty"`
-	Mode      string       `json:"mode"`
-	Keys      [][2]float64 `json:"keys"`
+	Parameter string `json:"parameter"`
+	Axis      int    `json:"axis,omitempty"`
+	Mode      string `json:"mode"`
+	// Linear interpolates between keys without easing, for a planted foot
+	// that has to move at the same rate as the body carrying it.
+	Linear bool         `json:"linear,omitempty"`
+	Keys   [][2]float64 `json:"keys"`
 }
 type Program []Action
 type Range struct {
@@ -46,13 +75,40 @@ func New(actions Program, params map[string]Range) (*Player, error) {
 		ids[a.ID] = true
 		parts := map[string]bool{}
 		for _, id := range a.HitParts {
-			if a.Trigger != "tap" || id == "" || parts[id] {
-				return nil, fmt.Errorf("action %s: invalid tap part %q", a.ID, id)
+			if a.Trigger != Tap && a.Trigger != Stroke || id == "" || parts[id] {
+				return nil, fmt.Errorf("action %s: invalid hit part %q", a.ID, id)
 			}
 			parts[id] = true
 		}
+		if a.Direction != 0 && (a.Trigger != Walk || a.Direction != 1 && a.Direction != -1) {
+			return nil, fmt.Errorf("action %s: direction %d only applies to walk as 1 or -1", a.ID, a.Direction)
+		}
+		if a.Float && a.Trigger != Walk {
+			return nil, fmt.Errorf("action %s: float only applies to walk", a.ID)
+		}
+		if (len(a.Travel) > 0 || a.Stride != 0) && a.Trigger != Walk {
+			return nil, fmt.Errorf("action %s: stride and travel only apply to walk", a.ID)
+		}
+		if !(a.Stride >= 0 && a.Stride <= 4) {
+			return nil, fmt.Errorf("action %s: stride %g is outside 0..4", a.ID, a.Stride)
+		}
+		if len(a.Travel) > 0 {
+			if a.Travel[0] != [2]float64{0, 0} || a.Travel[len(a.Travel)-1] != [2]float64{1, 1} {
+				return nil, fmt.Errorf("action %s: travel must run from [0,0] to [1,1]", a.ID)
+			}
+			prev := -1.
+			for _, k := range a.Travel {
+				if !(k[0] > prev && k[0] <= 1 && k[1] >= 0 && k[1] <= 1) {
+					return nil, fmt.Errorf("action %s: travel key %v is out of order", a.ID, k)
+				}
+				prev = k[0]
+			}
+		}
+		loop := false
 		switch a.Trigger {
-		case "idle", "tap", "rest":
+		case Idle, Rest, Hold, Walk:
+			loop = true
+		case Tap, Drop, Stroke, Wake, Blink:
 		default:
 			return nil, fmt.Errorf("action %s: unknown trigger %q", a.ID, a.Trigger)
 		}
@@ -78,7 +134,7 @@ func New(actions Program, params map[string]Range) (*Player, error) {
 				}
 				prev = k[0]
 			}
-			if a.Trigger != "tap" && t.Keys[0][1] != t.Keys[len(t.Keys)-1][1] {
+			if loop && t.Keys[0][1] != t.Keys[len(t.Keys)-1][1] {
 				return nil, fmt.Errorf("action %s: loop endpoints differ for %s", a.ID, key)
 			}
 		}
@@ -97,30 +153,137 @@ func (tr Track) at(t float64) float64 {
 		return a[1]
 	}
 	b := tr.Keys[i]
-	return a[1] + (b[1]-a[1])*ease((t-a[0])/(b[0]-a[0]))
+	span := (t - a[0]) / (b[0] - a[0])
+	if tr.Linear {
+		return a[1] + (b[1]-a[1])*span
+	}
+	return a[1] + (b[1]-a[1])*ease(span)
+}
+
+// State carries every clock the player reads. One-shot clocks are seconds
+// since their trigger and stay negative while inactive. Hold is the weight
+// of the carried pose and Held the loop clock since the pointer took the pet.
+type State struct {
+	Clock, Rest, Hold, Held        float64
+	Walk, Walking                  float64
+	WalkDirection                  int
+	WalkFloat                      bool
+	Tap, Drop, Stroke, Wake, Blink float64
+	Hit, StrokeHit                 string
 }
 
 // Apply writes only authored axes. Equal priorities use document order.
 // A single key is a constant expression preset.
 func Apply[V ~[2]float32](p *Player, pose map[string]V, clock, tap, rest float64) {
-	ApplyHit(p, pose, clock, tap, rest, "")
+	ApplyState(p, pose, State{Clock: clock, Tap: tap, Rest: rest, Drop: -1, Stroke: -1, Wake: -1, Blink: -1})
+}
+
+// WalkDuration returns the length of the walking loop for one direction in
+// seconds, so hosts can lock the steps to the distance they cover.
+func (p *Player) WalkDuration(direction int, floating bool) float64 {
+	longest := 0.
+	if p != nil {
+		for _, a := range p.program {
+			if a.Trigger == Walk && a.Float == floating && (a.Direction == 0 || a.Direction == direction) && a.Duration > longest {
+				longest = a.Duration
+			}
+		}
+	}
+	return longest
+}
+
+// WalkMotion returns how far a walk travels per cycle, as a fraction of the
+// pet's height, and the share of that distance covered by each phase. A walk
+// without a travel curve moves at a constant speed.
+func (p *Player) WalkMotion(direction int, floating bool) (float64, [][2]float64) {
+	if p == nil {
+		return 0, nil
+	}
+	for _, a := range p.program {
+		if a.Trigger == Walk && a.Float == floating && (a.Direction == 0 || a.Direction == direction) {
+			return a.Stride, a.Travel
+		}
+	}
+	return 0, nil
+}
+
+// HasWalk reports whether the model authors a walking loop.
+func (p *Player) HasWalk() bool {
+	if p == nil {
+		return false
+	}
+	for _, a := range p.program {
+		if a.Trigger == Walk {
+			return true
+		}
+	}
+	return false
 }
 
 // ApplyHit selects a part-specific response in place of the general tap.
 func ApplyHit[V ~[2]float32](p *Player, pose map[string]V, clock, tap, rest float64, hit string) {
+	ApplyState(p, pose, State{Clock: clock, Tap: tap, Rest: rest, Hit: hit, Drop: -1, Stroke: -1, Wake: -1, Blink: -1})
+}
+
+// Strokes reports whether a part answers to being rubbed without a button.
+func (p *Player) Strokes(part string) bool {
+	if p == nil || part == "" {
+		return false
+	}
+	for _, a := range p.program {
+		if a.Trigger == Stroke && slices.Contains(a.HitParts, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// StrokeActive reports whether the stroke response of a part is still
+// playing at the given clock, so hosts do not restart a running reaction.
+func (p *Player) StrokeActive(part string, clock float64) bool {
+	if p == nil || clock < 0 {
+		return false
+	}
+	for _, a := range p.program {
+		if a.Trigger == Stroke && clock < a.Duration && (len(a.HitParts) == 0 || slices.Contains(a.HitParts, part)) {
+			return true
+		}
+	}
+	return false
+}
+
+func ApplyState[V ~[2]float32](p *Player, pose map[string]V, s State) {
 	if p == nil {
 		return
 	}
 	for _, a := range p.program {
-		t, w := math.Mod(clock, a.Duration), 1-rest
+		t, w := math.Mod(s.Clock, a.Duration), 1-s.Rest
 		switch a.Trigger {
-		case "rest":
-			w = rest
-		case "tap":
-			if tap < 0 || tap >= a.Duration || (len(a.HitParts) == 0 && hit != "") || (len(a.HitParts) > 0 && !slices.Contains(a.HitParts, hit)) {
+		case Rest:
+			w = s.Rest
+		case Hold:
+			t, w = math.Mod(s.Held, a.Duration), s.Hold
+		case Walk:
+			if a.Direction != 0 && a.Direction != s.WalkDirection || a.Float != s.WalkFloat {
 				continue
 			}
-			t = tap
+			t, w = math.Mod(s.Walking, a.Duration), s.Walk
+		case Tap, Drop, Stroke, Wake, Blink:
+			clock, hit := s.Tap, s.Hit
+			switch a.Trigger {
+			case Drop:
+				clock = s.Drop
+			case Stroke:
+				clock, hit = s.Stroke, s.StrokeHit
+			case Wake:
+				clock = s.Wake
+			case Blink:
+				clock = s.Blink
+			}
+			if clock < 0 || clock >= a.Duration || (len(a.HitParts) == 0 && hit != "") || (len(a.HitParts) > 0 && !slices.Contains(a.HitParts, hit)) {
+				continue
+			}
+			t = clock
 			if a.Fade > 0 {
 				w *= ease(min(t, a.Duration-t) / a.Fade)
 			}

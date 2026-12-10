@@ -17,6 +17,8 @@ type placement struct {
 	Pos    pt
 	Height int32
 	DPI    int32 `json:",omitempty"`
+	Still  bool  `json:",omitempty"` // autonomous walking switched off
+	Float  bool  `json:",omitempty"` // falling after a release switched off
 }
 
 func stateFile(path string) string {
@@ -37,6 +39,7 @@ func (h *host) loadPlacement(path string, explicitSize bool) {
 	if err != nil || json.Unmarshal(data, &saved) != nil || saved.Height < 180 || saved.Height > 900 {
 		return
 	}
+	h.walk, h.fall = !saved.Still, !saved.Float
 	size := h.size
 	if !explicitSize {
 		size = pt{saved.Height * 9 / 10, saved.Height}
@@ -54,7 +57,7 @@ func (h *host) savePlacement(path string) {
 	if path == "" || os.MkdirAll(filepath.Dir(path), 0700) != nil {
 		return
 	}
-	data, _ := json.Marshal(placement{Pos: h.pos, Height: h.size.Y, DPI: h.dpi})
+	data, _ := json.Marshal(placement{Pos: h.pos, Height: h.size.Y, DPI: h.dpi, Still: !h.walk, Float: !h.fall})
 	_ = os.WriteFile(path, data, 0600)
 }
 
@@ -74,14 +77,18 @@ func (h *host) resizeSurface(height int32) error {
 	if height == h.size.Y {
 		return nil
 	}
-	next := host{size: pt{height * 9 / 10, height}}
+	next := host{size: pt{height * 9 / 10, height}, pad: h.pad}
 	if err := next.surface(); err != nil {
 		next.release()
 		return err
 	}
 	h.release()
+	if h.size.X > 0 && h.size.Y > 0 {
+		// Keep the grabbed point on the same part of the pet.
+		h.grab = pt{h.grab.X * next.size.X / h.size.X, h.grab.Y * next.size.Y / h.size.Y}
+	}
 	h.pos, h.at = scalePosition(h.pos, h.at, h.down, h.size, next.size, h.held)
-	h.size, h.dc, h.dib, h.old, h.pix = next.size, next.dc, next.dib, next.old, next.pix
+	h.size, h.dc, h.dib, h.old, h.pix, h.frame = next.size, next.dc, next.dib, next.old, next.pix, nil
 	return nil
 }
 
@@ -146,9 +153,10 @@ func (h *host) applyLayout() error {
 		h.recoverPosition = true
 	}
 	if h.recoverPosition && !h.held {
-		center := pt{h.pos.X + h.size.X/2, h.pos.Y + h.size.Y/2}
+		s := h.surfaceSize()
+		center := pt{h.pos.X + s.X/2, h.pos.Y + s.Y/2}
 		if area, ok := workArea(center); ok {
-			h.pos = fitWorkArea(h.pos, h.size, area)
+			h.pos = fitWorkArea(h.pos, s, area)
 		}
 		h.recoverPosition = false
 	}

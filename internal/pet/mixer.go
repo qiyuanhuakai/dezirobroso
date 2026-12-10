@@ -2,6 +2,7 @@ package pet
 
 import (
 	"encoding/json"
+	"image"
 	"math"
 	"os"
 	"time"
@@ -23,7 +24,7 @@ func mapped(p inochi.Parameter, k int, v float64) float32 {
 }
 
 type Mixer struct {
-	hit                              string
+	hit, strokeHit                   string
 	Live, Camera                     *Receiver
 	idle                             attention
 	frames                           []inochi.Pose
@@ -32,11 +33,36 @@ type Mixer struct {
 	roles                            map[string]string
 	cloth                            []*inochi.ClothPlayer
 	headX, headY, eyesX, eyesY, rest float64
+	held, asleep, walking, walkFloat bool
+	walkDir                          int
+	holdT, holdW, walkT, walkW       float64
+	walkPhase                        float64
+	dropT, strokeT, wakeT, blinkT    float64
+	rubAt                            image.Point
+	rubTravel, rubCool               float64
+	lag, lagV, lift                  float64
 }
+
+// Drive is one frame of host input. VX and VY are pointer velocities in
+// window widths and heights per second; they only move secondary motion.
+type Drive struct {
+	Tap    float64
+	X, Y   float64
+	Sleep  bool
+	VX, VY float64
+}
+
+// inertia lists the authored channels that trail pointer motion, with the
+// share of the lag each one takes. The pet is a body, not a sticker.
+var inertia = map[string]float64{"HairDrift": 1, "HemSwing": .85, "CharmSwing": .9, "Lean": .3}
+
+// lead turns the head and the eyes towards the way the pet is walking and
+// leans the body into it. Lean is positive towards the left of the picture.
+var lead = map[string]float64{"HeadYaw": .45, "GazeX": .5, "Lean": -.28}
 
 func NewMixer(model *inochi.Model, roles map[string]string) (Mixer, error) {
 	cloth, err := model.ClothPlayers(roles)
-	return Mixer{model: model, roles: roles, cloth: cloth}, err
+	return Mixer{model: model, roles: roles, cloth: cloth, dropT: -1, strokeT: -1, wakeT: -1, blinkT: -1, walkPhase: -1}, err
 }
 
 // Tap selects an authored reaction for the visible surface. Passing nil
@@ -53,23 +79,163 @@ func (m *Mixer) Tap(renderer *inochi.Renderer, x, y int) error {
 	return err
 }
 
+// Grab starts the hanging pose. Hosts call it once the pointer has begun to
+// drag, so a click never flashes the reaction.
+func (m *Mixer) Grab() { m.hang() }
+
+// Fall hangs the pet in the air on its own, as Grab does for the pointer.
+func (m *Mixer) Fall() { m.hang() }
+
+// Let ends the hanging pose without a landing, for a pet that stays in the
+// air after the pointer lets go.
+func (m *Mixer) Let() { m.held = false }
+
+// Land ends the hanging pose and starts the landing response.
+func (m *Mixer) Land() { m.land() }
+
+// Hanging reports whether the pet is still in the air.
+func (m *Mixer) Hanging() bool { return m.held }
+
+// CanWalk reports whether the model authors a walking loop.
+func (m *Mixer) CanWalk() bool { return m.model.Actions.HasWalk() }
+
+// Blink plays the effect that marks a pet appearing somewhere else.
+func (m *Mixer) Blink() { m.blinkT = 0 }
+
+// Walk keeps the walking loop running towards the right of the screen when
+// direction is positive, advancing the loop by time. Hosts call it every
+// frame, so it only starts the clock when the pet was not already walking.
+// Models without a walking loop stay as they are.
+func (m *Mixer) Walk(direction int, floating bool) { m.WalkPhase(direction, -1, floating) }
+
+// WalkPhase is Walk with the loop held at a phase in [0,1) chosen by the
+// host, so the steps stay locked to the distance the pet covers.
+func (m *Mixer) WalkPhase(direction int, phase float64, floating bool) {
+	if !m.model.Actions.HasWalk() {
+		return
+	}
+	if !m.walking {
+		m.walkT = 0
+	}
+	m.walking, m.walkDir, m.walkPhase, m.walkFloat = true, direction, phase, floating
+}
+
+// WalkMotion returns the distance a walk covers per cycle, as a fraction of
+// the pet's height, and the share of it covered by each phase.
+func (m *Mixer) WalkMotion(direction int, floating bool) (float64, [][2]float64) {
+	return m.model.Actions.WalkMotion(direction, floating)
+}
+
+// WalkPeriod returns the length of the walking loop for a direction.
+func (m *Mixer) WalkPeriod(direction int, floating bool) float64 {
+	return m.model.Actions.WalkDuration(direction, floating)
+}
+
+// Halt ends the walking loop.
+func (m *Mixer) Halt() { m.walking = false }
+
+// Walking reports whether the walking loop is running.
+func (m *Mixer) Walking() bool { return m.walking }
+
+func (m *Mixer) hang() {
+	m.held, m.holdT, m.dropT, m.strokeT, m.hit = true, 0, -1, -1, ""
+	m.blinkT = -1
+	// A pet that is picked up or falls stops walking.
+	m.walking = false
+}
+
+func (m *Mixer) land() {
+	if m.held {
+		m.held, m.dropT = false, 0
+	}
+}
+
+// Rub accumulates pointer travel over the pet while no button is down and
+// starts the authored stroke response of the part under the pointer. It
+// reports whether a response started. Width is the rendered frame width in
+// pixels, which sets how far the pointer has to travel.
+func (m *Mixer) Rub(renderer *inochi.Renderer, x, y, width int, dt float64) (bool, error) {
+	if renderer == nil || m.model.Actions == nil || len(m.model.HitParts) == 0 || width <= 0 {
+		return false, nil
+	}
+	m.rubCool = max(0, m.rubCool-dt)
+	if m.rubAt != (image.Point{}) {
+		m.rubTravel += math.Hypot(float64(x-m.rubAt.X), float64(y-m.rubAt.Y))
+	}
+	m.rubAt = image.Point{X: x, Y: y}
+	if m.rubTravel < .2*float64(width) || m.rubCool > 0 {
+		return false, nil
+	}
+	m.rubTravel, m.rubCool = 0, .3
+	id, err := renderer.Pick(x, y)
+	if err != nil {
+		return false, err
+	}
+	part := m.model.HitParts[id]
+	if !m.model.Actions.Strokes(part) || m.model.Actions.StrokeActive(part, m.strokeT) {
+		return false, nil
+	}
+	m.strokeHit, m.strokeT = part, 0
+	return true, nil
+}
+
+func tick(clock, dt float64) float64 {
+	if clock < 0 {
+		return -1
+	}
+	return clock + dt
+}
+
 // Faster eyes lead the head. Rest fades out pointer and greeting inputs.
 // Both eyelids share spontaneous blinks, only one receives a greeting wink.
 func (m *Mixer) Step(t, dt, tap, x, y float64, sleep bool) inochi.Pose {
-	d := min(.1, dt)
-	if sleep {
-		m.rest = min(1, m.rest+d/.52)
+	return m.Drive(t, dt, Drive{Tap: tap, X: x, Y: y, Sleep: sleep})
+}
+
+func (m *Mixer) Drive(t, dt float64, d Drive) inochi.Pose {
+	step := min(.1, dt)
+	if d.Sleep {
+		m.rest = min(1, m.rest+step/.52)
 	} else {
-		m.rest = max(0, m.rest-d/.34)
+		m.rest = max(0, m.rest-step/.34)
+		if m.asleep {
+			m.wakeT = 0
+		}
 	}
+	m.asleep = d.Sleep
+	if m.held {
+		m.holdT += step
+		m.holdW = min(1, m.holdW+step/.18)
+	} else {
+		m.holdW = max(0, m.holdW-step/.24)
+	}
+	if m.walking {
+		if m.walkPhase >= 0 {
+			m.walkT = m.walkPhase * m.model.Actions.WalkDuration(m.walkDir, m.walkFloat)
+		} else {
+			m.walkT += step
+		}
+		m.walkW = min(1, m.walkW+step/.2)
+	} else {
+		m.walkW = max(0, m.walkW-step/.25)
+	}
+	m.dropT, m.strokeT, m.wakeT, m.blinkT = tick(m.dropT, step), tick(m.strokeT, step), tick(m.wakeT, step), tick(m.blinkT, step)
+	// Hair, hem and charms trail the pointer and settle with a little overshoot.
+	// Positive channels swing towards the left of the picture, so a body
+	// carried to the right trails with positive values.
+	m.lagV += (64*(Clamp(d.VX*.6)-m.lag) - 10*m.lagV) * step
+	m.lag += m.lagV * step
+	m.lift += (Clamp(d.VY*.6) - m.lift) * (1 - math.Exp(-step*10))
 	r := smooth(m.rest)
-	follow := func(current, target, rate float64) float64 { return current + (target-current)*(1-math.Exp(-d*rate)) }
-	x, y = m.idle.target(x, y, d, sleep || dt > .25 || (tap >= 0 && tap < 1.5))
+	follow := func(current, target, rate float64) float64 {
+		return current + (target-current)*(1-math.Exp(-step*rate))
+	}
+	x, y := m.idle.target(d.X, d.Y, step, d.Sleep || dt > .25 || (d.Tap >= 0 && d.Tap < 1.5) || m.held)
 	m.eyesX = follow(m.eyesX, x, 22)
 	m.eyesY = follow(m.eyesY, y, 22)
 	m.headX = follow(m.headX, x, 5)
 	m.headY = follow(m.headY, y, 5)
-	baseTap := tap
+	baseTap := d.Tap
 	if m.hit != "" {
 		baseTap = -1
 	}
@@ -91,7 +257,12 @@ func (m *Mixer) Step(t, dt, tap, x, y float64, sleep bool) inochi.Pose {
 	v.breath = v.breath*(1-r) + .6*r*math.Sin(t*1.25)
 	v.sway *= 1 - .7*r
 	pose := v.poseWithRoles(m.model, m.roles)
-	petmotion.ApplyHit(m.model.Actions, pose, t, tap, r, m.hit)
+	petmotion.ApplyState(m.model.Actions, pose, petmotion.State{
+		Clock: t, Rest: r, Hold: m.holdW, Held: m.holdT, Walk: m.walkW, Walking: m.walkT,
+		WalkDirection: m.walkDir, WalkFloat: m.walkFloat,
+		Tap: d.Tap, Drop: m.dropT, Stroke: m.strokeT, Wake: m.wakeT, Blink: m.blinkT,
+		Hit: m.hit, StrokeHit: m.strokeHit,
+	})
 	// Tracking overrides only its own channels. Rest smoothly returns control
 	// to the sleeping pose. Physics owns all cloth vertex channels.
 	if len(m.frames) > 0 {
@@ -112,6 +283,31 @@ func (m *Mixer) Step(t, dt, tap, x, y float64, sleep bool) inochi.Pose {
 		now := time.Now()
 		m.Camera.mix(pose, m.roles, now, r)
 		m.Live.mix(pose, m.roles, now, r)
+	}
+	if m.lag != 0 || m.lift != 0 || m.walkW > 0 {
+		for _, p := range m.model.Parameters {
+			gain, ok := inertia[p.Name]
+			lift := p.Name == "FanOut"
+			ahead, leads := lead[p.Name]
+			if !ok && !lift && !leads {
+				continue
+			}
+			key := m.model.Key(p)
+			v, ok := pose[key]
+			if !ok {
+				v = p.Defaults
+			}
+			next := float64(v[0]) + m.lag*gain
+			if lift {
+				// Falling lifts the skirt and hair; rising presses them down.
+				next += m.lift
+			}
+			if leads {
+				next += float64(m.walkDir) * m.walkW * ahead
+			}
+			v[0] = float32(max(float64(p.Min[0]), min(float64(p.Max[0]), next)))
+			pose[key] = v
+		}
 	}
 	petmotion.Correct(m.model.Actions, pose)
 	m.model.Anchors.Apply(pose)

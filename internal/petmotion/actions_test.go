@@ -48,3 +48,108 @@ func TestCoupledCorrective(t *testing.T) {
 		}
 	}
 }
+
+func TestCarriedTriggers(t *testing.T) {
+	params := map[string]Range{"lift": {Name: "lift", Max: [2]float64{1}}, "arm": {Name: "arm", Min: [2]float64{-1}, Max: [2]float64{1}}}
+	program := Program{
+		{ID: "held", Trigger: Hold, Priority: 5, Duration: 2, Tracks: []Track{{Parameter: "lift", Mode: "replace", Keys: [][2]float64{{0, .2}, {1, .8}, {2, .2}}}}},
+		{ID: "landing", Trigger: Drop, Priority: 6, Duration: 1, Fade: .1, Tracks: []Track{{Parameter: "arm", Mode: "replace", Keys: [][2]float64{{0, 0}, {.2, -.5}, {1, 0}}}}},
+		{ID: "rub", Trigger: Stroke, Priority: 7, Duration: 1, HitParts: []string{"hat"}, Tracks: []Track{{Parameter: "arm", Mode: "max", Keys: [][2]float64{{0, .9}}}}},
+		{ID: "stretch", Trigger: Wake, Priority: 8, Duration: 1, Tracks: []Track{{Parameter: "arm", Mode: "add", Keys: [][2]float64{{0, .4}}}}},
+	}
+	p, err := New(program, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Strokes("hat") || p.Strokes("shoe") || p.Strokes("") {
+		t.Fatal("stroke part selection")
+	}
+	idle := State{Clock: 9, Tap: -1, Drop: -1, Stroke: -1, Wake: -1}
+	pose := map[string][2]float32{"lift": {0}, "arm": {0}}
+	ApplyState(p, pose, idle)
+	if pose["lift"] != [2]float32{0} || pose["arm"] != [2]float32{0} {
+		t.Fatal("nothing should play", pose)
+	}
+	ApplyState(p, pose, State{Clock: 9, Hold: 1, Held: 1, Tap: -1, Drop: -1, Stroke: -1, Wake: -1})
+	if pose["lift"] != [2]float32{.8} {
+		t.Fatal("carried pose", pose)
+	}
+	pose["lift"] = [2]float32{0}
+	ApplyState(p, pose, State{Clock: 9, Hold: .5, Held: 1, Tap: -1, Drop: -1, Stroke: -1, Wake: -1})
+	if pose["lift"] != [2]float32{.4} {
+		t.Fatal("carried blend", pose)
+	}
+	pose["lift"] = [2]float32{0}
+	ApplyState(p, pose, State{Clock: 9, Tap: -1, Drop: .2, Stroke: -1, Wake: -1})
+	if pose["arm"] != [2]float32{-.5} {
+		t.Fatal("landing", pose)
+	}
+	pose["arm"] = [2]float32{0}
+	ApplyState(p, pose, State{Clock: 9, Tap: -1, Drop: -1, Stroke: .3, StrokeHit: "shoe", Wake: -1})
+	if pose["arm"] != [2]float32{0} {
+		t.Fatal("stroke on an unbound part", pose)
+	}
+	ApplyState(p, pose, State{Clock: 9, Tap: -1, Drop: -1, Stroke: .3, StrokeHit: "hat", Wake: -1})
+	if pose["arm"] != [2]float32{.9} {
+		t.Fatal("stroke", pose)
+	}
+	pose["arm"] = [2]float32{.2}
+	ApplyState(p, pose, State{Clock: 9, Tap: -1, Drop: -1, Stroke: -1, Wake: .5})
+	if pose["arm"] != [2]float32{.6} {
+		t.Fatal("wake", pose)
+	}
+	for _, bad := range []Action{
+		{ID: "x", Trigger: "shake", Duration: 1, Tracks: program[0].Tracks},
+		{ID: "x", Trigger: Hold, Duration: 1, Tracks: []Track{{Parameter: "lift", Mode: "replace", Keys: [][2]float64{{0, .2}, {1, .8}}}}},
+		{ID: "x", Trigger: Drop, Duration: 1, HitParts: []string{"hat"}, Tracks: program[0].Tracks},
+		{ID: "x", Trigger: Wake, Duration: 1, Tracks: []Track{{Parameter: "missing", Mode: "replace", Keys: [][2]float64{{0, 0}}}}},
+	} {
+		if _, err := New(Program{bad}, params); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}
+
+func TestWalkMotion(t *testing.T) {
+	params := map[string]Range{"sway": {Name: "sway", Min: [2]float64{-1}, Max: [2]float64{1}}}
+	program := Program{
+		{ID: "stroll", Trigger: Walk, Duration: .6, Stride: .08, Travel: [][2]float64{{0, 0}, {.5, .3}, {1, 1}}, Tracks: []Track{
+			{Parameter: "sway", Mode: "replace", Keys: [][2]float64{{0, 0}, {.3, 1}, {.6, 0}}},
+		}},
+		{ID: "float-along", Trigger: Walk, Float: true, Duration: 1.6, Tracks: []Track{
+			{Parameter: "sway", Mode: "replace", Keys: [][2]float64{{0, 0}, {.8, 1}, {1.6, 0}}},
+		}},
+		{ID: "blink-in", Trigger: Blink, Duration: .7, Fade: .1, Tracks: []Track{
+			{Parameter: "sway", Mode: "max", Keys: [][2]float64{{0, .9}}},
+		}},
+	}
+	p, err := New(program, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stride, travel := p.WalkMotion(1, false); stride != .08 || len(travel) != 3 {
+		t.Fatal("declared motion", stride, travel)
+	}
+	if stride, travel := p.WalkMotion(1, true); stride != 0 || travel != nil {
+		t.Fatal("a loop without a curve moves at a constant speed", stride, travel)
+	}
+	pose := map[string][2]float32{"sway": {0}}
+	ApplyState(p, pose, State{Clock: 9, Tap: -1, Drop: -1, Stroke: -1, Wake: -1, Blink: -1})
+	if pose["sway"] != [2]float32{0} {
+		t.Fatal("nothing should play", pose)
+	}
+	ApplyState(p, pose, State{Clock: 9, Tap: -1, Drop: -1, Stroke: -1, Wake: -1, Blink: .35})
+	if pose["sway"] != [2]float32{.9} {
+		t.Fatal("blink", pose)
+	}
+	for _, bad := range []Action{
+		{ID: "x", Trigger: Walk, Duration: 1, Stride: 9, Tracks: program[0].Tracks},
+		{ID: "x", Trigger: Walk, Duration: 1, Travel: [][2]float64{{0, .5}, {1, 1}}, Tracks: program[0].Tracks},
+		{ID: "x", Trigger: Walk, Duration: 1, Travel: [][2]float64{{0, 0}, {.5, .3}}, Tracks: program[0].Tracks},
+		{ID: "x", Trigger: Tap, Duration: 1, Stride: .1, Tracks: program[0].Tracks},
+	} {
+		if _, err := New(Program{bad}, params); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}

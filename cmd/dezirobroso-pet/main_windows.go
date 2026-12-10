@@ -104,10 +104,16 @@ type host struct {
 	taskbarCreated                       uintptr
 	hwnd, dc, dib, old                   uintptr
 	pos, size, down, at                  pt
+	pad, grab, lastPos                   pt
 	pix                                  []byte
+	frame                                *image.RGBA
+	swing                                pet.Swing
+	wander                               pet.Wander
 	start, last, tap                     time.Time
 	mixer                                pet.Mixer
 	held, drag, asleep, pinned, follow   bool
+	walk, fall, dropped                  bool
+	blank                                int
 
 	renderer   *inochi.Renderer
 	err        error
@@ -116,19 +122,37 @@ type host struct {
 	generation uintptr
 }
 
+// surfaceSize is the layered window size: the pet frame plus the transparent
+// border that lets a carried body swing without being clipped.
+func (h *host) surfaceSize() pt { return pt{h.size.X + 2*h.pad.X, h.size.Y + 2*h.pad.Y} }
+
 func (h *host) surface() error {
 	h.dc, _, _ = gdi.NewProc("CreateCompatibleDC").Call(0)
 	if h.dc == 0 {
 		return errors.New("CreateCompatibleDC failed")
 	}
-	b := header{Size: 40, Width: h.size.X, Height: -h.size.Y, Planes: 1, Bits: 32}
+	s := h.surfaceSize()
+	b := header{Size: 40, Width: s.X, Height: -s.Y, Planes: 1, Bits: 32}
 	var data *byte
 	h.dib, _, _ = gdi.NewProc("CreateDIBSection").Call(h.dc, uintptr(unsafe.Pointer(&b)), 0, uintptr(unsafe.Pointer(&data)), 0, 0)
 	if data == nil || h.dib == 0 {
 		return errors.New("CreateDIBSection failed")
 	}
 	h.old, _, _ = gdi.NewProc("SelectObject").Call(h.dc, h.dib)
-	h.pix = unsafe.Slice(data, int(h.size.X*h.size.Y)*4)
+	h.pix = unsafe.Slice(data, int(s.X*s.Y)*4)
+	h.frame = nil
+	return nil
+}
+
+// reallocate rebuilds the surface for the current size and border.
+func (h *host) reallocate() error {
+	next := host{size: h.size, pad: h.pad}
+	if err := next.surface(); err != nil {
+		next.release()
+		return err
+	}
+	h.release()
+	h.dc, h.dib, h.old, h.pix, h.frame = next.dc, next.dib, next.old, next.pix, nil
 	return nil
 }
 func (h *host) release() {
@@ -142,6 +166,9 @@ func (h *host) release() {
 }
 func (h *host) present(img *image.RGBA) error {
 	// UpdateLayeredWindow expects a top-down premultiplied BGRA DIB.
+	if len(img.Pix) != len(h.pix) {
+		return errors.New("frame does not match the window surface")
+	}
 	for i := 0; i < len(h.pix); i += 4 {
 		if img.Pix[i+3] < 10 {
 			clear(h.pix[i : i+4])
@@ -151,12 +178,103 @@ func (h *host) present(img *image.RGBA) error {
 	}
 	origin := pt{}
 	blend := [4]byte{0, 0, 255, 1}
-	ok, _, e := update.Call(h.hwnd, 0, uintptr(unsafe.Pointer(&h.pos)), uintptr(unsafe.Pointer(&h.size)), h.dc, uintptr(unsafe.Pointer(&origin)), 0, uintptr(unsafe.Pointer(&blend)), 2)
+	s := h.surfaceSize()
+	ok, _, e := update.Call(h.hwnd, 0, uintptr(unsafe.Pointer(&h.pos)), uintptr(unsafe.Pointer(&s)), h.dc, uintptr(unsafe.Pointer(&origin)), 0, uintptr(unsafe.Pointer(&blend)), 2)
 	if ok == 0 {
 		return fmt.Errorf("UpdateLayeredWindow: %w", e)
 	}
 	return nil
 }
+
+// beginHold grows the surface around the pet so the body can swing, and
+// keeps the grabbed point under the cursor. The pet keeps its own size.
+func (h *host) beginHold() error {
+	h.asleep = false
+	h.mixer.Grab()
+	// The pointer position inside the pet frame, measured before the border
+	// changes. A second grab during the settle of the first one keeps the pet
+	// where it is on screen.
+	grab := pt{h.down.X - h.at.X - h.pad.X, h.down.Y - h.at.Y - h.pad.Y}
+	next := pt{h.size.X / 2, h.size.Y / 2}
+	h.pos = pt{h.pos.X + h.pad.X - next.X, h.pos.Y + h.pad.Y - next.Y}
+	h.pad, h.grab = next, grab
+	if err := h.reallocate(); err != nil {
+		return err
+	}
+	h.at, h.lastPos, h.recoverPosition = h.pos, h.pos, false
+	h.schedule()
+	return nil
+}
+
+// endHold restores the plain window once the released body hangs still.
+func (h *host) endHold() error {
+	h.pos = pt{h.pos.X + h.pad.X, h.pos.Y + h.pad.Y}
+	h.pad = pt{}
+	if err := h.reallocate(); err != nil {
+		return err
+	}
+	h.recoverPosition = true
+	return nil
+}
+
+// roam reports whether the pet may move on its own at all.
+func (h *host) roam() bool { return h.walk || h.fall }
+
+// onFloor reports whether the pet already rests on the work area floor.
+func (h *host) onFloor() bool {
+	area, ok := workArea(pt{h.pos.X + h.size.X/2, h.pos.Y + h.size.Y/2})
+	return ok && h.pos.Y+h.pad.Y+h.size.Y >= area.B-1
+}
+
+// placeWander hands the pet frame and the work area to the wander, which
+// works in the coordinates of the pet frame inside the padded window.
+func (h *host) placeWander() bool {
+	area, ok := workArea(pt{h.pos.X + h.size.X/2, h.pos.Y + h.size.Y/2})
+	if !ok {
+		return false
+	}
+	w := &h.wander
+	w.Width, w.Height, w.Float = float64(h.size.X), float64(h.size.Y), !h.fall
+	w.SetBounds(float64(area.L), float64(area.R), float64(area.B))
+	w.Place(float64(h.pos.X+h.pad.X), float64(h.pos.Y+h.pad.Y))
+	return true
+}
+
+// roamStep lets the pet fall, land and stroll.
+func (h *host) roamStep(dt float64) error {
+	if !h.placeWander() {
+		return nil
+	}
+	w := &h.wander
+	w.Period = h.mixer.WalkPeriod(w.Direction, w.Float)
+	w.Stride, w.Travel = h.mixer.WalkMotion(w.Direction, w.Float)
+	landed, blinked := w.Step(dt, false, h.walk && h.mixer.CanWalk())
+	if blinked {
+		h.mixer.Blink()
+		// The pet is gone for two frames, then pops in where it landed.
+		h.blank = 2
+	}
+	switch {
+	case landed:
+		h.mixer.Land()
+	case w.Mode == pet.Falling:
+		if !h.mixer.Hanging() {
+			h.mixer.Fall()
+		}
+	case w.Mode == pet.Walking:
+		h.mixer.WalkPhase(w.Direction, w.Phase, w.Float)
+	default:
+		h.mixer.Halt()
+	}
+	next := pt{int32(w.X) - h.pad.X, int32(w.Y) - h.pad.Y}
+	if next == h.pos {
+		return nil
+	}
+	h.pos = next
+	user.NewProc("SetWindowPos").Call(h.hwnd, 0, uintptr(h.pos.X), uintptr(h.pos.Y), 0, 0, 0x15)
+	return nil
+}
+
 func (h *host) tick() error {
 	if err := h.applyLayout(); err != nil {
 		return err
@@ -169,39 +287,110 @@ func (h *host) tick() error {
 	getCursor.Call(uintptr(unsafe.Pointer(&cur)))
 	x, y := 0., 0.
 	if h.follow && !h.held {
-		x = pet.Clamp((float64(cur.X-h.pos.X)/float64(h.size.X) - .5) * .95)
-		y = pet.Clamp((float64(cur.Y-h.pos.Y)/float64(h.size.Y) - .31) * .85)
+		x = pet.Clamp((float64(cur.X-h.pos.X-h.pad.X)/float64(h.size.X) - .5) * .95)
+		y = pet.Clamp((float64(cur.Y-h.pos.Y-h.pad.Y)/float64(h.size.Y) - .31) * .85)
+	}
+	// Pointer velocity in window sizes per second drives the carried body.
+	vx, vy := 0., 0.
+	if h.held && h.drag && dt < .25 {
+		vx = float64(h.pos.X-h.lastPos.X) / dt / float64(h.size.X)
+		vy = float64(h.pos.Y-h.lastPos.Y) / dt / float64(h.size.Y)
+	}
+	h.lastPos = h.pos
+	h.swing.Step(dt, vx, h.held && h.drag)
+	if !h.held && h.pad != (pt{}) && h.swing.Settled() {
+		if err := h.endHold(); err != nil {
+			return err
+		}
+	}
+	if h.dropped {
+		// The pointer let go. A pet that will fall keeps hanging until it
+		// lands; one that stays in the air just settles.
+		h.dropped = false
+		falling := false
+		if h.roam() && h.fall && h.placeWander() {
+			h.wander.Release()
+			falling = h.wander.Mode == pet.Falling
+		}
+		switch {
+		case falling:
+		case h.onFloor():
+			h.mixer.Land()
+		default:
+			h.mixer.Let()
+		}
+	}
+	if !h.held && h.roam() && !h.asleep {
+		if err := h.roamStep(dt); err != nil {
+			return err
+		}
+	} else if !h.held {
+		// A resting pet, or one whose roaming is switched off, stops walking.
+		h.mixer.Halt()
+	}
+	if !h.held {
+		// Rubbing the pet without a button plays its stroke response.
+		lx, ly := int(cur.X-h.pos.X-h.pad.X), int(cur.Y-h.pos.Y-h.pad.Y)
+		if lx >= 0 && ly >= 0 && lx < int(h.size.X) && ly < int(h.size.Y) {
+			started, err := h.mixer.Rub(h.renderer, lx, ly, int(h.size.X), dt)
+			if err != nil {
+				return err
+			}
+			if started && h.asleep {
+				h.asleep = false
+				h.schedule()
+			}
+		}
 	}
 	elapsed := now.Sub(h.tap).Seconds()
-	pose := h.mixer.Step(t, dt, elapsed, x, y, h.asleep)
+	pose := h.mixer.Drive(t, dt, pet.Drive{Tap: elapsed, X: x, Y: y, Sleep: h.asleep, VX: vx, VY: vy})
 	f := inochi.Frame{Width: int(h.size.X), Height: int(h.size.Y), Zoom: .94, Delta: float32(min(.08, dt)), Pose: pose, Reset: dt > .25}
 	img, err := h.renderer.Render(f)
 	if err != nil {
 		return err
 	}
+	s := h.surfaceSize()
+	if h.frame == nil || h.frame.Rect.Dx() != int(s.X) || h.frame.Rect.Dy() != int(s.Y) {
+		h.frame = image.NewRGBA(image.Rect(0, 0, int(s.X), int(s.Y)))
+	}
+	h.swing.Origin = image.Point{X: int(h.pad.X), Y: int(h.pad.Y)}
+	h.swing.Pivot = image.Point{X: int(h.grab.X + h.pad.X), Y: int(h.grab.Y + h.pad.Y)}
+	if h.blank > 0 {
+		h.blank--
+		clear(h.frame.Pix)
+	} else {
+		h.swing.Draw(h.frame, img)
+	}
 	h.frames++
-	return h.present(img)
+	return h.present(h.frame)
 }
 func (h *host) menu() {
 	m, _, _ := user.NewProc("CreatePopupMenu").Call()
 	defer user.NewProc("DestroyMenu").Call(m)
+	// Every item carries its own command id, so inserting one can never
+	// shift the meaning of the others.
 	items := []struct {
+		id      uintptr
 		label   string
 		checked bool
-	}{{"打招呼", false}, {"休息", h.asleep}, {"视线跟随", h.follow}, {"保持置顶", h.pinned}, {"退出桌宠", false}, {"放大", false}, {"缩小", false}}
+	}{
+		{1, "打招呼", false}, {2, "休息", h.asleep}, {3, "视线跟随", h.follow}, {4, "保持置顶", h.pinned},
+		{5, "退出桌宠", false}, {6, "放大", false}, {7, "缩小", false}, {8, "自主走动", h.walk}, {9, "松手下落", h.fall},
+	}
 	if h.hasTray {
 		items = append(items, struct {
+			id      uintptr
 			label   string
 			checked bool
-		}{"隐藏到托盘", h.hidden})
+		}{10, "隐藏到托盘", h.hidden})
 	}
-	for i, item := range items {
+	for _, item := range items {
 		var flags uintptr
 		if item.checked {
 			flags = 8
 		}
 		s := utf(item.label)
-		user.NewProc("AppendMenuW").Call(m, flags, uintptr(i+1), uintptr(unsafe.Pointer(s)))
+		user.NewProc("AppendMenuW").Call(m, flags, item.id, uintptr(unsafe.Pointer(s)))
 		runtime.KeepAlive(s)
 	}
 	var cur pt
@@ -215,6 +404,8 @@ func (h *host) command(id uintptr) {
 		h.asleep = false
 		h.tap = time.Now()
 		h.mixer.Tap(nil, 0, 0)
+		h.wander.Interrupt(4)
+		h.mixer.Halt()
 	case 2:
 		h.asleep = !h.asleep
 	case 3:
@@ -232,6 +423,16 @@ func (h *host) command(id uintptr) {
 			return
 		}
 	case 8:
+		h.walk = !h.walk
+		if !h.walk {
+			h.wander.Interrupt(2)
+		}
+	case 9:
+		h.fall = !h.fall
+		if h.fall && !h.held {
+			h.dropped = true
+		}
+	case 10:
 		h.toggleVisible()
 		return
 	case 5:
@@ -248,14 +449,20 @@ func (h *host) pin() {
 	user.NewProc("SetWindowPos").Call(h.hwnd, z, 0, 0, 0, 0, 0x13)
 }
 
-func (h *host) move(cur pt) {
+func (h *host) move(cur pt) error {
 	dx, dy := cur.X-h.down.X, cur.Y-h.down.Y
 	if !h.drag && dx*dx+dy*dy <= 16 {
-		return
+		return nil
 	}
-	h.drag = true
+	if !h.drag {
+		h.drag = true
+		if err := h.beginHold(); err != nil {
+			return err
+		}
+	}
 	h.pos = pt{h.at.X + dx, h.at.Y + dy}
 	user.NewProc("SetWindowPos").Call(h.hwnd, 0, uintptr(h.pos.X), uintptr(h.pos.Y), 0, 0, 0x15)
+	return nil
 }
 func (h *host) proc(win, m, w, l uintptr) uintptr {
 	if m != 0 && m == h.taskbarCreated {
@@ -305,8 +512,9 @@ func (h *host) proc(win, m, w, l uintptr) uintptr {
 	case 0x21:
 		return 3 // MA_NOACTIVATE
 	case 0x84:
+		s := h.surfaceSize()
 		x, y := int32(int16(l))-h.pos.X, int32(int16(l>>16))-h.pos.Y
-		if x < 0 || x >= h.size.X || y < 0 || y >= h.size.Y || len(h.pix) == 0 || h.pix[(y*h.size.X+x)*4+3] == 0 {
+		if x < 0 || x >= s.X || y < 0 || y >= s.Y || len(h.pix) == 0 || h.pix[(y*s.X+x)*4+3] == 0 {
 			return ^uintptr(0)
 		}
 		return 1
@@ -320,24 +528,33 @@ func (h *host) proc(win, m, w, l uintptr) uintptr {
 		if h.held {
 			var c pt
 			getCursor.Call(uintptr(unsafe.Pointer(&c)))
-			h.move(c)
+			if err := h.move(c); err != nil {
+				h.err = err
+				destroy.Call(win)
+			}
 		}
 	case 0x202:
 		if h.held {
 			h.held = false
 			if h.drag {
-				h.recoverPosition = true
+				h.dropped = true
+				// A roaming pet keeps itself inside the work area.
+				h.recoverPosition = !h.roam()
 			}
 			user.NewProc("ReleaseCapture").Call()
 			if !h.drag {
 				h.command(1)
-				if err := h.mixer.Tap(h.renderer, int(h.down.X-h.at.X), int(h.down.Y-h.at.Y)); err != nil {
+				x, y := h.swing.Unproject(int(h.down.X-h.at.X), int(h.down.Y-h.at.Y))
+				if err := h.mixer.Tap(h.renderer, x, y); err != nil {
 					h.err = err
 					destroy.Call(win)
 				}
 			}
 		}
 	case 0x215:
+		if h.held && h.drag {
+			h.dropped = true
+		}
 		h.held = false
 	case 0x205:
 		h.menu()
@@ -377,22 +594,54 @@ func (h *host) check() error {
 	if solid < 0 || empty < 0 {
 		return errors.New("need transparent and visible pixels")
 	}
+	s := h.surfaceSize()
 	for i, want := range map[int]uintptr{solid: 1, empty: ^uintptr(0)} {
-		x, y := h.pos.X+int32(i)%h.size.X, h.pos.Y+int32(i)/h.size.X
+		x, y := h.pos.X+int32(i)%s.X, h.pos.Y+int32(i)/s.X
 		hit, _, _ := user.NewProc("SendMessageW").Call(h.hwnd, 0x84, 0, uintptr(uint16(x))|uintptr(uint16(y))<<16)
 		if hit != want {
 			return fmt.Errorf("hit test %d got %x want %x", i, hit, want)
 		}
 	}
 	h.at = h.pos
-	h.move(pt{1, 2})
+	if err := h.move(pt{1, 2}); err != nil {
+		return err
+	}
 	if h.drag {
 		return errors.New("click slop")
 	}
-	h.move(pt{-18, -12})
+	origin := h.pos
+	if err := h.move(pt{-18, -12}); err != nil {
+		return err
+	}
 	if !h.drag || h.pos.X != h.at.X-18 || h.pos.Y != h.at.Y-12 {
 		return errors.New("drag failed")
 	}
+	if h.pad == (pt{}) || h.surfaceSize() != (pt{h.size.X * 2, h.size.Y * 2}) {
+		return errors.New("grab did not grow the surface")
+	}
+	if err := h.tick(); err != nil {
+		return err
+	}
+	h.held = true
+	h.proc(h.hwnd, 0x202, 0, 0)
+	if h.held {
+		return errors.New("release ignored")
+	}
+	for range 120 {
+		h.swing.Step(1./30, 0, false)
+	}
+	if err := h.tick(); err != nil {
+		return err
+	}
+	if h.pad != (pt{}) || h.surfaceSize() != h.size || h.pos != (pt{origin.X - 18, origin.Y - 12}) {
+		return fmt.Errorf("released pet did not return to its window: pad=%v pos=%v", h.pad, h.pos)
+	}
+	// A released pet falls to the work area floor on its own.
+	h.fall, h.walk = true, false
+	if err := h.fallCheck(); err != nil {
+		return err
+	}
+	h.fall = false
 	h.command(3)
 	h.command(2)
 	if h.follow || !h.asleep {
@@ -413,6 +662,28 @@ func (h *host) check() error {
 	fmt.Printf("PASS layered-window alpha-hit drag rest wake frames=%d size=%dx%d\n", h.frames, h.size.X, h.size.Y)
 	return nil
 }
+
+// fallCheck releases the pet above the floor and runs frames at a fixed step
+// until it lands, then confirms that the window rests on the floor.
+func (h *host) fallCheck() error {
+	area, ok := workArea(pt{h.pos.X + h.size.X/2, h.pos.Y + h.size.Y/2})
+	if !ok {
+		return errors.New("no work area for the fall check")
+	}
+	h.pos = pt{h.pos.X, area.B - h.size.Y - 120}
+	h.dropped = true
+	for range 120 {
+		h.last = time.Now().Add(-33 * time.Millisecond)
+		if err := h.tick(); err != nil {
+			return err
+		}
+		if h.pos.Y+h.size.Y == area.B {
+			return nil
+		}
+	}
+	return fmt.Errorf("pet did not come to rest on the floor: %d want %d", h.pos.Y+h.size.Y, area.B)
+}
+
 func selfTest(h *host) error {
 	win := h.hwnd
 	var err error
@@ -527,7 +798,7 @@ func run(path string, height int, verify func(*host) error, demo, input string, 
 		return fmt.Errorf("SystemParametersInfoW: %w", e)
 	}
 	height = min(max(180, height), 900, int(area.B-area.T))
-	h := &host{mixer: mix, renderer: r, size: pt{int32(height * 9 / 10), int32(height)}, pinned: true, follow: true}
+	h := &host{mixer: mix, renderer: r, size: pt{int32(height * 9 / 10), int32(height)}, pinned: true, follow: true, walk: !test, fall: !test, wander: pet.NewWander(time.Now().UnixNano())}
 	h.pos = pt{area.R - h.size.X - 16, area.B - h.size.Y - 8}
 	if !test {
 		state := stateFile(path)
