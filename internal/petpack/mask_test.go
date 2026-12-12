@@ -27,13 +27,19 @@ func TestMaskStack(t *testing.T) {
 	}
 	rig := pilot.InochiRig{Parameters: []pilot.InochiParameter{{Name: "Slide", Translations: []pilot.InochiTranslation{{PartID: cut, Negative: []float32{-20, 0}, Positive: []float32{20, 0}}}}}}
 	var out bytes.Buffer
-	for _, bad := range [][]pilot.InochiMaskSource{{{top, "Mask"}}, {{left, "bad"}}, {{cut, "DodgeMask"}, {left, "Mask"}}, {{left, "Mask"}, {left, "Mask"}}, {{"missing", "Mask"}}} {
+	for _, bad := range [][]pilot.InochiMaskSource{
+		{{Part: top, Mode: "Mask"}},
+		{{Part: left, Mode: "bad"}},
+		{{Part: cut, Mode: "DodgeMask"}, {Part: left, Mode: "Mask"}},
+		{{Part: left, Mode: "Mask"}, {Part: left, Mode: "Mask"}},
+		{{Part: "missing", Mode: "Mask"}},
+	} {
 		rig.Masks = map[string][]pilot.InochiMaskSource{top: bad}
 		if _, err := pilot.WriteInochi(t.Context(), &out, rev, rig); err == nil {
 			t.Fatal("accepted", bad)
 		}
 	}
-	rig.Masks = map[string][]pilot.InochiMaskSource{top: {{left, "Mask"}, {cut, "DodgeMask"}}}
+	rig.Masks = map[string][]pilot.InochiMaskSource{top: {{Part: left, Mode: "Mask"}, {Part: cut, Mode: "DodgeMask"}}}
 	report, err := pilot.WriteInochi(t.Context(), &out, rev, rig)
 	if err != nil {
 		t.Fatal(err)

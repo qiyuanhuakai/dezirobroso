@@ -125,7 +125,7 @@ dezirobroso capture-check model.inp capture.json timeline.json
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-五个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.3 安装包在 skills 目录提供这五个技能。直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+五个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.4 安装包在 skills 目录提供这五个技能。直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -154,14 +154,26 @@ MCP 会自动找到同一安装中的 CLI。升级时，把原有 MCP 服务项�
 
 用 `workbench_review_motion` 检查这些透明帧。它会标出角色内部的窄露底裂缝，也会在补偿动作位移后查找意外暗线。按回放顺序输入多张帧可定位间歇出现的异常。用 `attachments` 指定相邻的发束或饰件，可核对它们在同一动作中是否都发生了位移。选区要有足够的纹理，`margin_px` 用于避开活动的外轮廓。把标记和低置信度匹配放回原始回放复核，尤其要看开口、轮廓和纹理变化明显的位置。
 
+## 源码工具与回归测试
+
+源码中的 [像素动画脚本](pilot/development/pixel) 包含桃花精灵的肩袖骨架、行走、起跳、欢呼、分镜和音效。角色动作脚本需要与脚本图层布局匹配的 ORA 原稿，原稿未随仓库分发。[布料实验](pilot/development/cloth) 包含帘布模拟和 Inochi2D 飘带动作烘焙工具。
+
+在已安装 [Python 依赖](pilot/requirements-agent.txt) 的环境中，从仓库根目录运行以下命令。回放脚本会运行 Go 测试和静态检查，并将结果写入新目录。重复运行时请换一个输出目录。
+
+```powershell
+python -m unittest discover -s pilot -p 'test_*.py'
+./pilot/run.ps1 -OutputDir out/replay-034
+python pilot/check_ora.py out/replay-034
+```
+
 ## 从源码构建
 
 构建机需要 Windows x64、PowerShell 7、Go 1.27.3、64 位 Python 3.11 和 Inno Setup 6。然后从仓库根目录运行：
 
 ```powershell
-go test ./cmd/... ./internal/... ./pilot/development/cloth/live
+go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.3.3
+./packaging/build-windows.ps1 -Version 0.3.4
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.3`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.4`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
