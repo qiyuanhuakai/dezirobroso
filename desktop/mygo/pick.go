@@ -6,6 +6,7 @@ import (
 	"image"
 
 	"dezirobroso/internal/pilot"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,7 +19,7 @@ func (job pixelPickJob) run(ctx context.Context) (pilot.PixelPick, error) {
 	return pilot.PickPixel(ctx, job.revision, job.at, 1, false)
 }
 
-func (s *studio) pickControl(c *ui.Context) {
+func (s *studio) pickControl() {
 	if s.request.scope.ID != "" || (s.request.mode != "full" && s.request.mode != "diff") {
 		return
 	}
@@ -27,19 +28,20 @@ func (s *studio) pickControl(c *ui.Context) {
 		label = "退出点选"
 	}
 	ref := s.activeReference()
-	if button(c, "pick-pixel", label, s.pickArmed).WidthPercent(100).
+	s.button("pick-pixel", label, s.pickArmed).Style(style.Width(style.Percent(100))).
 		Disabled(s.busy || s.opening || s.outputBusy || s.frame.request != s.request ||
-			(ref != nil && ref.mode != referenceDraft)).Clicked() {
+			(ref != nil && ref.mode != referenceDraft)).OnClick(func() {
+		defer s.refresh()
 		s.pickArmed = !s.pickArmed
 		s.message = ""
-	}
-	if s.pickArmed && c.Shortcut(0, ui.KeyEscape) {
-		s.pickArmed = false
+	})
+	if s.pickArmed {
+		ui.Shortcut(0, ui.KeyEscape, func() { s.pickArmed = false; s.refresh() })
 	}
 }
 
-func (s *studio) pickInput(canvas ui.Rect, ev ui.InputEvent) bool {
-	if !s.pickArmed || s.busy || ev.Kind != ui.InputPointerDown || ev.Button != 0 {
+func (s *studio) pickInput(canvas ui.Rect, ev ui.PointerEvent) bool {
+	if !s.pickArmed || s.busy || ev.Kind != ui.PointerPress || ev.Button != 0 {
 		return false
 	}
 	if at, ok := canvasPixel(canvas, s.frame.image.Bounds(), s.zoom, s.pan, ev.X, ev.Y); ok {

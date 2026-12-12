@@ -4,6 +4,7 @@ import (
 	"dezirobroso/internal/inochi"
 	"fmt"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"math"
 	"path/filepath"
@@ -45,6 +46,7 @@ func newRigPanel(m *inochi.Model) (*rigPanel, error) {
 	e.selected = e.labels[0]
 	return e, nil
 }
+
 func (e *rigPanel) selectPart(m *inochi.Model, index int) error {
 	n := e.nodes[index]
 	keys, err := m.Keys(n.ID)
@@ -68,6 +70,7 @@ func (e *rigPanel) selectPart(m *inochi.Model, index int) error {
 	e.selectField()
 	return nil
 }
+
 func (e *rigPanel) selectField() {
 	n := e.nodes[e.active]
 	switch e.field {
@@ -92,6 +95,7 @@ func (e *rigPanel) selectField() {
 		e.selectVertex(e.vertex)
 	}
 }
+
 func (e *rigPanel) key() *inochi.Key {
 	k := slices.Index(e.keyLabels, e.keyLabel) - 1
 	if k < 0 || k >= len(e.keys) {
@@ -99,6 +103,7 @@ func (e *rigPanel) key() *inochi.Key {
 	}
 	return &e.keys[k]
 }
+
 func (e *rigPanel) selectVertex(i int) {
 	verts := e.nodes[e.active].Mesh.Verts
 	if i < 0 || i >= len(verts)/2 {
@@ -111,6 +116,7 @@ func (e *rigPanel) selectVertex(i int) {
 	}
 	e.original = e.point
 }
+
 func (e *rigPanel) meshPoints() (points []ui.Point, scale float64) {
 	verts := e.nodes[e.active].Mesh.Verts
 	if len(verts) < 6 {
@@ -139,6 +145,7 @@ func (e *rigPanel) meshPoints() (points []ui.Point, scale float64) {
 	}
 	return
 }
+
 func (e *rigPanel) draw(p *ui.Painter, r ui.Rect) {
 	e.viewport = r
 	pts, _ := e.meshPoints()
@@ -159,11 +166,12 @@ func (e *rigPanel) draw(p *ui.Painter, r ui.Rect) {
 		p.Line(x, y-5, x, y+5, 3, p.Theme().Accent)
 	}
 }
-func (e *rigPanel) input(ev ui.InputEvent) bool {
+
+func (e *rigPanel) input(ev ui.PointerEvent) bool {
 	if ev.Button != 0 {
 		return false
 	}
-	if ev.Kind == ui.InputPointerDown {
+	if ev.Kind == ui.PointerPress {
 		pts, _ := e.meshPoints()
 		best := float64(16)
 		for i, a := range pts {
@@ -176,7 +184,7 @@ func (e *rigPanel) input(ev ui.InputEvent) bool {
 		}
 		return e.drag
 	}
-	if e.drag && (ev.Kind == ui.InputPointerMove || ev.Kind == ui.InputPointerUp) {
+	if e.drag && (ev.Kind == ui.PointerMove || (ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel)) {
 		pts, scale := e.meshPoints()
 		if len(pts) <= e.vertex {
 			return false
@@ -184,9 +192,9 @@ func (e *rigPanel) input(ev ui.InputEvent) bool {
 		a := pts[e.vertex]
 		e.point[0] += float64(ev.X-a.X) / scale
 		e.point[1] += float64(ev.Y-a.Y) / scale
-		if ev.Kind == ui.InputPointerUp {
+		if ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel {
 			e.drag = false
-			if ev.Canceled {
+			if ev.Kind == ui.PointerCancel {
 				e.point = e.original
 			}
 		}
@@ -194,6 +202,7 @@ func (e *rigPanel) input(ev ui.InputEvent) bool {
 	}
 	return false
 }
+
 func (e *rigPanel) change() (inochi.Change, error) {
 	n := e.nodes[e.active]
 	c := inochi.Change{Node: n.ID, Value: e.value}
@@ -256,6 +265,7 @@ func (s *studio) saveRig(v *stageView, e *rigPanel) {
 			err = next.Save(path)
 		}
 		window.Update(func() {
+			defer s.refresh()
 			if ctx.Err() != nil {
 				err = ctx.Err()
 			}
@@ -267,15 +277,16 @@ func (s *studio) saveRig(v *stageView, e *rigPanel) {
 		})
 	}()
 }
-func (s *studio) rigControls(c *ui.Context, v *stageView, e *rigPanel, disabled bool) {
-	selectControl(c.Key("node"), &e.selected, e.labels, "部件或物理节点", disabled).WidthPercent(100)
+
+func (s *studio) rigControls(v *stageView, e *rigPanel, disabled bool) {
+	s.selectControl(&e.selected, e.labels, "部件或物理节点", disabled).Style(style.Width(style.Percent(100)))
 	idx := slices.Index(e.labels, e.selected)
 	if idx < 0 {
 		return
 	}
 	if idx != e.active {
 		if err := e.selectPart(v.actors[0].model, idx); err != nil {
-			caption(c, err.Error())
+			caption(err.Error())
 			return
 		}
 	}
@@ -287,33 +298,38 @@ func (s *studio) rigControls(c *ui.Context, v *stageView, e *rigPanel, disabled 
 		fields = append(fields, "网格细分")
 	}
 	prev := e.field
-	selectControl(c.Key("editField"), &e.field, fields, "修改项目", disabled).WidthPercent(100)
-	if prev != e.field {
-		e.selectField()
-	}
-	ui.Scroll(c.Key("rig-options")).WidthPercent(100).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).WidthPercent(100).Gap(5).Children(func() {
+	s.selectControl(&e.field, fields, "修改项目", disabled, func() {
+		if prev != e.field {
+			e.selectField()
+		}
+	}).Style(style.Width(style.Percent(100)))
+
+	s.scroll("rig-options").Style(style.Width(style.Percent(100)), style.Grow(1), style.MinHeight(0)).Children(func() {
+		ui.Column().Style(style.Width(style.Percent(100)), style.Gap(5)).Children(func() {
 			switch e.field {
 			case "网格顶点":
 				old := e.keyLabel
-				selectControl(c.Key("morph"), &e.keyLabel, e.keyLabels, "关键形态", disabled).WidthPercent(100)
-				if old != e.keyLabel {
-					e.selectVertex(e.vertex)
-					v.resetValues()
-					if k := e.key(); k != nil {
-						for i, p := range v.actors[0].model.Parameters {
-							if p.ID == k.Parameter {
-								v.values[i] = [2]float64{float64(k.Axes[0]), float64(k.Axes[1])}
+				s.selectControl(&e.keyLabel, e.keyLabels, "关键形态", disabled, func() {
+					if old != e.keyLabel {
+						e.selectVertex(e.vertex)
+						v.resetValues()
+						if k := e.key(); k != nil {
+							for i, p := range v.actors[0].model.Parameters {
+								if p.ID == k.Parameter {
+									v.values[i] = [2]float64{float64(k.Axes[0]), float64(k.Axes[1])}
+								}
 							}
 						}
 					}
-				}
-				ui.Box(c.Key("mesh")).WidthPercent(100).Height(178).Background(c.Theme().Background).HandleInput(e.input).Draw(e.draw)
-				caption(c, fmt.Sprintf("拖动顶点 %d   ·   %.1f, %.1f", e.vertex, e.point[0], e.point[1]))
+				}).Style(style.Width(style.Percent(100)))
+
+				mesh := ui.Box().Key("mesh").Style(style.Width(style.Percent(100)), style.Height(178), style.Background(style.Palette.Background)).Draw(e.draw)
+				s.pointer(mesh, e.input)
+				caption(fmt.Sprintf("拖动顶点 %d   ·   %.1f, %.1f", e.vertex, e.point[0], e.point[1]))
 			case "挂点位置":
 				for i, name := range []string{"横向", "纵向"} {
-					caption(c, fmt.Sprintf("%s %.2f", name, e.point[i]))
-					viewKit(c).Slider(c.Key(name), &e.point[i], e.original[i]-100, e.original[i]+100, name).WidthPercent(100)
+					s.liveCaption(func() string { return fmt.Sprintf("%s %.2f", name, e.point[i]) })
+					s.slider(name, &e.point[i], e.original[i]-100, e.original[i]+100, name).Style(style.Width(style.Percent(100)))
 				}
 			case "替换遮罩":
 				labels := []string{"清除遮罩"}
@@ -322,9 +338,9 @@ func (s *studio) rigControls(c *ui.Context, v *stageView, e *rigPanel, disabled 
 						labels = append(labels, e.labels[i])
 					}
 				}
-				caption(c, fmt.Sprintf("当前 %d 个遮罩，应用时整组替换", len(n.Masks)))
-				selectControl(c.Key("mask-id"), &e.maskLabel, labels, "遮罩来源", disabled).WidthPercent(100)
-				selectControl(c.Key("mask-mode"), &e.mode, []string{"Mask", "DodgeMask"}, "遮罩模式", disabled).WidthPercent(100)
+				caption(fmt.Sprintf("当前 %d 个遮罩，应用时整组替换", len(n.Masks)))
+				s.selectControl(&e.maskLabel, labels, "遮罩来源", disabled).Style(style.Width(style.Percent(100)))
+				s.selectControl(&e.mode, []string{"Mask", "DodgeMask"}, "遮罩模式", disabled).Style(style.Width(style.Percent(100)))
 			default:
 				lo, hi := 0., 1.
 				switch e.field {
@@ -339,14 +355,15 @@ func (s *studio) rigControls(c *ui.Context, v *stageView, e *rigPanel, disabled 
 				case "网格细分":
 					lo, hi = 1, 32
 				}
-				caption(c, fmt.Sprintf("%s  %.3f", e.field, e.value))
-				viewKit(c).Slider(c.Key("rig-value"), &e.value, lo, hi, e.field).WidthPercent(100)
+				s.liveCaption(func() string { return fmt.Sprintf("%s  %.3f", e.field, e.value) })
+				s.slider("rig-value", &e.value, lo, hi, e.field).Style(style.Width(style.Percent(100)))
 			}
-			caption(c, "调整后加入修改列表，另存时写入新模型。").Wrap()
+			caption("调整后加入修改列表，另存时写入新模型。").Style(style.Wrap(true))
 		})
 	})
-	ui.Row(c).Gap(6).Children(func() {
-		if button(c, "add-change", "加入修改", false).Disabled(disabled).Clicked() {
+	ui.Row().Style(style.Gap(6)).Children(func() {
+		s.button("add-change", "加入修改", false).Disabled(disabled).OnClick(func() {
+			defer s.refresh()
 			change, err := e.change()
 			if err != nil {
 				s.message = err.Error()
@@ -354,13 +371,15 @@ func (s *studio) rigControls(c *ui.Context, v *stageView, e *rigPanel, disabled 
 				e.changes = append(e.changes, change)
 				s.message = fmt.Sprintf("已加入 %s · %s", n.Name, e.field)
 			}
-		}
-		if button(c, "undo-change", "撤销上项", false).Disabled(disabled || len(e.changes) == 0).Clicked() {
+		})
+		s.button("undo-change", "撤销上项", false).Disabled(disabled || len(e.changes) == 0).OnClick(func() {
+			defer s.refresh()
 			e.changes = e.changes[:len(e.changes)-1]
 			s.message = "已撤销上一项"
-		}
+		})
 	})
-	if button(c, "save-inp", fmt.Sprintf("另存并预览 · %d 项", len(e.changes)), true).Disabled(disabled || len(e.changes) == 0).Clicked() {
+	s.button("save-inp", fmt.Sprintf("另存并预览 · %d 项", len(e.changes)), true).Disabled(disabled || len(e.changes) == 0).OnClick(func() {
+		defer s.refresh()
 		s.saveRig(v, e)
-	}
+	})
 }

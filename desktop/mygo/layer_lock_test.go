@@ -47,11 +47,13 @@ func TestStudioLayerLockAndUnlock(t *testing.T) {
 	click("提交修改")
 	runStudioJob(t, s)
 	s.selectObject(mark)
+	s.refresh()
 	tester.Frame()
 	if s.frame.snapshot.Ref.Number != 2 || !tester.HasText("已锁定") || tester.HasText("修改底色") {
 		t.Fatal("locked paint was still editable in the studio")
 	}
 	s.selectObject(layer)
+	s.refresh()
 	tester.Frame()
 	click("解锁图层")
 	runStudioJob(t, s)
@@ -59,6 +61,7 @@ func TestStudioLayerLockAndUnlock(t *testing.T) {
 	click("提交修改")
 	runStudioJob(t, s)
 	s.selectObject(mark)
+	s.refresh()
 	tester.Frame()
 	if s.frame.snapshot.Ref.Number != 3 || !tester.HasText("修改底色") {
 		t.Fatal("unlock did not restore editing")

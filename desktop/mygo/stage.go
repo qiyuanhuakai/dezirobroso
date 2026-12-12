@@ -9,6 +9,7 @@ import (
 	"dezirobroso/internal/pilot"
 	"fmt"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"image"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 )
 
 type stageModel struct {
+	canvas   ui.Element
 	history  stageHistory
 	shown    *image.RGBA
 	model    *inochi.Model
@@ -53,6 +55,7 @@ func (v *stageView) resetValues() {
 	}
 	v.reset = true
 }
+
 func (s *studio) closeStage() {
 	if v := s.stage; v != nil {
 		if v.timer != nil {
@@ -65,6 +68,7 @@ func (s *studio) closeStage() {
 		}
 	}
 }
+
 func closeActors(actors []*stageModel) {
 	for _, a := range actors {
 		a.renderer.Close()
@@ -91,6 +95,7 @@ func (s *studio) stageDialog(kind string) {
 		}
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Title: title, Filters: []mygo.FileFilter{{Name: title, Extensions: extensions}}})
 		window.Update(func() {
+			defer s.refresh()
 			s.opening = false
 			if s.shut {
 				return
@@ -169,6 +174,7 @@ func (s *studio) loadStage(path string, compare bool, load func(context.Context)
 			a.renderer, err = inochi.Start(ctx, a.model)
 		}
 		window.Update(func() {
+			defer s.refresh()
 			s.outputBusy, s.outputCancel = false, nil
 			if s.shut || s.stage != parent || err != nil {
 				cancel()
@@ -234,6 +240,7 @@ func (s *studio) loadMotion(path string, idle bool) {
 			}
 		}
 		s.window.Update(func() {
+			defer s.refresh()
 			if !s.finishRasterOperation(err) || s.stage != v {
 				return
 			}
@@ -288,6 +295,7 @@ func (s *studio) renderStage(v *stageView) {
 		if next >= len(v.timeline.Frames) && v.frame+4 >= len(v.timeline.Frames)-1 {
 			next = len(v.timeline.Frames) - 1
 			v.playing = false
+			s.refresh()
 		}
 		v.frame = max(0, min(v.frame+4, next))
 	}
@@ -314,6 +322,7 @@ func (s *studio) renderStage(v *stageView) {
 			}
 		}
 		window.Update(func() {
+			defer s.refreshFrame()
 			v.inflight = false
 			if s.shut || v != s.stage {
 				go closeActors(actors)
@@ -337,6 +346,7 @@ func (s *studio) renderStage(v *stageView) {
 						continue
 					}
 					a.shown = images[i]
+					a.canvas.Repaint()
 					if a.bitmap == nil {
 						a.bitmap = ui.NewBitmap(images[i])
 					} else {
@@ -355,8 +365,8 @@ func (s *studio) renderStage(v *stageView) {
 	}()
 }
 
-func (v *stageView) point(ev ui.InputEvent) bool {
-	if !v.mouse || ev.Kind != ui.InputPointerMove || v.canvas.W <= 0 || v.canvas.H <= 0 {
+func (v *stageView) point(ev ui.PointerEvent) bool {
+	if !v.mouse || ev.Kind != ui.PointerMove || v.canvas.W <= 0 || v.canvas.H <= 0 {
 		return false
 	}
 	dx := max(-1.0, min(1.0, float64(2*ev.X/v.canvas.W-1)))
@@ -384,6 +394,7 @@ func (v *stageView) point(ev ui.InputEvent) bool {
 	}
 	return true
 }
+
 func (s *studio) stageStrip(v *stageView) {
 	v.playing = false
 	window, t, m, focus := s.window, v.timeline, v.actors[0].model, v.frame+1
@@ -397,6 +408,7 @@ func (s *studio) stageStrip(v *stageView) {
 			_, err = inochi.RenderStrip(ctx, m, t, f, focus, image.Rect(0, 0, f.Width, f.Height), path)
 		}
 		window.Update(func() {
+			defer s.refresh()
 			if s.finishRasterOperation(err) && path != "" {
 				s.message = "已保存连帧对照图 " + path
 			}
@@ -425,6 +437,7 @@ func (s *studio) stageExport(v *stageView) {
 			_, err = inochi.Capture(ctx, v.actors[0].model, other, t, f, path)
 		}
 		window.Update(func() {
+			defer s.refresh()
 			if s.finishRasterOperation(err) && path != "" {
 				s.message = "已保存到 " + path
 			}
@@ -432,53 +445,68 @@ func (s *studio) stageExport(v *stageView) {
 	}()
 }
 
-func (s *studio) stagePanel(c *ui.Context, v *stageView) {
+func (s *studio) stagePanel(v *stageView) {
 	disabled := s.opening || s.outputBusy
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).Height(56).WidthPercent(100).Background(c.Theme().Surface).Gap(8).PaddingX(14).AlignItems(ui.Center).Children(func() {
-			if button(c, "stage-close", "返回", false).Disabled(disabled).Clicked() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.Row().Style(style.Height(56), style.Width(style.Percent(100)), s.headerBackground(), style.Gap(8), style.Padding(0, 14, 0, 14), style.Align(style.Center)).Children(func() {
+			s.button("stage-close", "返回", false).Disabled(disabled).OnClick(func() {
+				defer s.refresh()
 				s.closeStage()
 				return
-			}
-			ui.Text(c, "Inochi2D").Bold().FontSize(17)
-			ui.Spacer(c)
-			if button(c, "stage-model", "打开 INP", false).Disabled(disabled).Clicked() {
+			})
+			ui.Text("Inochi2D").Style(style.FontWeight(style.Bold), style.FontSize(17))
+			ui.Spacer()
+			s.button("stage-model", "打开 INP", false).Disabled(disabled).OnClick(func() {
+				defer s.refresh()
 				s.stageDialog("model")
-			}
-			if button(c, "stage-compare", "并排对照", len(v.actors) > 1).Disabled(disabled || len(v.actors) > 1).Clicked() {
+			})
+			s.button("stage-compare", "并排对照", len(v.actors) > 1).Disabled(disabled || len(v.actors) > 1).OnClick(func() {
+				defer s.refresh()
 				s.stageDialog("compare")
+			})
+			if len(v.actors) == 1 && v.actors[0].model.Actions != nil {
+				s.button("stage-demo", "桌宠动作", false).Disabled(disabled).OnClick(func() {
+					defer s.refresh()
+					s.loadStageTimeline("")
+				})
 			}
-			if len(v.actors) == 1 && v.actors[0].model.Actions != nil && button(c, "stage-demo", "桌宠动作", false).Disabled(disabled).Clicked() {
-				s.loadStageTimeline("")
+			if len(v.actors) == 1 && v.actors[0].model.Actions != nil {
+				s.button("stage-idle", "待机", false).Disabled(disabled).OnClick(func() {
+					defer s.refresh()
+					s.loadMotion("", true)
+				})
 			}
-			if len(v.actors) == 1 && v.actors[0].model.Actions != nil && button(c, "stage-idle", "待机", false).Disabled(disabled).Clicked() {
-				s.loadMotion("", true)
-			}
-			if button(c, "stage-track", "载入回放", false).Disabled(disabled).Clicked() {
+			s.button("stage-track", "载入回放", false).Disabled(disabled).OnClick(func() {
+				defer s.refresh()
 				s.stageDialog("timeline")
-			}
-			if button(c, "stage-export", "导出透明帧", true).Disabled(disabled).Clicked() {
+			})
+			s.button("stage-export", "导出透明帧", true).Disabled(disabled).OnClick(func() {
+				defer s.refresh()
 				s.stageExport(v)
+			})
+			if s.outputBusy {
+				s.button("stage-cancel", "取消", false).OnClick(func() {
+					defer s.refresh()
+					s.outputCancel()
+				})
 			}
-			if s.outputBusy && button(c, "stage-cancel", "取消", false).Clicked() {
-				s.outputCancel()
-			}
-			s.settingsButton(c)
+			s.settingsButton()
 		})
-		ui.Row(c).Grow(1).MinHeight(0).WidthPercent(100).AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Children(func() {
-				ui.Row(c).Grow(1).MinHeight(0).WidthPercent(100).AlignItems(ui.Stretch).Children(func() {
+		ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Percent(100)), style.Align(style.Stretch)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Stretch)).Children(func() {
+				ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Percent(100)), style.Align(style.Stretch)).Children(func() {
 					for i, a := range v.actors {
-						ui.Column(c.Key(fmt.Sprint("stage-actor", i))).Grow(1).Width(0).MinWidth(0).AlignItems(ui.Stretch).Children(func() {
+						ui.Column().Key(fmt.Sprint("stage-actor", i)).Style(style.Grow(1), style.Width(0), style.MinWidth(0), style.Align(style.Stretch)).Children(func() {
 							name := a.model.Meta.Name
 							if name == "" {
 								name = filepath.Base(a.path)
 							}
-							caption(c, name+"  ·  "+a.model.Hash[:8]).Height(28).PaddingX(12)
-							box := ui.Box(c.Key(fmt.Sprint("stage-canvas", i))).Grow(1).MinHeight(0).WidthPercent(100)
+							caption(name+"  ·  "+a.model.Hash[:8]).Style(style.Height(28), style.Padding(0, 12, 0, 12))
+							box := ui.Box().Key(fmt.Sprint("stage-canvas", i)).Style(style.Grow(1), style.MinHeight(0), style.Width(style.Percent(100)))
 							if v.mouse {
-								box.HandleInput(v.point)
+								box.OnPointerMove(func(x, y float32) { v.point(ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y}) })
 							}
+							a.canvas = box
 							box.Draw(func(p *ui.Painter, rect ui.Rect) {
 								v.canvas = rect
 								if a.bitmap == nil {
@@ -493,24 +521,27 @@ func (s *studio) stagePanel(c *ui.Context, v *stageView) {
 						})
 					}
 				})
-				ui.Row(c).Height(46).PaddingX(10).Gap(8).AlignItems(ui.Center).Children(func() {
-					if button(c, "stage-full", "全身", !v.half).Clicked() {
+				ui.Row().Style(style.Height(46), style.Padding(0, 10, 0, 10), style.Gap(8), style.Align(style.Center)).Children(func() {
+					s.button("stage-full", "全身", !v.half).OnClick(func() {
+						defer s.refresh()
 						v.half = false
-					}
-					if button(c, "stage-half", "半身", v.half).Clicked() {
+					})
+					s.button("stage-half", "半身", v.half).OnClick(func() {
+						defer s.refresh()
 						v.half = true
-					}
-					viewKit(c).Slider(c.Key("stage-zoom"), &v.zoom, .5, 3, "取景缩放").Width(115)
-					viewKit(c).Checkbox(c.Key("stage-physics"), &v.physics, "物理").Width(78)
-					viewKit(c).Checkbox(c.Key("stage-mouse"), &v.mouse, "鼠标驱动").Width(112).Disabled(len(v.timeline.Frames) > 0)
+					})
+					s.slider("stage-zoom", &v.zoom, .5, 3, "取景缩放").Style(style.Width(115))
+					s.checkbox("stage-physics", &v.physics, "物理").Style(style.Width(78))
+					s.checkbox("stage-mouse", &v.mouse, "鼠标驱动").Style(style.Width(112)).Disabled(len(v.timeline.Frames) > 0)
 				})
 				if n := len(v.timeline.Frames); n > 0 {
-					ui.Row(c).Height(44).Gap(8).PaddingX(10).AlignItems(ui.Center).Children(func() {
+					ui.Row().Style(style.Height(44), style.Gap(8), style.Padding(0, 10, 0, 10), style.Align(style.Center)).Children(func() {
 						title := "播放"
 						if v.playing {
 							title = "暂停"
 						}
-						if button(c, "stage-play", title, true).Clicked() {
+						s.button("stage-play", title, true).OnClick(func() {
+							defer s.refresh()
 							if !v.playing {
 								if v.frame == n-1 {
 									v.frame = 0
@@ -519,18 +550,21 @@ func (s *studio) stagePanel(c *ui.Context, v *stageView) {
 								v.start = time.Now().Add(-time.Duration(float64(v.frame) * 1e9 / float64(v.timeline.FPS)))
 							}
 							v.playing = !v.playing
-						}
-						if button(c, "stage-prev", "前帧", false).Disabled(v.frame == 0).Clicked() {
+						})
+						s.button("stage-prev", "前帧", false).Disabled(func() bool { s.frameUI.Get(); return v.frame == 0 }).OnClick(func() {
+							defer s.refresh()
 							v.playing = false
 							v.frame--
 							v.reset = true
-						}
-						if button(c, "stage-next", "后帧", false).Disabled(v.frame >= n-1).Clicked() {
+						})
+						s.button("stage-next", "后帧", false).Disabled(func() bool { s.frameUI.Get(); return v.frame >= n-1 }).OnClick(func() {
+							defer s.refresh()
 							v.playing = false
 							v.frame++
-						}
-						caption(c, fmt.Sprintf("%d / %d · %.1f fps", v.frame+1, n, v.timeline.FPS))
-						if button(c, "stage-unload", "手动调参", false).Disabled(disabled).Clicked() {
+						})
+						s.liveCaption(func() string { return fmt.Sprintf("%d / %d · %.1f fps", v.frame+1, n, v.timeline.FPS) })
+						s.button("stage-unload", "手动调参", false).Disabled(disabled).OnClick(func() {
+							defer s.refresh()
 							v.playing = false
 							v.geometry = nil
 							v.timeline = inochi.Timeline{}
@@ -538,17 +572,19 @@ func (s *studio) stagePanel(c *ui.Context, v *stageView) {
 								a.poses = nil
 							}
 							v.resetValues()
-						}
+						})
 					})
 				}
 			})
-			ui.Column(c).Width(286).Background(c.Theme().Surface).Padding(12).Gap(8).AlignItems(ui.Stretch).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					if button(c, "toggle-parameters", "参数", !v.editing && !v.mapping).Clicked() {
+			ui.Column().Style(style.Width(286), s.chrome(), style.Padding(12), style.Gap(8), style.Align(style.Stretch)).Children(func() {
+				ui.Row().Style(style.Align(style.Center)).Children(func() {
+					s.button("toggle-parameters", "参数", !v.editing && !v.mapping).OnClick(func() {
+						defer s.refresh()
 						v.mapping = false
 						v.editing = false
-					}
-					if button(c, "toggle-rig", "绑定编辑", v.editing).Disabled(disabled || len(v.timeline.Frames) > 0).Clicked() {
+					})
+					s.button("toggle-rig", "绑定编辑", v.editing).Disabled(disabled || len(v.timeline.Frames) > 0).OnClick(func() {
+						defer s.refresh()
 						v.mapping = false
 						if v.editor == nil {
 							var err error
@@ -559,36 +595,41 @@ func (s *studio) stagePanel(c *ui.Context, v *stageView) {
 						}
 						v.editing = v.editor != nil
 						v.mouse = false
-					}
-					ui.Spacer(c)
-					if button(c, "stage-reset", "复位", false).Clicked() {
+					})
+					ui.Spacer()
+					s.button("stage-reset", "复位", false).OnClick(func() {
+						defer s.refresh()
 						v.resetValues()
 						v.zoom = 1
 						v.frame = 0
 						v.playing = false
-					}
+					})
 				})
 				if len(v.actors) == 1 && v.actors[0].model.Actions == nil && !v.editing {
-					if button(c, "map-inputs", "桌宠输入映射", v.mapping).Disabled(disabled).Clicked() {
+					s.button("map-inputs", "桌宠输入映射", v.mapping).Disabled(disabled).OnClick(func() {
+						defer s.refresh()
 						v.mapping = !v.mapping
-					}
+					})
 					if v.mapping {
-						s.petMappings(c, v, disabled)
+						s.petMappings(v, disabled)
 						return
 					}
 				}
 				if v.editing {
-					s.rigControls(c, v, v.editor, disabled)
+					s.rigControls(v, v.editor, disabled)
 					return
 				}
 				if len(v.timeline.Frames) > 0 && len(v.actors) == 1 {
-					if button(c, "stage-strip", "导出当前帧前后九格图…", false).Disabled(disabled).Clicked() && s.window != nil {
-						s.stageStrip(v)
-					}
-					s.geometryControls(c, v, disabled)
+					s.button("stage-strip", "导出当前帧前后九格图…", false).Disabled(disabled).OnClick(func() {
+						defer s.refresh()
+						if s.window != nil {
+							s.stageStrip(v)
+						}
+					})
+					s.geometryControls(v, disabled)
 				}
-				ui.Scroll(c.Key("stage-controls")).Grow(1).MinHeight(0).WidthPercent(100).Children(func() {
-					ui.Column(c).WidthPercent(100).Gap(6).Children(func() {
+				s.scroll("stage-controls").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Percent(100))).Children(func() {
+					ui.Column().Style(style.Width(style.Percent(100)), style.Gap(6)).Children(func() {
 						for i, param := range v.actors[0].model.Parameters {
 							for k := 0; k < 2; k++ {
 								if (k == 1 && !param.Dual) || param.Max[k] <= param.Min[k] {
@@ -598,35 +639,52 @@ func (s *studio) stagePanel(c *ui.Context, v *stageView) {
 								if param.Dual {
 									name += []string{" X", " Y"}[k]
 								}
-								value := &v.values[i][k]
-								if len(v.timeline.Frames) > 0 {
-									tmp := float64(param.Defaults[k])
-									if p, ok := v.actors[0].poses[v.frame][v.actors[0].model.Key(param)]; ok {
-										tmp = float64(p[k])
+								key := v.actors[0].model.Key(param)
+								timeline := len(v.timeline.Frames) > 0
+								current := func() float64 {
+									if !timeline {
+										return v.values[i][k]
 									}
-									value = &tmp
+									if v.frame >= len(v.actors[0].poses) {
+										return float64(param.Defaults[k])
+									}
+									if p, ok := v.actors[0].poses[v.frame][key]; ok {
+										return float64(p[k])
+									}
+									return float64(param.Defaults[k])
 								}
-								caption(c, fmt.Sprintf("%s    %+.2f", name, *value))
-								viewKit(c).Slider(c.Key(fmt.Sprintf("stage-%d-%d", param.ID, k)), value, float64(param.Min[k]), float64(param.Max[k]), name).WidthPercent(100).Disabled(len(v.timeline.Frames) > 0)
+								position := ui.NewSignal(current())
+								ui.Watch(s.frameUI.Get, func(_, _ int) { position.Set(current()) })
+								if !timeline {
+									ui.Watch(position.Get, func(next, _ float64) {
+										if next != v.values[i][k] {
+											v.values[i][k] = next
+										}
+									})
+								}
+								ui.Text(func() string { return fmt.Sprintf("%s    %+.2f", name, position.Get()) }).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+								s.themedSlider(position, float64(param.Min[k]), float64(param.Max[k]), 0, name).Key(fmt.Sprintf("stage-%d-%d", param.ID, k)).Style(style.Width(style.Fill)).Disabled(timeline)
 							}
 						}
 					})
 				})
 			})
 		})
-		msg := "Inochi2D SDK 0.8.7  ·  本地预览"
-		if s.message != "" {
-			msg = s.message
-		}
-		if v.seeking {
-			msg = fmt.Sprintf("正在按时间线重算到第 %d 帧…", v.frame+1)
-		}
-		if v.message != "" {
-			msg = v.message
-		}
-		if s.outputBusy {
-			msg = "正在处理…"
-		}
-		caption(c, msg).WidthPercent(100).PaddingX(12).Height(28)
+		s.liveCaption(func() string {
+			msg := "Inochi2D SDK 0.8.7  ·  本地预览"
+			if s.message != "" {
+				msg = s.message
+			}
+			if v.seeking {
+				msg = fmt.Sprintf("正在按时间线重算到第 %d 帧…", v.frame+1)
+			}
+			if v.message != "" {
+				msg = v.message
+			}
+			if s.outputBusy {
+				msg = "正在处理…"
+			}
+			return msg
+		}).Style(style.Width(style.Percent(100)), style.Padding(0, 12, 0, 12), style.Height(28))
 	})
 }

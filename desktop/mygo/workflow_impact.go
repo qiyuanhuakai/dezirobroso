@@ -5,10 +5,11 @@ import (
 	"strings"
 
 	"dezirobroso/internal/pilot"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func workflowImpactPanel(c *ui.Context, id string, impact *pilot.WorkflowImpact, layers []pilot.Layer, expanded *bool) {
+func (s *studio) workflowImpactPanel(id string, impact *pilot.WorkflowImpact, layers []pilot.Layer, expanded *bool) {
 	if impact == nil {
 		return
 	}
@@ -35,39 +36,40 @@ func workflowImpactPanel(c *ui.Context, id string, impact *pilot.WorkflowImpact,
 	if len(summary) == 0 {
 		return
 	}
-	ui.Column(c.Key(id + "-impact")).WidthPercent(100).Gap(5).Children(func() {
-		ui.Text(c, "修改影响").FontSize(13).Bold()
-		caption(c, strings.Join(summary, " · ")).Wrap()
-		caption(c, fmt.Sprintf("沿用 %d 项绘制 · %d 个图层", unchanged, len(impact.UnchangedLayers))).Wrap()
+	ui.Column().Key(id+"-impact").Style(style.Width(style.Percent(100)), style.Gap(5)).Children(func() {
+		ui.Text("修改影响").Style(style.FontSize(13), style.FontWeight(style.Bold))
+		caption(strings.Join(summary, " · ")).Style(style.Wrap(true))
+		caption(fmt.Sprintf("沿用 %d 项绘制 · %d 个图层", unchanged, len(impact.UnchangedLayers))).Style(style.Wrap(true))
 		label := "查看影响明细"
 		if *expanded {
 			label = "收起影响明细"
 		}
-		if button(c, id+"-impact-toggle", label, *expanded).WidthPercent(100).Clicked() {
+		s.button(id+"-impact-toggle", label, *expanded).Style(style.Width(style.Percent(100))).OnClick(func() {
+			defer s.refresh()
 			*expanded = !*expanded
-		}
+		})
 		if *expanded {
-			ui.Scroll(c.Key(id + "-impact-details")).Height(160).WidthPercent(100).Children(func() {
-				ui.Column(c).WidthPercent(100).Gap(6).Children(func() {
-					workflowImpactDetails(c, impact, layers)
+			s.scroll(id+"-impact-details").Style(style.Height(160), style.Width(style.Percent(100))).Children(func() {
+				ui.Column().Style(style.Width(style.Percent(100)), style.Gap(6)).Children(func() {
+					workflowImpactDetails(impact, layers)
 				})
 			})
 		}
 	})
 }
 
-func workflowImpactDetails(c *ui.Context, impact *pilot.WorkflowImpact, layers []pilot.Layer) {
+func workflowImpactDetails(impact *pilot.WorkflowImpact, layers []pilot.Layer) {
 	for _, shape := range impact.Shapes {
-		property(c, "形状"+impactChangeLabel(shape.Change), shape.ID)
+		property("形状"+impactChangeLabel(shape.Change), shape.ID)
 	}
 	for _, stage := range impact.Stages {
 		if len(stage.Marks) == 0 {
 			continue
 		}
-		ui.Text(c, drawingStageLabel(stage.ID)).FontSize(12).Bold()
+		ui.Text(drawingStageLabel(stage.ID)).Style(style.FontSize(12), style.FontWeight(style.Bold))
 		for _, mark := range stage.Marks {
-			ui.Text(c, mark.ID).FontSize(12).Wrap()
-			caption(c, markImpactDetail(mark)).Wrap()
+			ui.Text(mark.ID).Style(style.FontSize(12))
+			caption(markImpactDetail(mark)).Style(style.Wrap(true))
 		}
 	}
 	names := make(map[string]string, len(layers))
@@ -79,7 +81,7 @@ func workflowImpactDetails(c *ui.Context, impact *pilot.WorkflowImpact, layers [
 		if name == "" {
 			name = state.ID
 		}
-		property(c, layerLockStatus(state.Locked), name)
+		property(layerLockStatus(state.Locked), name)
 	}
 	unchanged := make([]string, 0, len(impact.UnchangedLayers))
 	for _, id := range impact.UnchangedLayers {
@@ -89,7 +91,7 @@ func workflowImpactDetails(c *ui.Context, impact *pilot.WorkflowImpact, layers [
 			unchanged = append(unchanged, id)
 		}
 	}
-	property(c, "沿用图层", strings.Join(unchanged, "、"))
+	property("沿用图层", strings.Join(unchanged, "、"))
 }
 
 func drawingStageLabel(stage pilot.Stage) string {

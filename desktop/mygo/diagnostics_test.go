@@ -67,6 +67,7 @@ func TestDiagnosticsPinReportAndLocateActualPaint(t *testing.T) {
 	}
 	s.reference = &studioReference{target: target.referenceTarget, sha: sha,
 		normal: s.bitmap, opaque: s.bitmap, mode: referenceSplit, divider: .5}
+	s.refresh()
 	tester.Frame()
 	click := func(label string) {
 		t.Helper()

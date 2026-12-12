@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"dezirobroso/internal/pilot"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -73,12 +74,12 @@ func positionOnCanvas(point pilot.PathPoint, doc ui.Rect, scale float32) ui.Poin
 	return ui.Point{X: doc.X + point.X*scale, Y: doc.Y + point.Y*scale}
 }
 
-func (s *studio) pathInput(draft *pathDraft, canvas ui.Rect, ev ui.InputEvent) bool {
+func (s *studio) pathInput(draft *pathDraft, canvas ui.Rect, ev ui.PointerEvent) bool {
 	if s.edit == nil || s.edit.path != draft || s.edit.candidate != nil || s.edit.pending || s.edit.conflicted {
 		return false
 	}
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 || draft.drag != nil {
 			return false
 		}
@@ -98,13 +99,13 @@ func (s *studio) pathInput(draft *pathDraft, canvas ui.Rect, ev ui.InputEvent) b
 		}
 		draft.drag = drag
 		return true
-	case ui.InputPointerMove, ui.InputPointerUp:
+	case ui.PointerMove, ui.PointerRelease, ui.PointerCancel:
 		drag := draft.drag
 		if drag == nil || ev.Button != 0 {
 			return false
 		}
 		dx, dy := ev.X-drag.start.X, ev.Y-drag.start.Y
-		if ev.Canceled {
+		if ev.Kind == ui.PointerCancel {
 			dx, dy = 0, 0
 		}
 		if drag.handle == -1 {
@@ -114,12 +115,12 @@ func (s *studio) pathInput(draft *pathDraft, canvas ui.Rect, ev ui.InputEvent) b
 			x := drag.point.X + float32(math.Round(float64(dx/drag.scale)*10)/10)
 			y := drag.point.Y + float32(math.Round(float64(dy/drag.scale)*10)/10)
 			draft.setPoint(drag.handle, pilot.PathPoint{X: min(max(x, -limit), limit), Y: min(max(y, -limit), limit)})
-			if !ev.Canceled && (dx != 0 || dy != 0) {
+			if ev.Kind != ui.PointerCancel && (dx != 0 || dy != 0) {
 				s.edit.message = ""
 				s.edit.region.outside = pilot.PixelDiff{}
 			}
 		}
-		if ev.Kind == ui.InputPointerUp {
+		if ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel {
 			draft.drag = nil
 		}
 		return true
@@ -131,7 +132,7 @@ func (s *studio) pathInput(draft *pathDraft, canvas ui.Rect, ev ui.InputEvent) b
 func (d *pathDraft) draw(p *ui.Painter, doc ui.Rect, scale float32) {
 	var outline ui.Path
 	var last ui.Point
-	control := ui.Hex("#80bbdb")
+	control := style.Hex("#80bbdb")
 	var centers [3]ui.Point
 	for _, command := range d.commands {
 		for i, point := range command.Points {
@@ -171,6 +172,6 @@ func (d *pathDraft) draw(p *ui.Painter, doc ui.Rect, scale float32) {
 			ink = p.Theme().Text
 		}
 		p.Fill(dot, p.Theme().Background, radius)
-		p.Stroke(dot, ink, radius, 1.5)
+		p.Border(dot, ink, 1.5, radius)
 	}
 }

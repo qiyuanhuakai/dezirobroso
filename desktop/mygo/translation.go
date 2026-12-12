@@ -8,7 +8,7 @@ import (
 
 	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/workspace"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 type translationDraft struct {
@@ -38,21 +38,22 @@ func translationTitle(object pilot.ScopedObject) string {
 	return "平移笔画"
 }
 
-func (s *studio) translationButton(c *ui.Context, object pilot.ScopedObject) {
-	if s.canEdit(object, "translate_path") && button(c, "translate-path", translationTitle(object), false).Clicked() {
-		s.edit = &studioEdit{base: s.frame, object: object, translation: &translationDraft{horizontal: "0", vertical: "0"}}
-		s.message = ""
+func (s *studio) translationButton(object pilot.ScopedObject) {
+	if s.canEdit(object, "translate_path") {
+		s.button("translate-path", translationTitle(object), false).OnClick(func() {
+			defer s.refresh()
+			s.edit = &studioEdit{base: s.frame, object: object, translation: &translationDraft{horizontal: "0", vertical: "0"}}
+			s.message = ""
+		})
 	}
 }
 
-func translationInputs(c *ui.Context, edit *studioEdit) {
+func (s *studio) translationInputs(edit *studioEdit) {
 	disabled := edit.pending || edit.conflicted || edit.region.choosing
-	caption(c, "水平偏移（px）")
-	xChanged := viewKit(c).TextField(c.Key("offset-x"), &edit.translation.horizontal, "水平偏移输入框").WidthPercent(100).Height(32).Disabled(disabled).Changed()
-	caption(c, "垂直偏移（px）")
-	yChanged := viewKit(c).TextField(c.Key("offset-y"), &edit.translation.vertical, "垂直偏移输入框").WidthPercent(100).Height(32).Disabled(disabled).Changed()
-	caption(c, "正值向右或向下，负值反向。").Wrap()
-	if xChanged || yChanged {
-		edit.region.outside, edit.message = pilot.PixelDiff{}, ""
-	}
+	caption("水平偏移（px）")
+	s.textField("offset-x", &edit.translation.horizontal, "水平偏移输入框").Style(style.Width(style.Percent(100))).Style(style.Height(32)).Disabled(disabled).OnChange(func() { edit.region.outside, edit.message = pilot.PixelDiff{}, "" })
+	caption("垂直偏移（px）")
+	s.textField("offset-y", &edit.translation.vertical, "垂直偏移输入框").Style(style.Width(style.Percent(100))).Style(style.Height(32)).Disabled(disabled).OnChange(func() { edit.region.outside, edit.message = pilot.PixelDiff{}, "" })
+	caption("正值向右或向下，负值反向。").Style(style.Wrap(true))
+
 }

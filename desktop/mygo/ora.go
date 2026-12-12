@@ -12,6 +12,7 @@ import (
 
 	"dezirobroso/internal/pilot"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
 )
@@ -43,6 +44,7 @@ func (s *studio) chooseRaster() {
 			Parent: window, Title: "打开分层 ORA", Filters: []mygo.FileFilter{oraFilter},
 		})
 		window.Update(func() {
+			defer s.refresh()
 			if s.shut {
 				return
 			}
@@ -70,6 +72,7 @@ func (s *studio) openRaster(path string) {
 			img, err = doc.RenderORA(ctx, 0)
 		}
 		window.Update(func() {
+			defer s.refresh()
 			if !s.finishRasterOperation(err) {
 				return
 			}
@@ -113,6 +116,7 @@ func (s *studio) showRaster(id int, visibility *bool) {
 			img, err = view.document.RenderORA(ctx, id)
 		}
 		window.Update(func() {
+			defer s.refresh()
 			if !s.finishRasterOperation(err) {
 				return
 			}
@@ -143,6 +147,7 @@ func (s *studio) splitRasterSelection() {
 			id, err = view.document.SplitLayer(ctx, layer.ID, name, selection)
 		}
 		window.Update(func() {
+			defer s.refresh()
 			if !s.finishRasterOperation(err) {
 				return
 			}
@@ -187,6 +192,7 @@ func (s *studio) saveRaster(layer int) {
 			err = writeRasterFile(ctx, view, path, layer)
 		}
 		window.Update(func() {
+			defer s.refresh()
 			if s.finishRasterOperation(err) && path != "" {
 				s.message = "已保存 " + filepath.Base(path)
 			}
@@ -223,7 +229,7 @@ func writeRasterFile(ctx context.Context, view *studioRaster, path string, layer
 	return os.Rename(file.Name(), path)
 }
 
-func (s *studio) rasterView(c *ui.Context) {
+func (s *studio) rasterView() {
 	view := s.raster
 	disabled := s.busy || s.opening || s.outputBusy
 	bounds := view.document.Bounds()
@@ -232,14 +238,14 @@ func (s *studio) rasterView(c *ui.Context) {
 		layer := view.layers[view.selected-1]
 		canSplit = !layer.Group && (layer.Blend == "" || layer.Blend == "svg:src-over")
 	}
-	ui.Row(c).Grow(1).MinHeight(0).WidthPercent(100).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(252).MinHeight(0).AlignItems(ui.Stretch).Padding(12, 10).Gap(8).Background(c.Theme().Surface).Children(func() {
-			ui.Text(c, filepath.Base(view.path)).Bold().Wrap()
-			caption(c, fmt.Sprintf("%d × %d px", bounds.Dx(), bounds.Dy()))
-			ui.Scroll(c.Key("ora-layers")).Grow(1).MinHeight(0).WidthPercent(100).Children(func() {
+	ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Percent(100)), style.Align(style.Stretch)).Children(func() {
+		ui.Column().Style(style.Width(252), style.MinHeight(0), style.Align(style.Stretch), style.Padding(12, 10), style.Gap(8), s.chrome()).Children(func() {
+			ui.Text(filepath.Base(view.path)).Style(style.FontWeight(style.Bold))
+			caption(fmt.Sprintf("%d × %d px", bounds.Dx(), bounds.Dy()))
+			s.scroll("ora-layers").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Percent(100))).Children(func() {
 				for _, layer := range view.layers {
 					key := fmt.Sprint(layer.ID)
-					ui.Row(c.Key("ora-row-"+key)).Gap(5).Padding(0, float32(min(layer.Depth, 7)*8), 0, 0).Children(func() {
+					ui.Row().Key("ora-row-"+key).Style(style.Gap(5), style.Padding(0, float32(min(layer.Depth, 7)*8), 0, 0)).Children(func() {
 						name := layer.Name
 						if name == "" {
 							name = "未命名"
@@ -247,115 +253,126 @@ func (s *studio) rasterView(c *ui.Context) {
 						if layer.Group {
 							name = "组 · " + name
 						}
-						if button(c, "ora-select-"+key, name, view.selected == layer.ID).Grow(1).Disabled(disabled).Clicked() {
+						s.button("ora-select-"+key, name, view.selected == layer.ID).Style(style.Grow(1)).Disabled(disabled).OnClick(func() {
+							defer s.refresh()
 							if view.selected != layer.ID {
 								view.region = regionSelection{}
 								view.polygon = rasterPolygonSelection{}
 							}
 							view.selected, view.name = layer.ID, layer.Name
-						}
+						})
 						label := "显示"
 						if layer.Visible {
 							label = "隐藏"
 						}
-						if button(c, "ora-visibility-"+key, label, false).Disabled(disabled).Clicked() {
+						s.button("ora-visibility-"+key, label, false).Disabled(disabled).OnClick(func() {
+							defer s.refresh()
 							visible := !layer.Visible
 							s.showRaster(layer.ID, &visible)
-						}
+						})
 					})
 				}
 			})
 			if view.selected > 0 {
 				layer := view.layers[view.selected-1]
 				if !layer.Group {
-					caption(c, fmt.Sprintf("偏移 %d, %d px · 不透明度 %.0f%%", layer.Offset.X, layer.Offset.Y, layer.Opacity*100))
+					caption(fmt.Sprintf("偏移 %d, %d px · 不透明度 %.0f%%", layer.Offset.X, layer.Offset.Y, layer.Opacity*100))
 				}
-				viewKit(c).TextField(c.Key("ora-name"), &view.name, "图层名").Height(32).WidthPercent(100).Disabled(disabled)
-				if button(c, "ora-rename", "应用名称", false).Disabled(disabled || layer.Name == view.name).Clicked() {
+				s.textField("ora-name", &view.name, "图层名").Style(style.Height(32)).Style(style.Width(style.Percent(100))).Disabled(disabled)
+				s.button("ora-rename", "应用名称", false).Disabled(disabled || layer.Name == view.name).OnClick(func() {
+					defer s.refresh()
 					_ = view.document.SetName(view.selected, view.name)
 					view.layers = view.document.Layers()
-				}
-				if button(c, "ora-layer", "导出所选层 PNG", false).Disabled(disabled).Clicked() {
+				})
+				s.button("ora-layer", "导出所选层 PNG", false).Disabled(disabled).OnClick(func() {
+					defer s.refresh()
 					s.saveRaster(view.selected)
-				}
+				})
 			}
-			if button(c, "ora-save", "另存分层 ORA", false).Disabled(disabled).Clicked() {
+			s.button("ora-save", "另存分层 ORA", false).Disabled(disabled).OnClick(func() {
+				defer s.refresh()
 				s.saveRaster(0)
-			}
+			})
 		})
-		ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Children(func() {
-			ui.Row(c).Height(46).Padding(0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-				if button(c, "ora-composite", "合成画面", view.view == 0).Disabled(disabled || view.view == 0).Clicked() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Stretch)).Children(func() {
+			ui.Row().Style(style.Height(46), style.Padding(0, 10), style.Gap(8), style.Align(style.Center)).Children(func() {
+				s.button("ora-composite", "合成画面", view.view == 0).Disabled(disabled || view.view == 0).OnClick(func() {
+					defer s.refresh()
 					s.showRaster(0, nil)
-				}
-				if button(c, "ora-isolate", "单独查看所选层", view.view != 0).Disabled(disabled || view.selected == 0).Clicked() {
+				})
+				s.button("ora-isolate", "单独查看所选层", view.view != 0).Disabled(disabled || view.selected == 0).OnClick(func() {
+					defer s.refresh()
 					s.showRaster(view.selected, nil)
-				}
+				})
 				label := "框选拆层范围"
 				if view.region.choosing {
 					label = "退出框选"
 				}
-				if button(c, "ora-pick-region", label, view.region.choosing).Disabled(disabled || !canSplit).Clicked() {
+				s.button("ora-pick-region", label, view.region.choosing).Disabled(disabled || !canSplit).OnClick(func() {
+					defer s.refresh()
 					view.region.choosing = !view.region.choosing
 					view.region.drag = nil
 					view.polygon = rasterPolygonSelection{}
-				}
-				if view.region.choosing && c.Shortcut(0, ui.KeyEscape) {
-					view.region.choosing, view.region.drag = false, nil
+				})
+				if view.region.choosing {
+					ui.Shortcut(0, ui.KeyEscape, func() { view.region.choosing, view.region.drag = false, nil; s.refresh() })
 				}
 				polygonLabel := "沿轮廓选取"
 				if view.polygon.choosing {
 					polygonLabel = "取消描边"
 				}
-				if button(c, "ora-pick-polygon", polygonLabel, view.polygon.choosing).Disabled(disabled || !canSplit).Clicked() {
+				s.button("ora-pick-polygon", polygonLabel, view.polygon.choosing).Disabled(disabled || !canSplit).OnClick(func() {
+					defer s.refresh()
 					view.polygon = rasterPolygonSelection{choosing: !view.polygon.choosing}
 					view.region = regionSelection{}
-				}
-				if view.polygon.choosing && c.Shortcut(0, ui.KeyEscape) {
-					view.polygon = rasterPolygonSelection{}
+				})
+				if view.polygon.choosing {
+					ui.Shortcut(0, ui.KeyEscape, func() { view.polygon = rasterPolygonSelection{}; s.refresh() })
 				}
 				canExtract := !view.region.choosing && !view.polygon.choosing &&
 					(!view.region.area.Empty() || view.polygon.complete())
-				if button(c, "ora-split-region", "将选区拆为新层", true).
-					Disabled(disabled || !canSplit || !canExtract).Clicked() {
+				s.button("ora-split-region", "将选区拆为新层", true).
+					Disabled(disabled || !canSplit || !canExtract).OnClick(func() {
+					defer s.refresh()
 					s.splitRasterSelection()
-				}
+				})
 			})
-			ui.Row(c).Height(34).Padding(0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-				if button(c, "ora-zoom-out", "−", false).Label("缩小").Disabled(disabled || view.region.drag != nil || view.zoom <= 1).Clicked() {
+			ui.Row().Style(style.Height(34), style.Padding(0, 10), style.Gap(8), style.Align(style.Center)).Children(func() {
+				s.button("ora-zoom-out", "−", false).Label("缩小").Disabled(disabled || view.region.drag != nil || view.zoom <= 1).OnClick(func() {
+					defer s.refresh()
 					view.zoom = max(1, view.zoom/1.5)
 					if view.zoom == 1 {
 						view.pan = ui.Point{}
 					}
-				}
-				if button(c, "ora-fit", "适应画布", false).Disabled(disabled || view.region.drag != nil).Clicked() {
+				})
+				s.button("ora-fit", "适应画布", false).Disabled(disabled || view.region.drag != nil).OnClick(func() {
+					defer s.refresh()
 					view.zoom, view.pan = 1, ui.Point{}
-				}
-				if button(c, "ora-zoom-in", "+", false).Label("放大").Disabled(disabled || view.region.drag != nil || view.zoom >= 8).Clicked() {
+				})
+				s.button("ora-zoom-in", "+", false).Label("放大").Disabled(disabled || view.region.drag != nil || view.zoom >= 8).OnClick(func() {
+					defer s.refresh()
 					view.zoom = min(8, view.zoom*1.5)
-				}
+				})
 				if view.polygon.choosing {
-					view.polygon.tools(c, disabled)
+					view.polygon.tools(s, disabled)
 				} else {
-					caption(c, s.message).Wrap()
+					caption(s.message).Style(style.Wrap(true))
 				}
 			})
-			box := ui.Box(c.Key("ora-canvas")).Label("ORA 画布").Grow(1).MinHeight(0).WidthPercent(100)
+			box := ui.Box().Key("ora-canvas").Label("ORA 画布").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Percent(100)))
 			if view.region.choosing && !disabled {
-				canvas := box.Bounds()
-				box.Cursor(ui.CursorCrosshair).HandleInput(func(ev ui.InputEvent) bool {
-					return view.region.handleInput(canvas, bounds, view.zoom, view.pan, ev)
+				s.pointer(box.Style(style.Cursor(style.CursorCrosshair)), func(ev ui.PointerEvent) bool {
+					return view.region.handleInput(box.Bounds(), bounds, view.zoom, view.pan, ev)
 				})
+
 			} else if view.polygon.choosing && !disabled {
-				canvas := box.Bounds()
-				box.Cursor(ui.CursorCrosshair).HandleInput(func(ev ui.InputEvent) bool {
-					return view.polygon.handleInput(canvas, bounds, view.zoom, view.pan, ev)
+				s.pointer(box.Style(style.Cursor(style.CursorCrosshair)), func(ev ui.PointerEvent) bool {
+					return view.polygon.handleInput(box.Bounds(), bounds, view.zoom, view.pan, ev)
 				})
+
 			} else if !disabled && view.zoom > 1 {
-				if dx, dy, dragging := box.Dragged(); dragging {
-					view.pan.X += dx
-					view.pan.Y += dy
-				}
+				s.panCanvas(box, &view.pan)
+
 			}
 			box.Draw(func(p *ui.Painter, r ui.Rect) {
 				doc, scale := documentRect(r, bounds, view.zoom, view.pan)

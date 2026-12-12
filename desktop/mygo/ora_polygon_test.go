@@ -61,7 +61,7 @@ func TestStudioORAOutlineUsesCanvasVertices(t *testing.T) {
 	viewport, scale := documentRect(canvas, doc.Bounds(), view.zoom, view.pan)
 	points := []image.Point{{1, 1}, {6, 1}, {5, 5}, {2, 6}}
 	for _, location := range points {
-		tester.ClickAt(viewport.X+float32(location.X)*scale, viewport.Y+float32(location.Y)*scale)
+		tester.ClickAt(ui.Point{X: viewport.X + float32(location.X)*scale, Y: viewport.Y + float32(location.Y)*scale})
 	}
 	if err := tester.Click("撤回上一点"); err != nil {
 		t.Fatal(err)

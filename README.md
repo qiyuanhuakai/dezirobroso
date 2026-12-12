@@ -28,7 +28,9 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 - **Agent Skill**提供参考诊断、分层绘画和动画导出的操作流程。可以直接调用 CLI，也可配置本地 MCP。
 - **布料运行器**随应用安装，可用于配套的 Inochi2D 实时布料包。
 
-打开工作台右上角的「设置」，可以在 **平白** 和 **液态玻璃** 之间切换，并独立开关深色模式。选择即时生效，下次启动时自动恢复。两个主题使用 deziro-ui v0.4.1 的原生组件与官方预设。
+打开工作台右上角的「设置」，点击预览卡即可切换 **平白**、**液态玻璃**、**亚克力** 和 **云母**。每个主题都能独立切换深浅色，所选外观会在下次启动时恢复。液态玻璃、亚克力和云母各自保存透明度。拖动滑杆可实时预览，点击「恢复默认」只重置当前主题的透明度。
+
+工作台使用 deziro-ui v0.6.3 和 MyGo v1.0.0-beta.11。液态玻璃会模糊设置面板背后的内容。在 Windows 11 22H2 及以上版本，液态玻璃与亚克力使用系统亚克力背景，云母从桌面壁纸取色。系统材质不可用时，工作台使用不透明底色。开启高对比度或减少透明效果时，设置面板也会关闭模糊。
 
 Windows 安装器提供简体中文和英文。在「设置」的「软件更新」中可以查看版本和检查更新。开启「自动下载安装」后，工作台在启动时检查正式发布版，通过 GitHub 提供的 SHA-256 校验下载结果，在正常关闭且没有进行中的编辑或导出时安装。也可选择「安装并重新打开」。
 
@@ -125,7 +127,7 @@ dezirobroso capture-check model.inp capture.json timeline.json
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-五个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.4 安装包在 skills 目录提供这五个技能。直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+五个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.5 安装包在 skills 目录提供这五个技能。直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -173,7 +175,7 @@ python pilot/check_ora.py out/replay-034
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.3.4
+./packaging/build-windows.ps1 -Version 0.3.5
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.4`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.5`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

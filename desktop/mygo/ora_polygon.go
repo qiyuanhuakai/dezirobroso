@@ -4,6 +4,7 @@ import (
 	"image"
 
 	"dezirobroso/internal/pilot"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,8 +17,8 @@ func (p *rasterPolygonSelection) complete() bool {
 	return !p.choosing && len(p.vertices) >= 3
 }
 
-func (p *rasterPolygonSelection) handleInput(canvas ui.Rect, bounds image.Rectangle, zoom float32, pan ui.Point, ev ui.InputEvent) bool {
-	if !p.choosing || ev.Kind != ui.InputPointerDown || ev.Button != 0 {
+func (p *rasterPolygonSelection) handleInput(canvas ui.Rect, bounds image.Rectangle, zoom float32, pan ui.Point, ev ui.PointerEvent) bool {
+	if !p.choosing || ev.Kind != ui.PointerPress || ev.Button != 0 {
 		return false
 	}
 	doc, scale := documentRect(ui.Rect{W: canvas.W, H: canvas.H}, bounds, zoom, pan)
@@ -31,15 +32,17 @@ func (p *rasterPolygonSelection) handleInput(canvas ui.Rect, bounds image.Rectan
 	return true
 }
 
-func (p *rasterPolygonSelection) tools(c *ui.Context, disabled bool) {
-	caption(c, "点击画布加点，再闭合轮廓")
+func (p *rasterPolygonSelection) tools(s *studio, disabled bool) {
+	caption("点击画布加点，再闭合轮廓")
 	n := len(p.vertices)
-	if button(c, "ora-undo-vertex", "撤回上一点", false).Disabled(disabled || n == 0).Clicked() {
+	s.button("ora-undo-vertex", "撤回上一点", false).Disabled(disabled || n == 0).OnClick(func() {
+		defer s.refresh()
 		p.vertices = p.vertices[:n-1]
-	}
-	if button(c, "ora-close-polygon", "闭合轮廓", false).Disabled(disabled || len(p.vertices) < 3).Clicked() {
+	})
+	s.button("ora-close-polygon", "闭合轮廓", false).Disabled(disabled || len(p.vertices) < 3).OnClick(func() {
+		defer s.refresh()
 		p.choosing = false
-	}
+	})
 }
 
 func (p *rasterPolygonSelection) draw(painter *ui.Painter, doc ui.Rect, scale float32) {
@@ -47,7 +50,7 @@ func (p *rasterPolygonSelection) draw(painter *ui.Painter, doc ui.Rect, scale fl
 		return
 	}
 	var path ui.Path
-	ink := ui.Hex("#ffe4a1")
+	ink := s.Hex("#ffe4a1")
 	for i, vertex := range p.vertices {
 		x, y := doc.X+float32(vertex.X)*scale, doc.Y+float32(vertex.Y)*scale
 		if i == 0 {
@@ -66,6 +69,6 @@ func (p *rasterPolygonSelection) draw(painter *ui.Painter, doc ui.Rect, scale fl
 		x, y := doc.X+float32(vertex.X)*scale, doc.Y+float32(vertex.Y)*scale
 		rect := ui.Rect{X: x - 3, Y: y - 3, W: 6, H: 6}
 		painter.Fill(rect, painter.Theme().Background, 3)
-		painter.Stroke(rect, ink, 3, 1.2)
+		painter.Border(rect, ink, 1.2, 3)
 	}
 }

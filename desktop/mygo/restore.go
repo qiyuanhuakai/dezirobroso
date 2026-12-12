@@ -8,6 +8,7 @@ import (
 
 	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/workspace"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -102,29 +103,32 @@ func (s *studio) publishRestore(generation uint64, result restoreResult, err err
 	}
 }
 
-func (s *studio) restoreInspector(c *ui.Context) {
+func (s *studio) restoreInspector() {
 	restore := s.restore
 	req := restore.job.request
-	ui.Text(c, "恢复为新版本").FontSize(16).Bold()
-	caption(c, fmt.Sprintf("将 r%03d 的画稿恢复为新版本。r%03d 仍可在历史中查看。", req.Source.Number, req.Base.Number)).Wrap()
+	ui.Text("恢复为新版本").Style(style.FontSize(16), style.FontWeight(style.Bold))
+	caption(fmt.Sprintf("将 r%03d 的画稿恢复为新版本。r%03d 仍可在历史中查看。", req.Source.Number, req.Base.Number)).Style(style.Wrap(true))
 	if restore.message != "" {
-		caption(c, restore.message).Wrap()
+		caption(restore.message).Style(style.Wrap(true))
 	}
 	if restore.conflicted {
-		if button(c, "restore-refresh", "关闭并刷新", true).Clicked() {
+		s.button("restore-refresh", "关闭并刷新", true).OnClick(func() {
+			defer s.refresh()
 			s.restore = nil
 			s.load(viewRequest{path: restore.job.path, mode: "full"})
-		}
+		})
 		return
 	}
 	label := "确认恢复"
 	if restore.message != "" {
 		label = "重试恢复"
 	}
-	if button(c, "restore-confirm", label, true).Disabled(restore.pending).Clicked() {
+	s.button("restore-confirm", label, true).Disabled(restore.pending).OnClick(func() {
+		defer s.refresh()
 		s.confirmRestore()
-	}
-	if button(c, "restore-cancel", "取消", false).Disabled(restore.pending).Clicked() {
+	})
+	s.button("restore-cancel", "取消", false).Disabled(restore.pending).OnClick(func() {
+		defer s.refresh()
 		s.restore = nil
-	}
+	})
 }

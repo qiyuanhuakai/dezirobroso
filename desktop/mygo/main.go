@@ -15,17 +15,17 @@ import (
 )
 
 type studio struct {
-	stage           *stageView
-	appearance      appearanceChoice
-	appearancePath  string
-	settingsOpen    bool
-	appearanceError string
-	updater         *studioUpdate
-	window          *mygo.Window
-	jobs            chan renderJob
-	cancel          context.CancelFunc
-	generation      uint64
-	shut            bool
+	studioUI
+	stage          *stageView
+	appearance     appearanceChoice
+	appearancePath string
+	settingsOpen   bool
+	updater        *studioUpdate
+	window         *mygo.Window
+	jobs           chan renderJob
+	cancel         context.CancelFunc
+	generation     uint64
+	shut           bool
 
 	frame                    *frame
 	raster                   *studioRaster
@@ -60,7 +60,7 @@ type studio struct {
 }
 
 func newStudio() *studio {
-	return &studio{jobs: make(chan renderJob, 1), expanded: make(map[string]bool), zoom: 1}
+	return &studio{appearance: defaultAppearance(), jobs: make(chan renderJob, 1), expanded: make(map[string]bool), zoom: 1}
 }
 
 func (s *studio) open(path, revision string) {
@@ -105,34 +105,34 @@ func (s *studio) worker(window *mygo.Window) {
 		if job.hotspot != nil {
 			result, err := job.hotspot.run(job.context)
 			if job.context.Err() == nil {
-				window.Update(func() { s.publishHotspotPick(job.generation, job.hotspot, result, err) })
+				window.Update(func() { defer s.refresh(); s.publishHotspotPick(job.generation, job.hotspot, result, err) })
 			}
 			continue
 		}
 		if job.pick != nil {
 			result, err := job.pick.run(job.context)
 			if job.context.Err() == nil {
-				window.Update(func() { s.publishPick(job.generation, result, err) })
+				window.Update(func() { defer s.refresh(); s.publishPick(job.generation, result, err) })
 			}
 			continue
 		}
 		if job.restore != nil {
 			result, err := job.restore.run(job.context)
 			if job.context.Err() == nil {
-				window.Update(func() { s.publishRestore(job.generation, result, err) })
+				window.Update(func() { defer s.refresh(); s.publishRestore(job.generation, result, err) })
 			}
 			continue
 		}
 		if job.edit != nil {
 			result, err := job.edit.run(job.context)
 			if job.context.Err() == nil {
-				window.Update(func() { s.publishEdit(job.generation, result, err) })
+				window.Update(func() { defer s.refresh(); s.publishEdit(job.generation, result, err) })
 			}
 			continue
 		}
 		frame, err := cache.loadFrame(job.context, job.request)
 		if job.context.Err() == nil {
-			window.Update(func() { s.publish(job.generation, frame, err) })
+			window.Update(func() { defer s.refresh(); s.publish(job.generation, frame, err) })
 		}
 	}
 }
@@ -183,6 +183,7 @@ func (s *studio) chooseProject() {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Title: "打开绘画工程", Directory: true})
 		window.Update(func() {
+			defer s.refresh()
 			if s.shut {
 				return
 			}
@@ -229,18 +230,19 @@ func main() {
 	mygo.App.WhenReady(func() {
 		mygo.Theme.SetSource(s.appearance.normalized().platformMode())
 		window := mygo.NewWindow(mygo.WindowOptions{
-			Title: "dezirobroso", Width: 1180, Height: 776, MinWidth: 960, MinHeight: 560, Content: ui.View(s.view),
+			Vibrancy: s.appearance.normalized().startupMaterial(), Title: "dezirobroso", Width: 1180, Height: 776, MinWidth: 960, MinHeight: 560, Content: ui.View(s.view),
 		})
 		s.window = window
 		window.OnFileDrop(func(event *mygo.FileDropEvent) {
 			if len(event.Paths) == 1 && petpack.IsModel(event.Paths[0]) {
 				path := event.Paths[0]
-				window.Update(func() { s.openStage(path, false) })
+				window.Update(func() { defer s.refresh(); s.openStage(path, false) })
 				return
 			}
 			if len(event.Paths) == 1 && pilot.IsAsepriteFile(event.Paths[0]) {
 				path := event.Paths[0]
 				window.Update(func() {
+					defer s.refresh()
 					if s.canOpenAnimation() {
 						s.closeStage()
 						s.openAnimation(path)
@@ -274,7 +276,7 @@ func main() {
 		s.checkUpdate()
 		if *animation != "" {
 			s.openAnimation(*animation)
-			window.Invalidate()
+			s.refresh()
 		} else if *start != "" {
 			if petpack.IsModel(*start) {
 				s.openStage(*start, false)
@@ -285,7 +287,7 @@ func main() {
 			} else {
 				s.open(*start, *revision)
 			}
-			window.Invalidate()
+			s.refresh()
 		}
 	})
 	if err := mygo.App.Run(); err != nil {

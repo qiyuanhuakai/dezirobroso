@@ -4,9 +4,9 @@ go 1.27.3
 
 require (
 	dezirobroso v0.0.0
-	github.com/egoist/mygo v0.10.1-0.20261118041520-d8fc2b074c17
-	github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.4.1
-	github.com/qiyuanhuakai/deziro-ui/packages/ui-presets v0.4.1
+	github.com/egoist/mygo v1.0.0-beta.11
+	github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.6.3
+	github.com/qiyuanhuakai/deziro-ui/packages/ui-presets v0.6.3
 	golang.org/x/image v0.46.0
 )
 

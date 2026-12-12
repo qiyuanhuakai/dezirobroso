@@ -39,6 +39,7 @@ func (s *studio) chooseProposal() {
 			Filters: []mygo.FileFilter{{Name: "候选 JSON", Extensions: []string{"json"}}},
 		})
 		window.Update(func() {
+			defer s.refresh()
 			if s.shut {
 				return
 			}

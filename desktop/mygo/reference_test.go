@@ -93,7 +93,19 @@ func TestReferenceComparisonKeepsDraftAndCandidateAligned(t *testing.T) {
 	if !ok {
 		t.Fatal("missing split slider")
 	}
-	tester.ClickAt(slider.X+slider.W*.85, slider.Y+slider.H*.5)
+	at := func(f float32) ui.Point { return ui.Point{X: slider.X + slider.W*f, Y: slider.Y + slider.H*.5} }
+	tester.PressButton(at(.5), 0, 1)
+	tester.MoveTo(at(.23))
+	tester.Frame()
+	if s.reference.divider >= .3 || sample(.4).G != 159 {
+		t.Fatal("divider did not follow the pointer")
+	}
+	tester.MoveTo(at(.85))
+	tester.Frame()
+	if s.reference.divider <= .75 || sample(.75).R != red.R {
+		t.Fatal("lost pointer capture while dragging divider")
+	}
+	tester.ReleaseButton(at(.85), 0)
 	if s.reference.divider <= .75 || sample(.75).R != red.R {
 		t.Fatal("moving the divider did not reveal the corresponding reference pixels")
 	}
@@ -106,6 +118,7 @@ func TestReferenceComparisonKeepsDraftAndCandidateAligned(t *testing.T) {
 		t.Fatal("returning to the draft altered the render request")
 	}
 	s.selectObject(pilot.Scope{Kind: "mark", ID: "block"})
+	s.refresh()
 	tester.Frame()
 	click("修改底色")
 	click("新底色输入框")
@@ -158,7 +171,7 @@ func TestReferenceComparisonKeepsDraftAndCandidateAligned(t *testing.T) {
 		t.Fatal("swatch sampling did not restore the main canvas")
 	}
 	doc, scale := documentRect(canvas, photo.Bounds(), s.zoom, s.pan)
-	tester.ClickAt(doc.X+20.5*scale, doc.Y+20.5*scale)
+	tester.ClickAt(ui.Point{X: doc.X + 20.5*scale, Y: doc.Y + 20.5*scale})
 	swatch := s.reference.swatch
 	if swatch == nil || swatch.point != image.Pt(20, 20) || swatch.key.draft != s.edit.candidate.after ||
 		!tester.HasText("#A18B92") || !tester.HasText("缺少 625 像素") {

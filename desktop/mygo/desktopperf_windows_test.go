@@ -75,32 +75,34 @@ func measureDesktop(project, output string) error {
 		mygo.Theme.SetSource(mygo.ThemeDark)
 		window := mygo.NewWindow(mygo.WindowOptions{
 			Title: "dezirobroso performance", Width: 1180, Height: 776, MinWidth: 960, MinHeight: 560,
-			Content: ui.View(func(c *ui.Context) {
-				if superseding && s.frame.request.mode != "full" {
-					fail(errors.New("a superseded view replaced the visible canvas"))
-				}
-				s.view(c)
-				if wanted == "" || s.busy {
-					return
-				}
-				if s.message != "" {
-					fail(errors.New(s.message))
+			Content: ui.View(func() {
+				s.view()
+				ui.Watch(s.revisionUI.Get, func(_, _ int) {
+					if superseding && s.frame.request.mode != "full" {
+						fail(errors.New("a superseded view replaced the visible canvas"))
+					}
+					if wanted == "" || s.busy {
+						return
+					}
+					if s.message != "" {
+						fail(errors.New(s.message))
+						wanted = ""
+						return
+					}
+					f := s.frame
+					if f == nil || f.snapshot.Revision.ID != wanted {
+						return
+					}
+					result := desktopSample{
+						Phase: phase, Revision: wanted, Milliseconds: float64(time.Since(started)) / float64(time.Millisecond),
+						Digest: f.digest, ReusedPixels: f.image == priorViews[wanted],
+						SupersededAgeMillis: float64(supersededAge) / float64(time.Millisecond),
+					}
+					size = f.image.Bounds().Size()
+					priorViews[wanted] = f.image
 					wanted = ""
-					return
-				}
-				f := s.frame
-				if f == nil || f.snapshot.Revision.ID != wanted {
-					return
-				}
-				result := desktopSample{
-					Phase: phase, Revision: wanted, Milliseconds: float64(time.Since(started)) / float64(time.Millisecond),
-					Digest: f.digest, ReusedPixels: f.image == priorViews[wanted],
-					SupersededAgeMillis: float64(supersededAge) / float64(time.Millisecond),
-				}
-				size = f.image.Bounds().Size()
-				priorViews[wanted] = f.image
-				wanted = ""
-				observed <- result
+					observed <- result
+				})
 			}),
 		})
 		s.window = window
@@ -112,7 +114,8 @@ func measureDesktop(project, output string) error {
 		go s.worker(window)
 		wanted, phase, started = "r001", "cold_open", appStart
 		s.open(project, "r001")
-		window.Invalidate()
+
+		s.refresh()
 		go func() {
 			samples := make([]desktopSample, 0, sampleCount)
 			defer func() {

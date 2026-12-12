@@ -4,6 +4,7 @@ import (
 	"dezirobroso/internal/petimport"
 	"fmt"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"path/filepath"
 	"strings"
@@ -11,32 +12,36 @@ import (
 
 // Run a second SDK instance from the beginning so the visible playback
 // cursor, its physics history and the model being inspected stay intact.
-func (s *studio) geometryControls(c *ui.Context, v *stageView, disabled bool) {
-	if button(c, "stage-geometry", "审核回放网格", false).Disabled(disabled).Clicked() && s.window != nil {
-		window, take, m := s.window, v.timeline, v.actors[0].model
-		v.playing = false
-		v.geometry = nil
-		ctx := s.startRasterOperation()
-		go func() {
-			report, err := m.AuditSDK(ctx, take)
-			window.Update(func() {
-				if !s.finishRasterOperation(err) || s.stage != v {
-					return
-				}
-				v.geometry = &report
-			})
-		}()
-	}
+func (s *studio) geometryControls(v *stageView, disabled bool) {
+	s.button("stage-geometry", "审核回放网格", false).Disabled(disabled).OnClick(func() {
+		defer s.refresh()
+		if s.window != nil {
+			window, take, m := s.window, v.timeline, v.actors[0].model
+			v.playing = false
+			v.geometry = nil
+			ctx := s.startRasterOperation()
+			go func() {
+				report, err := m.AuditSDK(ctx, take)
+				window.Update(func() {
+					defer s.refresh()
+					if !s.finishRasterOperation(err) || s.stage != v {
+						return
+					}
+					v.geometry = &report
+				})
+			}()
+		}
+	})
 	if r := v.geometry; r != nil {
-		caption(c, fmt.Sprintf("%d 帧 · %d 个部件 · %d 次三角形采样", r.Frames, r.Parts, r.Triangles)).Wrap()
+		caption(fmt.Sprintf("%d 帧 · %d 个部件 · %d 次三角形采样", r.Frames, r.Parts, r.Triangles)).Style(style.Wrap(true))
 		if len(r.Affected) == 0 {
-			caption(c, "采样帧未发现局部翻折。").Wrap()
+			caption("采样帧未发现局部翻折。").Style(style.Wrap(true))
 		} else {
 			w := r.Affected[0]
-			caption(c, fmt.Sprintf("%d 个部件有风险。最小面积比 %.4f，位于第 %d 帧的 %s，三角形 %d。", len(r.Affected), w.Worst.Ratio, w.Worst.Frame, strings.Trim(w.Part, "\x00"), w.Worst.Triangle)).Wrap()
+			caption(fmt.Sprintf("%d 个部件有风险。最小面积比 %.4f，位于第 %d 帧的 %s，三角形 %d。", len(r.Affected), w.Worst.Ratio, w.Worst.Frame, strings.Trim(w.Part, "\x00"), w.Worst.Triangle)).Style(style.Wrap(true))
 		}
 		if r.Degenerate > 0 {
-			caption(c, fmt.Sprintf("跳过 %d 个静止时面积为零的三角形。", r.Degenerate)).Wrap()
+			caption(fmt.Sprintf("跳过 %d 个静止时面积为零的三角形。", r.Degenerate)).Style(style.Wrap(true))
 		}
 	}
 }
@@ -63,7 +68,7 @@ func (v *stageView) mappedRoles() map[string]string {
 	return roles
 }
 
-func (s *studio) petMappings(c *ui.Context, v *stageView, disabled bool) {
+func (s *studio) petMappings(v *stageView, disabled bool) {
 	m := v.actors[0].model
 	if len(v.assignments) != len(m.Parameters) {
 		v.assignments = make([]string, len(m.Parameters))
@@ -71,17 +76,19 @@ func (s *studio) petMappings(c *ui.Context, v *stageView, disabled bool) {
 			v.assignments[i] = byName
 		}
 	}
-	caption(c, "为原模型指定桌宠动作。双轴参数可同时控制左右和上下。").Wrap()
-	ui.Row(c).Gap(6).Children(func() {
-		if button(c, "test-inputs", "预览动作", false).Disabled(disabled).Clicked() {
+	caption("为原模型指定桌宠动作。双轴参数可同时控制左右和上下。").Style(style.Wrap(true))
+	ui.Row().Style(style.Gap(6)).Children(func() {
+		s.button("test-inputs", "预览动作", false).Disabled(disabled).OnClick(func() {
+			defer s.refresh()
 			s.loadStageTimeline("")
-		}
-		if button(c, "save-pet", "另存桌宠包…", true).Disabled(disabled).Clicked() {
+		})
+		s.button("save-pet", "另存桌宠包…", true).Disabled(disabled).OnClick(func() {
+			defer s.refresh()
 			s.saveImportedPet(v)
-		}
+		})
 	})
-	ui.Scroll(c.Key("mapping-list")).Grow(1).MinHeight(0).WidthPercent(100).Children(func() {
-		ui.Column(c).WidthPercent(100).Gap(6).Children(func() {
+	s.scroll("mapping-list").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Percent(100))).Children(func() {
+		ui.Column().Style(style.Width(style.Percent(100)), style.Gap(6)).Children(func() {
 			for i, p := range m.Parameters {
 				label := p.Name
 				if m.Key(p) != p.Name {
@@ -91,12 +98,13 @@ func (s *studio) petMappings(c *ui.Context, v *stageView, disabled bool) {
 				if !p.Dual {
 					choices = choices[:len(choices)-3]
 				}
-				caption(c, label).Wrap()
-				selectControl(c.Key(fmt.Sprintf("input-%d", p.ID)), &v.assignments[i], choices, label, disabled).WidthPercent(100)
+				caption(label).Style(style.Wrap(true))
+				s.selectControl(&v.assignments[i], choices, label, disabled).Style(style.Width(style.Percent(100)))
 			}
 		})
 	})
 }
+
 func (s *studio) saveImportedPet(v *stageView) {
 	if s.window == nil || s.outputBusy {
 		return
@@ -114,6 +122,7 @@ func (s *studio) saveImportedPet(v *stageView) {
 			_, err = petimport.ImportMapped(ctx, src.path, path, roles, src.model.Hash)
 		}
 		window.Update(func() {
+			defer s.refresh()
 			if !s.finishRasterOperation(err) || s.stage != v || path == "" {
 				return
 			}

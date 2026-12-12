@@ -19,6 +19,7 @@ import (
 )
 
 func runStudioJob(t *testing.T, s *studio) {
+	defer s.refresh()
 	t.Helper()
 	select {
 	case job := <-s.jobs:
@@ -137,12 +138,12 @@ func TestStudioDrawsAndEnforcesPixelGuard(t *testing.T) {
 	drag := func(from, to image.Point, cancel bool) {
 		x, y := doc.X+float32(from.X)*scale, doc.Y+float32(from.Y)*scale
 		u, v := doc.X+float32(to.X)*scale, doc.Y+float32(to.Y)*scale
-		tester.Press(x, y)
-		tester.Move(u, v)
+		tester.Press(ui.Point{X: x, Y: y}, 0)
+		tester.MoveTo(ui.Point{X: u, Y: v})
 		if cancel {
 			tester.CancelPress()
 		} else {
-			tester.Release(u, v)
+			tester.Release(ui.Point{X: u, Y: v})
 		}
 	}
 
@@ -229,15 +230,15 @@ func TestStudioMovesSharedContourAndRebuildsClips(t *testing.T) {
 	}
 	start := *draft.point(handle.index)
 	p := positionOnCanvas(start, doc, scale)
-	tester.Press(p.X, p.Y)
-	tester.Move(p.X+9*scale, p.Y-4*scale)
+	tester.Press(ui.Point{X: p.X, Y: p.Y}, 0)
+	tester.MoveTo(ui.Point{X: p.X + 9*scale, Y: p.Y - 4*scale})
 	tester.CancelPress()
 	if draft.commands.String() != draft.initial || draft.drag != nil {
 		t.Fatal("canceled gesture changed the draft")
 	}
-	tester.Press(p.X, p.Y)
-	tester.Move(p.X+9*scale, p.Y-4*scale)
-	tester.Release(p.X+9*scale, p.Y-4*scale)
+	tester.Press(ui.Point{X: p.X, Y: p.Y}, 0)
+	tester.MoveTo(ui.Point{X: p.X + 9*scale, Y: p.Y - 4*scale})
+	tester.Release(ui.Point{X: p.X + 9*scale, Y: p.Y - 4*scale})
 	expected := pilot.PathPoint{X: start.X + 9, Y: start.Y - 4}
 	if *draft.point(handle.index) != expected || *draft.point(*handle.linked) != expected || len(s.jobs) != 0 {
 		t.Fatal("drag did not move the shared anchor in document coordinates")
@@ -703,9 +704,9 @@ func TestStudioPicksDocumentPixelsAfterZoomAndPan(t *testing.T) {
 		t.Fatal("missing canvas")
 	}
 	x, y := canvas.X+canvas.W/2, canvas.Y+canvas.H/2
-	tester.Press(x, y)
-	tester.Move(x+34, y-19)
-	tester.Release(x+34, y-19)
+	tester.Press(ui.Point{X: x, Y: y}, 0)
+	tester.MoveTo(ui.Point{X: x + 34, Y: y - 19})
+	tester.Release(ui.Point{X: x + 34, Y: y - 19})
 	if s.pan == (ui.Point{}) || s.zoom <= 1 {
 		t.Fatal("fixture did not zoom and pan")
 	}
@@ -713,8 +714,8 @@ func TestStudioPicksDocumentPixelsAfterZoomAndPan(t *testing.T) {
 	doc, scale := documentRect(canvas, s.frame.image.Bounds(), s.zoom, pan)
 	clickPixel := func(at image.Point) {
 		x, y := doc.X+(float32(at.X)+0.6)*scale, doc.Y+(float32(at.Y)+0.6)*scale
-		tester.Press(x, y)
-		tester.Release(x, y)
+		tester.Press(ui.Point{X: x, Y: y}, 0)
+		tester.Release(ui.Point{X: x, Y: y})
 	}
 	click("点选笔画")
 	clickPixel(image.Pt(203, 220))
@@ -924,9 +925,9 @@ func TestStudioScalesPathsFromZoomedCanvas(t *testing.T) {
 				t.Fatal("missing canvas")
 			}
 			x, y := canvas.X+canvas.W/2, canvas.Y+canvas.H/2
-			tester.Press(x, y)
-			tester.Move(x+29, y-21)
-			tester.Release(x+29, y-21)
+			tester.Press(ui.Point{X: x, Y: y}, 0)
+			tester.MoveTo(ui.Point{X: x + 29, Y: y - 21})
+			tester.Release(ui.Point{X: x + 29, Y: y - 21})
 			pan := s.pan
 			click("选固定点")
 			click("退出选点")
@@ -934,8 +935,8 @@ func TestStudioScalesPathsFromZoomedCanvas(t *testing.T) {
 			doc, zoom := documentRect(canvas, s.frame.image.Bounds(), s.zoom, pan)
 			origin := pilot.PathPoint{X: 248.5, Y: 226.2}
 			point := positionOnCanvas(origin, doc, zoom)
-			tester.Press(point.X, point.Y)
-			tester.Release(point.X, point.Y)
+			tester.Press(ui.Point{X: point.X, Y: point.Y}, 0)
+			tester.Release(ui.Point{X: point.X, Y: point.Y})
 			if got, valid := s.edit.scaling.origin(); !valid || got != origin || s.pan != pan || s.edit.choosingScaleOrigin() {
 				t.Fatalf("fixed point was not mapped through zoom and pan: %+v", got)
 			}
@@ -1043,6 +1044,22 @@ func TestStudioMatchesCLIProjectPNG(t *testing.T) {
 		if err := file.Close(); err != nil {
 			t.Fatal(err)
 		}
+		if dir := os.Getenv("DEZIRO_APPEARANCE_SNAPSHOTS"); dir != "" {
+			for _, label := range []string{"设置", "液态玻璃", "亚克力", "云母"} {
+				if err := tester.Click(label); err != nil {
+					t.Fatal(err)
+				}
+				tester.Frame()
+				var preview bytes.Buffer
+				if err := pilot.EncodePNG(&preview, tester.Image()); err != nil {
+					t.Fatal(err)
+				}
+				path := filepath.Join(dir, "project-"+s.appearance.normalized().Theme+".png")
+				if err := os.WriteFile(path, preview.Bytes(), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 	}
 	t.Logf("%s diff: %d, PNG SHA-256: %s, render digest: %s",
 		sample.Revision, difference.diff.Changed, report.SHA256, document.digest)
@@ -1060,7 +1077,7 @@ func TestSettingsInProject(t *testing.T) {
 	runStudioJob(t, s)
 	s.frame.snapshot.Revision.Brief.Title = strings.Repeat("长工程名", 30)
 	for _, width := range []int{960, 1180, 1360, 1600} {
-		view := ui.NewTester(s.view, width, 560)
+		view := ui.NewTester(s.view, float32(width), 560)
 		for _, label := range []string{"设置", "导出", "差异热点"} {
 			b, ok := view.Find(label)
 			if !ok || b.X < 0 || b.X+b.W > float32(width) || b.W < 24 {

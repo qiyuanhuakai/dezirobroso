@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"dezirobroso/internal/pilot"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,27 +44,28 @@ func (s *studio) activeSwatch() *referenceSwatchView {
 	return ref.swatch
 }
 
-func (s *studio) swatchControl(c *ui.Context) {
+func (s *studio) swatchControl() {
 	ref := s.activeReference()
 	if ref == nil {
 		return
 	}
 	active := s.activeSwatch() != nil
-	if !button(c, "compare-swatch", "色样对照", active).Disabled(!s.canInspectSwatch(ref)).Clicked() {
-		return
-	}
-	if active {
-		ref.swatch = nil
-		return
-	}
-	ref.swatch = &referenceSwatchView{sampling: true, radius: 12, tolerance: 14}
-	if s.edit != nil {
-		s.edit.showDiff, s.edit.showLocal = false, false
-	}
+	s.button("compare-swatch", "色样对照", active).Disabled(!s.canInspectSwatch(ref)).OnClick(func() {
+		defer s.refresh()
+		if active {
+			ref.swatch = nil
+			return
+		}
+		ref.swatch = &referenceSwatchView{sampling: true, radius: 12, tolerance: 14}
+		if s.edit != nil {
+			s.edit.showDiff, s.edit.showLocal = false, false
+		}
+	})
+
 }
 
-func (s *studio) swatchInput(probe *referenceSwatchView, canvas ui.Rect, ev ui.InputEvent) bool {
-	if !probe.sampling || s.activeSwatch() != probe || ev.Kind != ui.InputPointerDown || ev.Button != 0 {
+func (s *studio) swatchInput(probe *referenceSwatchView, canvas ui.Rect, ev ui.PointerEvent) bool {
+	if !probe.sampling || s.activeSwatch() != probe || ev.Kind != ui.PointerPress || ev.Button != 0 {
 		return false
 	}
 	if point, ok := canvasPixel(canvas, s.reference.pixels.Bounds(), s.zoom, s.pan, ev.X, ev.Y); ok {
@@ -91,39 +93,43 @@ func (swatch *referenceSwatchView) measure(ref *studioReference, draft *image.NR
 	}
 }
 
-func (s *studio) swatchInspector(c *ui.Context, swatch *referenceSwatchView) {
-	ui.Text(c, "色样对照").FontSize(17).Bold()
+func (s *studio) swatchInspector(swatch *referenceSwatchView) {
+	ui.Text("色样对照").Style(style.FontSize(17), style.FontWeight(style.Bold))
 	label := "在原图取色"
 	if swatch.sampling {
 		label = "取消取色"
-		caption(c, "点击原图上的颜色。").Wrap()
+		caption("点击原图上的颜色。").Style(style.Wrap(true))
 	}
-	if button(c, "sample-swatch", label, swatch.sampling).Clicked() || (swatch.sampling && c.Shortcut(0, ui.KeyEscape)) {
-		swatch.sampling = !swatch.sampling
+	s.button("sample-swatch", label, swatch.sampling).OnClick(func() { defer s.refresh(); swatch.sampling = !swatch.sampling })
+	if swatch.sampling {
+		ui.Shortcut(0, ui.KeyEscape, func() { swatch.sampling = false; s.refresh() })
 	}
+
 	if swatch.picked && !swatch.sampling {
 		result := swatch.result
-		property(c, "原图色样", fmt.Sprintf("#%02X%02X%02X", result.RGB.R, result.RGB.G, result.RGB.B))
-		property(c, "取样坐标", fmt.Sprintf("%d, %d", swatch.point.X, swatch.point.Y))
-		caption(c, fmt.Sprintf("每通道容差 %d", int(math.Round(swatch.tolerance)))).Wrap()
-		viewKit(c).Slider(c.Key("swatch-tolerance"), &swatch.tolerance, 0, 255, "色样容差").WidthPercent(100)
-		caption(c, fmt.Sprintf("检查半径 %d px", int(math.Round(swatch.radius)))).Wrap()
-		viewKit(c).Slider(c.Key("swatch-radius"), &swatch.radius, 2, 96, "检查半径").WidthPercent(100)
-		property(c, "颜色重合", fmt.Sprintf("%d / %d 像素", result.Shared,
+		property("原图色样", fmt.Sprintf("#%02X%02X%02X", result.RGB.R, result.RGB.G, result.RGB.B))
+		property("取样坐标", fmt.Sprintf("%d, %d", swatch.point.X, swatch.point.Y))
+		s.liveCaption(func() string { return fmt.Sprintf("每通道容差 %d", int(math.Round(swatch.tolerance))) }).Style(style.Wrap(true))
+		s.slider("swatch-tolerance", &swatch.tolerance, 0, 255, "色样容差").Style(style.Width(style.Percent(100)))
+		s.liveCaption(func() string { return fmt.Sprintf("检查半径 %d px", int(math.Round(swatch.radius))) }).Style(style.Wrap(true))
+		s.slider("swatch-radius", &swatch.radius, 2, 96, "检查半径").Style(style.Width(style.Percent(100)))
+		property("颜色重合", fmt.Sprintf("%d / %d 像素", result.Shared,
 			result.ReferenceMatches+result.DraftMatches-result.Shared))
-		ui.Text(c, fmt.Sprintf("缺少 %d 像素", result.ReferenceMatches-result.Shared)).FontSize(12).TextColor(feedbackInk(c, "#096962", "#31dbca"))
-		ui.Text(c, fmt.Sprintf("多出 %d 像素", result.DraftMatches-result.Shared)).FontSize(12).TextColor(feedbackInk(c, "#ac254b", "#ff537b"))
-		if button(c, "locate-swatch", "放大查看色样区域", false).Clicked() {
+		ui.Textf("缺少 %d 像素", result.ReferenceMatches-result.Shared).Style(style.FontSize(12), style.TextColor(s.feedbackInk("#096962", "#31dbca")))
+		ui.Textf("多出 %d 像素", result.DraftMatches-result.Shared).Style(style.FontSize(12), style.TextColor(s.feedbackInk("#ac254b", "#ff537b")))
+		s.button("locate-swatch", "放大查看色样区域", false).OnClick(func() {
+			defer s.refresh()
 			s.focusHotspot(swatch.area)
-		}
+		})
 	}
-	if button(c, "close-swatch", "关闭色样对照", false).Clicked() {
+	s.button("close-swatch", "关闭色样对照", false).OnClick(func() {
+		defer s.refresh()
 		s.reference.swatch = nil
-	}
+	})
 }
 
 func (swatch *referenceSwatchView) draw(p *ui.Painter, ref *studioReference, doc ui.Rect, scale float32, draft *ui.Bitmap) {
-	p.Fill(doc, ui.Hex("#a18b92"), 0)
+	p.Fill(doc, style.Hex("#a18b92"), 0)
 	if swatch.sampling {
 		bitmap := ref.normal
 		if ref.ignoreAlpha {

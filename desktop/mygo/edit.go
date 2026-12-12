@@ -14,6 +14,7 @@ import (
 
 	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/workspace"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -301,7 +302,7 @@ func (s *studio) publishEdit(generation uint64, result editResult, err error) {
 	}
 }
 
-func (s *studio) editInspector(c *ui.Context) {
+func (s *studio) editInspector() {
 	edit := s.edit
 	colorLabel := paintColorLabel(edit.object.Stage)
 	title, subject, adjust := "修改"+colorLabel, "绘制操作", "调整色值"
@@ -321,9 +322,9 @@ func (s *studio) editInspector(c *ui.Context) {
 	if edit.object.Kind == "shape" {
 		subject = "共享形状"
 	}
-	ui.Text(c, title).FontSize(17).Bold()
-	ui.Scroll(c.Key("edit-inspector")).Grow(1).MinHeight(0).WidthPercent(100).Children(func() {
-		ui.Column(c).WidthPercent(100).AlignItems(ui.Stretch).Gap(10).Children(func() {
+	ui.Text(title).Style(style.FontSize(17), style.FontWeight(style.Bold))
+	s.scroll("edit-inspector").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Percent(100))).Children(func() {
+		ui.Column().Style(style.Width(style.Percent(100)), style.Align(style.Stretch), style.Gap(10)).Children(func() {
 			name := edit.object.ID
 			if edit.externalName != "" {
 				name = edit.externalName
@@ -333,119 +334,121 @@ func (s *studio) editInspector(c *ui.Context) {
 					name = edit.object.ID
 				}
 			}
-			property(c, subject, name)
+			property(subject, name)
 			if edit.strokeWidth != nil {
-				property(c, "原线宽", fmt.Sprint(edit.object.StrokeWidth)+" px")
+				property("原线宽", fmt.Sprint(edit.object.StrokeWidth)+" px")
 			} else if edit.translation == nil && edit.scaling == nil {
-				property(c, "原色", edit.object.Color)
+				property("原色", edit.object.Color)
 			}
 			if (edit.externalName != "" || edit.layerLock) && edit.candidate == nil {
 				if edit.pending {
-					caption(c, "正在核对候选…").Wrap()
+					caption("正在核对候选…").Style(style.Wrap(true))
 				}
 			} else if candidate := edit.candidate; candidate == nil {
 				switch {
 				case edit.path != nil:
-					caption(c, "拖动方形节点调整轮廓，拖动圆点调整曲线弧度。").Wrap()
-					property(c, "关联绘制", fmt.Sprint(len(edit.object.Uses)))
+					caption("拖动方形节点调整轮廓，拖动圆点调整曲线弧度。").Style(style.Wrap(true))
+					property("关联绘制", fmt.Sprint(len(edit.object.Uses)))
 				case edit.strokeWidth != nil:
-					caption(c, "新线宽（px）")
-					if viewKit(c).TextField(c.Key("new-stroke-width"), edit.strokeWidth, "新线宽输入框").WidthPercent(100).Height(32).Disabled(edit.pending || edit.conflicted || edit.region.choosing).Changed() {
-						edit.region.outside, edit.message = pilot.PixelDiff{}, ""
-					}
+					caption("新线宽（px）")
+					s.textField("new-stroke-width", edit.strokeWidth, "新线宽输入框").Style(style.Width(style.Percent(100))).Style(style.Height(32)).Disabled(edit.pending || edit.conflicted || edit.region.choosing).OnChange(func() { edit.region.outside, edit.message = pilot.PixelDiff{}, "" })
 				case edit.translation != nil:
-					translationInputs(c, edit)
+					s.translationInputs(edit)
 				case edit.scaling != nil:
-					scalingInputs(c, edit)
+					s.scalingInputs(edit)
 				default:
-					caption(c, "新"+colorLabel)
-					if viewKit(c).TextField(c.Key("new-color"), &edit.color, "新"+colorLabel+"输入框").WidthPercent(100).Height(32).Placeholder("#527A91").Disabled(edit.pending || edit.conflicted || edit.region.choosing).Changed() {
-						edit.region.outside, edit.message = pilot.PixelDiff{}, ""
-					}
+					caption("新" + colorLabel)
+					s.textField("new-color", &edit.color, "新"+colorLabel+"输入框").Placeholder("#527A91").Style(style.Width(style.Percent(100))).Style(style.Height(32)).Disabled(edit.pending || edit.conflicted || edit.region.choosing).OnChange(func() { edit.region.outside, edit.message = pilot.PixelDiff{}, "" })
 				}
-				if button(c, "preview-edit", "预览修改", true).
-					Disabled(edit.pending || edit.conflicted || edit.region.choosing || edit.choosingScaleOrigin()).Clicked() {
+				s.button("preview-edit", "预览修改", true).
+					Disabled(edit.pending || edit.conflicted || edit.region.choosing || edit.choosingScaleOrigin()).OnClick(func() {
+					defer s.refresh()
 					s.previewEdit()
-				}
+				})
 			} else {
 				if edit.strokeWidth != nil {
-					property(c, "新线宽", fmt.Sprint(*candidate.proposal.Request.Ops[0].StrokeWidth)+" px")
+					property("新线宽", fmt.Sprint(*candidate.proposal.Request.Ops[0].StrokeWidth)+" px")
 				} else if edit.translation != nil {
 					offset := candidate.proposal.Request.Ops[0].Translation
-					property(c, "偏移", fmt.Sprintf("水平 %g px · 垂直 %g px", offset.DX, offset.DY))
+					property("偏移", fmt.Sprintf("水平 %g px · 垂直 %g px", offset.DX, offset.DY))
 				} else if edit.scaling != nil {
 					scale := candidate.proposal.Request.Ops[0].Scaling
-					property(c, "固定点", fmt.Sprintf("(%g, %g) px", scale.OriginX, scale.OriginY))
-					property(c, "缩放倍率", fmt.Sprintf("横向 %g · 纵向 %g", scale.ScaleX, scale.ScaleY))
+					property("固定点", fmt.Sprintf("(%g, %g) px", scale.OriginX, scale.OriginY))
+					property("缩放倍率", fmt.Sprintf("横向 %g · 纵向 %g", scale.ScaleX, scale.ScaleY))
 				} else if edit.path == nil && edit.externalName == "" && !edit.layerLock {
-					property(c, "新"+colorLabel, strings.TrimSpace(edit.color))
+					property("新"+colorLabel, strings.TrimSpace(edit.color))
 				}
-				property(c, "候选版本", edit.base.snapshot.Revision.ID+" → "+candidate.proposal.Candidate.ID)
-				property(c, "候选摘要", candidate.proposal.CandidateDigest[:12])
+				property("候选版本", edit.base.snapshot.Revision.ID+" → "+candidate.proposal.Candidate.ID)
+				property("候选摘要", candidate.proposal.CandidateDigest[:12])
 				if edit.layerLock {
-					property(c, "提交后的状态", layerLockStatus(*candidate.proposal.Request.Ops[0].Locked))
+					property("提交后的状态", layerLockStatus(*candidate.proposal.Request.Ops[0].Locked))
 				}
-				s.referenceImpactPanel(c, edit)
-				workflowImpactPanel(c, "edit", &candidate.impact, candidate.proposal.Candidate.Layers, &edit.impactExpanded)
+				s.referenceImpactPanel(edit)
+				s.workflowImpactPanel("edit", &candidate.impact, candidate.proposal.Candidate.Layers, &edit.impactExpanded)
 				if edit.externalName != "" {
 					ops := candidate.proposal.Request.Ops
 					if len(ops) == 1 && ops[0].Op == "set_material_rgb" {
 						rgb := ops[0].RGB
-						property(c, "新颜色", fmt.Sprintf("#%02X%02X%02X", rgb[0], rgb[1], rgb[2]))
+						property("新颜色", fmt.Sprintf("#%02X%02X%02X", rgb[0], rgb[1], rgb[2]))
 					}
 					if change := candidate.proposal.Candidate.Edit; change != nil {
-						property(c, "运动部件变更", strings.Join(change.MotionPartIDs, "、"))
+						property("运动部件变更", strings.Join(change.MotionPartIDs, "、"))
 						if change.MotionOrderChanged {
-							caption(c, "运动部件顺序已调整。").Wrap()
+							caption("运动部件顺序已调整。").Style(style.Wrap(true))
 						}
 					}
 				}
 				if candidate.proposal.PixelGuard != nil {
-					property(c, "像素检查", "允许区外无变化")
+					property("像素检查", "允许区外无变化")
 					if edit.externalName != "" {
-						property(c, "允许遮罩", candidate.proposal.PixelGuard.Constraint.AllowedMaskShapeID)
+						property("允许遮罩", candidate.proposal.PixelGuard.Constraint.AllowedMaskShapeID)
 					}
 				} else if edit.externalName != "" {
-					property(c, "像素保护", "候选未指定保护区")
+					property("像素保护", "候选未指定保护区")
 				}
 				if edit.beforeLocal != nil {
-					ui.Row(c).WidthPercent(100).Gap(6).Children(func() {
-						localPreview(c, "修改前", edit.beforeLocal)
-						localPreview(c, "修改后", edit.afterLocal)
+					ui.Row().Style(style.Width(style.Percent(100)), style.Gap(6)).Children(func() {
+						localPreview("修改前", edit.beforeLocal)
+						localPreview("修改后", edit.afterLocal)
 					})
 				} else {
-					caption(c, "当前合成图没有可见像素变化。").Wrap()
+					caption("当前合成图没有可见像素变化。").Style(style.Wrap(true))
 				}
 			}
 			if area := edit.region.area; !area.Empty() {
-				property(c, "允许区域", fmt.Sprintf("(%d, %d) · %d × %d px", area.Min.X, area.Min.Y, area.Dx(), area.Dy()))
+				property("允许区域", fmt.Sprintf("(%d, %d) · %d × %d px", area.Min.X, area.Min.Y, area.Dx(), area.Dy()))
 			}
 			if edit.region.choosing {
-				caption(c, "在画布上拖出允许变化的矩形。").Wrap()
+				caption("在画布上拖出允许变化的矩形。").Style(style.Wrap(true))
 			}
 			if edit.message != "" {
-				ui.Text(c, edit.message).FontSize(12).TextColor(feedbackInk(c, "#a72e27", "#ffb3a7")).Wrap()
+				ui.Text(edit.message).Style(style.FontSize(12), style.TextColor(s.feedbackInk("#a72e27", "#ffb3a7")))
 			}
 		})
 	})
 	if edit.candidate != nil {
-		if button(c, "commit-edit", "提交修改", true).Disabled(edit.pending || edit.conflicted).Clicked() {
+		s.button("commit-edit", "提交修改", true).Disabled(edit.pending || edit.conflicted).OnClick(func() {
+			defer s.refresh()
 			s.commitEdit()
-		}
-		if edit.externalName == "" && !edit.layerLock && button(c, "adjust-edit", adjust, false).Disabled(edit.pending || edit.conflicted).Clicked() {
-			edit.candidate, edit.bitmap, edit.diffBitmap = nil, nil, nil
-			edit.beforeLocal, edit.afterLocal, edit.showDiff, edit.message = nil, nil, false, ""
-			edit.impactExpanded, edit.referenceFocus = false, false
-			edit.localReview, edit.showLocal = nil, false
+		})
+		if edit.externalName == "" && !edit.layerLock {
+			s.button("adjust-edit", adjust, false).Disabled(edit.pending || edit.conflicted).OnClick(func() {
+				defer s.refresh()
+				edit.candidate, edit.bitmap, edit.diffBitmap = nil, nil, nil
+				edit.beforeLocal, edit.afterLocal, edit.showDiff, edit.message = nil, nil, false, ""
+				edit.impactExpanded, edit.referenceFocus = false, false
+				edit.localReview, edit.showLocal = nil, false
+			})
 		}
 	}
 	closeLabel := "关闭编辑"
 	if edit.externalName != "" {
 		closeLabel = "关闭审阅"
 	}
-	if button(c, "close-edit", closeLabel, false).Disabled(edit.pending).Clicked() {
+	s.button("close-edit", closeLabel, false).Disabled(edit.pending).OnClick(func() {
+		defer s.refresh()
 		s.edit = nil
-	}
+	})
 }
 
 func paintColorLabel(stage pilot.Stage) string {
@@ -459,9 +462,9 @@ func paintColorLabel(stage pilot.Stage) string {
 	}
 }
 
-func localPreview(c *ui.Context, label string, bitmap *ui.Bitmap) {
-	ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-		caption(c, label)
-		ui.Image(c, bitmap).WidthPercent(100).Height(55).Fit(ui.Contain).Background(c.Theme().Background).Radius(4)
+func localPreview(label string, bitmap *ui.Bitmap) {
+	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+		caption(label)
+		ui.Image(bitmap).Fit(ui.Contain).Style(style.Width(style.Percent(100)), style.Height(55), style.Background(style.Palette.Background), style.Radius(4))
 	})
 }

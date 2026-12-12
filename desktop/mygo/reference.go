@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -126,6 +127,7 @@ func (s *studio) chooseReference() {
 			Filters: []mygo.FileFilter{{Name: "PNG 参考图", Extensions: []string{"png"}}},
 		})
 		window.Update(func() {
+			defer s.refresh()
 			if s.shut {
 				return
 			}
@@ -145,6 +147,7 @@ func (s *studio) loadReference(path string) {
 	go func() {
 		pixels, err := readReference(path, target.size)
 		window.Update(func() {
+			defer s.refresh()
 			s.publishReference(target, pixels, err)
 			s.startInitialProposal()
 		})
@@ -179,12 +182,12 @@ func (s *studio) activeReference() *studioReference {
 	return nil
 }
 
-func (s *studio) referenceBar(c *ui.Context) {
+func (s *studio) referenceBar() {
 	reference := s.activeReference()
 	if reference == nil {
 		return
 	}
-	ui.Row(c).Height(42).WidthPercent(100).Padding(0, 12).Gap(5).AlignItems(ui.Center).Background(c.Theme().Surface).Children(func() {
+	ui.Row().Style(style.Height(42), style.Width(style.Percent(100)), style.Padding(0, 12), style.Gap(5), style.Align(style.Center), s.chrome()).Children(func() {
 		diff := s.edit != nil && s.edit.showDiff
 		local := s.edit != nil && s.edit.showLocal
 		swatch := s.activeSwatch() != nil
@@ -194,26 +197,28 @@ func (s *studio) referenceBar(c *ui.Context) {
 		}{
 			{referenceDraft, "drawing", "画稿"}, {referenceImage, "reference", "原图"}, {referenceSplit, "split", "分屏"},
 		} {
-			if button(c, "compare-"+choice.key, choice.label, !diff && !local && !swatch && reference.mode == choice.mode).
-				Disabled(s.pickArmed || s.pickPending || s.restore != nil).Clicked() {
+			s.button("compare-"+choice.key, choice.label, !diff && !local && !swatch && reference.mode == choice.mode).
+				Disabled(s.pickArmed || s.pickPending || s.restore != nil).OnClick(func() {
+				defer s.refresh()
 				reference.mode = choice.mode
 				reference.swatch = nil
 				if s.edit != nil {
 					s.edit.showDiff, s.edit.showLocal = false, false
 				}
-			}
+			})
 		}
-		viewKit(c).Slider(c.Key("reference-divider"), &reference.divider, 0, 1, "分屏位置").Width(110).
+		s.slider("reference-divider", &reference.divider, 0, 1, "分屏位置").Style(style.Width(110)).
 			Disabled(diff || local || swatch || reference.mode != referenceSplit || s.restore != nil)
-		viewKit(c).Checkbox(c.Key("reference-rgb"), &reference.ignoreAlpha, "忽略原图透明度").Width(135).
+		s.checkbox("reference-rgb", &reference.ignoreAlpha, "忽略原图透明度").Style(style.Width(135)).
 			Disabled(diff || (reference.mode == referenceDraft && !local && !swatch) || s.restore != nil)
-		ui.Spacer(c)
-		if button(c, "close-reference", "关闭对照", false).Disabled(s.referenceLoading || s.restore != nil).Clicked() {
+		ui.Spacer()
+		s.button("close-reference", "关闭对照", false).Disabled(s.referenceLoading || s.restore != nil).OnClick(func() {
+			defer s.refresh()
 			if s.edit != nil {
 				s.edit.showLocal = false
 			}
 			s.reference = nil
-		}
+		})
 	})
 }
 

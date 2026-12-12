@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"dezirobroso/internal/pilot"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,8 +36,8 @@ func newAnimationReview(layers []string) *animationReview {
 	return r
 }
 
-func (r *animationReview) pick(ev ui.InputEvent, frame int) bool {
-	if ev.Kind != ui.InputPointerDown || ev.Button != 0 || r.scale <= 0 {
+func (r *animationReview) pick(ev ui.PointerEvent, frame int) bool {
+	if ev.Kind != ui.PointerPress || ev.Button != 0 || r.scale <= 0 {
 		return false
 	}
 	dx, dy := ev.X-r.doc.X, ev.Y-r.doc.Y
@@ -76,64 +77,69 @@ func (r *animationReview) draw(p *ui.Painter, doc ui.Rect, scale float32, frame 
 		box = image.Rectangle{Min: r.first, Max: r.first.Add(image.Pt(1, 1))}
 	}
 	if !box.Empty() {
-		p.StrokeDashed(ui.Rect{X: doc.X + float32(box.Min.X)*scale, Y: doc.Y + float32(box.Min.Y)*scale, W: float32(box.Dx()) * scale, H: float32(box.Dy()) * scale}, ui.Hex("#ffe4a1"), 0, 2)
+		p.StrokeDashed(ui.Rect{X: doc.X + float32(box.Min.X)*scale, Y: doc.Y + float32(box.Min.Y)*scale, W: float32(box.Dx()) * scale, H: float32(box.Dy()) * scale}, style.Hex("#ffe4a1"), 0, 2)
 	}
 }
 
-func (s *studio) animationReviewPanel(c *ui.Context, v *studioAnimation, disabled bool) {
+func (s *studio) animationReviewPanel(v *studioAnimation, disabled bool) {
 	r := v.review
-	if button(c, "close-review", "返回动画", false).Disabled(disabled).Clicked() {
+	s.button("close-review", "返回动画", false).Disabled(disabled).OnClick(func() {
+		defer s.refresh()
 		v.review = nil
 		s.message = ""
 		return
-	}
+	})
 	modes := []string{"固定轮廓", "仅比较面积", "图层连接", "分镜连续性"}
 	previous := r.mode
-	selectControl(c.Key("review-mode"), &r.mode, modes, "检查方式", disabled).WidthPercent(100)
-	if previous != r.mode {
-		r.report = nil
-		r.before, r.after = 0, 0
-		if r.picking {
-			r.rect = image.Rectangle{}
-			r.step = 0
+	s.selectControl(&r.mode, modes, "检查方式", disabled, func() {
+		if previous != r.mode {
+			r.report = nil
+			r.before, r.after = 0, 0
+			if r.picking {
+				r.rect = image.Rectangle{}
+				r.step = 0
+			}
+			r.picking = false
 		}
-		r.picking = false
-	}
+	}).Style(style.Width(style.Percent(100)))
+
 	contact := r.mode == modes[2]
 	continuity := r.mode == modes[3]
 	if continuity {
-		r.continuityControls(c, v.animation.Layers, disabled)
+		r.continuityControls(s, v.animation.Layers, disabled)
 	} else if contact {
-		caption(c, "活动部件 / 与它交叠的图层")
-		selectControl(c.Key("review-part"), &r.part, v.animation.Layers, "活动部件", disabled).WidthPercent(100)
-		selectControl(c.Key("review-joint"), &r.joint, v.animation.Layers, "连接图层", disabled).WidthPercent(100)
-		caption(c, "活动部件最少露出格数")
-		viewKit(c).TextField(c.Key("review-visible"), &r.minVisible, "可见格数").WidthPercent(100).Disabled(disabled)
+		caption("活动部件 / 与它交叠的图层")
+		s.selectControl(&r.part, v.animation.Layers, "活动部件", disabled).Style(style.Width(style.Percent(100)))
+		s.selectControl(&r.joint, v.animation.Layers, "连接图层", disabled).Style(style.Width(style.Percent(100)))
+		caption("活动部件最少露出格数")
+		s.textField("review-visible", &r.minVisible, "可见格数").Style(style.Width(style.Percent(100))).Disabled(disabled)
 	} else {
-		if button(c, "review-pick", "在当前帧框选并取色", false).Disabled(disabled).Clicked() {
+		s.button("review-pick", "在当前帧框选并取色", false).Disabled(disabled).OnClick(func() {
+			defer s.refresh()
 			v.pause()
 			r.step = 0
 			r.rect = image.Rectangle{}
 			r.reference = v.frame + 1
 			r.picking = true
 			r.report = nil
-		}
+		})
 		if r.picking {
-			caption(c, []string{"点击选区的一个角", "点击对角（包含该格）", "点击框内要跟踪的颜色"}[r.step])
+			caption([]string{"点击选区的一个角", "点击对角（包含该格）", "点击框内要跟踪的颜色"}[r.step])
 		} else if !r.rect.Empty() {
-			caption(c, fmt.Sprintf("参照第 %d 帧 · %d × %d 格", r.reference, r.rect.Dx(), r.rect.Dy()))
+			caption(fmt.Sprintf("参照第 %d 帧 · %d × %d 格", r.reference, r.rect.Dx(), r.rect.Dy()))
 		}
-		caption(c, "随哪个图层的边界平移")
+		caption("随哪个图层的边界平移")
 		choices := append([]string{"（固定画布）"}, v.animation.Layers...)
-		selectControl(c.Key("review-anchor"), &r.anchor, choices, "对齐层", disabled).WidthPercent(100)
-		caption(c, "取色容差（每个 RGB 通道 0–255）")
-		viewKit(c).TextField(c.Key("review-tolerance"), &r.tolerance, "取色容差").WidthPercent(100).Disabled(disabled)
+		s.selectControl(&r.anchor, choices, "对齐层", disabled).Style(style.Width(style.Percent(100)))
+		caption("取色容差（每个 RGB 通道 0–255）")
+		s.textField("review-tolerance", &r.tolerance, "取色容差").Style(style.Width(style.Percent(100))).Disabled(disabled)
 	}
 	label := "检查全部原稿帧"
 	if continuity {
 		label = "检查连续性"
 	}
-	if button(c, "run-pixel-review", label, true).Disabled(disabled || !continuity && !contact && (r.rect.Empty() || r.picking)).Clicked() {
+	s.button("run-pixel-review", label, true).Disabled(disabled || !continuity && !contact && (r.rect.Empty() || r.picking)).OnClick(func() {
+		defer s.refresh()
 		v.pause()
 		s.message = ""
 		r.report = nil
@@ -175,46 +181,48 @@ func (s *studio) animationReviewPanel(c *ui.Context, v *studioAnimation, disable
 			go func() {
 				out, err := v.animation.ReviewPixels(ctx, rule)
 				s.window.Update(func() {
+					defer s.refresh()
 					if s.finishRasterOperation(err) && s.animation == v && v.review == r {
 						r.report = &out
 					}
 				})
 			}()
 		}
-	}
+	})
 	if s.message != "" {
-		caption(c, s.message).Wrap()
+		caption(s.message).Style(style.Wrap(true))
 	}
 	if r.report == nil {
 		return
 	}
-	caption(c, fmt.Sprintf("上次检查 %d 帧，%d 帧需复核", r.report.Frames, len(r.report.Issues)))
+	caption(fmt.Sprintf("上次检查 %d 帧，%d 帧需复核", r.report.Frames, len(r.report.Issues)))
 	if r.report.SkippedCuts > 0 {
-		caption(c, fmt.Sprintf("按镜头检查 · 分镜交界 %d 处", r.report.SkippedCuts))
+		caption(fmt.Sprintf("按镜头检查 · 分镜交界 %d 处", r.report.SkippedCuts))
 	}
 	if continuity && r.before > 0 {
-		viewKit(c).Checkbox(c.Key("continuity-original"), &r.hideDifference, "查看原画").Disabled(disabled)
+		s.checkbox("continuity-original", &r.hideDifference, "查看原画").Disabled(disabled)
 	}
-	ui.Scroll(c.Key("review-issues")).Grow(1).MinHeight(0).WidthPercent(100).Children(func() {
-		ui.Column(c).Gap(4).AlignItems(ui.Stretch).Children(func() {
+	s.scroll("review-issues").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Percent(100))).Children(func() {
+		ui.Column().Style(style.Gap(4), style.Align(style.Stretch)).Children(func() {
 			for _, item := range r.report.Issues {
 				label := fmt.Sprintf("查看第 %d 帧", item.Frame)
 				if item.Before > 0 {
 					label = fmt.Sprintf("%s · 第 %d 帧", pixelTimecode(item.TimeMS), item.Frame)
 				}
-				if button(c, fmt.Sprintf("review-frame-%d", item.Frame), label, v.frame == item.Frame-1).Disabled(disabled).Clicked() {
+				s.button(fmt.Sprintf("review-frame-%d", item.Frame), label, v.frame == item.Frame-1).Disabled(disabled).OnClick(func() {
+					defer s.refresh()
 					v.gotoSourceFrame(item.Frame - 1)
 					r.before, r.after = item.Before, item.Frame
-				}
-				caption(c, item.Reason).Wrap()
+				})
+				caption(item.Reason).Style(style.Wrap(true))
 			}
 		})
 	})
 }
 
-func (r *animationReview) continuityControls(c *ui.Context, layers []string, disabled bool) {
-	ui.Column(c).WidthPercent(100).Gap(4).Children(func() {
-		selectControl(c.Key("continuity-layer"), &r.track, append([]string{"整幅画面"}, layers...), "跟踪对象", disabled).WidthPercent(100)
+func (r *animationReview) continuityControls(s *studio, layers []string, disabled bool) {
+	ui.Column().Style(style.Width(style.Percent(100)), style.Gap(4)).Children(func() {
+		s.selectControl(&r.track, append([]string{"整幅画面"}, layers...), "跟踪对象", disabled).Style(style.Width(style.Percent(100)))
 		metrics := []string{"画面变化"}
 		if r.track != "整幅画面" {
 			metrics = append(metrics, "相邻帧跳位", "起始落点漂移", "图层尺寸变化")
@@ -222,23 +230,25 @@ func (r *animationReview) continuityControls(c *ui.Context, layers []string, dis
 			r.metric, r.limit = "画面变化", "15"
 		}
 		last := r.metric
-		selectControl(c.Key("continuity-metric"), &r.metric, metrics, "连续性指标", disabled).WidthPercent(100)
-		if r.metric != last {
-			r.limit = map[string]string{"画面变化": "15", "相邻帧跳位": "8", "起始落点漂移": "0", "图层尺寸变化": "20"}[r.metric]
-		}
+		s.selectControl(&r.metric, metrics, "连续性指标", disabled, func() {
+			if r.metric != last {
+				r.limit = map[string]string{"画面变化": "15", "相邻帧跳位": "8", "起始落点漂移": "0", "图层尺寸变化": "20"}[r.metric]
+			}
+		}).Style(style.Width(style.Percent(100)))
+
 		unit := "%"
 		if r.metric == "相邻帧跳位" || r.metric == "起始落点漂移" {
 			unit = "格"
 		}
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			caption(c, "阈值 "+unit)
-			viewKit(c).TextField(c.Key("continuity-limit"), &r.limit, "阈值").Width(48).Height(32).Disabled(disabled)
-			viewKit(c).Checkbox(c.Key("continuity-cuts"), &r.includeCuts, "检查分镜交界").Width(123).Disabled(disabled)
+		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			caption("阈值 " + unit)
+			s.textField("continuity-limit", &r.limit, "阈值").Style(style.Width(48)).Style(style.Height(32)).Disabled(disabled)
+			s.checkbox("continuity-cuts", &r.includeCuts, "检查分镜交界").Style(style.Width(123)).Disabled(disabled)
 		})
-		caption(c, "原稿起止帧（可留空）")
-		ui.Row(c).Gap(6).Children(func() {
-			viewKit(c).TextField(c.Key("continuity-first"), &r.firstFrame, "起始帧").Grow(1).MinWidth(0).Height(32).Disabled(disabled)
-			viewKit(c).TextField(c.Key("continuity-last"), &r.lastFrame, "结束帧").Grow(1).MinWidth(0).Height(32).Disabled(disabled)
+		caption("原稿起止帧（可留空）")
+		ui.Row().Style(style.Gap(6)).Children(func() {
+			s.textField("continuity-first", &r.firstFrame, "起始帧").Style(style.Grow(1), style.MinWidth(0), style.Height(32)).Disabled(disabled)
+			s.textField("continuity-last", &r.lastFrame, "结束帧").Style(style.Grow(1), style.MinWidth(0), style.Height(32)).Disabled(disabled)
 		})
 	})
 }

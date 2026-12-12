@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"dezirobroso/internal/update"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -96,6 +97,7 @@ func (s *studio) checkUpdate() {
 		defer cancel()
 		release, err := update.Check(ctx, appVersion)
 		window.Update(func() {
+			defer s.refreshUpdate()
 			if s.shut {
 				return
 			}
@@ -128,6 +130,7 @@ func (s *studio) downloadUpdate() {
 		defer cancel()
 		path, err := release.Download(ctx, u.cache)
 		window.Update(func() {
+			defer s.refreshUpdate()
 			if s.shut {
 				return
 			}
@@ -169,42 +172,45 @@ func (u *studioUpdate) startInstaller(restart bool) error {
 	return nil
 }
 
-func (s *studio) updatePanel(c *ui.Context) {
+func (s *studio) updatePanel() {
 	u := s.updater
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "软件更新").FontSize(14).Bold()
-		ui.Spacer(c)
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+		ui.Text("软件更新").Style(style.FontSize(14), style.FontWeight(style.Bold))
+		ui.Spacer()
 		if appVersion == "development" {
-			caption(c, "开发版")
+			caption("开发版")
 		} else {
-			caption(c, "v"+appVersion)
+			caption("v" + appVersion)
 		}
 	})
 	if u == nil {
-		caption(c, "安装版支持在线更新")
+		caption("安装版支持在线更新")
 		return
 	}
-	caption(c, u.status).Wrap()
+	caption(u.status).Style(style.Wrap(true))
 	auto := u.automatic
-	viewKit(c).SettingsToggle(c.Key("automatic-update"), &auto, "自动下载安装").FillWidth()
-	if auto != u.automatic {
-		s.setAutoUpdate(auto)
-	}
-	ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-		if button(c, "check-release", "检查更新", false).Disabled(u.busy).Clicked() {
+	s.toggle("automatic-update", &auto, "自动下载安装", func() { s.setAutoUpdate(auto); s.refreshUpdate() }).Style(style.Width(style.Fill))
+
+	ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Justify(style.End)).Children(func() {
+		s.button("check-release", "检查更新", false).Disabled(u.busy).OnClick(func() {
+			defer s.refreshUpdate()
 			s.checkUpdate()
+		})
+		if u.release != nil && u.installer == "" {
+			s.button("download-release", "下载安装包", false).Disabled(u.busy).OnClick(func() {
+				defer s.refreshUpdate()
+				s.downloadUpdate()
+			})
 		}
-		if u.release != nil && u.installer == "" &&
-			button(c, "download-release", "下载安装包", false).Disabled(u.busy).Clicked() {
-			s.downloadUpdate()
-		}
-		if u.installer != "" &&
-			button(c, "restart-install", "安装并重新打开", false).Disabled(!s.safeToUpdate()).Clicked() {
-			if err := u.startInstaller(true); err != nil {
-				u.status = fmt.Sprintf("启动安装器失败：%v", err)
-			} else {
-				s.window.Close()
-			}
+		if u.installer != "" {
+			s.button("restart-install", "安装并重新打开", false).Disabled(!s.safeToUpdate()).OnClick(func() {
+				defer s.refreshUpdate()
+				if err := u.startInstaller(true); err != nil {
+					u.status = fmt.Sprintf("启动安装器失败：%v", err)
+				} else {
+					s.window.Close()
+				}
+			})
 		}
 	})
 }

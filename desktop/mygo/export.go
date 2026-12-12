@@ -12,6 +12,7 @@ import (
 	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/workspace"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -167,6 +168,7 @@ func (s *studio) chooseExportPath() {
 			Filters: []mygo.FileFilter{{Name: preset.label, Extensions: []string{preset.format}}},
 		})
 		window.Update(func() {
+			defer s.refresh()
 			if s.shut || s.export != selection {
 				return
 			}
@@ -209,6 +211,7 @@ func (s *studio) writeOutput(job outputJob) {
 		defer cancel()
 		report, err := job.run(ctx)
 		window.Update(func() {
+			defer s.refresh()
 			if s.shut || s.export != selection {
 				return
 			}
@@ -224,33 +227,35 @@ func (s *studio) writeOutput(job outputJob) {
 	}()
 }
 
-func (s *studio) exportInspector(c *ui.Context) {
+func (s *studio) exportInspector() {
 	e := s.export
-	ui.Text(c, "导出").FontSize(17).Bold()
-	ui.Scroll(c.Key("export-panel")).Grow(1).MinHeight(0).WidthPercent(100).Children(func() {
-		ui.Column(c).WidthPercent(100).AlignItems(ui.Stretch).Gap(10).Children(func() {
+	ui.Text("导出").Style(style.FontSize(17), style.FontWeight(style.Bold))
+	s.scroll("export-panel").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Percent(100))).Children(func() {
+		ui.Column().Style(style.Width(style.Percent(100)), style.Align(style.Stretch), style.Gap(10)).Children(func() {
 			source := e.source.snapshot.Revision
-			property(c, "源工程与版本", source.Brief.Title+" · "+source.ID)
+			property("源工程与版本", source.Brief.Title+" · "+source.ID)
 			if e.report == nil {
 				if e.motionPart != nil {
-					property(c, "PNG 运动部件", e.motionPart.Name)
-					caption(c, "保留部件在画布上的相对位置。").Wrap()
+					property("PNG 运动部件", e.motionPart.Name)
+					caption("保留部件在画布上的相对位置。").Style(style.Wrap(true))
 				} else {
 					labels := make([]string, 0, len(e.presets))
 					for _, preset := range e.presets {
 						labels = append(labels, preset.label)
 					}
 					previous := e.selected
-					selectControl(c.Key("output-format"), &e.selected, labels, "导出格式", s.outputBusy).WidthPercent(100)
-					if e.selected != previous {
-						e.path, e.message = e.suggestPath(filepath.Dir(e.path)), ""
-					}
+					s.selectControl(&e.selected, labels, "导出格式", s.outputBusy, func() {
+						if e.selected != previous {
+							e.path, e.message = e.suggestPath(filepath.Dir(e.path)), ""
+						}
+					}).Style(style.Width(style.Percent(100)))
+
 				}
 				if e.preset().isInochi() {
-					s.inochiRigInput(c)
+					s.inochiRigInput()
 				}
 				if e.preset().format == "aseprite" {
-					caption(c, "按原生像素格导出，保留透明背景和独立图层。").Wrap()
+					caption("按原生像素格导出，保留透明背景和独立图层。").Style(style.Wrap(true))
 				}
 				if choices := e.rasterSizes(); len(choices) > 1 {
 					if !slices.Contains(choices, e.rasterSize) {
@@ -258,80 +263,88 @@ func (s *studio) exportInspector(c *ui.Context) {
 					}
 					dir := filepath.Dir(e.path)
 					previous, suggested := e.rasterSize, e.suggestPath(dir)
-					selectControl(c.Key("output-raster-size"), &e.rasterSize, choices, "图像尺寸", s.outputBusy).WidthPercent(100)
-					if e.rasterSize != previous && e.path == suggested {
-						e.path = e.suggestPath(dir)
-					}
+					s.selectControl(&e.rasterSize, choices, "图像尺寸", s.outputBusy, func() {
+						if e.rasterSize != previous && e.path == suggested {
+							e.path = e.suggestPath(dir)
+						}
+					}).Style(style.Width(style.Percent(100)))
+
 				}
 				if e.preset().isInochi() {
-					s.inochiStageInput(c)
+					s.inochiStageInput()
 				}
-				caption(c, "文件路径")
-				viewKit(c).TextField(c.Key("output-path"), &e.path, "导出文件路径").WidthPercent(100).Height(32).Disabled(s.outputBusy)
-				if button(c, "pick-output", "另选路径…", false).Disabled(s.outputBusy).Clicked() {
+				caption("文件路径")
+				s.textField("output-path", &e.path, "导出文件路径").Style(style.Width(style.Percent(100))).Style(style.Height(32)).Disabled(s.outputBusy)
+				s.button("pick-output", "另选路径…", false).Disabled(s.outputBusy).OnClick(func() {
+					defer s.refresh()
 					s.chooseExportPath()
-				}
+				})
 			} else {
-				s.showExportReport(c, *e.report)
-				property(c, "报告文件", e.reportPath)
+				s.showExportReport(*e.report)
+				property("报告文件", e.reportPath)
 			}
 			if e.message != "" {
-				ui.Text(c, e.message).FontSize(12).TextColor(feedbackInk(c, "#a72e27", "#ffb3a7")).Wrap()
+				ui.Text(e.message).Style(style.FontSize(12), style.TextColor(s.feedbackInk("#a72e27", "#ffb3a7")))
 			} else if s.outputBusy {
-				caption(c, "正在处理导出…")
+				caption("正在处理导出…")
 			}
 		})
 	})
 	if e.report == nil {
-		if button(c, "write-output", "导出文件", true).Disabled(s.outputBusy).Clicked() {
+		s.button("write-output", "导出文件", true).Disabled(s.outputBusy).OnClick(func() {
+			defer s.refresh()
 			options, err := e.options()
 			if err != nil {
 				e.message = err.Error()
 			} else {
 				s.writeOutput(outputJob{project: e.source.request.path, options: options})
 			}
-		}
-	} else if e.reportPath == "" && button(c, "write-report", "保存导出报告", true).Disabled(s.outputBusy).Clicked() {
-		s.writeOutput(outputJob{report: e.report, reportPath: e.report.Path + ".json"})
+		})
+	} else if e.reportPath == "" {
+		s.button("write-report", "保存导出报告", true).Disabled(s.outputBusy).OnClick(func() {
+			defer s.refresh()
+			s.writeOutput(outputJob{report: e.report, reportPath: e.report.Path + ".json"})
+		})
 	}
-	if button(c, "close-export", "关闭导出", false).Disabled(s.outputBusy).Clicked() {
+	s.button("close-export", "关闭导出", false).Disabled(s.outputBusy).OnClick(func() {
+		defer s.refresh()
 		s.export = nil
-	}
+	})
 }
 
-func (s *studio) showExportReport(c *ui.Context, report workspace.ExportReport) {
-	property(c, "已导出", report.Path)
-	property(c, "配置", report.Profile)
+func (s *studio) showExportReport(report workspace.ExportReport) {
+	property("已导出", report.Path)
+	property("配置", report.Profile)
 	if size := report.OutputPixels; size != nil {
-		property(c, "输出尺寸", fmt.Sprintf("%d × %d px", size[0], size[1]))
+		property("输出尺寸", fmt.Sprintf("%d × %d px", size[0], size[1]))
 	}
-	property(c, "SHA-256", report.SHA256)
+	property("SHA-256", report.SHA256)
 	if part := report.MotionPart; part != nil {
-		property(c, "运动部件", part.Name)
+		property("运动部件", part.Name)
 		b := part.Bounds
-		property(c, "素材范围", fmt.Sprintf("(%d, %d) · %d × %d px", b[0], b[1], b[2], b[3]))
+		property("素材范围", fmt.Sprintf("(%d, %d) · %d × %d px", b[0], b[1], b[2], b[3]))
 	}
 	if report.SVGReport != nil {
-		property(c, "矢量操作", fmt.Sprint(report.VectorCount))
-		property(c, "嵌入栅格操作", fmt.Sprint(len(report.RasterizedParts)))
+		property("矢量操作", fmt.Sprint(report.VectorCount))
+		property("嵌入栅格操作", fmt.Sprint(len(report.RasterizedParts)))
 	}
 	if inochi := report.Inochi; inochi != nil {
-		property(c, "模型画布", fmt.Sprintf("%d × %d px", inochi.Canvas[0], inochi.Canvas[1]))
-		property(c, "Session 舞台采样", fmt.Sprintf("%d×", max(1, inochi.StageZoom)))
-		property(c, "运动部件", fmt.Sprint(len(inochi.Parts)))
+		property("模型画布", fmt.Sprintf("%d × %d px", inochi.Canvas[0], inochi.Canvas[1]))
+		property("Session 舞台采样", fmt.Sprintf("%d×", max(1, inochi.StageZoom)))
+		property("运动部件", fmt.Sprint(len(inochi.Parts)))
 		if len(inochi.Groups) > 0 {
-			property(c, "动作组", fmt.Sprint(len(inochi.Groups)))
+			property("动作组", fmt.Sprint(len(inochi.Groups)))
 		}
-		property(c, "动作参数", fmt.Sprint(inochi.Parameters))
-		property(c, "面捕映射", fmt.Sprint(inochi.Tracking))
+		property("动作参数", fmt.Sprint(inochi.Parameters))
+		property("面捕映射", fmt.Sprint(inochi.Tracking))
 		if count := len(inochi.Unassigned); count > 0 {
-			property(c, "未分配到部件的绘制操作", fmt.Sprint(count))
+			property("未分配到部件的绘制操作", fmt.Sprint(count))
 		}
 	}
 	if report.PSDReport != nil {
-		property(c, "PSD 绘画层", fmt.Sprint(len(report.Layers)))
+		property("PSD 绘画层", fmt.Sprint(len(report.Layers)))
 		if len(report.PSDReport.Groups) > 0 {
-			property(c, "PSD 对象组", fmt.Sprint(len(report.PSDReport.Groups)))
+			property("PSD 对象组", fmt.Sprint(len(report.PSDReport.Groups)))
 		}
 	}
 }

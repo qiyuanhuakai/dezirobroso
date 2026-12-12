@@ -9,6 +9,7 @@ import (
 
 	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/workspace"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -61,42 +62,44 @@ func scalingTitle(object pilot.ScopedObject) string {
 	return "缩放笔画"
 }
 
-func (s *studio) scalingButton(c *ui.Context, object pilot.ScopedObject) {
-	if s.canEdit(object, "scale_path") && button(c, "scale-path", scalingTitle(object), false).Clicked() {
-		s.edit = &studioEdit{base: s.frame, object: object, scaling: &scalingDraft{factorX: "1", factorY: "1"}}
-		s.message = ""
+func (s *studio) scalingButton(object pilot.ScopedObject) {
+	if s.canEdit(object, "scale_path") {
+		s.button("scale-path", scalingTitle(object), false).OnClick(func() {
+			defer s.refresh()
+			s.edit = &studioEdit{base: s.frame, object: object, scaling: &scalingDraft{factorX: "1", factorY: "1"}}
+			s.message = ""
+		})
 	}
 }
 
-func scalingTools(c *ui.Context, edit *studioEdit) {
+func (s *studio) scalingTools(edit *studioEdit) {
 	draft := edit.scaling
 	label := "选固定点"
 	if draft.choosing {
 		label = "退出选点"
 	}
-	if button(c, "pick-scale-origin", label, draft.choosing).Disabled(edit.pending || edit.conflicted || edit.region.choosing).Clicked() {
+	s.button("pick-scale-origin", label, draft.choosing).Disabled(edit.pending || edit.conflicted || edit.region.choosing).OnClick(func() {
+		defer s.refresh()
 		draft.choosing = !draft.choosing
-	}
-	if draft.choosing && c.Shortcut(0, ui.KeyEscape) {
-		draft.choosing = false
+	})
+	if draft.choosing {
+		ui.Shortcut(0, ui.KeyEscape, func() { draft.choosing = false; s.refresh() })
 	}
 }
 
-func scalingInputs(c *ui.Context, edit *studioEdit) {
+func (s *studio) scalingInputs(edit *studioEdit) {
 	d := edit.scaling
 	disabled := edit.pending || edit.conflicted || edit.region.choosing || d.choosing
 	row := func(label, firstLabel, secondLabel string, first, second *string) {
-		caption(c, label)
-		ui.Row(c).WidthPercent(100).Gap(6).Children(func() {
+		caption(label)
+		ui.Row().Style(style.Width(style.Percent(100)), style.Gap(6)).Children(func() {
 			for _, field := range []struct {
 				label string
 				value *string
 			}{{firstLabel, first}, {secondLabel, second}} {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-					caption(c, field.label)
-					if viewKit(c).TextField(c.Key(field.label), field.value, field.label+"输入框").WidthPercent(100).Height(32).Disabled(disabled).Changed() {
-						edit.region.outside, edit.message = pilot.PixelDiff{}, ""
-					}
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+					caption(field.label)
+					s.textField(field.label, field.value, field.label+"输入框").Style(style.Width(style.Percent(100))).Style(style.Height(32)).Disabled(disabled).OnChange(func() { edit.region.outside, edit.message = pilot.PixelDiff{}, "" })
 				})
 			}
 		})
@@ -105,8 +108,8 @@ func scalingInputs(c *ui.Context, edit *studioEdit) {
 	row("缩放倍率", "横向倍率", "纵向倍率", &d.factorX, &d.factorY)
 }
 
-func (s *studio) scaleOriginInput(edit *studioEdit, canvas ui.Rect, ev ui.InputEvent) bool {
-	if s.edit != edit || !edit.scaling.choosing || ev.Kind != ui.InputPointerDown || ev.Button != 0 {
+func (s *studio) scaleOriginInput(edit *studioEdit, canvas ui.Rect, ev ui.PointerEvent) bool {
+	if s.edit != edit || !edit.scaling.choosing || ev.Kind != ui.PointerPress || ev.Button != 0 {
 		return false
 	}
 	doc, scale := documentRect(ui.Rect{W: canvas.W, H: canvas.H}, edit.base.image.Bounds(), s.zoom, s.pan)
