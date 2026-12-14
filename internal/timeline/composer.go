@@ -252,7 +252,16 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		if spec.id == "guides" || len(items) <= 1 {
 			phaseOverlap = min(phaseOverlap, 0.08)
 		}
-		scheduled := scheduleItems(items, phaseStart, phaseEnd, phaseOverlap)
+		var minDurMS int64
+		if spec.id != "guides" && phaseOverlap > 0 {
+			// Ensure even small ornaments/stars/petals animate smoothly over a noticeable multi-frame span (~280ms)
+			// rather than blinking in over 1-2 frames, while staying strictly within [phaseStart, phaseEnd].
+			minDurMS = min(int64(280), (phaseEnd-phaseStart)/2)
+			if len(items) <= 2 {
+				minDurMS = min(int64(280), phaseEnd-phaseStart)
+			}
+		}
+		scheduled := scheduleItemsWithMinDuration(items, phaseStart, phaseEnd, phaseOverlap, minDurMS)
 		for _, sc := range scheduled {
 			ev := TimelineEvent{
 				ID:          nextEventID(sc.item.stageID),
@@ -306,6 +315,10 @@ type scheduledWindow struct {
 }
 
 func scheduleItems(items []scheduledItem, startMS, endMS int64, overlap float64) []scheduledWindow {
+	return scheduleItemsWithMinDuration(items, startMS, endMS, overlap, 0)
+}
+
+func scheduleItemsWithMinDuration(items []scheduledItem, startMS, endMS int64, overlap float64, minDurMS int64) []scheduledWindow {
 	n := len(items)
 	if n == 0 {
 		return nil
@@ -358,6 +371,17 @@ func scheduleItems(items []scheduledItem, startMS, endMS int64, overlap float64)
 		}
 		if e < s {
 			e = s
+		}
+		// Enforce smooth multi-frame minimum visible duration when requested,
+		// expanding via overlap strictly inside [startMS, endMS].
+		if minDurMS > 0 && (e-s) < minDurMS {
+			wantEnd := s + minDurMS
+			if wantEnd <= endMS {
+				e = wantEnd
+			} else {
+				e = endMS
+				s = max(startMS, e-minDurMS)
+			}
 		}
 		if e == s && endMS > startMS {
 			if e < endMS {
@@ -428,15 +452,21 @@ func classifyMark(
 	idLower := strings.ToLower(mark.ID)
 	layerLower := strings.ToLower(layer.ID + " " + layer.Name)
 	maxDim := max(metrics.Bounds.Dx(), metrics.Bounds.Dy())
-	isTiny := maxDim > 0 && maxDim <= 12
+	isTiny := maxDim > 0 && maxDim <= 14
 	isSoft := op.Opacity != nil && *op.Opacity < 38000
 	isStroked := op.Stroke > 0 || (mark.Pressure != nil && mark.OverridePath == "")
+	isSmallOrnament := containsAny(idLower, "star", "spark", "petal", "blossom", "flower", "dot", "gleam", "ornament", "glint", "stud", "catch")
 
 	switch mark.Stage {
 	case pilot.Lineart:
+		combined := idLower + " " + layerLower
+		isBgOrProp := containsAny(combined, "branch", "twig", "blossom", "flower", "petal", "lantern", "tassel", "cord", "moon", "bg", "sky", "backdrop", "halo", "cloud", "prop")
+		isFocalPortrait := !isBgOrProp &&
+			!containsAny(idLower, "earring", "pendant", "hairpin", "stud", "hook", "hair", "fringe") &&
+			containsAny(combined, "face", "head", "jaw", "chin", "neck", "ear", "collarbone", "eye", "brow", "eyebrow", "lash", "lid", "iris", "pupil", "nose", "mouth", "lip")
 		majorThresholdW := max(rev.Width/4, 64)
 		majorThresholdH := max(rev.Height/4, 64)
-		isMajor := mark.Source != "" || metrics.Bounds.Dx() >= majorThresholdW || metrics.Bounds.Dy() >= majorThresholdH
+		isMajor := !isBgOrProp && (isFocalPortrait || mark.Source != "" || metrics.Bounds.Dx() >= majorThresholdW || metrics.Bounds.Dy() >= majorThresholdH)
 		phase = "lineart"
 		if isMajor {
 			phase = "structure"
@@ -444,8 +474,11 @@ func classifyMark(
 		if isStroked {
 			return phase, pilot.RevealStroke, EasingEaseOut
 		}
-		if isTiny {
-			return phase, pilot.RevealFade, EasingEaseOut
+		if isSmallOrnament || isTiny {
+			if metrics.AspectRatio > 1.6 {
+				return phase, pilot.RevealContour, EasingEaseOut
+			}
+			return phase, pilot.RevealRadial, EasingEaseOut
 		}
 		return phase, pilot.RevealContour, EasingEaseOut
 
@@ -453,8 +486,11 @@ func classifyMark(
 		if isStroked {
 			return "base_fills", pilot.RevealStroke, EasingEaseOut
 		}
-		if isTiny {
-			return "base_fills", pilot.RevealFade, EasingEaseInOut
+		if isSmallOrnament || isTiny {
+			if metrics.AspectRatio > 1.8 {
+				return "base_fills", pilot.RevealContour, EasingEaseOut
+			}
+			return "base_fills", pilot.RevealRadial, EasingEaseOut
 		}
 		if isRadialCandidate(idLower, layerLower, metrics) {
 			return "base_fills", pilot.RevealRadial, EasingEaseInOut
@@ -470,7 +506,13 @@ func classifyMark(
 		if isStroked {
 			return phase, pilot.RevealStroke, EasingEaseOut
 		}
-		if isTiny || isSoft || containsAny(idLower, "blush", "cheek", "freckle", "spark", "dot", "star", "catch", "glint") {
+		if isSmallOrnament || isTiny {
+			if metrics.AspectRatio > 1.8 {
+				return phase, pilot.RevealContour, EasingEaseOut
+			}
+			return phase, pilot.RevealRadial, EasingEaseOut
+		}
+		if isSoft || containsAny(idLower, "blush", "cheek", "freckle") {
 			return phase, pilot.RevealFade, EasingEaseInOut
 		}
 		if containsAny(idLower, "halo", "glow", "bloom", "moon", "orb") || isRadialCandidate(idLower, layerLower, metrics) {
@@ -538,6 +580,10 @@ func markComplexity(mark pilot.Mark, op pilot.Operation, metrics pilot.MarkMetri
 		score = math.Sqrt(max(metrics.ArcLength, 16) * 0.2)
 	default:
 		score = math.Sqrt(max(math.Sqrt(max(metrics.Area, 16)), 16) * 0.35)
+	}
+	idLower := strings.ToLower(mark.ID)
+	if containsAny(idLower, "star", "spark", "petal", "blossom", "flower", "dot", "gleam", "ornament", "glint") {
+		score = max(score, 1.8)
 	}
 	return clampFloat(score, 1.0, 6.0)
 }

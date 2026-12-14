@@ -654,6 +654,7 @@ func TestComposerFocalFirstPenFlowOrdering(t *testing.T) {
 	  },
 	  "shapes": {
 	    "sky": {"path": "M 20 20 L 492 20 L 492 492 L 20 492 Z"},
+	    "branch": {"path": "M 30 60 L 440 75 L 435 92 L 35 80 Z"},
 	    "face": {"path": "M 180 140 L 330 140 L 330 320 L 180 320 Z"},
 	    "lantern": {"path": "M 360 320 L 450 320 L 450 450 L 360 450 Z"}
 	  },
@@ -662,20 +663,28 @@ func TestComposerFocalFirstPenFlowOrdering(t *testing.T) {
 	      "id": "bg-branch", "name": "背景梅枝",
 	      "marks": [
 	        {"id": "bg-sky-fill", "stage": "base", "source": "sky", "color": "#1c2238"},
-	        {"id": "branch-line", "stage": "lineart", "path": "M 40 90 Q 160 60 300 95", "color": "#202430", "stroke": 3}
+	        {"id": "branch-line", "stage": "lineart", "source": "branch", "color": "#202430", "stroke": 3}
 	      ]
 	    },
 	    {
 	      "id": "face", "name": "脸部",
 	      "marks": [
 	        {"id": "face-fill", "stage": "base", "source": "face", "color": "#f4d6c4"},
-	        {"id": "face-line", "stage": "lineart", "source": "face", "color": "#262028", "stroke": 2.4}
+	        {"id": "face-line", "stage": "lineart", "color": "#262028", "pressure_stroke": {
+	          "brush": "pressure-round.v1", "coordinate_space": "document", "pressure_mode": "explicit",
+	          "sampling": "polyline-linear.v1", "max_width_px": 3.0,
+	          "samples": [[185, 160, 0.4], [255, 315, 0.8], [325, 160, 0.4]]
+	        }}
 	      ]
 	    },
 	    {
 	      "id": "eyes", "name": "眼睛",
 	      "marks": [
-	        {"id": "eye-left-lash", "stage": "lineart", "path": "M 205 210 Q 225 200 242 212", "color": "#1c1820", "stroke": 2.5},
+	        {"id": "eye-left-lash", "stage": "lineart", "color": "#1c1820", "pressure_stroke": {
+	          "brush": "pressure-round.v1", "coordinate_space": "document", "pressure_mode": "explicit",
+	          "sampling": "polyline-linear.v1", "max_width_px": 3.5,
+	          "samples": [[205, 210, 0.3], [225, 200, 0.9], [242, 212, 0.4]]
+	        }},
 	        {"id": "eye-right-lash", "stage": "lineart", "path": "M 270 212 Q 288 200 308 210", "color": "#1c1820", "stroke": 2.5},
 	        {"id": "eye-catchlight", "stage": "shade", "path": "M 220 215 L 228 215 L 228 223 L 220 223 Z", "color": "#ffffff"}
 	      ]
@@ -707,18 +716,27 @@ func TestComposerFocalFirstPenFlowOrdering(t *testing.T) {
 	}
 
 	evStart := make(map[string]int64, len(tl.Events))
+	evStage := make(map[string]string, len(tl.Events))
 	for _, ev := range tl.Events {
 		if ev.MarkID != "" {
 			evStart[ev.MarkID] = ev.StartMS
+			evStage[ev.MarkID] = ev.StageID
 		}
 	}
 
-	// 1. Focal-first lineart: face-line (structure) before lantern-line & branch-line!
-	if evStart["face-line"] >= evStart["lantern-line"] {
-		t.Fatalf("expected face-line (%d) before lantern-line (%d)", evStart["face-line"], evStart["lantern-line"])
+	// 1. Focal-first structure: face & eyes PressureStrokes (Source=="") MUST be in "structure"
+	//    and draw strictly before bg-branch & lantern Source contours (which belong in "lineart")!
+	if evStage["face-line"] != "structure" || evStage["eye-left-lash"] != "structure" {
+		t.Fatalf("expected face-line (%q) and eye-left-lash (%q) in structure phase",
+			evStage["face-line"], evStage["eye-left-lash"])
 	}
-	if evStart["face-line"] >= evStart["branch-line"] {
-		t.Fatalf("expected face-line (%d) before branch-line (%d)", evStart["face-line"], evStart["branch-line"])
+	if evStage["branch-line"] != "lineart" || evStage["lantern-line"] != "lineart" {
+		t.Fatalf("expected branch-line (%q) and lantern-line (%q) in lineart phase",
+			evStage["branch-line"], evStage["lantern-line"])
+	}
+	if evStart["face-line"] >= evStart["lantern-line"] || evStart["eye-left-lash"] >= evStart["branch-line"] {
+		t.Fatalf("expected face/eyes (%d/%d) strictly before lantern/branch (%d/%d)",
+			evStart["face-line"], evStart["eye-left-lash"], evStart["lantern-line"], evStart["branch-line"])
 	}
 	// 2. Eyes lineart before background branch detail / base fills
 	if evStart["eye-left-lash"] >= evStart["face-fill"] {
@@ -729,9 +747,23 @@ func TestComposerFocalFirstPenFlowOrdering(t *testing.T) {
 		t.Fatalf("expected base fill order bg-sky (%d) <= face (%d) <= lantern (%d)",
 			evStart["bg-sky-fill"], evStart["face-fill"], evStart["lantern-fill"])
 	}
-	// 4. Highlights: eye catchlight before floating atmosphere sparks
+	// 4. Highlights: eye catchlight before floating atmosphere sparks, and small ornaments
+	//    never use RevealPop or sub-frame blink durations!
 	if evStart["eye-catchlight"] >= evStart["spark-1"] {
 		t.Fatalf("expected eye-catchlight (%d) before spark-1 (%d)", evStart["eye-catchlight"], evStart["spark-1"])
+	}
+	for _, ev := range tl.Events {
+		if ev.RevealStyle == pilot.RevealPop {
+			t.Fatalf("composed event %q unexpectedly used RevealPop", ev.ID)
+		}
+		if ev.MarkID == "spark-1" {
+			if ev.RevealStyle != pilot.RevealRadial && ev.RevealStyle != pilot.RevealContour {
+				t.Fatalf("expected spark-1 to use RevealRadial or RevealContour, got %q", ev.RevealStyle)
+			}
+			if ev.EndMS-ev.StartMS < 250 {
+				t.Fatalf("expected spark-1 duration >= 250ms, got %dms", ev.EndMS-ev.StartMS)
+			}
+		}
 	}
 
 	// 5. Pixel-for-pixel identity at t=1.0
