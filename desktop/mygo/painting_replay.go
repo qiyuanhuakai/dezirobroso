@@ -180,6 +180,12 @@ func (s *studio) openReplay() {
 
 func (s *studio) closeReplay() {
 	if r := s.replay; r != nil {
+		if r.exporting {
+			r.exporting = false
+			r.exportProgress = ""
+			s.outputBusy = false
+			s.outputCancel = nil
+		}
 		r.close()
 		s.replay = nil
 	}
@@ -331,11 +337,15 @@ func (r *studioReplay) rebuildEngine(keepCustom bool) error {
 			if findErr != nil {
 				return findErr
 			}
+			ov := r.overlap
+			if ov == 0 {
+				ov = -1 // explicit strict sequential (0 overlap)
+			}
 			tl, err = timeline.Compose(rev, r.proj.ProjectID, timeline.ComposeOptions{
 				RevisionID:    r.revisionID,
 				DurationMS:    r.durationMS,
 				IncludeGuides: &guides,
-				Overlap:       r.overlap,
+				Overlap:       ov,
 				LayerFilter:   filter,
 			})
 		}

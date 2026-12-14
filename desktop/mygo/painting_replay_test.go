@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -285,5 +286,45 @@ func TestStudioPaintingReplayLayerFilterTimelineControlsAndInitialFlag(t *testin
 	if !r.customTL || r.mode != timeline.ModeComposed || r.tl.TotalDurationMS != 8000 {
 		t.Fatalf("reloading saved timeline did not restore custom composed 8s timeline: custom=%v mode=%q dur=%d msg=%q",
 			r.customTL, r.mode, r.tl.TotalDurationMS, r.message)
+	}
+
+	// Verify explicit 0 overlap produces strictly sequential (non-overlapping) mark_draw events.
+	click("重叠比例")
+	tester.Key(ui.Cmd, ui.KeyA)
+	tester.Type("0")
+	click("应用节奏")
+	if r.overlap != 0 {
+		t.Fatalf("expected overlap=0 after applying '0', got %v", r.overlap)
+	}
+	var prevStage string
+	var prevEnd int64
+	var checkedPairs int
+	for _, ev := range r.tl.Events {
+		if ev.Kind != timeline.EventMarkDraw {
+			continue
+		}
+		if ev.StageID == prevStage {
+			checkedPairs++
+			if ev.StartMS < prevEnd {
+				t.Fatalf("explicit 0 overlap still overlapped events in stage %q: start=%d < prevEnd=%d", ev.StageID, ev.StartMS, prevEnd)
+			}
+		}
+		prevStage, prevEnd = ev.StageID, ev.EndMS
+	}
+	if checkedPairs == 0 {
+		t.Fatal("expected at least one consecutive mark_draw pair to verify 0 overlap")
+	}
+
+	// Verify closing replay mid-export cancels export and clears studio outputBusy/outputCancel.
+	exportCtx, exportCancel := context.WithCancel(t.Context())
+	r.exporting = true
+	r.exportCancel = exportCancel
+	r.exportProgress = "正在导出 MP4 · 1 / 10 帧"
+	s.outputBusy = true
+	s.outputCancel = exportCancel
+	s.closeReplay()
+	if s.replay != nil || r.exporting || s.outputBusy || s.outputCancel != nil || exportCtx.Err() == nil {
+		t.Fatalf("closeReplay mid-export left inconsistent state: replay=%v exporting=%v outputBusy=%v outputCancel=%v ctxErr=%v",
+			s.replay, r.exporting, s.outputBusy, s.outputCancel, exportCtx.Err())
 	}
 }
