@@ -79,6 +79,21 @@ def with_revision(revision):
     return ("-rev", revision) if revision else ()
 
 
+def bool_flag(name, value):
+    return f"-{name}={'true' if value else 'false'}"
+
+
+def layer_filter_flag(layers):
+    if layers is None:
+        return ()
+    cleaned = []
+    for item in layers:
+        if not isinstance(item, str) or not item.strip() or "," in item:
+            raise ValueError(f"Invalid layer ID in layer filter: {item!r}")
+        cleaned.append(item.strip())
+    return ("-layer", ",".join(cleaned)) if cleaned else ()
+
+
 def fields(data, *keys):
     return {key: data[key] for key in keys if key in data}
 
@@ -1417,6 +1432,179 @@ def make_server(workspace):
         write_json(report, result)
         return {"report": str(report), **fields(result, "path", "revision", "revision_id", "blob_sha256",
                                                "raster_scale", "output_px", "layer_id")}
+
+    @mcp.tool()
+    def workbench_replay_timeline(
+        project: str,
+        mode: Literal["composed", "revision", "history"] = "composed",
+        revision: str | None = None,
+        from_revision: str | None = None,
+        to_revision: str | None = None,
+        duration: str | None = None,
+        hold_final: str | None = None,
+        overlap: float | None = None,
+        guides: bool = True,
+        layers: list[str] | None = None,
+        include_cues: bool = False,
+    ) -> dict[str, Any]:
+        """Generate a painting replay timeline JSON (and optional stage cue sheet) for a project.
+
+        Modes: composed (choreographed guides -> lineart -> base -> shade reveal of one revision),
+        revision (diff across saved revisions), or history (real recorded workspace operations).
+        Pass the returned path to workbench_replay_frame or workbench_replay_export, or edit it first.
+        """
+        project_path = workspace.path(project)
+        out = workspace.output("painting-timeline")
+        timeline_path = out / "painting-timeline.json"
+        flags: list[Any] = ["-mode", mode, *with_revision(revision)]
+        if from_revision:
+            flags.extend(("-from", from_revision))
+        if to_revision:
+            flags.extend(("-to", to_revision))
+        if duration is not None:
+            flags.extend(("-duration", duration))
+        if hold_final is not None:
+            flags.extend(("-hold-final", hold_final))
+        if overlap is not None:
+            flags.extend(("-overlap", str(overlap)))
+        flags.append(bool_flag("guides", guides))
+        flags.extend(layer_filter_flag(layers))
+        if include_cues:
+            flags.extend(("-cues-out", out / "painting-cues.json"))
+        flags.extend(("-out", timeline_path))
+        result = workspace.run("painting-timeline", "generate", *flags, project_path)
+        saved = read_json(timeline_path)
+        return {**result, "stages": saved.get("stages", [])}
+
+    @mcp.tool()
+    def workbench_replay_history(
+        project: str,
+        raw: bool = False,
+        from_revision: str | None = None,
+        to_revision: str | None = None,
+        duration: str | None = None,
+        guides: bool = True,
+        layers: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Inspect raw workspace painting history or compile it into a replay timeline.
+
+        Set raw=True to return the recorded history journal and revision summary.
+        Set raw=False (default) to compile a history-mode painting-timeline.json.
+        """
+        project_path = workspace.path(project)
+        out = workspace.output("painting-history")
+        if raw:
+            out_file = out / "history.json"
+            result = workspace.run("painting-timeline", "history", "-raw", "-out", out_file, project_path)
+            saved = read_json(out_file)
+            return {**result, **fields(saved, "project_id", "has_journal", "revisions", "history_records")}
+        out_file = out / "history-timeline.json"
+        flags: list[Any] = []
+        if from_revision:
+            flags.extend(("-from", from_revision))
+        if to_revision:
+            flags.extend(("-to", to_revision))
+        if duration is not None:
+            flags.extend(("-duration", duration))
+        flags.append(bool_flag("guides", guides))
+        flags.extend(layer_filter_flag(layers))
+        flags.extend(("-out", out_file))
+        result = workspace.run("painting-timeline", "history", *flags, project_path)
+        saved = read_json(out_file)
+        return {**result, "stages": saved.get("stages", [])}
+
+    @mcp.tool()
+    def workbench_replay_frame(
+        project: str,
+        progress: float | None = None,
+        at: str | None = None,
+        mode: Literal["composed", "revision", "history"] = "composed",
+        timeline: str | None = None,
+        revision: str | None = None,
+        from_revision: str | None = None,
+        to_revision: str | None = None,
+        layers: list[str] | None = None,
+        guides: bool | None = None,
+        scale: int = 1,
+        matte: str | None = None,
+    ) -> dict[str, Any]:
+        """Render a single painting replay scrub PNG frame at normalized progress [0, 1] or timestamp (e.g. '3s').
+
+        Supply either progress or at, not both. Omit matte for a transparent PNG or pass '#RRGGBB'.
+        """
+        if (progress is None) == (at is None):
+            raise ValueError("Specify either progress (0..1) or at (e.g. '3s', '1500ms'), not both")
+        project_path = workspace.path(project)
+        out_file = workspace.output("replay-frame") / "frame.png"
+        flags: list[Any] = []
+        if timeline is not None:
+            flags.extend(("-timeline", workspace.path(timeline)))
+        else:
+            flags.extend(("-mode", mode))
+        flags.extend(with_revision(revision))
+        if from_revision:
+            flags.extend(("-from", from_revision))
+        if to_revision:
+            flags.extend(("-to", to_revision))
+        flags.extend(layer_filter_flag(layers))
+        if guides is not None:
+            flags.append(bool_flag("guides", guides))
+        flags.extend(("-scale", scale))
+        if matte is not None:
+            flags.extend(("-matte", matte))
+        if progress is not None:
+            flags.extend(("-progress", progress))
+        else:
+            flags.extend(("-at", at))
+        flags.extend(("-out", out_file))
+        return workspace.run("painting-replay", *flags, project_path)
+
+    @mcp.tool()
+    def workbench_replay_export(
+        project: str,
+        mode: Literal["composed", "revision", "history"] = "composed",
+        timeline: str | None = None,
+        revision: str | None = None,
+        from_revision: str | None = None,
+        to_revision: str | None = None,
+        layers: list[str] | None = None,
+        guides: bool | None = None,
+        duration: str | None = None,
+        fps: int = 30,
+        resolution: str = "native",
+        scale: int = 0,
+        matte: str | None = None,
+        crf: int = 15,
+    ) -> dict[str, Any]:
+        """Export a painting replay MP4 video (requires FFmpeg on PATH).
+
+        Use mode ('composed', 'revision', 'history') for automatic generation, or pass a saved/edited
+        timeline JSON. Resolution accepts 'native', '720p', '1080p', '4k', or 'WxH'.
+        """
+        project_path = workspace.path(project)
+        out_file = workspace.output("painting-replay") / "replay.mp4"
+        flags: list[Any] = []
+        if timeline is not None:
+            flags.extend(("-timeline", workspace.path(timeline)))
+        else:
+            flags.extend(("-mode", mode))
+        flags.extend(with_revision(revision))
+        if from_revision:
+            flags.extend(("-from", from_revision))
+        if to_revision:
+            flags.extend(("-to", to_revision))
+        flags.extend(layer_filter_flag(layers))
+        if guides is not None:
+            flags.append(bool_flag("guides", guides))
+        if duration is not None:
+            flags.extend(("-duration", duration))
+        flags.extend(("-fps", fps, "-resolution", resolution))
+        if scale != 0:
+            flags.extend(("-scale", scale))
+        if matte is not None:
+            flags.extend(("-matte", matte))
+        flags.extend(("-crf", crf, "-timeout", "3m", "-out", out_file))
+        return workspace.run("painting-replay", *flags, project_path)
 
     @mcp.tool()
     def workbench_preview_inochi(project: str, proposal: str, rig: str | None = None,

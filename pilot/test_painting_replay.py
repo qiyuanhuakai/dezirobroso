@@ -1,0 +1,247 @@
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_agent_workbench():
+    """Import pilot/agent_workbench.py, stubbing FastMCP only if the mcp SDK is absent."""
+    if "agent_workbench" in sys.modules:
+        return sys.modules["agent_workbench"]
+    try:
+        import mcp.server.fastmcp  # noqa: F401
+    except ModuleNotFoundError:
+        class StubFastMCP:
+            def __init__(self, name):
+                self.name = name
+                self.tools = {}
+
+            def tool(self):
+                def decorator(fn):
+                    self.tools[fn.__name__] = fn
+                    return fn
+
+                return decorator
+
+        mcp_mod = types.ModuleType("mcp")
+        server_mod = types.ModuleType("mcp.server")
+        fastmcp_mod = types.ModuleType("mcp.server.fastmcp")
+        fastmcp_mod.FastMCP = StubFastMCP
+        sys.modules["mcp"] = mcp_mod
+        sys.modules["mcp.server"] = server_mod
+        sys.modules["mcp.server.fastmcp"] = fastmcp_mod
+    import agent_workbench
+
+    return agent_workbench
+
+
+def server_tools(server):
+    if hasattr(server, "tools"):
+        return server.tools
+    if hasattr(server, "_tool_manager") and hasattr(server._tool_manager, "_tools"):
+        return {name: tool.fn for name, tool in server._tool_manager._tools.items()}
+    raise RuntimeError("Unsupported FastMCP server instance")
+
+
+class PaintingReplayMCPTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.aw = load_agent_workbench()
+        cls.bin_dir = tempfile.TemporaryDirectory(prefix="dezirobroso-mcp-bin-")
+        exe_name = "dezirobroso.exe" if sys.platform == "win32" else "dezirobroso"
+        cls.engine = Path(cls.bin_dir.name) / exe_name
+        result = subprocess.run(
+            ["go", "build", "-o", str(cls.engine), "./cmd/dezirobroso"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"Failed to build dezirobroso CLI:\n{result.stderr}")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.bin_dir.cleanup()
+
+    def make_workspace(self):
+        temp = tempfile.TemporaryDirectory(prefix="dezirobroso-mcp-ws-")
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        ws = self.aw.Workspace(root=root, artifacts=root / "artifacts", engine=self.engine)
+        tools = server_tools(self.aw.make_server(ws))
+        return root, ws, tools
+
+    def create_two_revision_project(self, root, ws, tools):
+        project = root / "sample-project"
+        ws.run("init", project)
+        info = tools["workbench_inspect"](str(project))
+        request = {
+            "protocol_version": "0.1",
+            "request_id": "mcp-replay-edit-1",
+            "project_id": info["project_id"],
+            "base_revision": info["revision"]["number"],
+            "allowed_write_ids": ["left-eye-iris"],
+            "ops": [{
+                "op": "set_material_rgb",
+                "part_id": "left-eye-iris",
+                "slot": "base",
+                "rgb": [42, 128, 164],
+            }],
+        }
+        preview = tools["workbench_preview_edit"](str(project), request)
+        tools["workbench_commit"](str(project), preview["proposal_path"])
+        return project
+
+    def test_helpers_and_argument_validation(self):
+        self.assertEqual(self.aw.bool_flag("guides", True), "-guides=true")
+        self.assertEqual(self.aw.bool_flag("guides", False), "-guides=false")
+        self.assertEqual(self.aw.layer_filter_flag(None), ())
+        self.assertEqual(self.aw.layer_filter_flag([]), ())
+        self.assertEqual(self.aw.layer_filter_flag(["face", " eyes "]), ("-layer", "face,eyes"))
+        with self.assertRaises(ValueError):
+            self.aw.layer_filter_flag(["face,eyes"])
+        with self.assertRaises(ValueError):
+            self.aw.layer_filter_flag(["   "])
+
+        root, _, tools = self.make_workspace()
+        with self.assertRaisesRegex(ValueError, "either progress .* or at"):
+            tools["workbench_replay_frame"](str(root))
+        with self.assertRaisesRegex(ValueError, "not both"):
+            tools["workbench_replay_frame"](str(root), progress=0.5, at="1s")
+
+    def test_capabilities_reports_painting_timeline(self):
+        _, _, tools = self.make_workspace()
+        caps = tools["workbench_capabilities"]()
+        engine = caps["engine"]
+        self.assertTrue(engine["painting_timeline"])
+        self.assertEqual(engine["painting_timeline_format"], "dezirobroso-painting-timeline-v1")
+        self.assertEqual(engine["painting_timeline_modes"], ["composed", "revision", "history"])
+
+    def test_timeline_history_frame_and_export_end_to_end(self):
+        root, ws, tools = self.make_workspace()
+        project = self.create_two_revision_project(root, ws, tools)
+
+        # 1. Generate composed timeline + cue sheet
+        composed = tools["workbench_replay_timeline"](
+            str(project),
+            mode="composed",
+            duration="4s",
+            hold_final="500ms",
+            overlap=0.2,
+            guides=True,
+            include_cues=True,
+        )
+        self.assertEqual(composed["status"], "ok")
+        self.assertEqual(composed["format"], "dezirobroso-painting-timeline-v1")
+        self.assertEqual(composed["mode"], "composed")
+        self.assertEqual(composed["source_revision"], "r002")
+        self.assertGreater(composed["event_count"], 0)
+        self.assertGreater(len(composed["stages"]), 0)
+        timeline_path = Path(composed["path"])
+        cues_path = Path(composed["cues_path"])
+        self.assertTrue(timeline_path.is_file())
+        self.assertTrue(cues_path.is_file())
+        cues = json.loads(cues_path.read_text(encoding="utf-8"))
+        self.assertGreater(len(cues["cues"]), 0)
+
+        # 2. Generate guides=False + layer-filtered revision timeline
+        composed_doc = json.loads(timeline_path.read_text(encoding="utf-8"))
+        target_layer = next(
+            ev["layer_id"] for ev in composed_doc["events"]
+            if ev.get("mark_id") == "left-eye-iris"
+        )
+        filtered = tools["workbench_replay_timeline"](
+            str(project),
+            mode="revision",
+            from_revision="r001",
+            to_revision="r002",
+            guides=False,
+            layers=[target_layer],
+        )
+        self.assertEqual(filtered["mode"], "revision")
+        filtered_doc = json.loads(Path(filtered["path"]).read_text(encoding="utf-8"))
+        self.assertFalse(filtered_doc["include_guides"])
+
+        # 3. Inspect raw workspace history & compile history timeline
+        raw_hist = tools["workbench_replay_history"](str(project), raw=True)
+        self.assertEqual(raw_hist["status"], "ok")
+        self.assertTrue(raw_hist["has_journal"])
+        self.assertEqual(raw_hist["revision_count"], 2)
+        self.assertGreaterEqual(raw_hist["record_count"], 2)
+        self.assertEqual(len(raw_hist["revisions"]), 2)
+        self.assertTrue(Path(raw_hist["path"]).is_file())
+
+        compiled_hist = tools["workbench_replay_history"](
+            str(project),
+            raw=False,
+            from_revision="r001",
+            to_revision="r002",
+            duration="3s",
+            guides=False,
+        )
+        self.assertEqual(compiled_hist["status"], "ok")
+        self.assertEqual(compiled_hist["mode"], "history")
+        self.assertGreater(compiled_hist["event_count"], 0)
+        self.assertGreater(len(compiled_hist["stages"]), 0)
+
+        # 4. Single-frame scrubbing via -progress and -at, plus pixel identity at progress=1.0
+        mid_frame = tools["workbench_replay_frame"](
+            str(project),
+            progress=0.5,
+            timeline=str(timeline_path),
+            matte="#fffcf3",
+        )
+        self.assertEqual(mid_frame["status"], "ok")
+        self.assertTrue(Path(mid_frame["file"]).is_file())
+        self.assertEqual(mid_frame["mode"], "composed")
+
+        at_frame = tools["workbench_replay_frame"](
+            str(project),
+            at="1s",
+            timeline=str(timeline_path),
+        )
+        self.assertEqual(at_frame["status"], "ok")
+        self.assertTrue(Path(at_frame["file"]).is_file())
+
+        final_frame = tools["workbench_replay_frame"](
+            str(project),
+            progress=1.0,
+            mode="composed",
+        )
+        exported_png = tools["workbench_export_drawing"](str(project), format="png")
+        with Image.open(final_frame["file"]) as replay_img, Image.open(exported_png["path"]) as ref_img:
+            self.assertEqual(replay_img.size, ref_img.size)
+            self.assertEqual(replay_img.convert("RGBA").tobytes(), ref_img.convert("RGBA").tobytes())
+
+        # 5. Export MP4 video (requires FFmpeg on PATH)
+        if shutil.which("ffmpeg") is None:
+            self.skipTest("ffmpeg not available on PATH")
+        video = tools["workbench_replay_export"](
+            str(project),
+            timeline=str(timeline_path),
+            duration="1500ms",
+            fps=12,
+            resolution="native",
+            matte="#fffcf3",
+            crf=23,
+        )
+        self.assertEqual(video["status"], "ok")
+        self.assertEqual(video["fps"], 12)
+        self.assertGreater(video["frames"], 0)
+        self.assertEqual(video["matte_color"], "#fffcf3")
+        mp4 = Path(video["file"])
+        self.assertTrue(mp4.is_file())
+        self.assertGreater(mp4.stat().st_size, 1024)
+
+
+if __name__ == "__main__":
+    unittest.main()

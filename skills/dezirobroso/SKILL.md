@@ -1,11 +1,11 @@
 ---
 name: dezirobroso
-description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿或拆分 OpenRaster（ORA）。也用于查找工作台功能和选择专项流程。
+description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿、拆分 OpenRaster（ORA），以及生成绘画回放时间线与导出过程视频。也用于查找工作台功能和选择专项流程。
 ---
 
 # 分层绘画与参考临摹
 
-通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本的能力和输入限制。工程操作、参考诊断和 ORA 命令见[操作示例](references/workflows.md)。
+通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本的能力和输入限制。工程操作、参考诊断、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
 
 ## 从参考到可编辑原稿
 
@@ -14,6 +14,12 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 3. 上色前按目标输出尺寸检查线稿。分别诊断缺失的结构、笔触疏密与粗细、配色和阴影。复杂区域先局部复查，再回到全图确认风格一致。
 4. 按独立编辑或运动需求分层。要活动的部件需补画遮挡区，保留连接处的重叠。核对当前版本和候选预览，检查修改区域及周围接缝，再提交已通过检查的改动。
 5. 保留原稿和旧版本。导出到新路径，读回图层顺序、画布尺寸、透明度，并比较合成结果。
+
+## 绘画回放
+
+1. `init`、`commit` 与 `restore` 会自动向工程的 `timeline/history.jsonl` 追加操作记录，不改变原稿像素或版本哈希。
+2. 按需选择回放模式：`composed` 按「辅助线 → 线稿 → 底色 → 阴影 → 完稿」编排单版绘画过程；`history` 还原真实编辑与删改历史；`revision` 逐版对比演进。
+3. 可先生成并按需调整 `painting-timeline.json`（也可附带阶段 cue 表），抽帧核对关键进度，确认 `progress=1.0` 与最终成稿像素一致，再导出 MP4（需要 PATH 中有 FFmpeg）。
 
 ## 专项任务
 
