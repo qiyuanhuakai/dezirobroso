@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"dezirobroso/internal/pilot"
+	"dezirobroso/internal/timeline"
 	"dezirobroso/internal/workspace"
 )
 
@@ -27,7 +28,8 @@ func workspaceCommand(args []string) bool {
 	}
 	switch args[0] {
 	case "init", "migrate", "fork", "capabilities", "observe", "pick", "export", "preview", "commit", "restore",
-		"ora-layers", "ora-split", "pixel-animation", "pixel-review", "pixel-frame-diff", "pixel-frame-project", "pixel-frame-copy", "pixel-sequence":
+		"ora-layers", "ora-split", "pixel-animation", "pixel-review", "pixel-frame-diff", "pixel-frame-project", "pixel-frame-copy", "pixel-sequence",
+		"painting-timeline", "painting-replay":
 		return true
 	case "plan":
 		for _, arg := range args[1:] {
@@ -42,6 +44,12 @@ func workspaceCommand(args []string) bool {
 
 func runWorkspace(args []string) error {
 	name := args[0]
+	if name == "painting-timeline" {
+		return runPaintingTimeline(args[1:])
+	}
+	if name == "painting-replay" {
+		return runPaintingReplay(args[1:])
+	}
 	cmd := flag.NewFlagSet(name, flag.ContinueOnError)
 	cmd.Usage = func() { fmt.Fprintln(cmd.Output(), usage) }
 	var plan, requestFile, proposalFile, out, scope, revID, from, frameProject string
@@ -367,6 +375,9 @@ func runWorkspace(args []string) error {
 			InochiMeshDeformation   bool                 `json:"inp_mesh_deformation"`
 			InochiTrackingKinds     []string             `json:"inp_tracking_kinds"`
 			ZIPProfiles             []string             `json:"zip_profiles"`
+			PaintingTimeline        bool                 `json:"painting_timeline"`
+			PaintingTimelineFormat  string               `json:"painting_timeline_format"`
+			PaintingTimelineModes   []string             `json:"painting_timeline_modes"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion", "edit_path_length", "set_path", "translate_path", "scale_path", "add_shape", "add_layer", "add_marks", "remove_mark", "remove_layer", "set_layer_lock", "set_pressure_stroke", "set_hatch", "set_dry_brush", "reseed", "set_motion_parts", "set_inochi_rig", "clear_inochi_rig"},
 			RequestOperationLimit: workspace.MaxRequestOperations, DeclaredWriteIDLimit: workspace.MaxDeclaredWriteIDs,
@@ -402,16 +413,19 @@ func runWorkspace(args []string) error {
 			SVGOutputLimit: pilot.MaxSVGBytes,
 			PSDProfiles:    []string{pilot.PSDDrawingProfile, pilot.PSDCubismProfile}, PSDOutputLimit: pilot.MaxPSDBytes,
 			InochiProfiles: []string{pilot.InochiProfile}, InochiOutputLimit: pilot.MaxInochiBytes,
-			InochiRigTranslations: true,
-			InochiRigChannels:     []string{"translate_x", "translate_y", "scale_x", "scale_y", "rotate_z", "opacity"},
-			InochiPreview:         true,
-			InochiRasterScaleMax:  pilot.MaxRasterExportScale,
-			InochiStageZoom:       true,
-			InochiSessionTracking: true,
-			InochiRigGroups:       true,
-			InochiMeshDeformation: true,
-			InochiTrackingKinds:   []string{"blendshape", "bone_roll", "bone_pitch", "bone_yaw"},
-			ZIPProfiles:           []string{workspace.InochiBundleProfile},
+			InochiRigTranslations:  true,
+			InochiRigChannels:      []string{"translate_x", "translate_y", "scale_x", "scale_y", "rotate_z", "opacity"},
+			InochiPreview:          true,
+			InochiRasterScaleMax:   pilot.MaxRasterExportScale,
+			InochiStageZoom:        true,
+			InochiSessionTracking:  true,
+			InochiRigGroups:        true,
+			InochiMeshDeformation:  true,
+			InochiTrackingKinds:    []string{"blendshape", "bone_roll", "bone_pitch", "bone_yaw"},
+			ZIPProfiles:            []string{workspace.InochiBundleProfile},
+			PaintingTimeline:       true,
+			PaintingTimelineFormat: timeline.Format,
+			PaintingTimelineModes:  []string{timeline.ModeComposed, timeline.ModeRevision, timeline.ModeHistory},
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

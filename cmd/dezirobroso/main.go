@@ -53,6 +53,9 @@ const usage = `dezirobroso
   pixel-review -rule RULE.json INPUT
   pixel-frame-project -frame FRAME [-cell-size N] -out DIRECTORY INPUT
   pixel-frame-copy -frame FRAME -project DIRECTORY [-rev ID] -out FILE INPUT
+  painting-timeline generate [-mode composed|revision|history] [-rev ID | -from ID -to ID] [-duration DURATION] [-hold-final DURATION] [-overlap F] [-guides] [-layer ID,...] [-out FILE] [-cues-out FILE] [-overwrite] PROJECT
+  painting-timeline history [-raw] [-from ID] [-to ID] [-duration DURATION] [-guides] [-layer ID,...] [-out FILE] [-overwrite] PROJECT
+  painting-replay [-mode composed|revision|history | -timeline FILE] [-rev ID | -from ID -to ID] [-layer ID,...] [-guides] [-duration DURATION] [-fps N] [-resolution SPEC] [-scale N] [-matte '#RRGGBB'] [-crf N] [-at DURATION | -progress T] [-overwrite] -out FILE PROJECT
   diff -from ID [-to ID] PROJECT PNG
   inspect [-rev ID] [-scope workflow|motion|motion-coverage] [-from ID] PROJECT
   fork [-rev ID] SOURCE DESTINATION`
