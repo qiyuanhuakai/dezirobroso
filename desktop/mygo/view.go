@@ -26,6 +26,10 @@ func (s *studio) workspaceView() {
 		s.stagePanel(s.stage)
 		return
 	}
+	if s.replay != nil {
+		s.replayView()
+		return
+	}
 
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 		s.header()
@@ -134,6 +138,10 @@ func (s *studio) fileActions() {
 		s.chooseAnimation()
 	})
 	if s.frame != nil {
+		s.headerButton("open-replay", "绘画回放", s.replay != nil).Disabled(!s.canOpenReplay()).OnClick(func() {
+			defer s.refresh()
+			s.openReplay()
+		})
 		s.headerButton("open-proposal", "打开候选", false).Disabled(!s.canReviewProposal()).OnClick(func() {
 			defer s.refresh()
 			s.chooseProposal()

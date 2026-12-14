@@ -1,0 +1,289 @@
+package main
+
+import (
+	"bytes"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"dezirobroso/internal/pilot"
+	"dezirobroso/internal/timeline"
+	"dezirobroso/internal/workspace"
+	"github.com/egoist/mygo/ui"
+)
+
+func setupReplayTestProject(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "replay-project")
+	store := workspace.Store{Dir: dir}
+	head, err := store.Init(pilot.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := store.Preview(t.Context(), workspace.Request{
+		ProtocolVersion: "0.1",
+		RequestID:       "replay-ui-recolor",
+		ProjectID:       head.ProjectID,
+		BaseRevision:    1,
+		AllowedWriteIDs: []string{"left-eye-iris"},
+		Ops: []workspace.EditOperation{
+			{Op: "set_material_rgb", PartID: "left-eye-iris", Slot: "base", RGB: []int{42, 118, 168}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Commit(t.Context(), proposal); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestStudioPaintingReplayOpenModesScrubStepStagesAndReturn(t *testing.T) {
+	projectDir := setupReplayTestProject(t)
+	s := newStudio()
+	s.open(projectDir, "")
+	t.Cleanup(func() {
+		s.closeReplay()
+		s.cancel()
+	})
+	runStudioJob(t, s)
+	originalFrame := s.frame
+	if originalFrame == nil || originalFrame.snapshot.Revision.ID != "r002" {
+		t.Fatalf("expected loaded r002 project frame, got %+v", originalFrame)
+	}
+
+	tester := ui.NewTester(s.view, 1160, 760)
+	click := func(label string) {
+		t.Helper()
+		if err := tester.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+	}
+
+	// Open Painting Replay from header button.
+	click("绘画回放")
+	r := s.replay
+	if r == nil || r.engine == nil || r.image == nil || r.bitmap == nil {
+		t.Fatalf("expected active replay view with initial frame rendered: %+v", r)
+	}
+	if r.mode != timeline.ModeComposed {
+		t.Fatalf("expected initial composed mode, got %q", r.mode)
+	}
+	if !tester.HasText("返回画稿") || !tester.HasText("导出回放 MP4") || !tester.HasText("编排回放") ||
+		!tester.HasText("真实历史") || !tester.HasText("版本演进") {
+		t.Fatal("missing primary Painting Replay UI controls")
+	}
+
+	// Stroke-by-stroke stepping forward and backward.
+	if r.timeMS != 0 || r.info.Completed != 0 {
+		t.Fatalf("expected replay to start at 0ms / 0 completed strokes, got %dms / %d", r.timeMS, r.info.Completed)
+	}
+	click("下一笔")
+	firstStop := r.timeMS
+	firstCompleted := r.info.Completed
+	if firstStop <= 0 || firstCompleted < 1 {
+		t.Fatalf("first stroke step did not advance: time=%dms completed=%d", firstStop, firstCompleted)
+	}
+	click("下一笔")
+	if r.timeMS <= firstStop || r.info.Completed <= firstCompleted {
+		t.Fatalf("second stroke step did not advance: time=%dms completed=%d", r.timeMS, r.info.Completed)
+	}
+	click("上一笔")
+	if r.timeMS != firstStop {
+		t.Fatalf("previous stroke step expected %dms, got %dms", firstStop, r.timeMS)
+	}
+
+	// Stage jumping (mid-stage and final reveal).
+	click("底色铺色")
+	if r.info.StageID != "base_fills" {
+		t.Fatalf("stage jump to 底色铺色 landed on %q (%dms)", r.info.StageID, r.timeMS)
+	}
+	click("隐藏辅助线与成图展示")
+	if r.timeMS != r.tl.TotalDurationMS {
+		t.Fatalf("reveal stage jump expected %dms, got %dms", r.tl.TotalDurationMS, r.timeMS)
+	}
+	if !bytes.Equal(r.image.Pix, originalFrame.image.Pix) {
+		t.Fatal("final replay frame at t=1.0 must match the editor's rendered composite pixel-for-pixel")
+	}
+
+	// Scrubbing via slider.
+	sliderRect, ok := tester.Find("回放进度")
+	if !ok {
+		t.Fatal("missing replay scrub slider")
+	}
+	midPoint := ui.Point{X: sliderRect.X + sliderRect.W*0.35, Y: sliderRect.Y + sliderRect.H/2}
+	tester.Press(midPoint, 0)
+	tester.Release(midPoint)
+	if r.timeMS <= 0 || r.timeMS >= r.tl.TotalDurationMS {
+		t.Fatalf("scrub slider click did not move time into the middle: %dms / %dms", r.timeMS, r.tl.TotalDurationMS)
+	}
+
+	// Play / Pause and speed selector.
+	click("播放")
+	if !r.playing || !tester.HasText("暂停") {
+		t.Fatal("clicking 播放 must enter playing state and switch button label to 暂停")
+	}
+	click("倍速")
+	click("4×")
+	if r.speed != 4.0 {
+		t.Fatalf("expected 4x playback speed, got %v", r.speed)
+	}
+	t0 := time.Unix(1000, 0)
+	r.timeMS = 0
+	r.play(t0)
+	if !r.tick(t0.Add(500*time.Millisecond)) || r.timeMS != 2000 {
+		t.Fatalf("4x speed over 500ms expected 2000ms, got %dms", r.timeMS)
+	}
+	if !r.tick(t0.Add(10*time.Second)) || r.playing || !r.finished || r.timeMS != r.tl.TotalDurationMS {
+		t.Fatalf("playback past end did not finish cleanly: playing=%v finished=%v time=%d", r.playing, r.finished, r.timeMS)
+	}
+	s.refresh()
+	tester.Frame()
+	click("播放")
+	if !r.playing {
+		t.Fatal("replaying after completion should restart playback")
+	}
+	click("暂停")
+	if r.playing || !tester.HasText("播放") {
+		t.Fatal("clicking 暂停 must pause playback")
+	}
+
+	// Mode switching: composed -> history -> revision -> composed.
+	click("真实历史")
+	if r.mode != timeline.ModeHistory || len(r.tl.Events) == 0 || len(r.tl.Stages) == 0 {
+		t.Fatalf("history mode switch failed: mode=%q events=%d stages=%d", r.mode, len(r.tl.Events), len(r.tl.Stages))
+	}
+	s.seekReplayMS(r, r.tl.TotalDurationMS)
+	if !bytes.Equal(r.image.Pix, originalFrame.image.Pix) {
+		t.Fatal("history mode at t=1.0 must match final composite pixel-for-pixel")
+	}
+
+	click("版本演进")
+	if r.mode != timeline.ModeRevision || len(r.tl.Events) == 0 {
+		t.Fatalf("revision mode switch failed: mode=%q events=%d", r.mode, len(r.tl.Events))
+	}
+	s.seekReplayMS(r, r.tl.TotalDurationMS)
+	if !bytes.Equal(r.image.Pix, originalFrame.image.Pix) {
+		t.Fatal("revision mode at t=1.0 must match final composite pixel-for-pixel")
+	}
+
+	click("编排回放")
+	if r.mode != timeline.ModeComposed {
+		t.Fatalf("expected return to composed mode, got %q", r.mode)
+	}
+
+	// Return cleanly to the editor without reloading s.frame.
+	click("返回画稿")
+	if s.replay != nil {
+		t.Fatal("返回画稿 did not close replay state")
+	}
+	if s.frame != originalFrame {
+		t.Fatal("returning from replay unexpectedly replaced or cleared s.frame")
+	}
+	if len(s.jobs) != 0 {
+		t.Fatal("returning from replay should not enqueue a reload job")
+	}
+	if !tester.HasText("绘画回放") || !tester.HasText("导出") {
+		t.Fatal("editor header controls not visible after returning from replay")
+	}
+}
+
+func TestStudioPaintingReplayLayerFilterTimelineControlsAndInitialFlag(t *testing.T) {
+	projectDir := setupReplayTestProject(t)
+	s := newStudio()
+	s.initialReplay = true
+	s.open(projectDir, "")
+	t.Cleanup(func() {
+		s.closeReplay()
+		s.cancel()
+	})
+	runStudioJob(t, s)
+
+	// Verify -replay auto-open hook works on initial project load.
+	r := s.replay
+	if r == nil || s.frame == nil {
+		t.Fatalf("initialReplay did not automatically open Painting Replay: replay=%v frame=%v", s.replay, s.frame)
+	}
+	fullPix := s.frame.image.Pix
+
+	tester := ui.NewTester(s.view, 1160, 760)
+	click := func(label string) {
+		t.Helper()
+		if err := tester.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+	}
+
+	// Switch to Layer Filter tab, toggle off one layer, and verify final frame pixels differ from full composite.
+	click("图层")
+	if len(r.layers) < 2 {
+		t.Fatalf("expected multiple layers in pilot.New(), got %d", len(r.layers))
+	}
+	targetLayer := r.layers[0].name
+	click(targetLayer)
+	if len(r.selectedLayerFilter()) != len(r.layers)-1 {
+		t.Fatalf("expected %d filtered layers after unchecking %q, got %v", len(r.layers)-1, targetLayer, r.selectedLayerFilter())
+	}
+	s.seekReplayMS(r, r.tl.TotalDurationMS)
+	if bytes.Equal(r.image.Pix, fullPix) {
+		t.Fatalf("unchecking layer %q did not change rendered replay image", targetLayer)
+	}
+
+	// Guard against unchecking the last remaining enabled layer.
+	for i := range r.layers {
+		r.layers[i].enabled = false
+	}
+	s.applyReplayLayerFilter(r, 0)
+	if !r.layers[0].enabled || r.enabledLayerCount() != 1 {
+		t.Fatalf("layer filter allowed disabling all layers: count=%d msg=%q", r.enabledLayerCount(), r.message)
+	}
+
+	// Reset layers and confirm exact match returns.
+	click("重置图层")
+	if r.selectedLayerFilter() != nil {
+		t.Fatalf("重置图层 did not restore default filter: %v", r.selectedLayerFilter())
+	}
+	s.seekReplayMS(r, r.tl.TotalDurationMS)
+	if !bytes.Equal(r.image.Pix, fullPix) {
+		t.Fatal("resetting layers did not restore full composite pixels")
+	}
+
+	// Switch to Timeline Controls tab, toggle guides off, and verify timeline drops guide events.
+	click("时间线")
+	if !r.hasGuides || !r.showGuides {
+		t.Fatalf("expected pilot.New() to have guides enabled initially")
+	}
+	click("显示构图辅助线")
+	if r.showGuides || r.tl.IncludeGuides {
+		t.Fatalf("disabling guides checkbox did not update timeline: showGuides=%v tl.IncludeGuides=%v", r.showGuides, r.tl.IncludeGuides)
+	}
+
+	// Adjust duration and overlap via timeline controls.
+	click("时长（秒）")
+	tester.Key(ui.Cmd, ui.KeyA)
+	tester.Type("8")
+	click("重叠比例")
+	tester.Key(ui.Cmd, ui.KeyA)
+	tester.Type("0.20")
+	click("应用节奏")
+	if r.tl.TotalDurationMS != 8000 {
+		t.Fatalf("applying 8s duration produced %dms", r.tl.TotalDurationMS)
+	}
+
+	// Save & reload painting-timeline.json round-trip.
+	savedPath := filepath.Join(t.TempDir(), "custom-timeline.json")
+	s.saveReplayTimelineFile(r, savedPath)
+	if r.message != "已保存 custom-timeline.json" {
+		t.Fatalf("unexpected save message: %q", r.message)
+	}
+	s.switchReplayMode(r, timeline.ModeRevision)
+	if r.mode != timeline.ModeRevision || r.customTL {
+		t.Fatalf("expected revision mode before reload, got mode=%q custom=%v", r.mode, r.customTL)
+	}
+	s.loadReplayTimelineFile(r, savedPath)
+	if !r.customTL || r.mode != timeline.ModeComposed || r.tl.TotalDurationMS != 8000 {
+		t.Fatalf("reloading saved timeline did not restore custom composed 8s timeline: custom=%v mode=%q dur=%d msg=%q",
+			r.customTL, r.mode, r.tl.TotalDurationMS, r.message)
+	}
+}
