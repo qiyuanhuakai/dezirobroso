@@ -1,0 +1,1723 @@
+package pilot
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"image"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// RevealStyle controls how an individual mark is revealed as Progress moves from 0 to 1.
+type RevealStyle string
+
+const (
+	RevealAuto    RevealStyle = ""
+	RevealStroke  RevealStyle = "stroke"  // Arc-length draw (uniform stroke, pressure stroke, hatch lines, dry grains)
+	RevealWipe    RevealStyle = "wipe"    // Soft-feathered directional wash across filled shape
+	RevealContour RevealStyle = "contour" // Principal-axis sweep for filled lineart ribbons & filled guides
+	RevealRadial  RevealStyle = "radial"  // Centroid-outward radial reveal
+	RevealFade    RevealStyle = "fade"    // Uniform alpha ramp 0..1
+	RevealPop     RevealStyle = "pop"     // Instant at progress > 0
+)
+
+// ProgressiveEntry is one draw item in exact bottom-to-top compositing order.
+type ProgressiveEntry struct {
+	Key          string      // Stable cache key e.g. "r003:face-fill"; empty disables caching
+	LayerID      string      // Owning layer ID
+	Mark         Mark        // Source mark metadata (for Pressure/Hatch/Dry detection)
+	Op           Operation   // Frozen operation to rasterize
+	Progress     float64     // [0, 1]; <=0 skipped; >=1 && FadeOut==0 uses exact full draw/cache
+	FadeOut      float64     // [0, 1]; default 0 = full opacity, 1 = transparent
+	Style        RevealStyle // RevealAuto selects by geometry & stage
+	WipeAngleDeg float64     // Optional wipe direction angle in degrees
+	AutoAngle    bool        // Compute wipe/contour direction from geometry
+	Reverse      bool        // Retract/erase direction
+}
+
+// GuideProgress controls the reveal and overlay opacity of one composition guide.
+type GuideProgress struct {
+	Index    int
+	Guide    Guide
+	Progress float64 // [0, 1]
+	Opacity  float64 // [0, 1]; <=0 skipped completely (guaranteed 0 at t=1.0)
+	Color    string  // Default "#91a99e"
+}
+
+// ProgressiveFrame describes one frame to composite in strict bottom-to-top order.
+type ProgressiveFrame struct {
+	Width   int
+	Height  int
+	Scale   int // 1..MaxRasterExportScale
+	Entries []ProgressiveEntry
+	Guides  []GuideProgress
+}
+
+// MarkMetrics summarizes document-space geometry for timeline choreography and pacing.
+type MarkMetrics struct {
+	Bounds      image.Rectangle
+	ArcLength   float64
+	Area        float64
+	AspectRatio float64 // >= 1.0
+	MajorAngle  float64 // Degrees [-90, 90]
+	SubCount    int     // Hatch lines, dry grains, or contours
+}
+
+const (
+	defaultGuideColor   = "#91a99e"
+	maxCachedMarkBytes  = 128 << 20
+	maxPrefixCacheBytes = 64 << 20
+	wipeFeatherRatio    = 0.08
+	contourFeatherRatio = 0.03
+	radialFeatherRatio  = 0.08
+)
+
+type flatContour struct {
+	points []point
+	cumLen []float64
+	length float64
+	offset float64
+}
+
+type cachedMarkMask struct {
+	mask           *image.Alpha16
+	r, g, b        uint16
+	color          string
+	opacity        uint16
+	stroke         float32
+	path           string
+	clipPath       string
+	occlusionPaths []string
+	cx, cy         float64
+	maxR           float64
+	axisX, axisY   float64
+	axisMin        float64
+	axisMax        float64
+}
+
+func (m *cachedMarkMask) matches(op Operation) bool {
+	return m != nil && m.color == op.Color && m.opacity == op.opacity() &&
+		m.stroke == op.Stroke && m.path == op.Path && m.clipPath == op.ClipPath &&
+		slices.Equal(m.occlusionPaths, op.OcclusionPaths)
+}
+
+type cachedMarkGeom struct {
+	path            string
+	stroke          float32
+	pressureBinding string
+	hatchBinding    string
+	contours        []flatContour
+	totalLen        float64
+	pressurePoints  []PressureSample
+	pressureCumLen  []float64
+	pressureTotal   float64
+	hatchLines      []string
+}
+
+type entrySig struct {
+	key          string
+	progress     float64
+	fadeOut      float64
+	style        RevealStyle
+	wipeAngleDeg float64
+	autoAngle    bool
+	reverse      bool
+	color        string
+	opacity      uint16
+	stroke       float32
+	path         string
+	clipPath     string
+	occlusionKey string
+	dryBinding   string
+	dryCount     int
+}
+
+type prefixCheckpoint struct {
+	sigs     []entrySig
+	canvas   *image.RGBA64
+	lastUsed uint64
+}
+
+// ProgressiveSession owns reusable rasterization buffers and a two-level cache
+// for fast sequential playback and random scrubbing.
+type ProgressiveSession struct {
+	width       int
+	height      int
+	scale       int
+	pass        rasterPass
+	workCanvas  *image.RGBA64
+	markMasks   map[string]*cachedMarkMask
+	maskBytes   int
+	markGeom    map[string]*cachedMarkGeom
+	checkpoints []prefixCheckpoint
+	prefixBytes int
+	tick        uint64
+}
+
+// NewProgressiveSession creates a reusable progressive renderer for a fixed canvas and scale.
+func NewProgressiveSession(width, height, scale int) (*ProgressiveSession, error) {
+	if scale == 0 {
+		scale = 1
+	}
+	if !supportedCanvas(width, height) {
+		return nil, errors.New("unsupported canvas dimensions")
+	}
+	if scale < 1 || scale > MaxRasterExportScale || !supportedCanvas(width*scale, height*scale) {
+		return nil, fmt.Errorf("E_RESOURCE_LIMIT: raster scale must be 1 to %d and output dimensions at most %d pixels",
+			MaxRasterExportScale, MaxCanvasDimension)
+	}
+	return &ProgressiveSession{
+		width:      width,
+		height:     height,
+		scale:      scale,
+		pass:       rasterPass{scale: scale},
+		workCanvas: image.NewRGBA64(image.Rect(0, 0, width*scale, height*scale)),
+		markMasks:  make(map[string]*cachedMarkMask),
+		markGeom:   make(map[string]*cachedMarkGeom),
+	}, nil
+}
+
+// ResetCache clears all cached masks, parsed geometry, clips, and prefix checkpoints.
+func (s *ProgressiveSession) ResetCache() {
+	clear(s.markMasks)
+	s.maskBytes = 0
+	clear(s.markGeom)
+	s.checkpoints = nil
+	s.prefixBytes = 0
+	clear(s.pass.clips)
+	s.pass.clipBytes = 0
+	s.tick = 0
+}
+
+// RenderProgressive renders a single progressive frame without retaining session state.
+func RenderProgressive(ctx context.Context, frame ProgressiveFrame) (*image.NRGBA, error) {
+	scale := frame.Scale
+	if scale == 0 {
+		scale = 1
+	}
+	session, err := NewProgressiveSession(frame.Width, frame.Height, scale)
+	if err != nil {
+		return nil, err
+	}
+	return session.RenderFrame(ctx, frame)
+}
+
+// RenderFrame composites frame onto the session canvas and returns straight-alpha NRGBA pixels.
+func (s *ProgressiveSession) RenderFrame(ctx context.Context, frame ProgressiveFrame) (*image.NRGBA, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	scale := frame.Scale
+	if scale == 0 {
+		scale = s.scale
+	}
+	if frame.Width != s.width || frame.Height != s.height || scale != s.scale {
+		return nil, fmt.Errorf("progressive frame (%dx%d@%dx) does not match session (%dx%d@%dx)",
+			frame.Width, frame.Height, scale, s.width, s.height, s.scale)
+	}
+
+	sigs := make([]entrySig, len(frame.Entries))
+	firstActive := -1
+	for i, entry := range frame.Entries {
+		sig := makeEntrySig(entry)
+		sigs[i] = sig
+		if firstActive < 0 {
+			if (sig.progress > 0 && sig.progress < 1) || (sig.progress > 0 && sig.fadeOut > 0 && sig.fadeOut < 1) {
+				firstActive = i
+			}
+		}
+	}
+
+	canvas := s.workCanvas
+	startIdx := 0
+	if cp := s.matchCheckpoint(sigs); cp != nil {
+		copy(canvas.Pix, cp.canvas.Pix)
+		startIdx = len(cp.sigs)
+		s.tick++
+		cp.lastUsed = s.tick
+	} else {
+		clear(canvas.Pix)
+	}
+
+	saveAt := -1
+	if firstActive > startIdx {
+		saveAt = firstActive
+	} else if firstActive < 0 && len(frame.Entries) > startIdx {
+		saveAt = len(frame.Entries)
+	}
+	if saveAt > 0 && !canCheckpoint(sigs[:saveAt]) {
+		saveAt = -1
+	}
+
+	for i := startIdx; i < len(frame.Entries); i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if i == saveAt {
+			s.saveCheckpoint(sigs[:i], canvas)
+		}
+		if err := s.drawEntry(ctx, canvas, frame.Entries[i]); err != nil {
+			return nil, err
+		}
+	}
+	if saveAt == len(frame.Entries) && saveAt > startIdx {
+		s.saveCheckpoint(sigs[:saveAt], canvas)
+	}
+
+	for _, g := range frame.Guides {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := s.drawGuide(ctx, canvas, g); err != nil {
+			return nil, err
+		}
+	}
+
+	return toStraightAlpha(ctx, canvas)
+}
+
+func makeEntrySig(entry ProgressiveEntry) entrySig {
+	p := clamp01(entry.Progress)
+	fade := clamp01(entry.FadeOut)
+	if p <= 0 || fade >= 1 || entry.Op.opacity() == 0 {
+		return entrySig{key: entry.Key, progress: 0}
+	}
+	if p >= 1 && fade == 0 {
+		return entrySig{
+			key:          entry.Key,
+			progress:     1,
+			color:        entry.Op.Color,
+			opacity:      entry.Op.opacity(),
+			stroke:       entry.Op.Stroke,
+			path:         entry.Op.Path,
+			clipPath:     entry.Op.ClipPath,
+			occlusionKey: strings.Join(entry.Op.OcclusionPaths, "\x00"),
+			dryBinding:   entry.Op.DryBinding,
+			dryCount:     len(entry.Op.DryGrains),
+		}
+	}
+	return entrySig{
+		key:          entry.Key,
+		progress:     p,
+		fadeOut:      fade,
+		style:        entry.Style,
+		wipeAngleDeg: sanitizeFloat(entry.WipeAngleDeg),
+		autoAngle:    entry.AutoAngle,
+		reverse:      entry.Reverse,
+		color:        entry.Op.Color,
+		opacity:      entry.Op.opacity(),
+		stroke:       entry.Op.Stroke,
+		path:         entry.Op.Path,
+		clipPath:     entry.Op.ClipPath,
+		occlusionKey: strings.Join(entry.Op.OcclusionPaths, "\x00"),
+		dryBinding:   entry.Op.DryBinding,
+		dryCount:     len(entry.Op.DryGrains),
+	}
+}
+
+func canCheckpoint(sigs []entrySig) bool {
+	if len(sigs) == 0 {
+		return false
+	}
+	for _, sig := range sigs {
+		if sig.key == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *ProgressiveSession) matchCheckpoint(sigs []entrySig) *prefixCheckpoint {
+	var best *prefixCheckpoint
+	bestLen := 0
+	for i := range s.checkpoints {
+		cp := &s.checkpoints[i]
+		n := len(cp.sigs)
+		if n <= bestLen || n > len(sigs) {
+			continue
+		}
+		match := true
+		for j := range n {
+			if cp.sigs[j].key == "" || cp.sigs[j] != sigs[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			best = cp
+			bestLen = n
+		}
+	}
+	return best
+}
+
+func (s *ProgressiveSession) saveCheckpoint(sigs []entrySig, canvas *image.RGBA64) {
+	frameBytes := len(canvas.Pix)
+	if frameBytes == 0 || frameBytes > maxPrefixCacheBytes {
+		return
+	}
+	for i := range s.checkpoints {
+		if slices.Equal(s.checkpoints[i].sigs, sigs) {
+			copy(s.checkpoints[i].canvas.Pix, canvas.Pix)
+			s.tick++
+			s.checkpoints[i].lastUsed = s.tick
+			return
+		}
+	}
+	for len(s.checkpoints) > 0 && s.prefixBytes+frameBytes > maxPrefixCacheBytes {
+		oldestIdx := 0
+		for i := 1; i < len(s.checkpoints); i++ {
+			if s.checkpoints[i].lastUsed < s.checkpoints[oldestIdx].lastUsed {
+				oldestIdx = i
+			}
+		}
+		s.prefixBytes -= len(s.checkpoints[oldestIdx].canvas.Pix)
+		s.checkpoints = slices.Delete(s.checkpoints, oldestIdx, oldestIdx+1)
+	}
+	cpCanvas := image.NewRGBA64(canvas.Bounds())
+	copy(cpCanvas.Pix, canvas.Pix)
+	s.tick++
+	s.checkpoints = append(s.checkpoints, prefixCheckpoint{
+		sigs:     slices.Clone(sigs),
+		canvas:   cpCanvas,
+		lastUsed: s.tick,
+	})
+	s.prefixBytes += frameBytes
+}
+
+func (s *ProgressiveSession) drawEntry(ctx context.Context, dst *image.RGBA64, entry ProgressiveEntry) error {
+	p := clamp01(entry.Progress)
+	fade := clamp01(entry.FadeOut)
+	if p <= 0 || fade >= 1 || entry.Op.opacity() == 0 {
+		return nil
+	}
+	alphaScale := 1 - fade
+
+	// DryBrush operations render directly grain-by-grain so t=1.0 is bit-for-bit exact.
+	if entry.Op.isDryStamp() {
+		return s.drawDryEntry(ctx, dst, entry, p, alphaScale)
+	}
+
+	// Full completion with zero fade uses exact cached compact mask (bit-for-bit identical to drawOperation).
+	if p >= 1 && fade == 0 {
+		mask, err := s.markMask(ctx, entry.Key, entry.Op)
+		if err != nil {
+			return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+		}
+		blendMaskFull(dst, mask)
+		return nil
+	}
+
+	// Completed geometry that is only fading out reuses the full cached mask.
+	if p >= 1 {
+		mask, err := s.markMask(ctx, entry.Key, entry.Op)
+		if err != nil {
+			return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+		}
+		blendMaskScaled(dst, mask, scaleQ16(alphaScale))
+		return nil
+	}
+
+	// Partial progress 0 < p < 1: dispatch by primitive type and reveal style.
+	if entry.Style == RevealPop {
+		mask, err := s.markMask(ctx, entry.Key, entry.Op)
+		if err != nil {
+			return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+		}
+		blendMaskScaled(dst, mask, scaleQ16(alphaScale))
+		return nil
+	}
+	if entry.Style == RevealFade {
+		mask, err := s.markMask(ctx, entry.Key, entry.Op)
+		if err != nil {
+			return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+		}
+		blendMaskScaled(dst, mask, scaleQ16(p*alphaScale))
+		return nil
+	}
+
+	// Explicit geometric stroke primitives.
+	useStroke := entry.Style == RevealAuto || entry.Style == RevealStroke
+	if useStroke {
+		if entry.Mark.Hatch != nil && entry.Mark.OverridePath == "" && len(entry.Op.HatchSlots) > 0 {
+			return s.drawPartialHatch(ctx, dst, entry, p, alphaScale)
+		}
+		if entry.Mark.Pressure != nil && entry.Mark.OverridePath == "" && entry.Mark.Pressure.Available() {
+			return s.drawPartialPressure(ctx, dst, entry, p, alphaScale)
+		}
+		if entry.Op.Stroke > 0 {
+			return s.drawPartialStroke(ctx, dst, entry.Key, entry.Op, p, alphaScale, entry.Reverse)
+		}
+	}
+
+	// Filled vector paths, shapes, shadows, highlights, overrides, or explicit wipe/contour/radial styles.
+	mask, err := s.markMask(ctx, entry.Key, entry.Op)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+	}
+	style := entry.Style
+	if style == RevealAuto || style == RevealStroke {
+		if entry.Mark.Stage == Lineart {
+			style = RevealContour
+		} else {
+			style = RevealWipe
+		}
+	}
+	return blendMaskModulated(ctx, dst, mask, p, alphaScale, style, entry.WipeAngleDeg, entry.AutoAngle, entry.Reverse)
+}
+
+func (s *ProgressiveSession) drawDryEntry(ctx context.Context, dst *image.RGBA64, entry ProgressiveEntry, p, alphaScale float64) error {
+	rgb, err := paintRGB(entry.Op)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+	}
+	size := dst.Bounds().Size()
+	clip, err := s.pass.operationClip(ctx, size, entry.Op)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+	}
+	r, g, b := rgbTo16(rgb)
+	grains := entry.Op.DryGrains
+	n := len(grains)
+	if n == 0 {
+		return nil
+	}
+
+	// Exact unmodified path at full progress with no fade.
+	if p >= 1 && alphaScale >= 1 {
+		for _, grain := range grains {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			drawDryGrain(dst, clip, scaledDryGrain(grain, s.pass.scale), r, g, b)
+		}
+		return ctx.Err()
+	}
+
+	alphaQ16 := scaleQ16(alphaScale)
+	if p >= 1 {
+		for _, grain := range grains {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			sg := scaledDryGrain(grain, s.pass.scale)
+			sg.Opacity = mul16(sg.Opacity, alphaQ16)
+			if sg.Opacity != 0 {
+				drawDryGrain(dst, clip, sg, r, g, b)
+			}
+		}
+		return ctx.Err()
+	}
+
+	if entry.Style == RevealFade {
+		mod := scaleQ16(p * alphaScale)
+		for _, grain := range grains {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			sg := scaledDryGrain(grain, s.pass.scale)
+			sg.Opacity = mul16(sg.Opacity, mod)
+			if sg.Opacity != 0 {
+				drawDryGrain(dst, clip, sg, r, g, b)
+			}
+		}
+		return ctx.Err()
+	}
+
+	f := p * float64(n)
+	full := int(math.Floor(f))
+	frac := f - float64(full)
+	if full > n {
+		full = n
+		frac = 0
+	}
+
+	if !entry.Reverse {
+		for i := range full {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			sg := scaledDryGrain(grains[i], s.pass.scale)
+			if alphaQ16 != 65535 {
+				sg.Opacity = mul16(sg.Opacity, alphaQ16)
+			}
+			if sg.Opacity != 0 {
+				drawDryGrain(dst, clip, sg, r, g, b)
+			}
+		}
+		if frac > 0 && full < n {
+			sg := scaledDryGrain(grains[full], s.pass.scale)
+			sg.Opacity = mul16(sg.Opacity, scaleQ16(frac*alphaScale))
+			if sg.Opacity != 0 {
+				drawDryGrain(dst, clip, sg, r, g, b)
+			}
+		}
+	} else {
+		start := n - full
+		for i := start; i < n; i++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			sg := scaledDryGrain(grains[i], s.pass.scale)
+			if alphaQ16 != 65535 {
+				sg.Opacity = mul16(sg.Opacity, alphaQ16)
+			}
+			if sg.Opacity != 0 {
+				drawDryGrain(dst, clip, sg, r, g, b)
+			}
+		}
+		if frac > 0 && start > 0 {
+			sg := scaledDryGrain(grains[start-1], s.pass.scale)
+			sg.Opacity = mul16(sg.Opacity, scaleQ16(frac*alphaScale))
+			if sg.Opacity != 0 {
+				drawDryGrain(dst, clip, sg, r, g, b)
+			}
+		}
+	}
+	return ctx.Err()
+}
+
+func (s *ProgressiveSession) drawPartialHatch(ctx context.Context, dst *image.RGBA64, entry ProgressiveEntry, p, alphaScale float64) error {
+	geom, err := s.getGeom(entry.Key, entry.Mark, entry.Op)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+	}
+	lines := geom.hatchLines
+	n := len(lines)
+	if n == 0 {
+		return nil
+	}
+	f := p * float64(n)
+	full := int(math.Floor(f))
+	frac := f - float64(full)
+	if full > n {
+		full = n
+		frac = 0
+	}
+
+	var combined strings.Builder
+	writeLine := func(line string) {
+		if line == "" {
+			return
+		}
+		if combined.Len() != 0 {
+			combined.WriteByte('\n')
+		}
+		combined.WriteString(line)
+	}
+	if !entry.Reverse {
+		for i := range full {
+			writeLine(lines[i])
+		}
+		if frac > 1e-4 && full < n {
+			writeLine(partialHatchLine(lines[full], frac, false))
+		}
+	} else {
+		start := n - full
+		if frac > 1e-4 && start > 0 {
+			writeLine(partialHatchLine(lines[start-1], frac, true))
+		}
+		for i := start; i < n; i++ {
+			writeLine(lines[i])
+		}
+	}
+	if combined.Len() == 0 {
+		return nil
+	}
+
+	partialOp := entry.Op
+	partialOp.Path = combined.String()
+	partialOp.Stroke = 0
+	return s.rasterizeAndBlendOp(ctx, dst, partialOp, alphaScale)
+}
+
+func partialHatchLine(line string, frac float64, reverse bool) string {
+	segs, err := parsePath(line)
+	if err != nil || len(segs) != 5 || segs[0].kind != "M" || segs[4].kind != "Z" {
+		return line
+	}
+	t := float32(clamp01(frac))
+	// Straight quad: M p0 L p1 L p2 L p3 Z
+	if segs[1].kind == "L" && segs[2].kind == "L" && segs[3].kind == "L" {
+		p0, p1, p2, p3 := segs[0].points[0], segs[1].points[0], segs[2].points[0], segs[3].points[0]
+		var out strings.Builder
+		if !reverse {
+			q1 := lerpPoint(p0, p1, t)
+			q2 := lerpPoint(p3, p2, t)
+			writeQuadPath(&out, p0, q1, q2, p3)
+		} else {
+			q0 := lerpPoint(p1, p0, t)
+			q3 := lerpPoint(p2, p3, t)
+			writeQuadPath(&out, q0, p1, p2, q3)
+		}
+		return out.String()
+	}
+	// Bowed band cubic: M p0 C c1 c2 p1 L p2 C c3 c4 p3 Z
+	if segs[1].kind == "C" && segs[2].kind == "L" && segs[3].kind == "C" {
+		p0 := segs[0].points[0]
+		c1, c2, p1 := segs[1].points[0], segs[1].points[1], segs[1].points[2]
+		p2 := segs[2].points[0]
+		c3, c4, p3 := segs[3].points[0], segs[3].points[1], segs[3].points[2]
+		var out strings.Builder
+		if !reverse {
+			l0, l1, l2, l3, _, _, _ := splitCubic(p0, c1, c2, p1, t)
+			_, _, _, r0, r1, r2, r3 := splitCubic(p2, c3, c4, p3, 1-t)
+			writeBowedPath(&out, l0, l1, l2, l3, r0, r1, r2, r3)
+		} else {
+			_, _, _, r0, r1, r2, r3 := splitCubic(p0, c1, c2, p1, 1-t)
+			l0, l1, l2, l3, _, _, _ := splitCubic(p2, c3, c4, p3, t)
+			writeBowedPath(&out, r0, r1, r2, r3, l0, l1, l2, l3)
+		}
+		return out.String()
+	}
+	return line
+}
+
+func splitCubic(p0, p1, p2, p3 point, t float32) (l0, l1, l2, mid, r1, r2, r3 point) {
+	ab := lerpPoint(p0, p1, t)
+	bc := lerpPoint(p1, p2, t)
+	cd := lerpPoint(p2, p3, t)
+	abc := lerpPoint(ab, bc, t)
+	bcd := lerpPoint(bc, cd, t)
+	m := lerpPoint(abc, bcd, t)
+	return p0, ab, abc, m, bcd, cd, p3
+}
+
+func writeQuadPath(out *strings.Builder, p0, p1, p2, p3 point) {
+	fmt.Fprintf(out, "M %s %s L %s %s L %s %s L %s %s Z",
+		fmtCoord(p0.x), fmtCoord(p0.y), fmtCoord(p1.x), fmtCoord(p1.y),
+		fmtCoord(p2.x), fmtCoord(p2.y), fmtCoord(p3.x), fmtCoord(p3.y))
+}
+
+func writeBowedPath(out *strings.Builder, a0, a1, a2, a3, b0, b1, b2, b3 point) {
+	fmt.Fprintf(out, "M %s %s C %s %s %s %s %s %s L %s %s C %s %s %s %s %s %s Z",
+		fmtCoord(a0.x), fmtCoord(a0.y), fmtCoord(a1.x), fmtCoord(a1.y),
+		fmtCoord(a2.x), fmtCoord(a2.y), fmtCoord(a3.x), fmtCoord(a3.y),
+		fmtCoord(b0.x), fmtCoord(b0.y), fmtCoord(b1.x), fmtCoord(b1.y),
+		fmtCoord(b2.x), fmtCoord(b2.y), fmtCoord(b3.x), fmtCoord(b3.y))
+}
+
+func fmtCoord(v float32) string {
+	return strconv.FormatFloat(float64(v), 'f', -1, 32)
+}
+
+func (s *ProgressiveSession) drawPartialPressure(ctx context.Context, dst *image.RGBA64, entry ProgressiveEntry, p, alphaScale float64) error {
+	geom, err := s.getGeom(entry.Key, entry.Mark, entry.Op)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+	}
+	pts := geom.pressurePoints
+	if len(pts) == 0 {
+		return nil
+	}
+	maxWidth := entry.Mark.Pressure.MaxWidth
+	var path strings.Builder
+	if len(pts) == 1 || geom.pressureTotal == 0 {
+		radius := pts[0][2] * maxWidth / 2 * p
+		if radius <= 0 {
+			return nil
+		}
+		appendPressureCircle(&path, pts[0], radius)
+	} else {
+		lo, hi := 0.0, p*geom.pressureTotal
+		if entry.Reverse {
+			lo, hi = (1-p)*geom.pressureTotal, geom.pressureTotal
+		}
+		sliced := slicePressurePolyline(pts, geom.pressureCumLen, lo, hi)
+		if len(sliced) == 0 {
+			return nil
+		}
+		radii := make([]float64, len(sliced))
+		for i, sp := range sliced {
+			radii[i] = sp[2] * maxWidth / 2
+			if radii[i] > 0 {
+				appendPressureCircle(&path, sp, radii[i])
+			}
+		}
+		for i := 1; i < len(sliced); i++ {
+			appendPressureSweep(&path, sliced[i-1], sliced[i], radii[i-1], radii[i])
+		}
+	}
+	if path.Len() == 0 {
+		return nil
+	}
+	partialOp := entry.Op
+	partialOp.Path = path.String()
+	partialOp.Stroke = 0
+	return s.rasterizeAndBlendOp(ctx, dst, partialOp, alphaScale)
+}
+
+func slicePressurePolyline(pts []PressureSample, cumLen []float64, lo, hi float64) []PressureSample {
+	if len(pts) == 0 || hi <= lo {
+		return nil
+	}
+	out := make([]PressureSample, 0, len(pts))
+	appendUnique := func(sample PressureSample) {
+		if len(out) == 0 || out[len(out)-1] != sample {
+			out = append(out, sample)
+		}
+	}
+	for i := 1; i < len(pts); i++ {
+		segStart, segEnd := cumLen[i-1], cumLen[i]
+		if segEnd <= lo {
+			continue
+		}
+		if segStart >= hi {
+			break
+		}
+		segLen := segEnd - segStart
+		a := max(lo, segStart)
+		b := min(hi, segEnd)
+		if segLen == 0 {
+			appendUnique(pts[i-1])
+			continue
+		}
+		t0 := (a - segStart) / segLen
+		t1 := (b - segStart) / segLen
+		appendUnique(lerpPressure(pts[i-1], pts[i], t0))
+		appendUnique(lerpPressure(pts[i-1], pts[i], t1))
+	}
+	return out
+}
+
+func lerpPressure(a, b PressureSample, t float64) PressureSample {
+	return PressureSample{
+		a[0] + t*(b[0]-a[0]),
+		a[1] + t*(b[1]-a[1]),
+		a[2] + t*(b[2]-a[2]),
+	}
+}
+
+func (s *ProgressiveSession) drawPartialStroke(ctx context.Context, dst *image.RGBA64, key string, op Operation, p, alphaScale float64, reverse bool) error {
+	rgb, err := paintRGB(op)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	geom, err := s.getGeom(key, Mark{}, op)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	size := dst.Bounds().Size()
+	clip, err := s.pass.operationClip(ctx, size, op)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	scaleF := float32(max(1, s.pass.scale))
+	radius := op.Stroke * scaleF / 2
+	if radius <= 0 {
+		return nil
+	}
+
+	s.pass.raster.Reset(size.X, size.Y)
+	if geom.totalLen == 0 {
+		dotR := radius * float32(p)
+		if dotR > 0 {
+			for _, c := range geom.contours {
+				if len(c.points) > 0 {
+					disc(&s.pass.raster, c.points[0].mul(scaleF), dotR)
+				}
+			}
+		}
+	} else {
+		lo, hi := 0.0, p*geom.totalLen
+		if reverse {
+			lo, hi = (1-p)*geom.totalLen, geom.totalLen
+		}
+		for _, c := range geom.contours {
+			if len(c.points) == 0 {
+				continue
+			}
+			if len(c.points) == 1 {
+				if c.offset >= lo && c.offset <= hi {
+					disc(&s.pass.raster, c.points[0].mul(scaleF), radius)
+				}
+				continue
+			}
+			if c.offset+c.length < lo || c.offset > hi {
+				continue
+			}
+			started := false
+			for i := 1; i < len(c.points); i++ {
+				segStart := c.offset + c.cumLen[i-1]
+				segEnd := c.offset + c.cumLen[i]
+				if segEnd < lo {
+					continue
+				}
+				if segStart > hi {
+					break
+				}
+				segLen := segEnd - segStart
+				u, v := c.points[i-1], c.points[i]
+				if segLen == 0 {
+					if !started {
+						disc(&s.pass.raster, u.mul(scaleF), radius)
+						started = true
+					}
+					continue
+				}
+				a := max(lo, segStart)
+				b := min(hi, segEnd)
+				if b < a {
+					continue
+				}
+				t0 := float32((a - segStart) / segLen)
+				t1 := float32((b - segStart) / segLen)
+				p0 := lerpPoint(u, v, t0).mul(scaleF)
+				p1 := lerpPoint(u, v, t1).mul(scaleF)
+				if !started {
+					disc(&s.pass.raster, p0, radius)
+					started = true
+				}
+				strokeEdge(&s.pass.raster, p0, p1, radius)
+			}
+		}
+	}
+
+	samples := s.pass.raster.Coverage16()
+	r, g, b := rgbTo16(rgb)
+	opacity := op.opacity()
+	if alphaScale < 1 {
+		opacity = mul16(opacity, scaleQ16(alphaScale))
+	}
+	return blendCoverageSamples(ctx, dst, samples, clip, r, g, b, opacity)
+}
+
+func (s *ProgressiveSession) drawGuide(ctx context.Context, dst *image.RGBA64, g GuideProgress) error {
+	opac := clamp01(g.Opacity)
+	p := clamp01(g.Progress)
+	if opac <= 0 || p <= 0 {
+		return nil
+	}
+	colorHex := g.Color
+	if colorHex == "" {
+		colorHex = defaultGuideColor
+	}
+	opacQ16 := scaleQ16(opac)
+	if opacQ16 == 0 {
+		return nil
+	}
+	// Keep op at full opacity so cached guide mask is reused across fade-out frames.
+	op := Operation{
+		ID:     fmt.Sprintf("guide-%d", g.Index),
+		Path:   g.Guide.Path,
+		Color:  colorHex,
+		Stroke: g.Guide.Stroke,
+	}
+	key := fmt.Sprintf("\x01guide:%d", g.Index)
+	if g.Guide.Stroke > 0 {
+		if p >= 1 {
+			mask, err := s.markMask(ctx, key, op)
+			if err != nil {
+				return err
+			}
+			blendMaskScaled(dst, mask, opacQ16)
+			return nil
+		}
+		return s.drawPartialStroke(ctx, dst, key, op, p, opac, false)
+	}
+	// Filled composition guide: draw along its principal axis.
+	mask, err := s.markMask(ctx, key, op)
+	if err != nil {
+		return err
+	}
+	if p >= 1 {
+		blendMaskScaled(dst, mask, opacQ16)
+		return nil
+	}
+	return blendMaskModulated(ctx, dst, mask, p, opac, RevealContour, 0, true, false)
+}
+
+func (s *ProgressiveSession) rasterizeAndBlendOp(ctx context.Context, dst *image.RGBA64, op Operation, alphaScale float64) error {
+	rgb, err := paintRGB(op)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	size := dst.Bounds().Size()
+	clip, err := s.pass.operationClip(ctx, size, op)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	segments, err := s.pass.parsePath(op.Path, op.Stroke > 0)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	stroke := op.Stroke * float32(max(1, s.pass.scale))
+	samples := rasterizeCoverage(&s.pass.raster, size, segments, stroke)
+	r, g, b := rgbTo16(rgb)
+	opacity := op.opacity()
+	if alphaScale < 1 {
+		opacity = mul16(opacity, scaleQ16(alphaScale))
+	}
+	return blendCoverageSamples(ctx, dst, samples, clip, r, g, b, opacity)
+}
+
+func blendCoverageSamples(ctx context.Context, dst *image.RGBA64, samples []uint32, clip *image.Alpha16, r, g, b, opacity uint16) error {
+	if opacity == 0 {
+		return nil
+	}
+	size := dst.Bounds().Size()
+	area := image.Rectangle{Max: size}
+	if clip != nil {
+		area = area.Intersect(clip.Rect)
+	}
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		start := y * size.X
+		row := samples[start+area.Min.X : start+area.Max.X]
+		var clipRow []byte
+		if clip != nil {
+			clipStart := clip.PixOffset(area.Min.X, y)
+			clipRow = clip.Pix[clipStart : clipStart+2*len(row)]
+		}
+		for i, sample := range row {
+			a := uint16(sample)
+			if a == 0 {
+				continue
+			}
+			if clipRow != nil {
+				a = mul16(a, binary.BigEndian.Uint16(clipRow[2*i:2*i+2]))
+			}
+			if opacity != 65535 {
+				a = mul16(a, opacity)
+			}
+			if a != 0 {
+				blendPixel(dst, area.Min.X+i, y, r, g, b, a)
+			}
+		}
+	}
+	return ctx.Err()
+}
+
+func (s *ProgressiveSession) markMask(ctx context.Context, key string, op Operation) (*cachedMarkMask, error) {
+	if key != "" {
+		if cached := s.markMasks[key]; cached.matches(op) {
+			return cached, nil
+		}
+	}
+	rgb, err := paintRGB(op)
+	if err != nil {
+		return nil, err
+	}
+	size := s.workCanvas.Bounds().Size()
+	clip, err := s.pass.operationClip(ctx, size, op)
+	if err != nil {
+		return nil, err
+	}
+	segments, err := s.pass.parsePath(op.Path, op.Stroke > 0)
+	if err != nil {
+		return nil, err
+	}
+	stroke := op.Stroke * float32(max(1, s.pass.scale))
+	samples := rasterizeCoverage(&s.pass.raster, size, segments, stroke)
+	opacity := op.opacity()
+	r, g, b := rgbTo16(rgb)
+
+	area := image.Rectangle{Max: size}
+	if clip != nil {
+		area = area.Intersect(clip.Rect)
+	}
+
+	left, top, right, bottom := area.Max.X, area.Max.Y, area.Min.X, area.Min.Y
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		start := y * size.X
+		row := samples[start+area.Min.X : start+area.Max.X]
+		var clipRow []byte
+		if clip != nil {
+			clipStart := clip.PixOffset(area.Min.X, y)
+			clipRow = clip.Pix[clipStart : clipStart+2*len(row)]
+		}
+		for i, sample := range row {
+			a := uint16(sample)
+			if a == 0 {
+				continue
+			}
+			if clipRow != nil {
+				a = mul16(a, binary.BigEndian.Uint16(clipRow[2*i:2*i+2]))
+			}
+			if opacity != 65535 {
+				a = mul16(a, opacity)
+			}
+			if a != 0 {
+				x := area.Min.X + i
+				left = min(left, x)
+				right = max(right, x+1)
+				top = min(top, y)
+				bottom = max(bottom, y+1)
+			}
+		}
+	}
+
+	var compact *image.Alpha16
+	if left >= right || top >= bottom {
+		compact = image.NewAlpha16(image.Rectangle{})
+	} else {
+		compact = image.NewAlpha16(image.Rect(left, top, right, bottom))
+		for y := top; y < bottom; y++ {
+			start := y * size.X
+			row := samples[start+left : start+right]
+			var clipRow []byte
+			if clip != nil {
+				clipStart := clip.PixOffset(left, y)
+				clipRow = clip.Pix[clipStart : clipStart+2*len(row)]
+			}
+			dstRow := compact.Pix[compact.PixOffset(left, y) : compact.PixOffset(left, y)+2*len(row)]
+			for i, sample := range row {
+				a := uint16(sample)
+				if a == 0 {
+					continue
+				}
+				if clipRow != nil {
+					a = mul16(a, binary.BigEndian.Uint16(clipRow[2*i:2*i+2]))
+				}
+				if opacity != 65535 {
+					a = mul16(a, opacity)
+				}
+				binary.BigEndian.PutUint16(dstRow[2*i:2*i+2], a)
+			}
+		}
+	}
+
+	m := &cachedMarkMask{
+		mask:           compact,
+		r:              r,
+		g:              g,
+		b:              b,
+		color:          op.Color,
+		opacity:        opacity,
+		stroke:         op.Stroke,
+		path:           op.Path,
+		clipPath:       op.ClipPath,
+		occlusionPaths: slices.Clone(op.OcclusionPaths),
+	}
+	computeMaskGeometry(m)
+
+	if key != "" {
+		if prev := s.markMasks[key]; prev != nil {
+			s.maskBytes -= len(prev.mask.Pix)
+		}
+		if s.maskBytes+len(compact.Pix) > maxCachedMarkBytes {
+			clear(s.markMasks)
+			s.maskBytes = 0
+		}
+		s.markMasks[key] = m
+		s.maskBytes += len(compact.Pix)
+	}
+	return m, nil
+}
+
+func computeMaskGeometry(m *cachedMarkMask) {
+	rect := m.mask.Rect
+	if rect.Empty() {
+		m.axisX, m.axisY = 1, 0
+		return
+	}
+	var sumW, sumX, sumY float64
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		rowStart := m.mask.PixOffset(rect.Min.X, y)
+		row := m.mask.Pix[rowStart : rowStart+rect.Dx()*2]
+		for i := range rect.Dx() {
+			a := binary.BigEndian.Uint16(row[2*i : 2*i+2])
+			if a == 0 {
+				continue
+			}
+			w := float64(a)
+			sumW += w
+			sumX += w * float64(rect.Min.X+i)
+			sumY += w * float64(y)
+		}
+	}
+	if sumW == 0 {
+		m.axisX, m.axisY = 1, 0
+		return
+	}
+	m.cx = sumX / sumW
+	m.cy = sumY / sumW
+
+	var cxx, cyy, cxy, maxR2 float64
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		rowStart := m.mask.PixOffset(rect.Min.X, y)
+		row := m.mask.Pix[rowStart : rowStart+rect.Dx()*2]
+		dy := float64(y) - m.cy
+		for i := range rect.Dx() {
+			a := binary.BigEndian.Uint16(row[2*i : 2*i+2])
+			if a == 0 {
+				continue
+			}
+			dx := float64(rect.Min.X+i) - m.cx
+			w := float64(a)
+			cxx += w * dx * dx
+			cyy += w * dy * dy
+			cxy += w * dx * dy
+			if r2 := dx*dx + dy*dy; r2 > maxR2 {
+				maxR2 = r2
+			}
+		}
+	}
+	m.maxR = math.Sqrt(maxR2)
+	angle := 0.5 * math.Atan2(2*cxy, cxx-cyy)
+	ax, ay := math.Cos(angle), math.Sin(angle)
+	// Orient deterministically top-to-bottom, or left-to-right when horizontal.
+	if ay < -1e-6 || (math.Abs(ay) <= 1e-6 && ax < 0) {
+		ax, ay = -ax, -ay
+	}
+	m.axisX, m.axisY = ax, ay
+
+	minP, maxP := math.Inf(1), math.Inf(-1)
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		rowStart := m.mask.PixOffset(rect.Min.X, y)
+		row := m.mask.Pix[rowStart : rowStart+rect.Dx()*2]
+		for i := range rect.Dx() {
+			if binary.BigEndian.Uint16(row[2*i:2*i+2]) == 0 {
+				continue
+			}
+			proj := float64(rect.Min.X+i)*ax + float64(y)*ay
+			if proj < minP {
+				minP = proj
+			}
+			if proj > maxP {
+				maxP = proj
+			}
+		}
+	}
+	if !math.IsInf(minP, 1) {
+		m.axisMin, m.axisMax = minP, maxP
+	}
+}
+
+func blendMaskFull(dst *image.RGBA64, m *cachedMarkMask) {
+	rect := m.mask.Rect
+	if rect.Empty() {
+		return
+	}
+	w := rect.Dx()
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		rowStart := m.mask.PixOffset(rect.Min.X, y)
+		row := m.mask.Pix[rowStart : rowStart+w*2]
+		for i := range w {
+			a := binary.BigEndian.Uint16(row[2*i : 2*i+2])
+			if a != 0 {
+				blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, a)
+			}
+		}
+	}
+}
+
+func blendMaskScaled(dst *image.RGBA64, m *cachedMarkMask, scale uint16) {
+	rect := m.mask.Rect
+	if rect.Empty() || scale == 0 {
+		return
+	}
+	if scale == 65535 {
+		blendMaskFull(dst, m)
+		return
+	}
+	w := rect.Dx()
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		rowStart := m.mask.PixOffset(rect.Min.X, y)
+		row := m.mask.Pix[rowStart : rowStart+w*2]
+		for i := range w {
+			a := binary.BigEndian.Uint16(row[2*i : 2*i+2])
+			if a != 0 {
+				if sa := mul16(a, scale); sa != 0 {
+					blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, sa)
+				}
+			}
+		}
+	}
+}
+
+func blendMaskModulated(ctx context.Context, dst *image.RGBA64, m *cachedMarkMask, p, alphaScale float64, style RevealStyle, wipeAngleDeg float64, autoAngle, reverse bool) error {
+	rect := m.mask.Rect
+	if rect.Empty() {
+		return nil
+	}
+	if style == RevealRadial {
+		maxR := m.maxR
+		if maxR < 1e-6 {
+			blendMaskScaled(dst, m, scaleQ16(p*alphaScale))
+			return nil
+		}
+		feather := radialFeatherRatio * maxR
+		if feather < 1 {
+			feather = 1
+		}
+		w := rect.Dx()
+		for y := rect.Min.Y; y < rect.Max.Y; y++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			rowStart := m.mask.PixOffset(rect.Min.X, y)
+			row := m.mask.Pix[rowStart : rowStart+w*2]
+			dy := float64(y) - m.cy
+			for i := range w {
+				a := binary.BigEndian.Uint16(row[2*i : 2*i+2])
+				if a == 0 {
+					continue
+				}
+				dist := math.Hypot(float64(rect.Min.X+i)-m.cx, dy)
+				var factor float64
+				if !reverse {
+					edge := p * (maxR + feather)
+					factor = clamp01((edge - dist) / feather)
+				} else {
+					edge := (1 - p) * (maxR + feather)
+					factor = clamp01((dist - (edge - feather)) / feather)
+				}
+				if mod := scaleQ16(factor * alphaScale); mod != 0 {
+					if sa := mul16(a, mod); sa != 0 {
+						blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, sa)
+					}
+				}
+			}
+		}
+		return ctx.Err()
+	}
+
+	// Directional wipe or contour sweep.
+	featherRatio := wipeFeatherRatio
+	if style == RevealContour {
+		featherRatio = contourFeatherRatio
+	}
+	var dx, dy, minP, maxP float64
+	usePrincipal := style == RevealContour || (autoAngle && sanitizeFloat(wipeAngleDeg) == 0)
+	if usePrincipal {
+		dx, dy = m.axisX, m.axisY
+		minP, maxP = m.axisMin, m.axisMax
+	} else {
+		rad := sanitizeFloat(wipeAngleDeg) * math.Pi / 180
+		dx, dy = math.Cos(rad), math.Sin(rad)
+		minP, maxP = projectRectBounds(rect, dx, dy)
+	}
+	if reverse {
+		dx, dy = -dx, -dy
+		minP, maxP = -maxP, -minP
+	}
+
+	span := maxP - minP
+	if span < 1e-6 {
+		blendMaskScaled(dst, m, scaleQ16(p*alphaScale))
+		return nil
+	}
+	feather := featherRatio * span
+	if feather < 1 {
+		feather = 1
+	}
+	edge := minP + p*(span+feather)
+	w := rect.Dx()
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rowStart := m.mask.PixOffset(rect.Min.X, y)
+		row := m.mask.Pix[rowStart : rowStart+w*2]
+		baseProj := float64(y) * dy
+		for i := range w {
+			a := binary.BigEndian.Uint16(row[2*i : 2*i+2])
+			if a == 0 {
+				continue
+			}
+			proj := float64(rect.Min.X+i)*dx + baseProj
+			if proj >= edge {
+				continue
+			}
+			var factor float64
+			if proj <= edge-feather {
+				factor = 1
+			} else {
+				factor = (edge - proj) / feather
+			}
+			if mod := scaleQ16(factor * alphaScale); mod != 0 {
+				if sa := mul16(a, mod); sa != 0 {
+					blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, sa)
+				}
+			}
+		}
+	}
+	return ctx.Err()
+}
+
+func projectRectBounds(rect image.Rectangle, dx, dy float64) (minP, maxP float64) {
+	corners := [4][2]float64{
+		{float64(rect.Min.X), float64(rect.Min.Y)},
+		{float64(rect.Max.X - 1), float64(rect.Min.Y)},
+		{float64(rect.Min.X), float64(rect.Max.Y - 1)},
+		{float64(rect.Max.X - 1), float64(rect.Max.Y - 1)},
+	}
+	minP, maxP = math.Inf(1), math.Inf(-1)
+	for _, c := range corners {
+		p := c[0]*dx + c[1]*dy
+		if p < minP {
+			minP = p
+		}
+		if p > maxP {
+			maxP = p
+		}
+	}
+	return minP, maxP
+}
+
+func (s *ProgressiveSession) getGeom(key string, mark Mark, op Operation) (*cachedMarkGeom, error) {
+	if key != "" {
+		if g := s.markGeom[key]; g != nil && g.path == op.Path && g.stroke == op.Stroke &&
+			g.pressureBinding == op.PressureBinding && g.hatchBinding == op.HatchBinding {
+			return g, nil
+		}
+	}
+	g, err := buildMarkGeom(mark, op)
+	if err != nil {
+		return nil, err
+	}
+	if key != "" {
+		s.markGeom[key] = g
+	}
+	return g, nil
+}
+
+func buildMarkGeom(mark Mark, op Operation) (*cachedMarkGeom, error) {
+	g := &cachedMarkGeom{
+		path:            op.Path,
+		stroke:          op.Stroke,
+		pressureBinding: op.PressureBinding,
+		hatchBinding:    op.HatchBinding,
+	}
+	if mark.Hatch != nil && mark.OverridePath == "" && len(op.HatchSlots) > 0 {
+		g.hatchLines = strings.Split(op.Path, "\n")
+		return g, nil
+	}
+	if mark.Pressure != nil && mark.OverridePath == "" && mark.Pressure.Available() {
+		samples := mark.Pressure.Samples
+		if mark.Pressure.Sampling == PressureCubic {
+			var err error
+			samples, err = mark.Pressure.sampleCubics()
+			if err != nil {
+				return nil, err
+			}
+		}
+		pts := simplifyPressure(samples)
+		cum := make([]float64, len(pts))
+		var total float64
+		for i := 1; i < len(pts); i++ {
+			total += math.Hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1])
+			cum[i] = total
+		}
+		g.pressurePoints = pts
+		g.pressureCumLen = cum
+		g.pressureTotal = total
+		return g, nil
+	}
+	segments, err := parseContours(op.Path, op.Stroke > 0)
+	if err != nil {
+		return nil, err
+	}
+	g.contours, g.totalLen = flattenContours(segments)
+	return g, nil
+}
+
+// flattenContours expands M/L/Q/C/Z into polylines identically to strokeContours.
+func flattenContours(segments []segment) ([]flatContour, float64) {
+	var contours []flatContour
+	var cur *flatContour
+	var start, pen point
+	var total float64
+
+	pushPoint := func(p point) {
+		if cur == nil {
+			return
+		}
+		prev := cur.points[len(cur.points)-1]
+		segLen := math.Hypot(float64(p.x-prev.x), float64(p.y-prev.y))
+		cur.length += segLen
+		cur.points = append(cur.points, p)
+		cur.cumLen = append(cur.cumLen, cur.length)
+	}
+
+	for _, seg := range segments {
+		a, b, c := seg.points[0], seg.points[1], seg.points[2]
+		switch seg.kind {
+		case "M":
+			if cur != nil {
+				total += cur.length
+			}
+			contours = append(contours, flatContour{
+				points: []point{a},
+				cumLen: []float64{0},
+				offset: total,
+			})
+			cur = &contours[len(contours)-1]
+			start, pen = a, a
+		case "L":
+			pushPoint(a)
+			pen = a
+		case "Q", "C":
+			from := pen
+			const steps = 32
+			for i := 1; i <= steps; i++ {
+				t := float32(i) / steps
+				s := 1 - t
+				p := from.mul(s * s).add(a.mul(2 * s * t)).add(b.mul(t * t))
+				if seg.kind == "C" {
+					p = from.mul(s * s * s).add(a.mul(3 * s * s * t)).add(b.mul(3 * s * t * t)).add(c.mul(t * t * t))
+				}
+				pushPoint(p)
+				pen = p
+			}
+		case "Z":
+			pushPoint(start)
+			pen = start
+		}
+	}
+	if cur != nil {
+		total += cur.length
+	}
+	return contours, total
+}
+
+// MeasureOperation computes document-space bounding box, length, area, aspect ratio,
+// principal angle, and sub-element count for timeline choreography and pacing.
+func MeasureOperation(mark Mark, op Operation) (MarkMetrics, error) {
+	if op.isDryStamp() {
+		return measureDry(mark, op), nil
+	}
+	if mark.Pressure != nil && mark.OverridePath == "" && mark.Pressure.Available() {
+		g, err := buildMarkGeom(mark, op)
+		if err != nil {
+			return MarkMetrics{}, err
+		}
+		pts := make([]point, len(g.pressurePoints))
+		for i, sp := range g.pressurePoints {
+			pts[i] = point{float32(sp[0]), float32(sp[1])}
+		}
+		halfW := mark.Pressure.MaxWidth / 2
+		bounds := pointsBounds(pts, halfW)
+		aspect, angle := pointsPCA(pts)
+		area := g.pressureTotal * mark.Pressure.MaxWidth
+		if area == 0 && len(pts) > 0 {
+			r := g.pressurePoints[0][2] * halfW
+			area = math.Pi * r * r
+		}
+		return MarkMetrics{
+			Bounds:      bounds,
+			ArcLength:   g.pressureTotal,
+			Area:        area,
+			AspectRatio: aspect,
+			MajorAngle:  angle,
+			SubCount:    len(pts),
+		}, nil
+	}
+
+	segments, err := parseContours(op.Path, op.Stroke > 0)
+	if err != nil {
+		return MarkMetrics{}, err
+	}
+	contours, totalLen := flattenContours(segments)
+	allPts := make([]point, 0, len(segments)*2)
+	var polyArea float64
+	for _, c := range contours {
+		allPts = append(allPts, c.points...)
+		if op.Stroke == 0 && len(c.points) >= 3 {
+			polyArea += math.Abs(polygonSignedArea(c.points))
+		}
+	}
+	pad := float64(op.Stroke) / 2
+	bounds := pointsBounds(allPts, pad)
+	aspect, angle := pointsPCA(allPts)
+
+	subCount := len(contours)
+	arcLen := totalLen
+	area := polyArea
+	if mark.Hatch != nil && mark.OverridePath == "" && len(op.HatchSlots) > 0 {
+		subCount = len(op.HatchSlots)
+		arcLen = totalLen / 2
+		if area == 0 {
+			area = float64(bounds.Dx() * bounds.Dy())
+		}
+	} else if op.Stroke > 0 {
+		area = totalLen * float64(op.Stroke)
+		if area == 0 {
+			r := float64(op.Stroke) / 2
+			area = math.Pi * r * r
+		}
+	} else if area == 0 {
+		area = float64(bounds.Dx() * bounds.Dy())
+	}
+
+	return MarkMetrics{
+		Bounds:      bounds,
+		ArcLength:   arcLen,
+		Area:        area,
+		AspectRatio: aspect,
+		MajorAngle:  angle,
+		SubCount:    subCount,
+	}, nil
+}
+
+func measureDry(mark Mark, op Operation) MarkMetrics {
+	grains := op.DryGrains
+	if len(grains) == 0 {
+		return MarkMetrics{AspectRatio: 1}
+	}
+	minX, minY := math.Inf(1), math.Inf(1)
+	maxX, maxY := math.Inf(-1), math.Inf(-1)
+	pts := make([]point, 0, len(grains))
+	var grainDiamSum float64
+	for _, g := range grains {
+		cx := float64(g.X) / dryGrid
+		cy := float64(g.Y) / dryGrid
+		rx := float64(max(g.Radius, g.RadiusX)) / dryGrid
+		ry := float64(max(g.Radius, g.RadiusY)) / dryGrid
+		r := math.Hypot(rx, ry)
+		if g.Angle == 0 {
+			minX, maxX = min(minX, cx-rx), max(maxX, cx+rx)
+			minY, maxY = min(minY, cy-ry), max(maxY, cy+ry)
+		} else {
+			minX, maxX = min(minX, cx-r), max(maxX, cx+r)
+			minY, maxY = min(minY, cy-r), max(maxY, cy+r)
+		}
+		pts = append(pts, point{float32(cx), float32(cy)})
+		grainDiamSum += 2 * max(rx, ry)
+	}
+	bounds := image.Rect(int(math.Floor(minX)), int(math.Floor(minY)), int(math.Ceil(maxX)), int(math.Ceil(maxY)))
+	arcLen := grainDiamSum
+	if mark.Dry != nil && len(mark.Dry.Centers) > 1 {
+		arcLen = 0
+		for i := 1; i < len(mark.Dry.Centers); i++ {
+			a, b := mark.Dry.Centers[i-1], mark.Dry.Centers[i]
+			arcLen += math.Hypot(b.X-a.X, b.Y-a.Y)
+		}
+	}
+	aspect, angle := pointsPCA(pts)
+	return MarkMetrics{
+		Bounds:      bounds,
+		ArcLength:   arcLen,
+		Area:        float64(bounds.Dx() * bounds.Dy()),
+		AspectRatio: aspect,
+		MajorAngle:  angle,
+		SubCount:    len(grains),
+	}
+}
+
+func pointsBounds(pts []point, pad float64) image.Rectangle {
+	if len(pts) == 0 {
+		return image.Rectangle{}
+	}
+	minX, minY := math.Inf(1), math.Inf(1)
+	maxX, maxY := math.Inf(-1), math.Inf(-1)
+	for _, p := range pts {
+		x, y := float64(p.x), float64(p.y)
+		if x < minX {
+			minX = x
+		}
+		if x > maxX {
+			maxX = x
+		}
+		if y < minY {
+			minY = y
+		}
+		if y > maxY {
+			maxY = y
+		}
+	}
+	return image.Rect(
+		int(math.Floor(minX-pad)),
+		int(math.Floor(minY-pad)),
+		int(math.Ceil(maxX+pad)),
+		int(math.Ceil(maxY+pad)),
+	)
+}
+
+func polygonSignedArea(pts []point) float64 {
+	if len(pts) < 3 {
+		return 0
+	}
+	var sum float64
+	for i := range len(pts) {
+		j := (i + 1) % len(pts)
+		sum += float64(pts[i].x)*float64(pts[j].y) - float64(pts[j].x)*float64(pts[i].y)
+	}
+	return sum / 2
+}
+
+func pointsPCA(pts []point) (aspect float64, angleDeg float64) {
+	n := float64(len(pts))
+	if n == 0 {
+		return 1, 0
+	}
+	var sumX, sumY float64
+	for _, p := range pts {
+		sumX += float64(p.x)
+		sumY += float64(p.y)
+	}
+	cx, cy := sumX/n, sumY/n
+	var cxx, cyy, cxy float64
+	for _, p := range pts {
+		dx := float64(p.x) - cx
+		dy := float64(p.y) - cy
+		cxx += dx * dx
+		cyy += dy * dy
+		cxy += dx * dy
+	}
+	cxx /= n
+	cyy /= n
+	cxy /= n
+	angle := 0.5 * math.Atan2(2*cxy, cxx-cyy) * 180 / math.Pi
+	tr := cxx + cyy
+	disc := math.Hypot(cxx-cyy, 2*cxy)
+	lam1 := 0.5 * (tr + disc)
+	lam2 := max(0, 0.5*(tr-disc))
+	if lam1 <= 1e-9 {
+		return 1, 0
+	}
+	if lam2 <= 1e-9 {
+		return 100, angle
+	}
+	aspect = math.Sqrt(lam1 / lam2)
+	if aspect < 1 || math.IsNaN(aspect) || math.IsInf(aspect, 0) {
+		aspect = 1
+	}
+	return aspect, angle
+}
+
+func lerpPoint(a, b point, t float32) point {
+	return point{a.x + t*(b.x-a.x), a.y + t*(b.y-a.y)}
+}
+
+func rgbTo16(rgb uint64) (uint16, uint16, uint16) {
+	return uint16(rgb>>16) * 257, uint16(rgb>>8&255) * 257, uint16(rgb&255) * 257
+}
+
+func clamp01(v float64) float64 {
+	if math.IsNaN(v) || v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 1
+	}
+	return v
+}
+
+func sanitizeFloat(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
+func scaleQ16(f float64) uint16 {
+	f = clamp01(f)
+	if f >= 1 {
+		return 65535
+	}
+	if f <= 0 {
+		return 0
+	}
+	return uint16(math.Round(f * 65535))
+}
