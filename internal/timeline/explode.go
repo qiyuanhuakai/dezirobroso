@@ -167,7 +167,6 @@ func (e *PlaybackEngine) ensureExplodeCache(ctx context.Context) error {
 	}
 
 	e.explodeFinal = finalImg
-	e.explodeFinalPremul, _ = nrgbaToPremul(finalImg)
 	e.explodeLayers = layers
 	e.explodeReady = true
 	return nil
@@ -558,15 +557,19 @@ func renderExplodeBand(
 			showFrame := tr.frameAlpha > 0.002
 			fa := float32(tr.frameAlpha)
 			wg := float32(tr.waveGlow)
+			layerCount := float64(max(len(layers), 1))
+			tintDensity := float32(min(1.0, 6.0/layerCount))
+			shadowDensity := float32(min(1.0, 7.0/layerCount))
 
 			// Border width in normalized card coordinates (~1.6px).
 			borderU := 1.6 * invW
-			// Subtle frosted glass backing + crisp silver-slate -> warm-gold border.
-			tintA := (0.055 + 0.045*wg) * fa
-			borderA := (0.48 + 0.40*wg) * fa
-			borderR := (0.56 + (0.95-0.56)*wg) * borderA
+			// Crystal-clear bright warm-white cel tint (scaled by layer count so 12-20 sheets stay vibrant)
+			// plus crisp silver-slate -> luminous warm-gold hairline border on wave pass.
+			tintA := (0.014 + 0.028*wg) * tintDensity * fa
+			borderA := (0.44 + 0.46*wg) * fa
+			borderR := (0.55 + (0.96-0.55)*wg) * borderA
 			borderG := (0.60 + (0.78-0.60)*wg) * borderA
-			borderB := (0.66 + (0.46-0.66)*wg) * borderA
+			borderB := (0.67 + (0.42-0.67)*wg) * borderA
 
 			// Downscale supersampling flag: when shrinking > 1.4x, 2x2 box keeps thin lines razor-sharp.
 			useSuper := (srcW*invW > 1.4) || (srcH/tr.hCard > 1.4)
@@ -575,8 +578,28 @@ func renderExplodeBand(
 				px := float64(x) + 0.5
 				off := x * 4
 
-				// 1. Soft drop shadow behind card.
-				if showFrame {
+				// Compute card coordinate inverse mapping first so exterior shadow never darkens the card interior.
+				dx := px - tr.cx
+				u := dx * invW
+				yScale := 1.0 + tr.persp*u
+				var v, invH, aaU, aaV float64
+				var edgeCov float32
+				insideCard := false
+				if yScale > 0.1 {
+					invH = 1.0 / (tr.hCard * yScale)
+					dy := py - tr.cy - dx*tr.shearY
+					v = dy * invH
+					aaU = (0.5 - math.Abs(u)) / invW
+					aaV = (0.5 - math.Abs(v)) / invH
+					if aaU > -0.5 && aaV > -0.5 {
+						edgeCov = float32(clampFloat(min(aaU+0.5, aaV+0.5), 0, 1))
+						insideCard = edgeCov > 0
+					}
+				}
+
+				// 1. Soft exterior drop shadow cast ONLY outside this cel card's interior,
+				// preventing dark gray accumulation across 12-20 overlapping transparent sheets.
+				if showFrame && edgeCov < 1 {
 					sdx := (px - tr.shadowDX) - tr.cx
 					su := sdx * invW
 					sScale := 1.0 + tr.persp*su
@@ -585,7 +608,7 @@ func renderExplodeBand(
 						sv := sdy / (tr.hCard * sScale)
 						duOut := math.Abs(su) - 0.5
 						dvOut := math.Abs(sv) - 0.5
-						if duOut < 0.06 && dvOut < 0.06 {
+						if duOut < 0.048 && dvOut < 0.048 {
 							var dist float64
 							if duOut > 0 && dvOut > 0 {
 								dist = math.Hypot(duOut, dvOut)
@@ -594,14 +617,14 @@ func renderExplodeBand(
 							} else if dvOut > 0 {
 								dist = dvOut
 							}
-							if dist < 0.055 {
-								k := 1.0 - dist/0.055
-								sa := float32(0.15*k*k) * fa
+							if dist < 0.045 {
+								k := 1.0 - dist/0.045
+								sa := float32(0.16*k*k) * shadowDensity * fa * (1 - edgeCov)
 								if sa > 0.001 {
 									inv := 1 - sa
-									rowBuf[off] = 0.11*sa + rowBuf[off]*inv
-									rowBuf[off+1] = 0.12*sa + rowBuf[off+1]*inv
-									rowBuf[off+2] = 0.17*sa + rowBuf[off+2]*inv
+									rowBuf[off] = 0.10*sa + rowBuf[off]*inv
+									rowBuf[off+1] = 0.11*sa + rowBuf[off+1]*inv
+									rowBuf[off+2] = 0.16*sa + rowBuf[off+2]*inv
 									rowBuf[off+3] = sa + rowBuf[off+3]*inv
 								}
 							}
@@ -609,41 +632,21 @@ func renderExplodeBand(
 					}
 				}
 
-				// 2. Card coordinate inverse mapping.
-				dx := px - tr.cx
-				u := dx * invW
-				yScale := 1.0 + tr.persp*u
-				if yScale <= 0.1 {
-					continue
-				}
-				invH := 1.0 / (tr.hCard * yScale)
-				dy := py - tr.cy - dx*tr.shearY
-				v := dy * invH
-
-				// Anti-aliased card boundary coverage (1px feather).
-				distU := 0.5 - math.Abs(u)
-				distV := 0.5 - math.Abs(v)
-				aaU := distU / invW
-				aaV := distV / invH
-				if aaU <= -0.5 || aaV <= -0.5 {
-					continue
-				}
-				edgeCov := float32(clampFloat(min(aaU+0.5, aaV+0.5), 0, 1))
-				if edgeCov <= 0 {
+				if !insideCard {
 					continue
 				}
 
-				// 3. Delicate frosted cel sheet backing.
-				if showFrame && tintA > 0.001 {
+				// 2. Crystal-clear subtle bright cel sheen.
+				if showFrame && tintA > 0.0005 {
 					ta := tintA * edgeCov
 					inv := 1 - ta
-					rowBuf[off] = 0.99*ta + rowBuf[off]*inv
-					rowBuf[off+1] = 0.985*ta + rowBuf[off+1]*inv
-					rowBuf[off+2] = 0.965*ta + rowBuf[off+2]*inv
+					rowBuf[off] = 1.0*ta + rowBuf[off]*inv
+					rowBuf[off+1] = 0.996*ta + rowBuf[off+1]*inv
+					rowBuf[off+2] = 0.985*ta + rowBuf[off+2]*inv
 					rowBuf[off+3] = ta + rowBuf[off+3]*inv
 				}
 
-				// 4. Bilinear-sampled layer artwork (skipping empty regions outside tight bounds).
+				// 3. Bilinear-sampled layer artwork (skipping empty regions outside tight bounds).
 				sx := (u+0.5)*srcW - 0.5
 				sy := (v+0.5)*srcH - 0.5
 				if sx >= bMinX && sx <= bMaxX && sy >= bMinY && sy <= bMaxY {
@@ -670,8 +673,10 @@ func renderExplodeBand(
 					}
 				}
 
-				// 5. Crisp anti-aliased cel hairline border on top of sheet edge.
+				// 4. Crisp anti-aliased cel hairline border on top of sheet edge.
 				if showFrame {
+					distU := 0.5 - math.Abs(u)
+					distV := 0.5 - math.Abs(v)
 					borderV := 1.6 * invH
 					if distU < borderU || distV < borderV {
 						innerCov := float32(clampFloat(min((borderU-distU)/invW+0.5, 1), 0, 1))

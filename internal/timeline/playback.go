@@ -54,10 +54,9 @@ type PlaybackEngine struct {
 	session     *pilot.ProgressiveSession
 
 	// Lazy cache for post-painting 2.5D exploded-layer outro (cleared on ResetCache).
-	explodeReady       bool
-	explodeFinal       *image.NRGBA
-	explodeFinalPremul []uint8
-	explodeLayers      []explodedLayer
+	explodeReady  bool
+	explodeFinal  *image.NRGBA
+	explodeLayers []explodedLayer
 }
 
 // NewPlaybackEngine creates a PlaybackEngine bound to proj and tl with reusable session caching.
@@ -180,7 +179,6 @@ func (e *PlaybackEngine) ResetCache() {
 	e.session.ResetCache()
 	e.explodeReady = false
 	e.explodeFinal = nil
-	e.explodeFinalPremul = nil
 	e.explodeLayers = nil
 }
 

@@ -478,6 +478,11 @@ func ApplyExplode(tl *Timeline, cfg *ExplodeConfig) error {
 	if tl == nil {
 		return errors.New("E_SCHEMA: timeline is required")
 	}
+	if cfg != nil {
+		if err := cfg.Validate(); err != nil {
+			return err
+		}
+	}
 	// Strip any prior layer_explode stage so ApplyExplode is idempotent.
 	paintEnd := tl.PaintEndMS()
 	filtered := tl.Stages[:0]
@@ -491,15 +496,7 @@ func ApplyExplode(tl *Timeline, cfg *ExplodeConfig) error {
 	tl.Explode = nil
 
 	if cfg == nil || cfg.DurationMS <= 0 {
-		if cfg != nil {
-			if err := cfg.Validate(); err != nil {
-				return err
-			}
-		}
 		return tl.Validate()
-	}
-	if err := cfg.Validate(); err != nil {
-		return err
 	}
 	cp := cloneExplodeConfig(cfg)
 	if cp.Style == "" {
@@ -555,7 +552,14 @@ func (tl Timeline) CueSheet() CueSheet {
 		dur := tl.Explode.DurationMS
 		hold := tl.Explode.ResolvedHoldFinalMS()
 		active := max(dur-hold, 1)
-		peakMS := startMS + int64(float64(active)*0.28)
+		expandRatio := 0.30
+		holdEndRatio := 0.96
+		if tl.Explode.ShouldReassemble() {
+			expandRatio = 0.31
+			holdEndRatio = 0.78
+		}
+		peakMS := startMS + int64(float64(active)*expandRatio)
+		reassembleMS := startMS + int64(float64(active)*holdEndRatio)
 		cues = append(cues,
 			CueMarker{
 				ID:          "explode_start",
@@ -570,12 +574,11 @@ func (tl Timeline) CueSheet() CueSheet {
 				Kind:        "explode_subcue",
 				Label:       "拆层展开峰值",
 				TimeMS:      peakMS,
-				EndMS:       startMS + int64(float64(active)*0.72),
+				EndMS:       reassembleMS,
 				NormalizedT: normAt(peakMS),
 			},
 		)
 		if tl.Explode.ShouldReassemble() {
-			reassembleMS := startMS + int64(float64(active)*0.72)
 			cues = append(cues, CueMarker{
 				ID:          "explode_reassemble",
 				Kind:        "explode_subcue",
