@@ -168,27 +168,42 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		}
 	}
 
-	// Build active phase list and allocate time cleanly across non-empty phases.
+	// Build active phase list and allocate time adaptively by blending artistic base weight (35%)
+	// with actual stroke density/complexity demand (65%).
 	paintBudget := totalDuration - holdFinal
 	if paintBudget < 0 {
 		paintBudget = 0
 	}
 
-	var activePhases []phaseSpec
-	var weightSum float64
+	var guideHideMS int64
+	if includeGuides && paintBudget > 0 {
+		// Crisp guide dissolve (~2% of paint budget, clamped to 400..700ms) instead of a multi-second stall.
+		guideHideMS = int64(math.Round(float64(paintBudget) * 0.02))
+		if guideHideMS < 400 {
+			guideHideMS = 400
+		}
+		if guideHideMS > 700 {
+			guideHideMS = 700
+		}
+		if maxHide := paintBudget / 4; maxHide > 0 && guideHideMS > maxHide {
+			guideHideMS = maxHide
+		}
+	}
+	drawBudget := paintBudget - guideHideMS
+	if drawBudget < 0 {
+		drawBudget = 0
+	}
+
+	var drawPhases []phaseSpec
 	for _, spec := range composedPhases {
 		if spec.id == "reveal" {
-			if includeGuides {
-				activePhases = append(activePhases, spec)
-				weightSum += spec.weight
-			}
 			continue
 		}
 		if len(buckets[spec.id]) > 0 {
-			activePhases = append(activePhases, spec)
-			weightSum += spec.weight
+			drawPhases = append(drawPhases, spec)
 		}
 	}
+	phaseDurations := allocatePhaseDurations(drawPhases, buckets, drawBudget)
 
 	tl := Timeline{
 		Format:          Format,
@@ -210,41 +225,16 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		return fmt.Sprintf("ev-%04d-%s", eventNum, prefix)
 	}
 
-	var revealStageStart int64 = paintBudget
-	hasRevealStage := false
-
-	for i, spec := range activePhases {
-		var phaseEnd int64
-		if i == len(activePhases)-1 {
-			phaseEnd = paintBudget
-		} else {
-			share := int64(math.Round(float64(paintBudget) * (spec.weight / weightSum)))
-			phaseEnd = min(paintBudget, cursorMS+max(share, 1))
-		}
+	for i, spec := range drawPhases {
 		phaseStart := cursorMS
+		var phaseEnd int64
+		if i == len(drawPhases)-1 {
+			phaseEnd = drawBudget
+		} else {
+			phaseEnd = min(drawBudget, phaseStart+phaseDurations[i])
+		}
 		if phaseEnd < phaseStart {
 			phaseEnd = phaseStart
-		}
-
-		if spec.id == "reveal" {
-			revealStageStart = phaseStart
-			hasRevealStage = true
-			tl.Events = append(tl.Events, TimelineEvent{
-				ID:      nextEventID("guide-hide"),
-				Kind:    EventGuideHide,
-				StageID: "reveal",
-				StartMS: phaseStart,
-				EndMS:   phaseEnd,
-				Easing:  EasingEaseInOut,
-			})
-			tl.Stages = append(tl.Stages, TimelineStage{
-				ID:      "reveal",
-				Label:   spec.label,
-				StartMS: phaseStart,
-				EndMS:   totalDuration,
-			})
-			cursorMS = phaseEnd
-			continue
 		}
 
 		items := buckets[spec.id]
@@ -252,16 +242,8 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		if spec.id == "guides" || len(items) <= 1 {
 			phaseOverlap = min(phaseOverlap, 0.08)
 		}
-		var minDurMS int64
-		if spec.id != "guides" && phaseOverlap > 0 {
-			// Ensure even small ornaments/stars/petals animate smoothly over a noticeable multi-frame span (~280ms)
-			// rather than blinking in over 1-2 frames, while staying strictly within [phaseStart, phaseEnd].
-			minDurMS = min(int64(280), (phaseEnd-phaseStart)/2)
-			if len(items) <= 2 {
-				minDurMS = min(int64(280), phaseEnd-phaseStart)
-			}
-		}
-		scheduled := scheduleItemsWithMinDuration(items, phaseStart, phaseEnd, phaseOverlap, minDurMS)
+		allowFloor := spec.id != "guides" && phaseOverlap > 0
+		scheduled := scheduleItemsRhythmic(items, phaseStart, phaseEnd, phaseOverlap, allowFloor)
 		for _, sc := range scheduled {
 			ev := TimelineEvent{
 				ID:          nextEventID(sc.item.stageID),
@@ -287,14 +269,31 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		cursorMS = phaseEnd
 	}
 
-	if !hasRevealStage && (holdFinal > 0 || len(tl.Stages) == 0) {
-		if revealStageStart < cursorMS {
-			revealStageStart = cursorMS
+	if includeGuides {
+		hideStart := cursorMS
+		hideEnd := paintBudget
+		if hideEnd < hideStart {
+			hideEnd = hideStart
 		}
+		tl.Events = append(tl.Events, TimelineEvent{
+			ID:      nextEventID("guide-hide"),
+			Kind:    EventGuideHide,
+			StageID: "reveal",
+			StartMS: hideStart,
+			EndMS:   hideEnd,
+			Easing:  EasingEaseInOut,
+		})
+		tl.Stages = append(tl.Stages, TimelineStage{
+			ID:      "reveal",
+			Label:   "隐藏辅助线与成图展示",
+			StartMS: hideStart,
+			EndMS:   totalDuration,
+		})
+	} else if holdFinal > 0 || len(tl.Stages) == 0 {
 		tl.Stages = append(tl.Stages, TimelineStage{
 			ID:      "reveal",
 			Label:   "成图展示",
-			StartMS: revealStageStart,
+			StartMS: cursorMS,
 			EndMS:   totalDuration,
 		})
 	}
@@ -314,16 +313,112 @@ type scheduledWindow struct {
 	endMS   int64
 }
 
-func scheduleItems(items []scheduledItem, startMS, endMS int64, overlap float64) []scheduledWindow {
-	return scheduleItemsWithMinDuration(items, startMS, endMS, overlap, 0)
+// allocatePhaseDurations blends each drawing phase's artistic base weight (35%) with its
+// effective stroke-density demand (65%), clamped to sensible bounds so dense lineart/highlights
+// never rush into a blur and sparse guides/textures never drag.
+func allocatePhaseDurations(phases []phaseSpec, buckets map[string][]scheduledItem, drawBudget int64) []int64 {
+	n := len(phases)
+	if n == 0 {
+		return nil
+	}
+	if drawBudget <= 0 {
+		return make([]int64, n)
+	}
+	if n == 1 {
+		return []int64{drawBudget}
+	}
+
+	baseSum := 0.0
+	demands := make([]float64, n)
+	demandSum := 0.0
+	for i, spec := range phases {
+		baseSum += spec.weight
+		items := buckets[spec.id]
+		var wSum float64
+		for _, it := range items {
+			wSum += max(it.complexity, 0.7)
+		}
+		avgW := wSum / float64(max(len(items), 1))
+		d := math.Pow(float64(len(items)), 0.85) * math.Pow(avgW, 0.35)
+		if spec.id == "guides" {
+			// Construction guides should feel brisk and architectural.
+			d *= 0.55
+		}
+		demands[i] = d
+		demandSum += d
+	}
+	if baseSum <= 0 {
+		baseSum = 1
+	}
+	if demandSum <= 0 {
+		demandSum = 1
+	}
+
+	shares := make([]float64, n)
+	for i, spec := range phases {
+		baseNorm := spec.weight / baseSum
+		demandNorm := demands[i] / demandSum
+		shares[i] = 0.35*baseNorm + 0.65*demandNorm
+	}
+
+	// Apply gentle artistic guardrails when 3+ phases are active, then renormalize cleanly.
+	if n >= 3 {
+		for pass := 0; pass < 2; pass++ {
+			sum := 0.0
+			for i, spec := range phases {
+				switch spec.id {
+				case "guides":
+					shares[i] = clampFloat(shares[i], 0.04, 0.075)
+				case "structure":
+					shares[i] = clampFloat(shares[i], 0.12, 0.24)
+				case "lineart":
+					shares[i] = clampFloat(shares[i], 0.06, 0.34)
+				case "textures":
+					shares[i] = clampFloat(shares[i], 0.04, 0.16)
+				}
+				sum += shares[i]
+			}
+			if sum > 0 {
+				for i := range shares {
+					shares[i] /= sum
+				}
+			}
+		}
+	}
+
+	durs := make([]int64, n)
+	var assigned int64
+	for i := range n {
+		if i == n-1 {
+			durs[i] = max(drawBudget-assigned, 0)
+		} else {
+			d := max(int64(math.Round(float64(drawBudget)*shares[i])), 1)
+			if assigned+d > drawBudget {
+				d = max(drawBudget-assigned, 0)
+			}
+			durs[i] = d
+			assigned += d
+		}
+	}
+	return durs
 }
 
-func scheduleItemsWithMinDuration(items []scheduledItem, startMS, endMS int64, overlap float64, minDurMS int64) []scheduledWindow {
+func scheduleItems(items []scheduledItem, startMS, endMS int64, overlap float64) []scheduledWindow {
+	return scheduleItemsRhythmic(items, startMS, endMS, overlap, false)
+}
+
+// scheduleItemsRhythmic schedules items inside [startMS, endMS] with durations proportional to each
+// mark's physical complexity. When allowFloor is true (normal artistic overlap mode), short marks
+// receive a complexity-scaled minimum visible floor (tiny flicks ~150-210ms, medium ~240-360ms,
+// long sweeping contours ~380-480ms) with bounded concurrency (~2x step) so phrasing stays musical.
+// When overlap == 0 (allowFloor == false), events remain strictly sequential and non-overlapping.
+func scheduleItemsRhythmic(items []scheduledItem, startMS, endMS int64, overlap float64, allowFloor bool) []scheduledWindow {
 	n := len(items)
 	if n == 0 {
 		return nil
 	}
-	budget := float64(endMS - startMS)
+	phaseSpan := endMS - startMS
+	budget := float64(phaseSpan)
 	if budget <= 0 {
 		out := make([]scheduledWindow, n)
 		for i, item := range items {
@@ -354,34 +449,50 @@ func scheduleItemsWithMinDuration(items []scheduledItem, startMS, endMS int64, o
 	out := make([]scheduledWindow, n)
 	pos := float64(startMS)
 	for i, item := range items {
-		dur := weights[i] * unit
+		baseDur := weights[i] * unit
+		visDur := baseDur
+		if allowFloor && phaseSpan > 0 {
+			// Complexity-proportional floor: tiny flicks/ornaments ~150-210ms, medium ~240-360ms,
+			// major sweeping contours/fills ~380-480ms. Cap expansion to keep concurrency clean (~2.3x step).
+			wNorm := clampFloat((weights[i]-0.7)/(4.5-0.7), 0, 1)
+			floorMS := 150.0 + 330.0*wNorm
+			maxAllowed := max(baseDur*2.35, 165.0)
+			if floorMS > maxAllowed {
+				floorMS = maxAllowed
+			}
+			if visDur < floorMS {
+				visDur = floorMS
+			}
+			if visDur > budget {
+				visDur = budget
+			}
+		}
+
 		s := int64(math.Round(pos))
-		e := int64(math.Round(pos + dur))
+		e := int64(math.Round(pos + visDur))
 		if i == 0 {
 			s = startMS
 		}
 		if i == n-1 {
 			e = endMS
+			if allowFloor {
+				wantStart := endMS - int64(math.Round(visDur))
+				if wantStart < s {
+					s = max(startMS, wantStart)
+				}
+			}
 		}
 		if s < startMS {
 			s = startMS
 		}
 		if e > endMS {
 			e = endMS
+			if allowFloor {
+				s = max(startMS, e-int64(math.Round(visDur)))
+			}
 		}
 		if e < s {
 			e = s
-		}
-		// Enforce smooth multi-frame minimum visible duration when requested,
-		// expanding via overlap strictly inside [startMS, endMS].
-		if minDurMS > 0 && (e-s) < minDurMS {
-			wantEnd := s + minDurMS
-			if wantEnd <= endMS {
-				e = wantEnd
-			} else {
-				e = endMS
-				s = max(startMS, e-minDurMS)
-			}
 		}
 		if e == s && endMS > startMS {
 			if e < endMS {
@@ -392,7 +503,7 @@ func scheduleItemsWithMinDuration(items []scheduledItem, startMS, endMS int64, o
 		}
 		out[i] = scheduledWindow{item: item, startMS: s, endMS: e}
 		if i < n-1 {
-			step := dur - overlap*min(weights[i], weights[i+1])*unit
+			step := baseDur - overlap*min(weights[i], weights[i+1])*unit
 			if step < 0 {
 				step = 0
 			}
@@ -573,19 +684,18 @@ func markComplexity(mark pilot.Mark, op pilot.Operation, metrics pilot.MarkMetri
 	var score float64
 	switch {
 	case len(op.DryGrains) > 0:
-		score = math.Sqrt(float64(len(op.DryGrains)) * 0.8)
+		score = 0.9 + math.Sqrt(float64(len(op.DryGrains)))*0.30
 	case len(op.HatchSlots) > 0:
-		score = math.Sqrt(float64(len(op.HatchSlots)) * 2.5)
+		score = 1.0 + math.Sqrt(float64(len(op.HatchSlots)))*0.52
 	case op.Stroke > 0 || mark.Pressure != nil:
-		score = math.Sqrt(max(metrics.ArcLength, 16) * 0.2)
+		// Continuous length-proportional weight: ~15px flick -> 0.85, ~150px stroke -> 1.9, ~600px contour -> 3.6.
+		score = 0.45 + math.Sqrt(max(metrics.ArcLength, 4))*0.13
 	default:
-		score = math.Sqrt(max(math.Sqrt(max(metrics.Area, 16)), 16) * 0.35)
+		// Fill/shade weight scales smoothly with linear size sqrt(Area): ~12px star -> 0.85, ~250px fill -> 3.2.
+		linearSize := math.Sqrt(max(metrics.Area, 9))
+		score = 0.50 + math.Sqrt(linearSize)*0.17
 	}
-	idLower := strings.ToLower(mark.ID)
-	if containsAny(idLower, "star", "spark", "petal", "blossom", "flower", "dot", "gleam", "ornament", "glint") {
-		score = max(score, 1.8)
-	}
-	return clampFloat(score, 1.0, 6.0)
+	return clampFloat(score, 0.7, 4.5)
 }
 
 func clampFloat(v, lo, hi float64) float64 {

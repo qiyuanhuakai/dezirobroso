@@ -3,6 +3,8 @@ package timeline
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"image"
 	"math"
 	"os"
@@ -760,8 +762,8 @@ func TestComposerFocalFirstPenFlowOrdering(t *testing.T) {
 			if ev.RevealStyle != pilot.RevealRadial && ev.RevealStyle != pilot.RevealContour {
 				t.Fatalf("expected spark-1 to use RevealRadial or RevealContour, got %q", ev.RevealStyle)
 			}
-			if ev.EndMS-ev.StartMS < 250 {
-				t.Fatalf("expected spark-1 duration >= 250ms, got %dms", ev.EndMS-ev.StartMS)
+			if ev.EndMS-ev.StartMS < 140 {
+				t.Fatalf("expected spark-1 duration >= 140ms, got %dms", ev.EndMS-ev.StartMS)
 			}
 		}
 	}
@@ -780,4 +782,135 @@ func TestComposerFocalFirstPenFlowOrdering(t *testing.T) {
 		t.Fatalf("RenderAtScale: %v", err)
 	}
 	mustEqualImages(t, "focal-order t=1.0", got, want)
+}
+
+func TestComposerAdaptivePhaseBudgetAndStrokeRhythm(t *testing.T) {
+	// Construct a dense multi-stage plan: 8 guides, 100 lineart strokes (mixing 15px flicks and 650px sweeps),
+	// 10 texture hatches, plus base fills, shadows, and highlights.
+	guides := make([]pilot.Guide, 8)
+	for i := range guides {
+		y := 80 + i*80
+		guides[i] = pilot.Guide{Path: fmt.Sprintf("M 60 %d L 700 %d", y, y), Stroke: 1.0}
+	}
+	var lineMarks []pilot.Mark
+	for i := range 90 {
+		// Tiny 16px flicks on background branch/blossom
+		x := 60 + (i%15)*42
+		y := 80 + (i/15)*42
+		lineMarks = append(lineMarks, pilot.Mark{
+			ID: fmt.Sprintf("petal-flick-%02d", i), Stage: pilot.Lineart,
+			Path: fmt.Sprintf("M %d %d L %d %d", x, y, x+16, y+4), Color: "#2b2028", Stroke: 1.5,
+		})
+	}
+	for i := range 10 {
+		// Long 640px sweeping branch contours
+		y := 120 + i*50
+		lineMarks = append(lineMarks, pilot.Mark{
+			ID: fmt.Sprintf("branch-sweep-%02d", i), Stage: pilot.Lineart,
+			Path: fmt.Sprintf("M 50 %d Q 380 %d 710 %d", y, y-40, y+20), Color: "#2b2028", Stroke: 2.2,
+		})
+	}
+
+	var texMarks []pilot.Mark
+	for i := range 10 {
+		y := 160 + i*35
+		texMarks = append(texMarks, pilot.Mark{
+			ID: fmt.Sprintf("hatch-%02d", i), Stage: pilot.Shade, Clip: "body", Color: "#354a5c",
+			Hatch: &pilot.Hatch{
+				Generator: pilot.HatchGenerator, CoordinateSpace: "document",
+				Guide:       []pilot.GuidePoint{{220, float64(y)}, {380, float64(y)}},
+				BaseSpacing: 16, Subdivisions: 1, Angle: 45, LineLength: 20, LineWidth: 1.2,
+			},
+		})
+	}
+
+	plan := pilot.Plan{
+		Format: pilot.PlanFormat,
+		Canvas: [2]int{768, 960},
+		Brief:  pilot.Brief{Title: "pacing-test", Prompt: "adaptive pacing test", Guides: guides},
+		Shapes: map[string]pilot.Shape{
+			"body": {Path: "M 180 120 L 580 120 L 580 840 L 180 840 Z"},
+		},
+		Layers: []pilot.Layer{
+			{
+				ID: "garment", Name: "衣身",
+				Marks: append([]pilot.Mark{
+					{ID: "body-fill", Stage: pilot.Base, Source: "body", Color: "#3a5678"},
+					{ID: "body-shadow", Stage: pilot.Shade, Clip: "body", Path: "M 180 420 L 580 420 L 580 840 L 180 840 Z", Color: "#22344a"},
+					{ID: "rim-highlight", Stage: pilot.Shade, Path: "M 520 160 L 560 160 L 560 400 L 520 400 Z", Color: "#ffe8a8"},
+				}, texMarks...),
+			},
+			{
+				ID: "bg-branch", Name: "背景梅枝",
+				Marks: lineMarks,
+			},
+		},
+	}
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pilot.ReadPlan(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("ReadPlan: %v", err)
+	}
+	rev := p.Revisions[0]
+	proj := &ProjectData{Revisions: p.Revisions, ByID: map[string]pilot.Revision{rev.ID: rev}}
+	tl, err := Compose(rev, "", ComposeOptions{DurationMS: 36000, HoldFinalMS: 1800, Overlap: 0.18})
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+
+	stageDur := make(map[string]int64, len(tl.Stages))
+	for _, st := range tl.Stages {
+		stageDur[st.ID] = st.EndMS - st.StartMS
+	}
+	if stageDur["lineart"] <= 2*stageDur["textures"] {
+		t.Fatalf("expected dense lineart (%dms) > 2x sparse textures (%dms)", stageDur["lineart"], stageDur["textures"])
+	}
+	if stageDur["guides"] > 3200 {
+		t.Fatalf("expected brisk guides stage <= 3200ms, got %dms", stageDur["guides"])
+	}
+
+	var guideHideDur int64 = -1
+	var minLineDur int64 = 1 << 60
+	var maxLineDur int64
+	for _, ev := range tl.Events {
+		dur := ev.EndMS - ev.StartMS
+		if ev.Kind == EventGuideHide {
+			guideHideDur = dur
+		}
+		if ev.StageID == "lineart" {
+			if dur < minLineDur {
+				minLineDur = dur
+			}
+			if dur > maxLineDur {
+				maxLineDur = dur
+			}
+		}
+	}
+	if guideHideDur < 0 || guideHideDur > 750 {
+		t.Fatalf("expected crisp guide_hide <= 750ms, got %dms", guideHideDur)
+	}
+	if minLineDur < 140 {
+		t.Fatalf("expected even tiny flicks >= 140ms (smooth multi-frame), got %dms", minLineDur)
+	}
+	if float64(maxLineDur) <= 1.8*float64(minLineDur) {
+		t.Fatalf("expected sweeping contours (%dms) > 1.8x tiny flicks (%dms)", maxLineDur, minLineDur)
+	}
+
+	// Verify t=1.0 pixel identity remains exact.
+	eng, err := NewPlaybackEngine(proj, tl, PlaybackOptions{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := eng.RenderNormalized(t.Context(), 1.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := pilot.RenderAtScale(t.Context(), rev, "full", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustEqualImages(t, "adaptive pacing t=1.0", got, want)
 }
