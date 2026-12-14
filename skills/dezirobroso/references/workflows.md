@@ -16,8 +16,8 @@ Inspect with `ora-layers input.ora`. Use the returned layer ID with `ora-split -
 
 ## Painting replay
 
-Workspace `init`, `commit`, and `restore` automatically record painting history under `timeline/history.jsonl`. Generate an editable timeline JSON (and optional stage cue sheet) with `painting-timeline generate -mode composed|history|revision [-duration 15s] [-guides=true] [-layer ID1,ID2] [-cues-out cues.json] -out timeline.json PROJECT`, or inspect raw/compiled history via `painting-timeline history [-raw] [-from r001 -to r005] PROJECT`.
+Workspace `init`, `commit`, and `restore` automatically record painting history under `timeline/history.jsonl`. Generate an editable timeline JSON (and optional stage cue sheet) with `painting-timeline generate -mode composed|history|revision [-duration 15s] [-guides=true] [-layer ID1,ID2] [-explode 8s -explode-style isometric|horizontal|cascade -explode-reassemble=true] [-cues-out cues.json] -out timeline.json PROJECT`, or inspect raw/compiled history via `painting-timeline history [-raw] [-from r001 -to r005] [-explode 8s] PROJECT`.
 
-Render a single scrub frame with `painting-replay -progress 0.5 [-timeline timeline.json] -out frame.png PROJECT` (or `-at 4s`; verify `-progress 1.0` matches `export -format png`), and export an H.264 MP4 video (requires FFmpeg on `PATH`) with `painting-replay [-mode composed | -timeline timeline.json] [-duration 15s] [-fps 30] [-resolution native|720p|1080p|4k|WxH] [-scale 2] [-matte '#fffcf3'] -out replay.mp4 PROJECT`.
+Render a single scrub frame with `painting-replay -progress 0.5 [-timeline timeline.json] [-resolution 1080p] -out frame.png PROJECT` (or `-at 4s`; verify `-progress 1.0` matches `export -format png`), and export an H.264 MP4 video (requires FFmpeg on `PATH`) with `painting-replay [-mode composed | -timeline timeline.json] [-explode 8s -explode-style isometric] [-duration 15s] [-fps 30] [-resolution native|720p|1080p|4k|WxH] [-scale 2] [-matte '#fffcf3'] -out replay.mp4 PROJECT`.
 
-In MCP, use `workbench_replay_timeline`, `workbench_replay_history`, `workbench_replay_frame`, and `workbench_replay_export`.
+In MCP, use `workbench_replay_timeline`, `workbench_replay_history`, `workbench_replay_frame`, and `workbench_replay_export` (all accept optional `explode`, `explode_style`, `explode_reassemble`, and `explode_frames`).

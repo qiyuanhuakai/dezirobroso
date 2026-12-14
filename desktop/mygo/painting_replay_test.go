@@ -328,3 +328,84 @@ func TestStudioPaintingReplayLayerFilterTimelineControlsAndInitialFlag(t *testin
 			s.replay, r.exporting, s.outputBusy, s.outputCancel, exportCtx.Err())
 	}
 }
+
+func TestStudioPaintingReplayExplodeControls(t *testing.T) {
+	dir := setupReplayTestProject(t)
+	s := newStudio()
+	s.initialReplay = true
+	s.open(dir, "")
+	t.Cleanup(func() {
+		s.closeReplay()
+		s.cancel()
+	})
+	runStudioJob(t, s)
+
+	r := s.replay
+	if r == nil || s.frame == nil {
+		t.Fatalf("expected replay and frame to be initialized: replay=%v frame=%v", r, s.frame)
+	}
+	fullPix := s.frame.image.Pix
+	baseDur := r.tl.TotalDurationMS
+
+	tester := ui.NewTester(s.view, 1160, 760)
+	click := func(label string) {
+		t.Helper()
+		if err := tester.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+	}
+
+	// Open Timeline tab and enable post-painting 2.5D layer explode.
+	click("时间线")
+	click("画完后拆层爆炸")
+	if !r.explodeEnabled || !r.tl.Explode.Enabled() {
+		t.Fatalf("enabling explode checkbox did not activate explode config: enabled=%v tl=%+v", r.explodeEnabled, r.tl.Explode)
+	}
+	if r.tl.TotalDurationMS <= baseDur {
+		t.Fatalf("expected total duration to grow after enabling explode: base=%d got=%d", baseDur, r.tl.TotalDurationMS)
+	}
+	lastStage := r.tl.Stages[len(r.tl.Stages)-1]
+	if lastStage.ID != timeline.StageLayerExplode || lastStage.Label != "拆层爆炸" {
+		t.Fatalf("expected final stage to be layer_explode, got %+v", lastStage)
+	}
+
+	// Switch to Stages tab and jump to "拆层爆炸" -> renders a distinct exploded 2.5D frame.
+	click("阶段")
+	click("拆层爆炸")
+	if r.info.StageID != timeline.StageLayerExplode {
+		t.Fatalf("jumping to 拆层爆炸 resolved stage %q", r.info.StageID)
+	}
+	if r.image == nil || bytes.Equal(r.image.Pix, fullPix) {
+		t.Fatal("exploded stage frame should visually diverge from the flat finished artwork")
+	}
+
+	// Seek to t=1.0 with Reassemble=true -> returns exact intact finished artwork.
+	s.seekReplayMS(r, r.tl.TotalDurationMS)
+	if !bytes.Equal(r.image.Pix, fullPix) {
+		t.Fatal("t=1.0 with reassemble enabled did not return pixel-identical finished artwork")
+	}
+
+	// Switch explode style and disable reassemble -> t=1.0 stays exploded.
+	click("时间线")
+	click("拆层风格")
+	click("水平扇展")
+	if r.explodeStyle != timeline.ExplodeStyleHorizontal || r.tl.Explode.ResolvedStyle() != timeline.ExplodeStyleHorizontal {
+		t.Fatalf("expected horizontal explode style, got state=%q tl=%q", r.explodeStyle, r.tl.Explode.ResolvedStyle())
+	}
+	click("展示后合拢复原")
+	if r.explodeReassemble || r.tl.Explode.ShouldReassemble() {
+		t.Fatalf("unchecking reassemble did not update explode config")
+	}
+	s.seekReplayMS(r, r.tl.TotalDurationMS)
+	if bytes.Equal(r.image.Pix, fullPix) {
+		t.Fatal("t=1.0 with reassemble disabled should remain exploded")
+	}
+
+	// Verify explode carries over cleanly to history and revision modes.
+	for _, mode := range []string{timeline.ModeHistory, timeline.ModeRevision} {
+		s.switchReplayMode(r, mode)
+		if !r.tl.Explode.Enabled() || r.tl.Stages[len(r.tl.Stages)-1].ID != timeline.StageLayerExplode {
+			t.Fatalf("mode %q did not preserve explode outro: explode=%+v stages=%+v", mode, r.tl.Explode, r.tl.Stages)
+		}
+	}
+}

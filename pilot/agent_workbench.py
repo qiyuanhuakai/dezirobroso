@@ -83,6 +83,19 @@ def bool_flag(name, value):
     return f"-{name}={'true' if value else 'false'}"
 
 
+def explode_flags(explode="", explode_style="", explode_reassemble=None, explode_frames=None):
+    flags = []
+    if explode:
+        flags.extend(("-explode", explode))
+    if explode_style:
+        flags.extend(("-explode-style", explode_style))
+    if explode_reassemble is not None:
+        flags.append(bool_flag("explode-reassemble", explode_reassemble))
+    if explode_frames is not None:
+        flags.append(bool_flag("explode-frames", explode_frames))
+    return tuple(flags)
+
+
 def layer_filter_flag(layers):
     if layers is None:
         return ()
@@ -1446,11 +1459,17 @@ def make_server(workspace):
         guides: bool = True,
         layers: list[str] | None = None,
         include_cues: bool = False,
+        explode: str = "",
+        explode_style: str = "",
+        explode_reassemble: bool | None = None,
+        explode_frames: bool | None = None,
     ) -> dict[str, Any]:
         """Generate a painting replay timeline JSON (and optional stage cue sheet) for a project.
 
         Modes: composed (choreographed guides -> lineart -> base -> shade reveal of one revision),
         revision (diff across saved revisions), or history (real recorded workspace operations).
+        Set explode (e.g. '8s') to append a post-painting 2.5D exploded-layer breakdown outro
+        (explode_style: 'isometric', 'horizontal', or 'cascade').
         Pass the returned path to workbench_replay_frame or workbench_replay_export, or edit it first.
         """
         project_path = workspace.path(project)
@@ -1469,6 +1488,7 @@ def make_server(workspace):
             flags.extend(("-overlap", str(overlap)))
         flags.append(bool_flag("guides", guides))
         flags.extend(layer_filter_flag(layers))
+        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames))
         if include_cues:
             flags.extend(("-cues-out", out / "painting-cues.json"))
         flags.extend(("-out", timeline_path))
@@ -1485,11 +1505,16 @@ def make_server(workspace):
         duration: str | None = None,
         guides: bool = True,
         layers: list[str] | None = None,
+        explode: str = "",
+        explode_style: str = "",
+        explode_reassemble: bool | None = None,
+        explode_frames: bool | None = None,
     ) -> dict[str, Any]:
         """Inspect raw workspace painting history or compile it into a replay timeline.
 
         Set raw=True to return the recorded history journal and revision summary.
         Set raw=False (default) to compile a history-mode painting-timeline.json.
+        Optional explode (e.g. '8s') appends a post-painting 2.5D exploded-layer outro when raw=False.
         """
         project_path = workspace.path(project)
         out = workspace.output("painting-history")
@@ -1508,6 +1533,7 @@ def make_server(workspace):
             flags.extend(("-duration", duration))
         flags.append(bool_flag("guides", guides))
         flags.extend(layer_filter_flag(layers))
+        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames))
         flags.extend(("-out", out_file))
         result = workspace.run("painting-timeline", "history", *flags, project_path)
         saved = read_json(out_file)
@@ -1525,12 +1551,18 @@ def make_server(workspace):
         to_revision: str | None = None,
         layers: list[str] | None = None,
         guides: bool | None = None,
+        resolution: str = "",
         scale: int = 1,
         matte: str | None = None,
+        explode: str = "",
+        explode_style: str = "",
+        explode_reassemble: bool | None = None,
+        explode_frames: bool | None = None,
     ) -> dict[str, Any]:
         """Render a single painting replay scrub PNG frame at normalized progress [0, 1] or timestamp (e.g. '3s').
 
         Supply either progress or at, not both. Omit matte for a transparent PNG or pass '#RRGGBB'.
+        Pass resolution (e.g. '720p', '1080p', 'WxH') to inspect full-viewport 2.5D exploded frames.
         """
         if (progress is None) == (at is None):
             raise ValueError("Specify either progress (0..1) or at (e.g. '3s', '1500ms'), not both")
@@ -1549,6 +1581,9 @@ def make_server(workspace):
         flags.extend(layer_filter_flag(layers))
         if guides is not None:
             flags.append(bool_flag("guides", guides))
+        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames))
+        if resolution:
+            flags.extend(("-resolution", resolution))
         flags.extend(("-scale", scale))
         if matte is not None:
             flags.extend(("-matte", matte))
@@ -1575,11 +1610,16 @@ def make_server(workspace):
         scale: int = 0,
         matte: str | None = None,
         crf: int = 15,
+        explode: str = "",
+        explode_style: str = "",
+        explode_reassemble: bool | None = None,
+        explode_frames: bool | None = None,
     ) -> dict[str, Any]:
         """Export a painting replay MP4 video (requires FFmpeg on PATH).
 
         Use mode ('composed', 'revision', 'history') for automatic generation, or pass a saved/edited
         timeline JSON. Resolution accepts 'native', '720p', '1080p', '4k', or 'WxH'.
+        Optional explode (e.g. '8s') appends a post-painting 2.5D exploded-layer breakdown outro.
         """
         project_path = workspace.path(project)
         out_file = workspace.output("painting-replay") / "replay.mp4"
@@ -1596,6 +1636,7 @@ def make_server(workspace):
         flags.extend(layer_filter_flag(layers))
         if guides is not None:
             flags.append(bool_flag("guides", guides))
+        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames))
         if duration is not None:
             flags.extend(("-duration", duration))
         flags.extend(("-fps", fps, "-resolution", resolution))

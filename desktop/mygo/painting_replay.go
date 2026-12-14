@@ -70,6 +70,13 @@ type studioReplay struct {
 	overlapDraft  string
 	customTL      bool
 
+	explodeEnabled    bool
+	explodeDurationMS int64
+	explodeDurDraft   string
+	explodeStyle      string
+	explodeStyleLabel string
+	explodeReassemble bool
+
 	ctx       context.Context
 	cancel    context.CancelFunc
 	jobs      chan replayRenderJob
@@ -101,6 +108,41 @@ var replayResolutionChoices = []struct {
 	{"原画尺寸", "native"},
 	{"720p", "720p"},
 	{"1080p", "1080p"},
+}
+
+var replayExplodeStyleChoices = []struct {
+	label string
+	style string
+}{
+	{"等轴 2.5D", timeline.ExplodeStyleIsometric},
+	{"水平扇展", timeline.ExplodeStyleHorizontal},
+	{"斜向层叠", timeline.ExplodeStyleCascade},
+}
+
+func replayExplodeStyleLabels() []string {
+	out := make([]string, len(replayExplodeStyleChoices))
+	for i, c := range replayExplodeStyleChoices {
+		out[i] = c.label
+	}
+	return out
+}
+
+func replayExplodeLabelFor(styleName string) string {
+	for _, c := range replayExplodeStyleChoices {
+		if c.style == styleName {
+			return c.label
+		}
+	}
+	return replayExplodeStyleChoices[0].label
+}
+
+func replayExplodeStyleForLabel(label string) string {
+	for _, c := range replayExplodeStyleChoices {
+		if c.label == label {
+			return c.style
+		}
+	}
+	return timeline.ExplodeStyleIsometric
 }
 
 func replaySpeedLabels() []string {
@@ -228,26 +270,31 @@ func newStudioReplay(projectPath, revID, title string, proj *timeline.ProjectDat
 
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &studioReplay{
-		projectPath:      projectPath,
-		revisionID:       revID,
-		title:            title,
-		proj:             proj,
-		zoom:             1,
-		mode:             timeline.ModeComposed,
-		speed:            1.0,
-		speedLabel:       "1×",
-		layers:           layers,
-		sidebarTab:       "stages",
-		showGuides:       hasGuides,
-		hasGuides:        hasGuides,
-		durationMS:       timeline.DefaultDurationMS,
-		overlap:          timeline.DefaultOverlap,
-		durationDraft:    formatSecondsDraft(timeline.DefaultDurationMS),
-		overlapDraft:     fmt.Sprintf("%.2f", timeline.DefaultOverlap),
-		ctx:              ctx,
-		cancel:           cancel,
-		jobs:             make(chan replayRenderJob, 1),
-		exportResolution: replayResolutionChoices[0].label,
+		projectPath:       projectPath,
+		revisionID:        revID,
+		title:             title,
+		proj:              proj,
+		zoom:              1,
+		mode:              timeline.ModeComposed,
+		speed:             1.0,
+		speedLabel:        "1×",
+		layers:            layers,
+		sidebarTab:        "stages",
+		showGuides:        hasGuides,
+		hasGuides:         hasGuides,
+		durationMS:        timeline.DefaultDurationMS,
+		overlap:           timeline.DefaultOverlap,
+		durationDraft:     formatSecondsDraft(timeline.DefaultDurationMS),
+		overlapDraft:      fmt.Sprintf("%.2f", timeline.DefaultOverlap),
+		explodeDurationMS: 8000,
+		explodeDurDraft:   "8",
+		explodeStyle:      timeline.ExplodeStyleIsometric,
+		explodeStyleLabel: replayExplodeStyleChoices[0].label,
+		explodeReassemble: true,
+		ctx:               ctx,
+		cancel:            cancel,
+		jobs:              make(chan replayRenderJob, 1),
+		exportResolution:  replayResolutionChoices[0].label,
 	}
 	if err := r.rebuildEngine(false); err != nil {
 		cancel()
@@ -307,11 +354,24 @@ func (r *studioReplay) playbackOptions() timeline.PlaybackOptions {
 	}
 }
 
+func (r *studioReplay) explodeConfig() *timeline.ExplodeConfig {
+	if !r.explodeEnabled || r.explodeDurationMS <= 0 {
+		return nil
+	}
+	reassemble := r.explodeReassemble
+	return &timeline.ExplodeConfig{
+		DurationMS: r.explodeDurationMS,
+		Style:      r.explodeStyle,
+		Reassemble: &reassemble,
+	}
+}
+
 func (r *studioReplay) rebuildEngine(keepCustom bool) error {
 	var tl timeline.Timeline
 	var err error
 	guides := r.showGuides
 	filter := r.selectedLayerFilter()
+	explodeCfg := r.explodeConfig()
 
 	if keepCustom && r.customTL {
 		tl = r.tl
@@ -324,6 +384,7 @@ func (r *studioReplay) rebuildEngine(keepCustom bool) error {
 				DurationMS:    r.durationMS,
 				IncludeGuides: &guides,
 				LayerFilter:   filter,
+				Explode:       explodeCfg,
 			})
 		case timeline.ModeRevision:
 			tl, err = timeline.BuildFromRevisions(r.proj, timeline.HistoryOptions{
@@ -331,6 +392,7 @@ func (r *studioReplay) rebuildEngine(keepCustom bool) error {
 				DurationMS:    r.durationMS,
 				IncludeGuides: &guides,
 				LayerFilter:   filter,
+				Explode:       explodeCfg,
 			})
 		default:
 			rev, findErr := r.proj.FindRevision(r.revisionID)
@@ -347,6 +409,7 @@ func (r *studioReplay) rebuildEngine(keepCustom bool) error {
 				IncludeGuides: &guides,
 				Overlap:       ov,
 				LayerFilter:   filter,
+				Explode:       explodeCfg,
 			})
 		}
 		if err != nil {
@@ -389,6 +452,10 @@ func (r *studioReplay) stageTargetMS(index int) int64 {
 	st := r.tl.Stages[index]
 	if st.ID == "reveal" {
 		return st.EndMS
+	}
+	if st.ID == timeline.StageLayerExplode && st.EndMS > st.StartMS {
+		// Jump into peak showcase (~45%) so clicking "拆层爆炸" displays fanned-out 2.5D layers immediately.
+		return st.StartMS + (st.EndMS-st.StartMS)*45/100
 	}
 	// Stage ranges may share boundary timestamps (stage[i-1].EndMS == stage[i].StartMS).
 	// Offset by 1 ms when non-empty so Evaluate resolves strictly inside stage[i].
@@ -649,10 +716,60 @@ func (s *studio) applyReplayTiming(r *studioReplay) {
 	r.overlap = overlap
 	r.durationDraft = formatSecondsDraft(r.durationMS)
 	r.overlapDraft = fmt.Sprintf("%.2f", r.overlap)
+	if r.explodeEnabled {
+		if err := r.parseExplodeDuration(); err != nil {
+			r.message = err.Error()
+			return
+		}
+	}
 	r.message = ""
 	if err := r.rebuildEngine(false); err != nil {
 		r.message = err.Error()
 		return
+	}
+	s.submitReplayRender(r)
+}
+
+func (r *studioReplay) parseExplodeDuration() error {
+	sec, err := strconv.ParseFloat(strings.TrimSpace(r.explodeDurDraft), 64)
+	if err != nil || math.IsNaN(sec) || math.IsInf(sec, 0) || sec < 1 || sec > 60 {
+		return errors.New("拆层爆炸时长须在 1 到 60 秒之间。")
+	}
+	r.explodeDurationMS = int64(math.Round(sec * 1000))
+	r.explodeDurDraft = formatSecondsDraft(r.explodeDurationMS)
+	return nil
+}
+
+func (s *studio) applyReplayExplodeStyle(r *studioReplay) {
+	r.explodeStyle = replayExplodeStyleForLabel(r.explodeStyleLabel)
+	s.applyReplayExplode(r)
+}
+
+func (s *studio) applyReplayExplode(r *studioReplay) {
+	r.pause()
+	if r.explodeEnabled {
+		if err := r.parseExplodeDuration(); err != nil {
+			r.message = err.Error()
+			return
+		}
+	}
+	r.message = ""
+	if r.customTL {
+		cp := r.tl
+		if err := timeline.ApplyExplode(&cp, r.explodeConfig()); err != nil {
+			r.message = err.Error()
+			return
+		}
+		r.tl = cp
+		if err := r.rebuildEngine(true); err != nil {
+			r.message = err.Error()
+			return
+		}
+	} else {
+		if err := r.rebuildEngine(false); err != nil {
+			r.message = err.Error()
+			return
+		}
 	}
 	s.submitReplayRender(r)
 }
@@ -679,8 +796,22 @@ func (s *studio) loadReplayTimelineFile(r *studioReplay, path string) {
 	r.engine = engine
 	r.mode = tl.Mode
 	r.showGuides = tl.IncludeGuides
-	r.durationMS = tl.TotalDurationMS
-	r.durationDraft = formatSecondsDraft(tl.TotalDurationMS)
+	paintDur := tl.PaintEndMS()
+	if paintDur <= 0 {
+		paintDur = tl.TotalDurationMS
+	}
+	r.durationMS = paintDur
+	r.durationDraft = formatSecondsDraft(paintDur)
+	if tl.Explode.Enabled() {
+		r.explodeEnabled = true
+		r.explodeDurationMS = tl.Explode.DurationMS
+		r.explodeDurDraft = formatSecondsDraft(tl.Explode.DurationMS)
+		r.explodeStyle = tl.Explode.ResolvedStyle()
+		r.explodeStyleLabel = replayExplodeLabelFor(r.explodeStyle)
+		r.explodeReassemble = tl.Explode.ShouldReassemble()
+	} else {
+		r.explodeEnabled = false
+	}
 	r.customTL = true
 	r.timeMS = 0
 	r.finished = false
@@ -1132,6 +1263,32 @@ func (s *studio) replayView() {
 								s.applyReplayTiming(r)
 							})
 
+							ui.Box().Style(style.Height(1), style.Width(style.Percent(100)), style.Background(style.Palette.Border))
+							s.checkbox("replay-explode", &r.explodeEnabled, "画完后拆层爆炸", func() {
+								s.applyReplayExplode(r)
+							}).Disabled(disabled)
+							if r.explodeEnabled {
+								ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+									caption("风格")
+									s.selectControl(&r.explodeStyleLabel, replayExplodeStyleLabels(), "拆层风格", disabled, func() {
+										s.applyReplayExplodeStyle(r)
+									}).Style(style.Grow(1))
+								})
+								ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+									caption("拆层(秒)")
+									s.textField("replay-explode-duration", &r.explodeDurDraft, "拆层时长（秒）").
+										Style(style.Grow(1), style.MinWidth(0), style.Height(30)).Disabled(disabled)
+									s.button("replay-apply-explode", "应用", false).Disabled(disabled).OnClick(func() {
+										defer s.refresh()
+										s.applyReplayExplode(r)
+									})
+								})
+								s.checkbox("replay-explode-reassemble", &r.explodeReassemble, "展示后合拢复原", func() {
+									s.applyReplayExplode(r)
+								}).Disabled(disabled)
+							}
+
+							ui.Box().Style(style.Height(1), style.Width(style.Percent(100)), style.Background(style.Palette.Border))
 							ui.Row().Style(style.Gap(6)).Children(func() {
 								s.button("replay-load-json", "载入时间线", false).
 									Style(style.Grow(1)).Disabled(disabled).OnClick(func() {

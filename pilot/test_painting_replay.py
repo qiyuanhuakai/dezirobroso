@@ -125,6 +125,8 @@ class PaintingReplayMCPTest(unittest.TestCase):
         self.assertTrue(engine["painting_timeline"])
         self.assertEqual(engine["painting_timeline_format"], "dezirobroso-painting-timeline-v1")
         self.assertEqual(engine["painting_timeline_modes"], ["composed", "revision", "history"])
+        self.assertTrue(engine["painting_timeline_explode"])
+        self.assertEqual(engine["painting_timeline_explode_styles"], ["isometric", "horizontal", "cascade"])
 
     def test_timeline_history_frame_and_export_end_to_end(self):
         root, ws, tools = self.make_workspace()
@@ -238,6 +240,75 @@ class PaintingReplayMCPTest(unittest.TestCase):
         self.assertEqual(video["fps"], 12)
         self.assertGreater(video["frames"], 0)
         self.assertEqual(video["matte_color"], "#fffcf3")
+        mp4 = Path(video["file"])
+        self.assertTrue(mp4.is_file())
+        self.assertGreater(mp4.stat().st_size, 1024)
+
+    def test_explode_outro_timeline_cues_frame_and_video(self):
+        root, ws, tools = self.make_workspace()
+        project = self.create_two_revision_project(root, ws, tools)
+
+        # 1. Generate timeline + cue sheet with post-painting 2.5D layer explode
+        exploded = tools["workbench_replay_timeline"](
+            str(project),
+            mode="composed",
+            duration="3s",
+            hold_final="500ms",
+            include_cues=True,
+            explode="3s",
+            explode_style="isometric",
+            explode_reassemble=True,
+            explode_frames=True,
+        )
+        self.assertEqual(exploded["status"], "ok")
+        self.assertEqual(exploded["stages"][-1]["id"], "layer_explode")
+        self.assertEqual(exploded["stages"][-1]["label"], "拆层爆炸")
+        cues = json.loads(Path(exploded["cues_path"]).read_text(encoding="utf-8"))
+        cue_ids = {cue["id"] for cue in cues["cues"]}
+        for expected in ("layer_explode", "explode_start", "explode_peak", "explode_reassemble"):
+            self.assertIn(expected, cue_ids)
+
+        # 2. History timeline with explode enabled
+        hist_exploded = tools["workbench_replay_history"](
+            str(project),
+            raw=False,
+            duration="2s",
+            explode="2s",
+            explode_style="horizontal",
+            explode_reassemble=False,
+            explode_frames=False,
+        )
+        self.assertEqual(hist_exploded["stages"][-1]["id"], "layer_explode")
+
+        # 3. Render mid-explode frame at widescreen 720p via workbench_replay_frame
+        peak_cue = next(cue for cue in cues["cues"] if cue["id"] == "explode_peak")
+        peak_frame = tools["workbench_replay_frame"](
+            str(project),
+            at=f"{peak_cue['time_ms']}ms",
+            timeline=exploded["path"],
+            resolution="720p",
+            matte="#fffcf3",
+        )
+        self.assertEqual(peak_frame["status"], "ok")
+        self.assertEqual(peak_frame["frame"]["stage_id"], "layer_explode")
+        self.assertEqual(peak_frame["size"], [1280, 720])
+        self.assertTrue(Path(peak_frame["file"]).is_file())
+
+        # 4. Export explode MP4 video
+        if shutil.which("ffmpeg") is None:
+            self.skipTest("ffmpeg not available on PATH")
+        video = tools["workbench_replay_export"](
+            str(project),
+            timeline=exploded["path"],
+            duration="2s",
+            fps=12,
+            resolution="720p",
+            matte="#fffcf3",
+            crf=24,
+        )
+        self.assertEqual(video["status"], "ok")
+        self.assertEqual(video["size"], [1280, 720])
+        self.assertGreater(video["frames"], 0)
         mp4 = Path(video["file"])
         self.assertTrue(mp4.is_file())
         self.assertGreater(mp4.stat().st_size, 1024)

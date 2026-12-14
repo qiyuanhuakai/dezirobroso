@@ -18,8 +18,8 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 ## 绘画回放
 
 1. `init`、`commit` 与 `restore` 会自动向工程的 `timeline/history.jsonl` 追加操作记录，不改变原稿像素或版本哈希。
-2. 按需选择回放模式：`composed` 按「辅助线 → 线稿 → 底色 → 阴影 → 完稿」编排单版绘画过程；`history` 还原真实编辑与删改历史；`revision` 逐版对比演进。
-3. 可先生成并按需调整 `painting-timeline.json`（也可附带阶段 cue 表），抽帧核对关键进度，确认 `progress=1.0` 与最终成稿像素一致，再导出 MP4（需要 PATH 中有 FFmpeg）。
+2. 按需选择回放模式：`composed` 按「辅助线 → 焦点优先线稿 → 底色 → 阴影 → 高光完稿」编排单版绘画过程；`history` 还原真实编辑与删改历史；`revision` 逐版对比演进。
+3. 可先生成并按需调整 `painting-timeline.json`（可附带阶段 cue 表，以及 `-explode` 画完后 2.5D 拆层爆炸尾声），抽帧核对关键进度，确认完稿帧与最终成稿像素一致，再导出 MP4（需要 PATH 中有 FFmpeg）。
 
 ## 专项任务
 
