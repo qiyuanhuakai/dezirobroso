@@ -30,6 +30,8 @@ type studio struct {
 	frame                    *frame
 	raster                   *studioRaster
 	animation                *studioAnimation
+	replay                   *studioReplay
+	initialReplay            bool
 	comparisonImpactExpanded bool
 	bitmap                   *ui.Bitmap
 	request                  viewRequest
@@ -65,6 +67,7 @@ func newStudio() *studio {
 
 func (s *studio) open(path, revision string) {
 	s.stopAnimation()
+	s.closeReplay()
 	s.export = nil
 	s.selection = pilot.Scope{}
 	s.expanded = make(map[string]bool)
@@ -172,6 +175,10 @@ func (s *studio) publish(generation uint64, result frame, err error) {
 		s.loadDiagnostics(path)
 	}
 	s.startInitialProposal()
+	if s.initialReplay {
+		s.initialReplay = false
+		s.openReplay()
+	}
 }
 
 func (s *studio) chooseProject() {
@@ -204,6 +211,7 @@ func main() {
 	reference := flag.String("reference", "", "same-sized PNG reference for the first project")
 	diagnostics := flag.String("diagnostics", "", "linked reference diagnostics for the first revision")
 	proposal := flag.String("proposal", "", "saved candidate to review after opening the project")
+	replay := flag.Bool("replay", false, "open painting replay panel after opening the project")
 	flag.Parse()
 	if *start == "" && *animation == "" && flag.NArg() == 1 && pilot.IsAsepriteFile(flag.Arg(0)) {
 		*animation = flag.Arg(0)
@@ -217,6 +225,9 @@ func main() {
 	if *proposal != "" && *start == "" {
 		log.Fatal("-proposal requires -project")
 	}
+	if *replay && *start == "" {
+		log.Fatal("-replay requires -project")
+	}
 	s := newStudio()
 	if dir, err := os.UserConfigDir(); err == nil {
 		settings := filepath.Join(dir, "Dezirobroso")
@@ -227,6 +238,7 @@ func main() {
 	s.initialReference = *reference
 	s.initialDiagnostics = *diagnostics
 	s.initialProposal = *proposal
+	s.initialReplay = *replay
 	mygo.App.WhenReady(func() {
 		mygo.Theme.SetSource(s.appearance.normalized().platformMode())
 		window := mygo.NewWindow(mygo.WindowOptions{
@@ -236,7 +248,7 @@ func main() {
 		window.OnFileDrop(func(event *mygo.FileDropEvent) {
 			if len(event.Paths) == 1 && petpack.IsModel(event.Paths[0]) {
 				path := event.Paths[0]
-				window.Update(func() { defer s.refresh(); s.openStage(path, false) })
+				window.Update(func() { defer s.refresh(); s.closeReplay(); s.openStage(path, false) })
 				return
 			}
 			if len(event.Paths) == 1 && pilot.IsAsepriteFile(event.Paths[0]) {
@@ -245,6 +257,7 @@ func main() {
 					defer s.refresh()
 					if s.canOpenAnimation() {
 						s.closeStage()
+						s.closeReplay()
 						s.openAnimation(path)
 					}
 				})
@@ -263,6 +276,7 @@ func main() {
 			}
 			s.shut = true
 			s.closeStage()
+			s.closeReplay()
 			s.stopAnimation()
 			if s.cancel != nil {
 				s.cancel()

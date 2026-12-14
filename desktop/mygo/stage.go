@@ -147,6 +147,7 @@ func (s *studio) loadStage(path string, compare bool, load func(context.Context)
 		return
 	}
 	s.stopAnimation()
+	s.closeReplay()
 	parent, window := s.stage, s.window
 	if compare && (parent == nil || len(parent.actors) > 1) {
 		return

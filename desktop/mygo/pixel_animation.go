@@ -392,6 +392,7 @@ func (s *studio) openAnimation(path string) {
 		return
 	}
 	s.stopAnimation()
+	s.closeReplay()
 	ctx := s.startRasterOperation()
 	go func() {
 		model, err := pilot.OpenPixelAnimation(ctx, path)

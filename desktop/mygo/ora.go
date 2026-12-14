@@ -64,6 +64,7 @@ func (s *studio) openRaster(path string) {
 		return
 	}
 	s.stopAnimation()
+	s.closeReplay()
 	ctx := s.startRasterOperation()
 	go func() {
 		doc, err := pilot.OpenORA(path)
