@@ -113,6 +113,13 @@ func TestExportVideoStreamingFFmpeg(t *testing.T) {
 		t.Fatalf("unexpected MP4 file stats: info=%v err=%v", info, err)
 	}
 
+	// Verify negative scale is rejected upfront even with explicit resolution.
+	if _, err := ExportVideo(t.Context(), engine, VideoExportOptions{
+		Out: filepath.Join(t.TempDir(), "neg.mp4"), Resolution: "320x240", Scale: -1,
+	}); err == nil {
+		t.Fatal("expected error for negative Scale")
+	}
+
 	// Verify O_EXCL safety when Overwrite is false.
 	if _, err := ExportVideo(t.Context(), engine, VideoExportOptions{Out: outMP4, Duration: time.Second, FPS: 10}); err == nil {
 		t.Fatal("expected error when Overwrite=false and file exists")

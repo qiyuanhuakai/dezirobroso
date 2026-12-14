@@ -273,6 +273,35 @@ func TestTimelineHistoryMissingAndTruncatedTail(t *testing.T) {
 		t.Fatalf("unexpected records: %+v", records)
 	}
 
+	// Appending after a crash-truncated trailing line must repair the tail so the journal stays valid.
+	if err := store.AppendHistory(t.Context(), HistoryRecord{
+		Kind: "commit", Revision: 3, RequestID: "r3-recovered",
+	}); err != nil {
+		t.Fatalf("AppendHistory after truncated tail failed: %v", err)
+	}
+	repaired, err := store.ReadHistory(t.Context())
+	if err != nil {
+		t.Fatalf("ReadHistory after tail repair failed: %v", err)
+	}
+	if len(repaired) != 3 || repaired[2].Revision != 3 || repaired[2].RequestID != "r3-recovered" {
+		t.Fatalf("unexpected repaired history: %+v", repaired)
+	}
+
+	// Also verify appending after a valid line lacking a trailing newline repairs cleanly.
+	noNewline := `{"seq":1,"timestamp":"2026-01-01T00:00:00Z","kind":"init","revision":1}`
+	if err := os.WriteFile(store.historyPath(), []byte(noNewline), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendHistory(t.Context(), HistoryRecord{
+		Kind: "commit", Revision: 2, RequestID: "r2-after-nonl",
+	}); err != nil {
+		t.Fatalf("AppendHistory after missing newline failed: %v", err)
+	}
+	repaired, err = store.ReadHistory(t.Context())
+	if err != nil || len(repaired) != 2 || repaired[1].RequestID != "r2-after-nonl" {
+		t.Fatalf("ReadHistory after missing-newline repair = (%+v, %v)", repaired, err)
+	}
+
 	// Corrupt interior line must fail.
 	corruptInterior := strings.Join([]string{
 		`{"seq":1,"timestamp":"2026-01-01T00:00:00Z","kind":"init","revision":1}`,

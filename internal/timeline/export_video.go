@@ -147,6 +147,10 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 		return empty, errors.New("E_DEPENDENCY: ffmpeg not found in PATH; install FFmpeg to export MP4 videos")
 	}
 
+	if opts.Scale < 0 {
+		return empty, fmt.Errorf("E_RESOURCE_LIMIT: raster scale must be 1 to %d", pilot.MaxRasterExportScale)
+	}
+
 	baseW, baseH := engine.finalRev.Width, engine.finalRev.Height
 	resSpec := strings.ToLower(strings.TrimSpace(opts.Resolution))
 	isNative := resSpec == "" || resSpec == "native"
@@ -180,14 +184,13 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 		}
 	}
 
-	exportEngine := engine
-	if scale != engine.scale {
-		newOpts := engine.opts
-		newOpts.Scale = scale
-		exportEngine, err = NewPlaybackEngine(engine.proj, engine.tl, newOpts)
-		if err != nil {
-			return empty, err
-		}
+	// Always instantiate an isolated PlaybackEngine so async video export never races
+	// with live scrubbing on the caller's ProgressiveSession.
+	newOpts := engine.opts
+	newOpts.Scale = scale
+	exportEngine, err := NewPlaybackEngine(engine.proj, engine.tl, newOpts)
+	if err != nil {
+		return empty, err
 	}
 
 	renderW, renderH := exportEngine.CanvasSize()

@@ -453,6 +453,36 @@ func TestProgressiveFillRevealStylesAndReverseAndFadeOut(t *testing.T) {
 	if countNonZeroAlpha(fadedOut) != 0 {
 		t.Fatalf("expected 0 pixels when FadeOut=1.0, got %d", countNonZeroAlpha(fadedOut))
 	}
+
+	// DryBrush with RevealPop at 0 < p < 1 must show all grains immediately (identical to p=1.0).
+	var dryMark Mark
+	var dryOp Operation
+	idx := 0
+	for _, layer := range rev.Layers {
+		for _, m := range layer.Marks {
+			if m.ID == "dry-grain" {
+				dryMark, dryOp = m, rev.Frozen[idx]
+			}
+			idx++
+		}
+	}
+	dryPop, err := RenderProgressive(ctx, ProgressiveFrame{
+		Width: rev.Width, Height: rev.Height, Scale: 1,
+		Entries: []ProgressiveEntry{{Key: "r001:dry-grain", Mark: dryMark, Op: dryOp, Progress: 0.2, Style: RevealPop}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dryFull, err := RenderProgressive(ctx, ProgressiveFrame{
+		Width: rev.Width, Height: rev.Height, Scale: 1,
+		Entries: []ProgressiveEntry{{Key: "r001:dry-grain", Mark: dryMark, Op: dryOp, Progress: 1.0}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(dryPop.Pix, dryFull.Pix) {
+		t.Fatal("DryBrush with RevealPop at p=0.2 did not match full p=1.0 render")
+	}
 }
 
 func TestProgressiveGuidesDrawAndHide(t *testing.T) {

@@ -564,6 +564,9 @@ func indexRevisionMarks(rev pilot.Revision, filter map[string]bool) map[string]r
 	for layerIdx, layer := range rev.Layers {
 		allowed := layerAllowed(layer, filter)
 		for markIdx, mark := range layer.Marks {
+			if idx >= len(rev.Frozen) {
+				break
+			}
 			op := rev.Frozen[idx]
 			idx++
 			if !allowed {
@@ -587,6 +590,9 @@ func orderedMarks(rev pilot.Revision, filter map[string]bool) []revMarkEntry {
 	for layerIdx, layer := range rev.Layers {
 		allowed := layerAllowed(layer, filter)
 		for markIdx, mark := range layer.Marks {
+			if idx >= len(rev.Frozen) {
+				break
+			}
 			op := rev.Frozen[idx]
 			idx++
 			if !allowed {

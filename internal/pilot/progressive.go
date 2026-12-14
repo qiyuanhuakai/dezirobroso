@@ -487,8 +487,8 @@ func (s *ProgressiveSession) drawDryEntry(ctx context.Context, dst *image.RGBA64
 		return nil
 	}
 
-	// Exact unmodified path at full progress with no fade.
-	if p >= 1 && alphaScale >= 1 {
+	// Exact unmodified path at full progress (or RevealPop) with no fade.
+	if (p >= 1 || entry.Style == RevealPop) && alphaScale >= 1 {
 		for _, grain := range grains {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -499,7 +499,7 @@ func (s *ProgressiveSession) drawDryEntry(ctx context.Context, dst *image.RGBA64
 	}
 
 	alphaQ16 := scaleQ16(alphaScale)
-	if p >= 1 {
+	if p >= 1 || entry.Style == RevealPop {
 		for _, grain := range grains {
 			if err := ctx.Err(); err != nil {
 				return err

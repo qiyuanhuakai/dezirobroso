@@ -273,7 +273,7 @@ func (tl Timeline) Validate() error {
 	if tl.HoldFinalMS < 0 || tl.HoldFinalMS > tl.TotalDurationMS {
 		return errors.New("E_SCHEMA: hold_final_ms must be within [0, total_duration_ms]")
 	}
-	if tl.GuideOpacity < 0 || tl.GuideOpacity > 1 {
+	if !(tl.GuideOpacity >= 0 && tl.GuideOpacity <= 1) {
 		return errors.New("E_SCHEMA: guide_opacity must be in [0, 1]")
 	}
 	if tl.GuideColor != "" {

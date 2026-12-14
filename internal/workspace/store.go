@@ -117,7 +117,10 @@ func (s Store) Init(p pilot.Project) (Head, error) {
 	if err := s.publish(context.Background(), head); err != nil {
 		return head, err
 	}
-	s.recordInitHistory(refs, p.Revisions)
+	if release, err := s.lock(context.Background()); err == nil {
+		s.recordInitHistory(refs, p.Revisions)
+		release()
+	}
 	return head, nil
 }
 

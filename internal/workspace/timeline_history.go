@@ -82,6 +82,11 @@ type historyDedupKey struct {
 }
 
 func parseHistoryJSONL(data []byte) ([]HistoryRecord, error) {
+	records, _, err := parseHistoryJSONLWithStatus(data)
+	return records, err
+}
+
+func parseHistoryJSONLWithStatus(data []byte) ([]HistoryRecord, bool, error) {
 	rawLines := bytes.Split(data, []byte{'\n'})
 	lastNonEmpty := -1
 	for i := len(rawLines) - 1; i >= 0; i-- {
@@ -91,9 +96,10 @@ func parseHistoryJSONL(data []byte) ([]HistoryRecord, error) {
 		}
 	}
 	if lastNonEmpty < 0 {
-		return nil, nil
+		return nil, len(data) > 0, nil
 	}
 
+	needsRepair := len(data) > 0 && data[len(data)-1] != '\n'
 	records := make([]HistoryRecord, 0, lastNonEmpty+1)
 	seen := make(map[historyDedupKey]bool)
 	for i := 0; i <= lastNonEmpty; i++ {
@@ -105,12 +111,13 @@ func parseHistoryJSONL(data []byte) ([]HistoryRecord, error) {
 		if err := json.Unmarshal(line, &rec); err != nil || rec.Kind == "" {
 			if i == lastNonEmpty {
 				// Ignore a truncated or corrupt trailing line (e.g. crash mid-append).
+				needsRepair = true
 				break
 			}
 			if err == nil {
 				err = errors.New("missing history record kind")
 			}
-			return nil, fmt.Errorf("timeline/history.jsonl line %d: %w", i+1, err)
+			return nil, false, fmt.Errorf("timeline/history.jsonl line %d: %w", i+1, err)
 		}
 		if shouldDeduplicateHistory(rec) {
 			key := historyDedupKey{revision: rec.Revision, requestID: rec.RequestID}
@@ -121,7 +128,7 @@ func parseHistoryJSONL(data []byte) ([]HistoryRecord, error) {
 		}
 		records = append(records, rec)
 	}
-	return records, nil
+	return records, needsRepair, nil
 }
 
 func shouldDeduplicateHistory(rec HistoryRecord) bool {
@@ -150,8 +157,17 @@ func (s Store) AppendHistory(ctx context.Context, rec HistoryRecord) error {
 }
 
 func (s Store) appendHistoryLocked(rec HistoryRecord) error {
-	existing, err := s.readHistoryUnlocked(context.Background())
-	if err != nil {
+	path := s.historyPath()
+	var existing []HistoryRecord
+	var needsRepair bool
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		existing, needsRepair, err = parseHistoryJSONLWithStatus(data)
+		if err != nil {
+			return err
+		}
+	case !errors.Is(err, os.ErrNotExist):
 		return err
 	}
 	if shouldDeduplicateHistory(rec) {
@@ -173,7 +189,6 @@ func (s Store) appendHistoryLocked(rec HistoryRecord) error {
 	if rec.Timestamp == "" {
 		rec.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	path := s.historyPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
@@ -182,6 +197,19 @@ func (s Store) appendHistoryLocked(rec HistoryRecord) error {
 		return err
 	}
 	line = append(line, '\n')
+	if needsRepair {
+		var repaired bytes.Buffer
+		for _, prev := range existing {
+			encoded, err := json.Marshal(prev)
+			if err != nil {
+				return err
+			}
+			repaired.Write(encoded)
+			repaired.WriteByte('\n')
+		}
+		repaired.Write(line)
+		return sealBeforeReplace(path, repaired.Bytes(), func() error { return nil })
+	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0644)
 	if err != nil {
 		return err

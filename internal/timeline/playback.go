@@ -68,6 +68,15 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 	if err := validateRevisionLayers(finalRev, opts.LayerFilter); err != nil {
 		return nil, err
 	}
+	if tl.Canvas != [2]int{finalRev.Width, finalRev.Height} {
+		return nil, fmt.Errorf("E_SCHEMA: timeline canvas %v does not match revision %s (%dx%d)",
+			tl.Canvas, finalRev.ID, finalRev.Width, finalRev.Height)
+	}
+	if tl.BaseRevision != "" {
+		if _, err := proj.FindRevision(tl.BaseRevision); err != nil {
+			return nil, err
+		}
+	}
 
 	scale := opts.Scale
 	if scale == 0 {
@@ -331,8 +340,8 @@ func (e *PlaybackEngine) Evaluate(timeMS int64) (pilot.ProgressiveFrame, FrameIn
 		}
 	}
 
-	// At exact end of timeline, ensure reference compositing order is finalRev.
-	if timeMS >= e.tl.TotalDurationMS {
+	// At exact end of timeline or once all events have completed, ensure reference compositing order is finalRev.
+	if timeMS >= e.tl.TotalDurationMS || info.Completed == len(e.tl.Events) {
 		activeRevID = e.finalRev.ID
 	}
 	if _, ok := e.revOrder[activeRevID]; !ok {

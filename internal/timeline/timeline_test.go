@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -279,6 +280,24 @@ func TestTimelineSchemaSaveLoadValidateAndCues(t *testing.T) {
 	bad.Mode = "unknown"
 	if err := bad.Validate(); err == nil {
 		t.Fatal("expected Validate error for bad mode")
+	}
+	bad = loaded
+	bad.GuideOpacity = math.NaN()
+	if err := bad.Validate(); err == nil {
+		t.Fatal("expected Validate error for NaN guide_opacity")
+	}
+
+	// NewPlaybackEngine must reject mismatched canvas or unknown base_revision.
+	proj := &ProjectData{Revisions: []pilot.Revision{rev}, ByID: map[string]pilot.Revision{rev.ID: rev}}
+	badCanvas := loaded
+	badCanvas.Canvas = [2]int{64, 64}
+	if _, err := NewPlaybackEngine(proj, badCanvas, PlaybackOptions{}); err == nil {
+		t.Fatal("expected NewPlaybackEngine error for mismatched canvas")
+	}
+	badBase := loaded
+	badBase.BaseRevision = "r999"
+	if _, err := NewPlaybackEngine(proj, badBase, PlaybackOptions{}); err == nil {
+		t.Fatal("expected NewPlaybackEngine error for missing base_revision")
 	}
 }
 
