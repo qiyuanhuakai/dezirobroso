@@ -105,14 +105,20 @@ func (s Store) Init(p pilot.Project) (Head, error) {
 		return Head{}, err
 	}
 	head := Head{FormatID: formatID, FormatVersion: formatVersion, ProjectID: rand.Text()}
+	refs := make([]RevisionRef, 0, len(p.Revisions))
 	for _, rev := range p.Revisions {
 		ref, err := s.stage(context.Background(), head, rev, nil)
 		if err != nil {
 			return Head{}, err
 		}
 		head.Current = ref
+		refs = append(refs, ref)
 	}
-	return head, s.publish(context.Background(), head)
+	if err := s.publish(context.Background(), head); err != nil {
+		return head, err
+	}
+	s.recordInitHistory(refs, p.Revisions)
+	return head, nil
 }
 
 func (s Store) head() (Head, error) {

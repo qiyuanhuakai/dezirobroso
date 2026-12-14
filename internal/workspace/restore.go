@@ -101,8 +101,10 @@ func (s Store) Restore(ctx context.Context, request RestoreRequest) (RestoreRece
 	if err != nil {
 		return RestoreReceipt{}, false, err
 	}
-	if err := s.publishRevision(ctx, head, RevisionRef{Number: receipt.Revision, Blob: hash}); err != nil {
+	newRef := RevisionRef{Number: receipt.Revision, Blob: hash}
+	if err := s.publishRevision(ctx, head, newRef); err != nil {
 		return RestoreReceipt{}, false, err
 	}
+	s.recordRestoreHistory(head, newRef, receipt)
 	return receipt, false, nil
 }

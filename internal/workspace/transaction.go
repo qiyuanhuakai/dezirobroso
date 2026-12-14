@@ -948,6 +948,7 @@ func (s Store) Commit(ctx context.Context, p Proposal) (Receipt, bool, error) {
 	if err := s.publishRevision(ctx, head, ref); err != nil {
 		return Receipt{}, false, err
 	}
+	s.recordCommitHistory(head, ref, p, receipt, delta.writes)
 	return receipt, false, nil
 }
 
