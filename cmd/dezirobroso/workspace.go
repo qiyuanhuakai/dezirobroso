@@ -316,68 +316,70 @@ func runWorkspace(args []string) error {
 			RenderProfile string   `json:"render_profile"`
 		}
 		return printJSON(struct {
-			FormatVersion           int                  `json:"project_format_version"`
-			ProtocolVersion         string               `json:"protocol_version"`
-			Operations              []string             `json:"operations"`
-			RequestOperationLimit   int                  `json:"request_operation_limit"`
-			DeclaredWriteIDLimit    int                  `json:"declared_write_id_limit"`
-			MaxCanvasDimension      int                  `json:"max_canvas_dimension_px"`
-			PathCoordinateLimit     int                  `json:"path_coordinate_limit_px"`
-			BrushCoordinateLimit    int                  `json:"brush_coordinate_limit_px"`
-			StrokeWidthMax          int                  `json:"stroke_width_max_px"`
-			MaterialSlot            string               `json:"material_slot"`
-			MaterialSlots           []pilot.Stage        `json:"material_slots"`
-			Target                  string               `json:"material_target"`
-			LengthEdit              lengthCapability     `json:"length_edit"`
-			PressureBrush           string               `json:"pressure_brush"`
-			PressureSampling        string               `json:"pressure_sampling"`
-			PressureSamplingModes   []string             `json:"pressure_sampling_modes"`
-			PressureSampleLimit     int                  `json:"pressure_sample_limit"`
-			HatchGenerator          string               `json:"hatch_generator"`
-			HatchBandGenerator      string               `json:"hatch_band_generator"`
-			HatchLineLimit          int                  `json:"hatch_line_limit"`
-			DryGenerator            string               `json:"dry_generator"`
-			DryFiberGenerator       string               `json:"dry_fiber_generator"`
-			DryRandom               string               `json:"dry_random_algorithm"`
-			DryGrainLimit           int                  `json:"dry_grain_limit"`
-			ObservationScopes       []string             `json:"observation_scopes"`
-			ObservationMaxMargin    int                  `json:"observation_max_context_px"`
-			PixelPickMaxHits        int                  `json:"pixel_pick_max_hits"`
-			PixelPickMaxPoints      int                  `json:"pixel_pick_max_points"`
-			PixelPickVisibleSummary bool                 `json:"pixel_pick_visible_summary"`
-			PixelPickProposal       bool                 `json:"pixel_pick_proposal"`
-			PixelGuard              pixelGuardCapability `json:"pixel_guard"`
-			InspectionScopes        []string             `json:"inspection_scopes"`
-			WorkflowComparison      bool                 `json:"workflow_comparison"`
-			StagedPaintStudy        bool                 `json:"staged_paint_study"`
-			SnapshotRestore         bool                 `json:"snapshot_restore"`
-			SnapshotFork            bool                 `json:"snapshot_fork"`
-			ExportFormats           []string             `json:"export_formats"`
-			AnimationBackend        string               `json:"animation_backend"`
-			OpenStrokePaths         bool                 `json:"open_stroke_paths"`
-			MaxOccludingShapes      int                  `json:"max_occluding_shapes"`
-			MotionPartPNG           bool                 `json:"motion_part_png"`
-			DrawingRasterScaleMax   int                  `json:"drawing_raster_scale_max"`
-			MotionPSDMeshCoverage   bool                 `json:"motion_psd_cubism_mesh_coverage"`
-			SVGProfiles             []string             `json:"svg_profiles"`
-			SVGOutputLimit          int                  `json:"svg_output_limit_bytes"`
-			PSDProfiles             []string             `json:"psd_profiles"`
-			PSDOutputLimit          int                  `json:"psd_output_limit_bytes"`
-			InochiProfiles          []string             `json:"inp_profiles"`
-			InochiPreview           bool                 `json:"inp_preview"`
-			InochiRasterScaleMax    int                  `json:"inp_raster_scale_max"`
-			InochiStageZoom         bool                 `json:"inp_stage_zoom"`
-			InochiOutputLimit       int                  `json:"inp_output_limit_bytes"`
-			InochiRigTranslations   bool                 `json:"inp_rig_translations"`
-			InochiRigChannels       []string             `json:"inp_rig_channels"`
-			InochiSessionTracking   bool                 `json:"inp_session_tracking"`
-			InochiRigGroups         bool                 `json:"inp_rig_groups"`
-			InochiMeshDeformation   bool                 `json:"inp_mesh_deformation"`
-			InochiTrackingKinds     []string             `json:"inp_tracking_kinds"`
-			ZIPProfiles             []string             `json:"zip_profiles"`
-			PaintingTimeline        bool                 `json:"painting_timeline"`
-			PaintingTimelineFormat  string               `json:"painting_timeline_format"`
-			PaintingTimelineModes   []string             `json:"painting_timeline_modes"`
+			FormatVersion                 int                  `json:"project_format_version"`
+			ProtocolVersion               string               `json:"protocol_version"`
+			Operations                    []string             `json:"operations"`
+			RequestOperationLimit         int                  `json:"request_operation_limit"`
+			DeclaredWriteIDLimit          int                  `json:"declared_write_id_limit"`
+			MaxCanvasDimension            int                  `json:"max_canvas_dimension_px"`
+			PathCoordinateLimit           int                  `json:"path_coordinate_limit_px"`
+			BrushCoordinateLimit          int                  `json:"brush_coordinate_limit_px"`
+			StrokeWidthMax                int                  `json:"stroke_width_max_px"`
+			MaterialSlot                  string               `json:"material_slot"`
+			MaterialSlots                 []pilot.Stage        `json:"material_slots"`
+			Target                        string               `json:"material_target"`
+			LengthEdit                    lengthCapability     `json:"length_edit"`
+			PressureBrush                 string               `json:"pressure_brush"`
+			PressureSampling              string               `json:"pressure_sampling"`
+			PressureSamplingModes         []string             `json:"pressure_sampling_modes"`
+			PressureSampleLimit           int                  `json:"pressure_sample_limit"`
+			HatchGenerator                string               `json:"hatch_generator"`
+			HatchBandGenerator            string               `json:"hatch_band_generator"`
+			HatchLineLimit                int                  `json:"hatch_line_limit"`
+			DryGenerator                  string               `json:"dry_generator"`
+			DryFiberGenerator             string               `json:"dry_fiber_generator"`
+			DryRandom                     string               `json:"dry_random_algorithm"`
+			DryGrainLimit                 int                  `json:"dry_grain_limit"`
+			ObservationScopes             []string             `json:"observation_scopes"`
+			ObservationMaxMargin          int                  `json:"observation_max_context_px"`
+			PixelPickMaxHits              int                  `json:"pixel_pick_max_hits"`
+			PixelPickMaxPoints            int                  `json:"pixel_pick_max_points"`
+			PixelPickVisibleSummary       bool                 `json:"pixel_pick_visible_summary"`
+			PixelPickProposal             bool                 `json:"pixel_pick_proposal"`
+			PixelGuard                    pixelGuardCapability `json:"pixel_guard"`
+			InspectionScopes              []string             `json:"inspection_scopes"`
+			WorkflowComparison            bool                 `json:"workflow_comparison"`
+			StagedPaintStudy              bool                 `json:"staged_paint_study"`
+			SnapshotRestore               bool                 `json:"snapshot_restore"`
+			SnapshotFork                  bool                 `json:"snapshot_fork"`
+			ExportFormats                 []string             `json:"export_formats"`
+			AnimationBackend              string               `json:"animation_backend"`
+			OpenStrokePaths               bool                 `json:"open_stroke_paths"`
+			MaxOccludingShapes            int                  `json:"max_occluding_shapes"`
+			MotionPartPNG                 bool                 `json:"motion_part_png"`
+			DrawingRasterScaleMax         int                  `json:"drawing_raster_scale_max"`
+			MotionPSDMeshCoverage         bool                 `json:"motion_psd_cubism_mesh_coverage"`
+			SVGProfiles                   []string             `json:"svg_profiles"`
+			SVGOutputLimit                int                  `json:"svg_output_limit_bytes"`
+			PSDProfiles                   []string             `json:"psd_profiles"`
+			PSDOutputLimit                int                  `json:"psd_output_limit_bytes"`
+			InochiProfiles                []string             `json:"inp_profiles"`
+			InochiPreview                 bool                 `json:"inp_preview"`
+			InochiRasterScaleMax          int                  `json:"inp_raster_scale_max"`
+			InochiStageZoom               bool                 `json:"inp_stage_zoom"`
+			InochiOutputLimit             int                  `json:"inp_output_limit_bytes"`
+			InochiRigTranslations         bool                 `json:"inp_rig_translations"`
+			InochiRigChannels             []string             `json:"inp_rig_channels"`
+			InochiSessionTracking         bool                 `json:"inp_session_tracking"`
+			InochiRigGroups               bool                 `json:"inp_rig_groups"`
+			InochiMeshDeformation         bool                 `json:"inp_mesh_deformation"`
+			InochiTrackingKinds           []string             `json:"inp_tracking_kinds"`
+			ZIPProfiles                   []string             `json:"zip_profiles"`
+			PaintingTimeline              bool                 `json:"painting_timeline"`
+			PaintingTimelineFormat        string               `json:"painting_timeline_format"`
+			PaintingTimelineModes         []string             `json:"painting_timeline_modes"`
+			PaintingTimelineExplode       bool                 `json:"painting_timeline_explode"`
+			PaintingTimelineExplodeStyles []string             `json:"painting_timeline_explode_styles"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion", "edit_path_length", "set_path", "translate_path", "scale_path", "add_shape", "add_layer", "add_marks", "remove_mark", "remove_layer", "set_layer_lock", "set_pressure_stroke", "set_hatch", "set_dry_brush", "reseed", "set_motion_parts", "set_inochi_rig", "clear_inochi_rig"},
 			RequestOperationLimit: workspace.MaxRequestOperations, DeclaredWriteIDLimit: workspace.MaxDeclaredWriteIDs,
@@ -413,19 +415,21 @@ func runWorkspace(args []string) error {
 			SVGOutputLimit: pilot.MaxSVGBytes,
 			PSDProfiles:    []string{pilot.PSDDrawingProfile, pilot.PSDCubismProfile}, PSDOutputLimit: pilot.MaxPSDBytes,
 			InochiProfiles: []string{pilot.InochiProfile}, InochiOutputLimit: pilot.MaxInochiBytes,
-			InochiRigTranslations:  true,
-			InochiRigChannels:      []string{"translate_x", "translate_y", "scale_x", "scale_y", "rotate_z", "opacity"},
-			InochiPreview:          true,
-			InochiRasterScaleMax:   pilot.MaxRasterExportScale,
-			InochiStageZoom:        true,
-			InochiSessionTracking:  true,
-			InochiRigGroups:        true,
-			InochiMeshDeformation:  true,
-			InochiTrackingKinds:    []string{"blendshape", "bone_roll", "bone_pitch", "bone_yaw"},
-			ZIPProfiles:            []string{workspace.InochiBundleProfile},
-			PaintingTimeline:       true,
-			PaintingTimelineFormat: timeline.Format,
-			PaintingTimelineModes:  []string{timeline.ModeComposed, timeline.ModeRevision, timeline.ModeHistory},
+			InochiRigTranslations:         true,
+			InochiRigChannels:             []string{"translate_x", "translate_y", "scale_x", "scale_y", "rotate_z", "opacity"},
+			InochiPreview:                 true,
+			InochiRasterScaleMax:          pilot.MaxRasterExportScale,
+			InochiStageZoom:               true,
+			InochiSessionTracking:         true,
+			InochiRigGroups:               true,
+			InochiMeshDeformation:         true,
+			InochiTrackingKinds:           []string{"blendshape", "bone_roll", "bone_pitch", "bone_yaw"},
+			ZIPProfiles:                   []string{workspace.InochiBundleProfile},
+			PaintingTimeline:              true,
+			PaintingTimelineFormat:        timeline.Format,
+			PaintingTimelineModes:         []string{timeline.ModeComposed, timeline.ModeRevision, timeline.ModeHistory},
+			PaintingTimelineExplode:       true,
+			PaintingTimelineExplodeStyles: []string{timeline.ExplodeStyleIsometric, timeline.ExplodeStyleHorizontal, timeline.ExplodeStyleCascade},
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

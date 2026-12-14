@@ -640,3 +640,112 @@ func TestRandomScrubbingCacheEquivalence(t *testing.T) {
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+func TestComposerFocalFirstPenFlowOrdering(t *testing.T) {
+	// Build a multi-layer illustration where background & props sit at both bottom and top
+	// of the compositing stack, verifying Composer draws face/eyes lineart FIRST while
+	// keeping bottom-to-top compositing and t=1.0 pixel identity intact!
+	planJSON := `{
+	  "format": "dezirobroso-plan-p0b-v1",
+	  "canvas": [512, 512],
+	  "brief": {
+	    "title": "focal-order-test",
+	    "prompt": "Verify focal-first lineart, sky-first base fills, catchlight-first highlights, and pen-flow chaining"
+	  },
+	  "shapes": {
+	    "sky": {"path": "M 20 20 L 492 20 L 492 492 L 20 492 Z"},
+	    "face": {"path": "M 180 140 L 330 140 L 330 320 L 180 320 Z"},
+	    "lantern": {"path": "M 360 320 L 450 320 L 450 450 L 360 450 Z"}
+	  },
+	  "layers": [
+	    {
+	      "id": "bg-branch", "name": "背景梅枝",
+	      "marks": [
+	        {"id": "bg-sky-fill", "stage": "base", "source": "sky", "color": "#1c2238"},
+	        {"id": "branch-line", "stage": "lineart", "path": "M 40 90 Q 160 60 300 95", "color": "#202430", "stroke": 3}
+	      ]
+	    },
+	    {
+	      "id": "face", "name": "脸部",
+	      "marks": [
+	        {"id": "face-fill", "stage": "base", "source": "face", "color": "#f4d6c4"},
+	        {"id": "face-line", "stage": "lineart", "source": "face", "color": "#262028", "stroke": 2.4}
+	      ]
+	    },
+	    {
+	      "id": "eyes", "name": "眼睛",
+	      "marks": [
+	        {"id": "eye-left-lash", "stage": "lineart", "path": "M 205 210 Q 225 200 242 212", "color": "#1c1820", "stroke": 2.5},
+	        {"id": "eye-right-lash", "stage": "lineart", "path": "M 270 212 Q 288 200 308 210", "color": "#1c1820", "stroke": 2.5},
+	        {"id": "eye-catchlight", "stage": "shade", "path": "M 220 215 L 228 215 L 228 223 L 220 223 Z", "color": "#ffffff"}
+	      ]
+	    },
+	    {
+	      "id": "lantern", "name": "灯笼",
+	      "marks": [
+	        {"id": "lantern-fill", "stage": "base", "source": "lantern", "color": "#f6c46a"},
+	        {"id": "lantern-line", "stage": "lineart", "source": "lantern", "color": "#503420", "stroke": 2.4}
+	      ]
+	    },
+	    {
+	      "id": "atmosphere", "name": "氛围星点",
+	      "marks": [
+	        {"id": "spark-1", "stage": "shade", "path": "M 420 120 L 428 120 L 428 128 L 420 128 Z", "color": "#fff5d0"}
+	      ]
+	    }
+	  ]
+	}`
+	p, err := pilot.ReadPlan(bytes.NewReader([]byte(planJSON)))
+	if err != nil {
+		t.Fatalf("ReadPlan: %v", err)
+	}
+	rev := p.Revisions[0]
+	proj := &ProjectData{Revisions: p.Revisions, ByID: map[string]pilot.Revision{rev.ID: rev}}
+	tl, err := Compose(rev, "", ComposeOptions{DurationMS: 10000})
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+
+	evStart := make(map[string]int64, len(tl.Events))
+	for _, ev := range tl.Events {
+		if ev.MarkID != "" {
+			evStart[ev.MarkID] = ev.StartMS
+		}
+	}
+
+	// 1. Focal-first lineart: face-line (structure) before lantern-line & branch-line!
+	if evStart["face-line"] >= evStart["lantern-line"] {
+		t.Fatalf("expected face-line (%d) before lantern-line (%d)", evStart["face-line"], evStart["lantern-line"])
+	}
+	if evStart["face-line"] >= evStart["branch-line"] {
+		t.Fatalf("expected face-line (%d) before branch-line (%d)", evStart["face-line"], evStart["branch-line"])
+	}
+	// 2. Eyes lineart before background branch detail / base fills
+	if evStart["eye-left-lash"] >= evStart["face-fill"] {
+		t.Fatalf("expected eye-left-lash (%d) before face-fill (%d)", evStart["eye-left-lash"], evStart["face-fill"])
+	}
+	// 3. Base fills: sky wash first -> skin -> lantern prop
+	if !(evStart["bg-sky-fill"] <= evStart["face-fill"] && evStart["face-fill"] <= evStart["lantern-fill"]) {
+		t.Fatalf("expected base fill order bg-sky (%d) <= face (%d) <= lantern (%d)",
+			evStart["bg-sky-fill"], evStart["face-fill"], evStart["lantern-fill"])
+	}
+	// 4. Highlights: eye catchlight before floating atmosphere sparks
+	if evStart["eye-catchlight"] >= evStart["spark-1"] {
+		t.Fatalf("expected eye-catchlight (%d) before spark-1 (%d)", evStart["eye-catchlight"], evStart["spark-1"])
+	}
+
+	// 5. Pixel-for-pixel identity at t=1.0
+	eng, err := NewPlaybackEngine(proj, tl, PlaybackOptions{Scale: 1})
+	if err != nil {
+		t.Fatalf("NewPlaybackEngine: %v", err)
+	}
+	got, _, err := eng.RenderNormalized(t.Context(), 1.0)
+	if err != nil {
+		t.Fatalf("RenderNormalized(1.0): %v", err)
+	}
+	want, err := pilot.RenderAtScale(t.Context(), rev, "full", "", 1)
+	if err != nil {
+		t.Fatalf("RenderAtScale: %v", err)
+	}
+	mustEqualImages(t, "focal-order t=1.0", got, want)
+}

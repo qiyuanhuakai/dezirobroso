@@ -18,6 +18,7 @@ type ComposeOptions struct {
 	HoldFinalMS   int64
 	Overlap       float64
 	LayerFilter   []string
+	Explode       *ExplodeConfig
 }
 
 type phaseSpec struct {
@@ -41,6 +42,7 @@ type scheduledItem struct {
 	kind       string
 	stageID    string
 	layerID    string
+	layerName  string
 	layerIdx   int
 	markIdx    int
 	markID     string
@@ -48,6 +50,9 @@ type scheduledItem struct {
 	style      pilot.RevealStyle
 	easing     string
 	complexity float64
+	isPrimary  bool
+	centerX    float64
+	centerY    float64
 	sortOrder  int
 }
 
@@ -134,36 +139,33 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 			metrics, _ := pilot.MeasureOperation(mark, op)
 			phase, style, easing := classifyMark(rev, layer, mark, op, metrics, layerBaseLum, shapeBaseLum)
 			complexity := markComplexity(mark, op, metrics)
+			cx := float64(metrics.Bounds.Min.X+metrics.Bounds.Max.X) * 0.5
+			cy := float64(metrics.Bounds.Min.Y+metrics.Bounds.Max.Y) * 0.5
 			buckets[phase] = append(buckets[phase], scheduledItem{
 				kind:       EventMarkDraw,
 				stageID:    phase,
 				layerID:    layer.ID,
+				layerName:  layer.Name,
 				layerIdx:   layerIdx,
 				markIdx:    markIdx,
 				markID:     mark.ID,
 				style:      style,
 				easing:     easing,
 				complexity: complexity,
+				isPrimary:  mark.Source != "" || metrics.ArcLength >= float64(max(rev.Width, rev.Height))*0.28,
+				centerX:    cx,
+				centerY:    cy,
 				sortOrder:  layerIdx*10000 + markIdx,
 			})
 		}
 	}
 
-	// Order items inside structure phase: larger structural contours first within each layer,
-	// keeping natural layer progression for all other phases.
-	if items := buckets["structure"]; len(items) > 1 {
-		slices.SortStableFunc(items, func(a, b scheduledItem) int {
-			if a.layerIdx != b.layerIdx {
-				return a.layerIdx - b.layerIdx
-			}
-			if a.complexity != b.complexity {
-				if a.complexity > b.complexity {
-					return -1
-				}
-				return 1
-			}
-			return a.markIdx - b.markIdx
-		})
+	// Order each painting phase by human-artist focal-first sequence and smooth pen-flow chaining
+	// while keeping final rendering strictly decoupled in bottom-to-top compositing order.
+	for _, phaseID := range []string{"structure", "lineart", "base_fills", "shadows", "textures", "highlights"} {
+		if items := buckets[phaseID]; len(items) > 1 {
+			buckets[phaseID] = orderPhaseItems(phaseID, items)
+		}
 	}
 
 	// Build active phase list and allocate time cleanly across non-empty phases.
@@ -286,6 +288,12 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 			StartMS: revealStageStart,
 			EndMS:   totalDuration,
 		})
+	}
+
+	if opts.Explode != nil {
+		if err := ApplyExplode(&tl, opts.Explode); err != nil {
+			return Timeline{}, err
+		}
 	}
 
 	return tl, tl.Validate()
@@ -542,4 +550,263 @@ func clampFloat(v, lo, hi float64) float64 {
 		return hi
 	}
 	return v
+}
+
+func orderPhaseItems(phase string, items []scheduledItem) []scheduledItem {
+	// First sort by semantic artistic priority, then layer grouping, then document order.
+	sorted := slices.Clone(items)
+	slices.SortStableFunc(sorted, func(a, b scheduledItem) int {
+		pa := semanticPriority(phase, a)
+		pb := semanticPriority(phase, b)
+		if pa != pb {
+			return pa - pb
+		}
+		if a.layerIdx != b.layerIdx {
+			return a.layerIdx - b.layerIdx
+		}
+		return a.markIdx - b.markIdx
+	})
+
+	// For lineart & structure phases, chain strokes within each (semanticPriority, layerID) group
+	// using primary-first + nearest-neighbor spatial flow so the pen glides smoothly across adjacent strokes.
+	if phase != "structure" && phase != "lineart" {
+		return sorted
+	}
+
+	out := make([]scheduledItem, 0, len(sorted))
+	i := 0
+	for i < len(sorted) {
+		p := semanticPriority(phase, sorted[i])
+		lID := sorted[i].layerID
+		j := i + 1
+		for j < len(sorted) && semanticPriority(phase, sorted[j]) == p && sorted[j].layerID == lID {
+			j++
+		}
+		group := sorted[i:j]
+		if len(group) <= 2 {
+			out = append(out, group...)
+		} else {
+			out = append(out, chainPenFlow(group)...)
+		}
+		i = j
+	}
+	return out
+}
+
+// chainPenFlow orders sibling strokes by primary long contours first, then greedy
+// nearest-neighbor spatial chaining starting from the upper-left-most stroke.
+func chainPenFlow(group []scheduledItem) []scheduledItem {
+	var primary, detail []scheduledItem
+	for _, item := range group {
+		if item.isPrimary {
+			primary = append(primary, item)
+		} else {
+			detail = append(detail, item)
+		}
+	}
+	out := make([]scheduledItem, 0, len(group))
+	if len(primary) > 0 {
+		out = append(out, nearestNeighborChain(primary, nil)...)
+	}
+	if len(detail) > 0 {
+		var anchor *scheduledItem
+		if len(out) > 0 {
+			last := out[len(out)-1]
+			anchor = &last
+		}
+		out = append(out, nearestNeighborChain(detail, anchor)...)
+	}
+	return out
+}
+
+func nearestNeighborChain(items []scheduledItem, prev *scheduledItem) []scheduledItem {
+	n := len(items)
+	if n <= 1 {
+		return items
+	}
+	used := make([]bool, n)
+	out := make([]scheduledItem, 0, n)
+
+	// Pick initial stroke: nearest to prev if continuing a group, else top-most / upper-left.
+	startIdx := 0
+	if prev != nil {
+		bestDist := math.Inf(1)
+		for i, it := range items {
+			d := math.Hypot(it.centerX-prev.centerX, it.centerY-prev.centerY)
+			if d < bestDist {
+				bestDist = d
+				startIdx = i
+			}
+		}
+	} else {
+		bestScore := math.Inf(1)
+		for i, it := range items {
+			score := it.centerY + 0.35*it.centerX
+			if score < bestScore {
+				bestScore = score
+				startIdx = i
+			}
+		}
+	}
+
+	cur := startIdx
+	used[cur] = true
+	out = append(out, items[cur])
+
+	for len(out) < n {
+		cx, cy := items[cur].centerX, items[cur].centerY
+		bestIdx := -1
+		bestDist := math.Inf(1)
+		for i, it := range items {
+			if used[i] {
+				continue
+			}
+			d := math.Hypot(it.centerX-cx, it.centerY-cy)
+			if d < bestDist {
+				bestDist = d
+				bestIdx = i
+			}
+		}
+		if bestIdx < 0 {
+			break
+		}
+		used[bestIdx] = true
+		out = append(out, items[bestIdx])
+		cur = bestIdx
+	}
+	return out
+}
+
+func semanticPriority(phase string, item scheduledItem) int {
+	id := strings.ToLower(item.markID)
+	layer := strings.ToLower(item.layerID + " " + item.layerName)
+	combined := id + " " + layer
+
+	switch phase {
+	case "structure", "lineart":
+		// 1. Face & head silhouette -> 2. Neck & ears -> 3. Eyes/brows/nose/mouth
+		// -> 4. Front hair -> 5. Back hair & hairpins -> 6. Garment & collar -> 7. Props -> 8. Background
+		if containsAny(id, "brow", "eyebrow") {
+			return 28
+		}
+		if containsAny(id, "eye", "lash", "lid", "iris", "pupil") || containsAny(layer, "eye") {
+			return 30
+		}
+		if containsAny(id, "nose") {
+			return 32
+		}
+		if containsAny(id, "mouth", "lip") {
+			return 34
+		}
+		if containsAny(combined, "face", "head", "jaw", "chin") && !containsAny(id, "hair", "fringe") {
+			return 10
+		}
+		if containsAny(combined, "neck", "ear", "collarbone") && !containsAny(id, "earring", "pendant", "stud", "hook") {
+			return 20
+		}
+		if containsAny(combined, "front-hair", "fringe", "bang", "wisp", "side-lock") {
+			return 40
+		}
+		if containsAny(combined, "hairpin", "pin", "earring", "pendant", "stud", "hook", "pearl", "bun") {
+			return 52
+		}
+		if containsAny(combined, "back-hair", "hair") {
+			return 48
+		}
+		if containsAny(combined, "collar", "ornament", "clasp", "garment", "coat", "haori", "hanfu", "sleeve", "obi", "sash", "ribbon", "cloth", "jade") {
+			return 60
+		}
+		if containsAny(combined, "lantern", "tassel", "cord", "prop") {
+			return 72
+		}
+		if containsAny(combined, "branch", "twig", "blossom", "flower", "petal", "moon", "bg", "sky", "backdrop", "halo", "cloud") {
+			return 82
+		}
+		return 65
+
+	case "base_fills":
+		// Backdrop/sky wash first -> skin -> back hair -> front hair -> eyes -> garment -> props/botanicals
+		if containsAny(combined, "bg-sky", "backdrop", "halo", "sky", "moon", "cloud") {
+			return 10
+		}
+		if containsAny(combined, "face", "neck", "ear", "skin", "hand") && !containsAny(combined, "eye", "earring", "pendant") {
+			return 20
+		}
+		if containsAny(combined, "back-hair", "bun") {
+			return 30
+		}
+		if containsAny(combined, "front-hair", "fringe", "hair") {
+			return 35
+		}
+		if containsAny(combined, "eye", "sclera", "iris", "pupil") {
+			return 40
+		}
+		if containsAny(combined, "collar", "garment", "coat", "haori", "hanfu", "sleeve", "obi", "sash", "ribbon", "ornament", "pendant", "hairpin", "jade") {
+			return 50
+		}
+		if containsAny(combined, "lantern", "branch", "blossom", "flower", "petal", "tassel") {
+			return 62
+		}
+		return 55
+
+	case "shadows":
+		// Skin shadows/blush -> eye iris depth -> hair shadows -> garment folds -> lantern core -> background depth
+		if containsAny(combined, "face", "neck", "ear", "skin", "cheek", "blush", "nose", "mouth", "chin", "freckle") && !containsAny(combined, "eye") {
+			return 10
+		}
+		if containsAny(combined, "eye", "iris", "pupil", "lash") {
+			return 20
+		}
+		if containsAny(combined, "front-hair", "fringe", "back-hair", "hair") {
+			return 30
+		}
+		if containsAny(combined, "collar", "garment", "coat", "haori", "hanfu", "sleeve", "obi", "sash", "ribbon", "pendant", "hairpin") {
+			return 40
+		}
+		if containsAny(combined, "lantern", "branch", "blossom", "flower") {
+			return 50
+		}
+		if containsAny(combined, "bg", "sky", "backdrop", "halo", "mist", "moon") {
+			return 60
+		}
+		return 45
+
+	case "textures":
+		if containsAny(combined, "face", "cheek", "blush", "neck", "skin") {
+			return 15
+		}
+		if containsAny(combined, "hair", "fringe") {
+			return 25
+		}
+		if containsAny(combined, "garment", "coat", "haori", "hanfu", "sleeve", "obi", "collar") {
+			return 35
+		}
+		if containsAny(combined, "lantern", "branch", "blossom") {
+			return 45
+		}
+		return 55
+
+	case "highlights":
+		// Eye catchlights first -> skin/lip sheen -> hair sheen -> jewelry/lantern glow -> rim lighting -> floating petals/sparks/atmosphere
+		if containsAny(combined, "eye", "catch", "iris", "pupil") {
+			return 10
+		}
+		if containsAny(combined, "face", "cheek", "mouth", "lip", "chin", "nose") {
+			return 20
+		}
+		if containsAny(combined, "hair", "fringe", "crown", "sheen", "angel") {
+			return 30
+		}
+		if containsAny(combined, "hairpin", "pendant", "stud", "earring", "collar", "ornament", "lantern", "glow", "bloom") && !containsAny(combined, "rim") {
+			return 40
+		}
+		if containsAny(combined, "rim") {
+			return 50
+		}
+		if containsAny(combined, "atmosphere", "petal", "spark", "star", "dot", "halo-inset", "bg", "moon") {
+			return 60
+		}
+		return 45
+	}
+	return 50
 }

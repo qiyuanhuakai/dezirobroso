@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"slices"
 
@@ -51,6 +52,12 @@ type PlaybackEngine struct {
 	revMarks    map[string]map[string]indexedMark
 	revOrder    map[string][]indexedMark
 	session     *pilot.ProgressiveSession
+
+	// Lazy cache for post-painting 2.5D exploded-layer outro (cleared on ResetCache).
+	explodeReady       bool
+	explodeFinal       *image.NRGBA
+	explodeFinalPremul []uint8
+	explodeLayers      []explodedLayer
 }
 
 // NewPlaybackEngine creates a PlaybackEngine bound to proj and tl with reusable session caching.
@@ -168,9 +175,13 @@ func (e *PlaybackEngine) CanvasSize() (width, height int) {
 	return e.finalRev.Width * e.scale, e.finalRev.Height * e.scale
 }
 
-// ResetCache clears all cached mark masks, geometry, clips, and prefix checkpoints.
+// ResetCache clears all cached mark masks, geometry, clips, prefix checkpoints, and explode layer bitmaps.
 func (e *PlaybackEngine) ResetCache() {
 	e.session.ResetCache()
+	e.explodeReady = false
+	e.explodeFinal = nil
+	e.explodeFinalPremul = nil
+	e.explodeLayers = nil
 }
 
 type markEvalState struct {
@@ -341,7 +352,7 @@ func (e *PlaybackEngine) Evaluate(timeMS int64) (pilot.ProgressiveFrame, FrameIn
 	}
 
 	// At exact end of timeline or once all events have completed, ensure reference compositing order is finalRev.
-	if timeMS >= e.tl.TotalDurationMS || info.Completed == len(e.tl.Events) {
+	if timeMS >= e.tl.PaintEndMS() || info.Completed == len(e.tl.Events) {
 		activeRevID = e.finalRev.ID
 	}
 	if _, ok := e.revOrder[activeRevID]; !ok {
@@ -501,8 +512,22 @@ func (e *PlaybackEngine) lookupMark(revID, markID string) (indexedMark, bool) {
 	return indexedMark{}, false
 }
 
-// RenderAt evaluates and renders the progressive frame at timeMS (straight-alpha NRGBA).
+// RenderAt evaluates and renders the frame at timeMS in native scaled canvas dimensions (straight-alpha NRGBA).
 func (e *PlaybackEngine) RenderAt(ctx context.Context, timeMS int64) (*image.NRGBA, FrameInfo, error) {
+	if timeMS < 0 {
+		timeMS = 0
+	}
+	if timeMS > e.tl.TotalDurationMS {
+		timeMS = e.tl.TotalDurationMS
+	}
+	if e.tl.Explode.Enabled() && timeMS >= e.tl.PaintEndMS() {
+		w, h := e.CanvasSize()
+		return e.RenderViewportAt(ctx, timeMS, w, h, color.NRGBA{})
+	}
+	return e.renderPaintingAt(ctx, timeMS)
+}
+
+func (e *PlaybackEngine) renderPaintingAt(ctx context.Context, timeMS int64) (*image.NRGBA, FrameInfo, error) {
 	frame, info, err := e.Evaluate(timeMS)
 	if err != nil {
 		return nil, FrameInfo{}, err

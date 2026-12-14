@@ -76,14 +76,17 @@ func TestCapabilitiesIncludesPaintingTimeline(t *testing.T) {
 		t.Fatalf("capabilities: %v", err)
 	}
 	var capDoc struct {
-		PaintingTimeline       bool     `json:"painting_timeline"`
-		PaintingTimelineFormat string   `json:"painting_timeline_format"`
-		PaintingTimelineModes  []string `json:"painting_timeline_modes"`
+		PaintingTimeline              bool     `json:"painting_timeline"`
+		PaintingTimelineFormat        string   `json:"painting_timeline_format"`
+		PaintingTimelineModes         []string `json:"painting_timeline_modes"`
+		PaintingTimelineExplode       bool     `json:"painting_timeline_explode"`
+		PaintingTimelineExplodeStyles []string `json:"painting_timeline_explode_styles"`
 	}
 	if err := json.Unmarshal([]byte(out), &capDoc); err != nil {
 		t.Fatalf("parse capabilities: %v", err)
 	}
-	if !capDoc.PaintingTimeline || capDoc.PaintingTimelineFormat != timeline.Format || len(capDoc.PaintingTimelineModes) != 3 {
+	if !capDoc.PaintingTimeline || capDoc.PaintingTimelineFormat != timeline.Format || len(capDoc.PaintingTimelineModes) != 3 ||
+		!capDoc.PaintingTimelineExplode || len(capDoc.PaintingTimelineExplodeStyles) != 3 {
 		t.Fatalf("unexpected painting timeline capabilities: %+v", capDoc)
 	}
 }
@@ -204,7 +207,54 @@ func TestPaintingTimelineGenerateHistoryAndReplayCLI(t *testing.T) {
 		}
 	}
 
-	// 6. Error handling checks
+	// 6. Exploded-layer CLI flags: generate with -explode, single-frame widescreen viewport PNG, and MP4!
+	expTLPath := filepath.Join(outDir, "explode-timeline.json")
+	if _, err := runCLIForTest(t, "painting-timeline", "generate",
+		"-duration", "2s", "-explode", "2s", "-explode-style", "isometric",
+		"-out", expTLPath, dir); err != nil {
+		t.Fatalf("painting-timeline generate -explode: %v", err)
+	}
+	expTL, err := timeline.LoadTimeline(expTLPath)
+	if err != nil {
+		t.Fatalf("LoadTimeline(explode): %v", err)
+	}
+	if !expTL.Explode.Enabled() || expTL.TotalDurationMS != 4000 {
+		t.Fatalf("unexpected explode timeline: %+v", expTL)
+	}
+	expPNG := filepath.Join(outDir, "explode-peak-720p.png")
+	if _, err := runCLIForTest(t, "painting-replay", "-timeline", expTLPath,
+		"-at", "3s", "-resolution", "720p", "-matte", "#f7f2e6", "-out", expPNG, dir); err != nil {
+		t.Fatalf("painting-replay explode PNG: %v", err)
+	}
+	expRaw, err := os.ReadFile(expPNG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expImg, err := png.Decode(bytes.NewReader(expRaw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expImg.Bounds().Dx() != 1280 || expImg.Bounds().Dy() != 720 {
+		t.Fatalf("expected 1280x720 explode preview PNG, got %v", expImg.Bounds())
+	}
+	if _, err := exec.LookPath("ffmpeg"); err == nil {
+		expMP4 := filepath.Join(outDir, "explode-replay.mp4")
+		expOut, err := runCLIForTest(t, "painting-replay",
+			"-duration", "1s", "-explode", "1s", "-explode-style", "horizontal",
+			"-fps", "10", "-resolution", "720p", "-scale", "1", "-out", expMP4, dir)
+		if err != nil {
+			t.Fatalf("painting-replay -explode mp4: %v (%s)", err, expOut)
+		}
+		var rep timeline.VideoExportReport
+		if err := json.Unmarshal([]byte(expOut), &rep); err != nil {
+			t.Fatalf("decode explode mp4 report: %v", err)
+		}
+		if rep.Status != "ok" || rep.Size != [2]int{1280, 720} || rep.DurationMS != 2000 {
+			t.Fatalf("unexpected explode mp4 report: %+v", rep)
+		}
+	}
+
+	// 7. Error handling checks
 	if _, err := runCLIForTest(t, "painting-replay", "-at", "1s", "-progress", "0.5", "-out", filepath.Join(outDir, "bad.png"), dir); err == nil || !strings.Contains(err.Error(), "E_SCHEMA") {
 		t.Fatalf("expected E_SCHEMA for -at + -progress conflict, got %v", err)
 	}

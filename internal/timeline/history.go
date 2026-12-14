@@ -19,6 +19,7 @@ type HistoryOptions struct {
 	IncludeGuides *bool
 	HoldFinalMS   int64
 	LayerFilter   []string
+	Explode       *ExplodeConfig
 }
 
 type revMarkEntry struct {
@@ -351,6 +352,12 @@ func buildHistoryTimeline(proj *ProjectData, opts HistoryOptions) (Timeline, err
 			StartMS: cursorMS,
 			EndMS:   totalDuration,
 		})
+	}
+
+	if opts.Explode != nil {
+		if err := ApplyExplode(&tl, opts.Explode); err != nil {
+			return Timeline{}, err
+		}
 	}
 
 	return tl, tl.Validate()

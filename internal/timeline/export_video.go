@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"io"
 	"math"
 	"os"
@@ -208,12 +209,25 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 	}
 	totalFrames := max(1, int(math.Round(float64(durationMS)*float64(fps)/1000.0)))
 
-	// Find the last timestamp where any event changes state, so final hold frames reuse the rendered buffer.
+	// Find the last timestamp where any painting event changes state, so hold frames reuse the rendered buffer.
 	var lastEventEndMS int64
 	for _, ev := range tl.Events {
 		if ev.EndMS > lastEventEndMS {
 			lastEventEndMS = ev.EndMS
 		}
+	}
+
+	useExplodeViewport := tl.Explode.Enabled()
+	paintEndMS := tl.PaintEndMS()
+	pipeW, pipeH := renderW, renderH
+	vf := "setsar=1"
+	if useExplodeViewport {
+		// Render both painting and exploded layers directly into the full targetW x targetH
+		// viewport so layers can fan out across the entire widescreen frame with zero jump.
+		pipeW, pipeH = targetW, targetH
+	} else if renderW != targetW || renderH != targetH {
+		vf = fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease:flags=lanczos,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=0x%s,setsar=1",
+			targetW, targetH, targetW, targetH, strings.TrimPrefix(strings.ToUpper(matteColor), "#"))
 	}
 
 	tmpDir, err := os.MkdirTemp("", "dezirobroso-painting-replay-")
@@ -223,17 +237,11 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 	defer os.RemoveAll(tmpDir)
 	tmpMP4 := filepath.Join(tmpDir, "replay.mp4")
 
-	vf := "setsar=1"
-	if renderW != targetW || renderH != targetH {
-		vf = fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease:flags=lanczos,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=0x%s,setsar=1",
-			targetW, targetH, targetW, targetH, strings.TrimPrefix(strings.ToUpper(matteColor), "#"))
-	}
-
 	// NOTE: Do NOT pass -nostdin because raw RGBA frames are streamed over pipe:0!
 	args := []string{
 		"-hide_banner", "-loglevel", "error",
 		"-f", "rawvideo", "-pixel_format", "rgba",
-		"-video_size", fmt.Sprintf("%dx%d", renderW, renderH),
+		"-video_size", fmt.Sprintf("%dx%d", pipeW, pipeH),
 		"-framerate", strconv.Itoa(fps),
 		"-i", "pipe:0",
 		"-an",
@@ -256,9 +264,17 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 		return empty, fmt.Errorf("E_IO: start ffmpeg: %w", err)
 	}
 
-	frameBuf := make([]byte, renderW*renderH*4)
+	frameBuf := make([]byte, pipeW*pipeH*4)
+	matteNRGBA := color.NRGBA{R: matteRGB[0], G: matteRGB[1], B: matteRGB[2], A: 255}
 	hasBuf := false
 	var prevSampleMS int64 = -1
+	var explodeHoldStartMS int64 = tl.TotalDurationMS + 1
+	if useExplodeViewport && tl.Explode.ShouldReassemble() {
+		hold := tl.Explode.ResolvedHoldFinalMS()
+		if hold > 0 {
+			explodeHoldStartMS = tl.TotalDurationMS - hold
+		}
+	}
 	var streamErr error
 
 	for i := range totalFrames {
@@ -275,14 +291,34 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 			sampleMS = tl.TotalDurationMS
 		}
 
-		// Reuse identical rendered buffer during final clean hold (and zero-event timelines).
-		if !(hasBuf && sampleMS >= lastEventEndMS && prevSampleMS >= lastEventEndMS) {
-			img, _, err := exportEngine.RenderAt(ctx, sampleMS)
-			if err != nil {
-				streamErr = err
-				break
+		// Reuse identical rendered buffer during intact holds (painting reveal hold or post-reassemble hold).
+		canReuse := false
+		if hasBuf {
+			if !useExplodeViewport {
+				canReuse = sampleMS >= lastEventEndMS && prevSampleMS >= lastEventEndMS
+			} else {
+				inPaintHold := sampleMS >= lastEventEndMS && sampleMS <= paintEndMS && prevSampleMS >= lastEventEndMS && prevSampleMS <= paintEndMS
+				inExplodeHold := sampleMS >= explodeHoldStartMS && prevSampleMS >= explodeHoldStartMS
+				canReuse = inPaintHold || inExplodeHold
 			}
-			compositeOverMatte(frameBuf, img, matteRGB)
+		}
+
+		if !canReuse {
+			if useExplodeViewport {
+				img, _, err := exportEngine.RenderViewportAt(ctx, sampleMS, targetW, targetH, matteNRGBA)
+				if err != nil {
+					streamErr = err
+					break
+				}
+				copy(frameBuf, img.Pix)
+			} else {
+				img, _, err := exportEngine.RenderAt(ctx, sampleMS)
+				if err != nil {
+					streamErr = err
+					break
+				}
+				compositeOverMatte(frameBuf, img, matteRGB)
+			}
 			hasBuf = true
 			prevSampleMS = sampleMS
 		}

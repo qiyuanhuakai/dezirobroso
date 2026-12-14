@@ -1,0 +1,940 @@
+package timeline
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"math"
+	"runtime"
+	"sync"
+
+	"dezirobroso/internal/pilot"
+)
+
+// explodedLayer caches a pre-rasterized layer bitmap in premultiplied RGBA
+// together with its tight non-transparent pixel bounds for fast sparse sampling.
+type explodedLayer struct {
+	ID     string
+	Name   string
+	Width  int
+	Height int
+	Pix    []uint8 // Premultiplied RGBA, stride = Width*4
+	Bounds image.Rectangle
+}
+
+type explodeEval struct {
+	inExplode bool
+	expand    float64 // [0, 1]: 0 = intact painting, 1 = full exploded fan
+	wavePos   float64 // Traveling elevation wave position in layer-index space [0..1]
+	waveAmp   float64 // Wave visibility multiplier [0, 1]
+	breathe   float64 // Gentle parallax breathing offset
+}
+
+type cardTransform struct {
+	cx, cy     float64
+	wCard      float64
+	hCard      float64
+	shearY     float64
+	persp      float64
+	waveGlow   float64
+	frameAlpha float64
+	shadowDX   float64
+	shadowDY   float64
+	minX, maxX int
+	minY, maxY int
+}
+
+// evaluateExplode computes the smooth 2.5D explode choreography parameters at timeMS.
+func (e *PlaybackEngine) evaluateExplode(timeMS int64) explodeEval {
+	cfg := e.tl.Explode
+	if !cfg.Enabled() {
+		return explodeEval{}
+	}
+	startMS := e.tl.PaintEndMS()
+	if timeMS < startMS {
+		return explodeEval{}
+	}
+	dur := cfg.DurationMS
+	elapsed := timeMS - startMS
+	if elapsed <= 0 {
+		return explodeEval{inExplode: true, expand: 0}
+	}
+	if elapsed > dur {
+		elapsed = dur
+	}
+
+	reassemble := cfg.ShouldReassemble()
+	finalHold := cfg.ResolvedHoldFinalMS()
+	activeDur := dur - finalHold
+	if activeDur <= 0 {
+		return explodeEval{inExplode: true, expand: 0}
+	}
+	if reassemble && elapsed >= activeDur {
+		return explodeEval{inExplode: true, expand: 0}
+	}
+
+	u := clampFloat(float64(elapsed)/float64(activeDur), 0, 1)
+
+	if reassemble {
+		// Inside activeDur (with ~10% finalHold), 0..0.31 maps to 0.00..0.28 of total,
+		// 0.31..0.78 maps to 0.28..0.72 of total, and 0.78..1.00 maps to 0.72..0.90 of total.
+		const expandEnd = 0.31
+		const holdEnd = 0.78
+		switch {
+		case u < expandEnd:
+			exp := easeInOutCubic(u / expandEnd)
+			return explodeEval{inExplode: true, expand: exp, wavePos: -0.35, waveAmp: 0}
+		case u < holdEnd:
+			wt := (u - expandEnd) / (holdEnd - expandEnd)
+			return explodeEval{
+				inExplode: true,
+				expand:    1.0,
+				wavePos:   -0.18 + 1.36*wt,
+				waveAmp:   1.0,
+				breathe:   math.Sin(wt*2*math.Pi) * 0.025,
+			}
+		default:
+			rt := (u - holdEnd) / (1.0 - holdEnd)
+			exp := 1.0 - easeInOutCubic(rt)
+			return explodeEval{inExplode: true, expand: exp, wavePos: 1.5, waveAmp: 0}
+		}
+	}
+
+	// Non-reassembling mode: expand cleanly and hold expanded with showcase wave.
+	const expandEnd = 0.30
+	if u < expandEnd {
+		return explodeEval{inExplode: true, expand: easeInOutCubic(u / expandEnd), wavePos: -0.35, waveAmp: 0}
+	}
+	wt := clampFloat((u-expandEnd)/(0.96-expandEnd), 0, 1)
+	return explodeEval{
+		inExplode: true,
+		expand:    1.0,
+		wavePos:   -0.18 + 1.36*wt,
+		waveAmp:   1.0,
+		breathe:   math.Sin(wt*2*math.Pi) * 0.025,
+	}
+}
+
+func easeInOutCubic(t float64) float64 {
+	t = clampFloat(t, 0, 1)
+	if t < 0.5 {
+		return 4 * t * t * t
+	}
+	f := -2*t + 2
+	return 1 - (f*f*f)/2
+}
+
+// ensureExplodeCache lazily pre-rasterizes all visible non-empty layers and the intact final composite.
+func (e *PlaybackEngine) ensureExplodeCache(ctx context.Context) error {
+	if e.explodeReady {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	// Cache intact finished painting at PaintEndMS (pixel-identical to RenderAtScale).
+	finalImg, _, err := e.renderPaintingAt(ctx, e.tl.PaintEndMS())
+	if err != nil {
+		return err
+	}
+
+	layers := make([]explodedLayer, 0, len(e.finalRev.Layers))
+	for _, layer := range e.finalRev.Layers {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !layerAllowed(layer, e.layerFilter) {
+			continue
+		}
+		img, err := pilot.RenderAtScale(ctx, e.finalRev, "full", layer.ID, e.scale)
+		if err != nil {
+			return fmt.Errorf("explode layer %q: %w", layer.ID, err)
+		}
+		pix, bounds := nrgbaToPremul(img)
+		if bounds.Empty() {
+			continue
+		}
+		layers = append(layers, explodedLayer{
+			ID:     layer.ID,
+			Name:   layer.Name,
+			Width:  img.Bounds().Dx(),
+			Height: img.Bounds().Dy(),
+			Pix:    pix,
+			Bounds: bounds,
+		})
+	}
+
+	e.explodeFinal = finalImg
+	e.explodeFinalPremul, _ = nrgbaToPremul(finalImg)
+	e.explodeLayers = layers
+	e.explodeReady = true
+	return nil
+}
+
+func nrgbaToPremul(src *image.NRGBA) ([]uint8, image.Rectangle) {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	dst := make([]uint8, w*h*4)
+	minX, minY := w, h
+	maxX, maxY := 0, 0
+	for y := range h {
+		sRow := src.Pix[y*src.Stride : y*src.Stride+w*4]
+		dRow := dst[y*w*4 : (y+1)*w*4]
+		for x := range w {
+			off := x * 4
+			a := uint32(sRow[off+3])
+			if a == 0 {
+				continue
+			}
+			if x < minX {
+				minX = x
+			}
+			if x+1 > maxX {
+				maxX = x + 1
+			}
+			if y < minY {
+				minY = y
+			}
+			if y+1 > maxY {
+				maxY = y + 1
+			}
+			if a == 255 {
+				dRow[off] = sRow[off]
+				dRow[off+1] = sRow[off+1]
+				dRow[off+2] = sRow[off+2]
+				dRow[off+3] = 255
+			} else {
+				dRow[off] = uint8((uint32(sRow[off])*a + 127) / 255)
+				dRow[off+1] = uint8((uint32(sRow[off+1])*a + 127) / 255)
+				dRow[off+2] = uint8((uint32(sRow[off+2])*a + 127) / 255)
+				dRow[off+3] = uint8(a)
+			}
+		}
+	}
+	if minX >= maxX || minY >= maxY {
+		return dst, image.Rectangle{}
+	}
+	return dst, image.Rect(minX, minY, maxX, maxY)
+}
+
+// RenderViewportAt renders the painting or full-viewport 2.5D exploded-layer breakdown
+// into an explicit output viewport (outW x outH) over matte.
+// During painting (timeMS < PaintEndMS) and at expand == 0, the artwork fits cleanly into the
+// centered aspect-preserving rect; during layer explode, layers fan out across the entire viewport.
+func (e *PlaybackEngine) RenderViewportAt(ctx context.Context, timeMS int64, outW, outH int, matte color.NRGBA) (*image.NRGBA, FrameInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, FrameInfo{}, err
+	}
+	if outW <= 0 || outH <= 0 || outW > pilot.MaxCanvasDimension || outH > pilot.MaxCanvasDimension {
+		return nil, FrameInfo{}, fmt.Errorf("E_SCHEMA: invalid viewport dimensions %dx%d", outW, outH)
+	}
+	if timeMS < 0 {
+		timeMS = 0
+	}
+	if timeMS > e.tl.TotalDurationMS {
+		timeMS = e.tl.TotalDurationMS
+	}
+
+	ev := e.evaluateExplode(timeMS)
+	if !ev.inExplode {
+		img, info, err := e.renderPaintingAt(ctx, timeMS)
+		if err != nil {
+			return nil, FrameInfo{}, err
+		}
+		out := compositeFittedToViewport(img, outW, outH, matte)
+		return out, info, nil
+	}
+
+	if err := e.ensureExplodeCache(ctx); err != nil {
+		return nil, FrameInfo{}, err
+	}
+	info := e.explodeFrameInfo(timeMS)
+
+	// Seamless zero-jump continuity at expand == 0 (start of explode & reassembled final hold).
+	if ev.expand <= 1e-6 || len(e.explodeLayers) == 0 {
+		out := compositeFittedToViewport(e.explodeFinal, outW, outH, matte)
+		return out, info, nil
+	}
+
+	out := e.renderExplodeViewport(ctx, ev, outW, outH, matte)
+	if err := ctx.Err(); err != nil {
+		return nil, FrameInfo{}, err
+	}
+	return out, info, nil
+}
+
+func (e *PlaybackEngine) explodeFrameInfo(timeMS int64) FrameInfo {
+	normT := 1.0
+	if e.tl.TotalDurationMS > 0 {
+		normT = float64(timeMS) / float64(e.tl.TotalDurationMS)
+	}
+	label := "拆层爆炸"
+	for _, st := range e.tl.Stages {
+		if st.ID == StageLayerExplode && st.Label != "" {
+			label = st.Label
+			break
+		}
+	}
+	return FrameInfo{
+		TimeMS:      timeMS,
+		NormalizedT: normT,
+		StageID:     StageLayerExplode,
+		StageLabel:  label,
+		Completed:   len(e.tl.Events),
+		Total:       len(e.tl.Events),
+	}
+}
+
+func (e *PlaybackEngine) computeCardTransforms(ev explodeEval, outW, outH int) []cardTransform {
+	n := len(e.explodeLayers)
+	if n == 0 {
+		return nil
+	}
+	cfg := e.tl.Explode
+	srcW := float64(e.explodeFinal.Bounds().Dx())
+	srcH := float64(e.explodeFinal.Bounds().Dy())
+	fw, fh := float64(outW), float64(outH)
+
+	baseScale := min(fw/srcW, fh/srcH)
+	tiltRad := cfg.ResolvedTiltDeg() * math.Pi / 180.0
+	sinT := math.Sin(tiltRad)
+	spread := cfg.ResolvedSpread()
+
+	var targetForeshorten, targetShearY, targetPersp, dirX, dirY float64
+	switch cfg.ResolvedStyle() {
+	case ExplodeStyleHorizontal:
+		targetForeshorten = math.Cos(tiltRad * 0.85)
+		targetShearY = 0
+		targetPersp = 0.04 * sinT
+		dirX, dirY = 1.0, 0.0
+	case ExplodeStyleCascade:
+		targetForeshorten = math.Cos(tiltRad * 1.45)
+		targetShearY = -0.22 * sinT
+		targetPersp = 0.10 * sinT
+		dirX, dirY = 0.86, -0.34
+	default: // ExplodeStyleIsometric
+		targetForeshorten = math.Cos(tiltRad * 1.35)
+		targetShearY = -0.14 * sinT
+		targetPersp = 0.08 * sinT
+		dirX, dirY = 1.0, -0.11
+	}
+	if targetForeshorten < 0.35 {
+		targetForeshorten = 0.35
+	}
+
+	// Auto-fit card scale and total fan span cleanly inside viewport with ~7% margin.
+	availW := fw * 0.86
+	availH := fh * 0.82
+	waveLiftPx := clampFloat(fh*0.022, 8, 24)
+	if outH < 400 {
+		waveLiftPx = clampFloat(fh*0.025, 4, 10)
+	}
+
+	// Target card scale: generous in widescreen, compact in native/portrait so layers fan clearly.
+	var scaleRatio float64
+	switch {
+	case n == 1:
+		scaleRatio = 0.82
+	case (fw / fh) > (srcW/srcH)*1.25:
+		scaleRatio = 0.72
+	default:
+		scaleRatio = 0.54
+	}
+	targetCardScale := baseScale * scaleRatio
+
+	cardDims := func(s float64) (cw, ch float64) {
+		cw = srcW * s * targetForeshorten
+		ch = srcH*s*(1+math.Abs(targetPersp)*0.5) + cw*math.Abs(targetShearY)
+		return cw, ch
+	}
+
+	cw, ch := cardDims(targetCardScale)
+	maxCardH := availH - waveLiftPx
+	if cfg.ResolvedStyle() == ExplodeStyleCascade && n > 1 {
+		maxCardH = (availH - waveLiftPx) * 0.72
+	} else if math.Abs(dirY) > 0.01 && n > 1 {
+		maxCardH = (availH - waveLiftPx) * 0.84
+	}
+	if ch > maxCardH && ch > 0 {
+		targetCardScale *= maxCardH / ch
+		cw, ch = cardDims(targetCardScale)
+	}
+	if cw > availW*0.65 && n > 1 && cw > 0 {
+		targetCardScale *= (availW * 0.65) / cw
+		cw, ch = cardDims(targetCardScale)
+	}
+
+	// Determine total center-to-center fan span (spanX, spanY) independently bounded
+	// within (availW, availH) so widescreen viewports always get full horizontal fan-out.
+	var spanX, spanY float64
+	if n > 1 {
+		maxSpanX := max(0, availW-cw)
+		maxSpanY := max(0, availH-ch-waveLiftPx)
+		// Desired span scales naturally with layer count so 2-4 layers don't drift too far apart,
+		// while 10-25 layers luxuriate across the full widescreen canvas.
+		desiredSpanX := float64(n-1) * cw * 0.45 * spread
+		if desiredSpanX > maxSpanX {
+			desiredSpanX = maxSpanX
+		}
+		if math.Abs(dirX) > 1e-6 {
+			signX := 1.0
+			if dirX < 0 {
+				signX = -1.0
+			}
+			spanX = signX * desiredSpanX
+		}
+		if math.Abs(dirY) > 1e-6 {
+			signY := 1.0
+			if dirY < 0 {
+				signY = -1.0
+			}
+			desiredSpanY := desiredSpanX * math.Abs(dirY/max(math.Abs(dirX), 1e-6))
+			if desiredSpanY > maxSpanY {
+				desiredSpanY = maxSpanY
+			}
+			spanY = signY * desiredSpanY
+		}
+	}
+
+	exp := ev.expand
+	curScale := baseScale + (targetCardScale-baseScale)*exp
+	curForeshorten := 1.0 + (targetForeshorten-1.0)*exp
+	curShearY := targetShearY * exp
+	curPersp := targetPersp * exp
+	curSpanX := spanX * (1.0 + ev.breathe) * exp
+	curSpanY := spanY * (1.0 + ev.breathe) * exp
+
+	wCard := srcW * curScale * curForeshorten
+	hCard := srcH * curScale
+	centerX := fw * 0.5
+	centerY := fh * 0.5
+
+	showFrame := cfg.ShowCardFrame()
+	frameAlpha := 0.0
+	if showFrame {
+		frameAlpha = clampFloat(exp*1.25, 0, 1)
+	}
+	shadowScale := clampFloat(fh/1080.0, 0.35, 1.5)
+	shadowDX := -10.0 * shadowScale * exp
+	shadowDY := 12.0 * shadowScale * exp
+	shadowPad := int(math.Ceil(28.0 * shadowScale * exp))
+
+	transforms := make([]cardTransform, n)
+	for i := range n {
+		var z float64
+		var ni float64
+		if n > 1 {
+			ni = float64(i) / float64(n-1)
+			z = ni - 0.5
+		}
+		waveBump := 0.0
+		if ev.waveAmp > 0 {
+			d := (ni - ev.wavePos) / 0.14
+			waveBump = math.Exp(-d*d) * ev.waveAmp
+		}
+		cx := centerX + z*curSpanX
+		cy := centerY + z*curSpanY - waveLiftPx*waveBump
+
+		// Exact viewport bounding box of the 4 perspective-sheared corners + shadow margin.
+		halfW := wCard * 0.5
+		halfH := hCard * 0.5 * (1.0 + math.Abs(curPersp)*0.5)
+		shearSpan := halfW * math.Abs(curShearY)
+
+		minX := int(math.Floor(cx-halfW)) - shadowPad - 2
+		maxX := int(math.Ceil(cx+halfW)) + shadowPad + 2
+		minY := int(math.Floor(cy-halfH-shearSpan)) - shadowPad - 2
+		maxY := int(math.Ceil(cy+halfH+shearSpan)) + shadowPad + 2
+		if minX < 0 {
+			minX = 0
+		}
+		if maxX > outW {
+			maxX = outW
+		}
+		if minY < 0 {
+			minY = 0
+		}
+		if maxY > outH {
+			maxY = outH
+		}
+
+		transforms[i] = cardTransform{
+			cx:         cx,
+			cy:         cy,
+			wCard:      wCard,
+			hCard:      hCard,
+			shearY:     curShearY,
+			persp:      curPersp,
+			waveGlow:   waveBump,
+			frameAlpha: frameAlpha,
+			shadowDX:   shadowDX,
+			shadowDY:   shadowDY,
+			minX:       minX,
+			maxX:       maxX,
+			minY:       minY,
+			maxY:       maxY,
+		}
+	}
+	return transforms
+}
+
+func (e *PlaybackEngine) renderExplodeViewport(ctx context.Context, ev explodeEval, outW, outH int, matte color.NRGBA) *image.NRGBA {
+	transforms := e.computeCardTransforms(ev, outW, outH)
+	dst := image.NewNRGBA(image.Rect(0, 0, outW, outH))
+	layers := e.explodeLayers
+
+	// Premultiplied float matte background.
+	mA := float32(matte.A) / 255.0
+	mR := float32(matte.R) / 255.0 * mA
+	mG := float32(matte.G) / 255.0 * mA
+	mB := float32(matte.B) / 255.0 * mA
+
+	workers := min(runtime.NumCPU(), 16)
+	if workers < 1 || outH < 64 {
+		workers = 1
+	}
+
+	var wg sync.WaitGroup
+	rowsPerWorker := (outH + workers - 1) / workers
+
+	for w := range workers {
+		y0 := w * rowsPerWorker
+		if y0 >= outH {
+			break
+		}
+		y1 := min(outH, y0+rowsPerWorker)
+		wg.Add(1)
+		go func(startY, endY int) {
+			defer wg.Done()
+			renderExplodeBand(ctx, dst, layers, transforms, startY, endY, outW, mR, mG, mB, mA)
+		}(y0, y1)
+	}
+	wg.Wait()
+	return dst
+}
+
+func renderExplodeBand(
+	ctx context.Context,
+	dst *image.NRGBA,
+	layers []explodedLayer,
+	transforms []cardTransform,
+	startY, endY, outW int,
+	mR, mG, mB, mA float32,
+) {
+	// Pre-allocate one reusable premultiplied scanline buffer (4 floats per pixel).
+	rowBuf := make([]float32, outW*4)
+
+	for y := startY; y < endY; y++ {
+		if (y&31) == 0 && ctx.Err() != nil {
+			return
+		}
+		// Initialize scanline with matte.
+		for x := range outW {
+			o := x * 4
+			rowBuf[o] = mR
+			rowBuf[o+1] = mG
+			rowBuf[o+2] = mB
+			rowBuf[o+3] = mA
+		}
+
+		py := float64(y) + 0.5
+
+		// Composite each layer card in strict bottom-to-top order.
+		for i := range layers {
+			tr := &transforms[i]
+			if y < tr.minY || y >= tr.maxY || tr.minX >= tr.maxX || tr.wCard <= 0 || tr.hCard <= 0 {
+				continue
+			}
+			layer := &layers[i]
+			invW := 1.0 / tr.wCard
+			srcW := float64(layer.Width)
+			srcH := float64(layer.Height)
+			bMinX := float64(layer.Bounds.Min.X) - 1.5
+			bMaxX := float64(layer.Bounds.Max.X) + 0.5
+			bMinY := float64(layer.Bounds.Min.Y) - 1.5
+			bMaxY := float64(layer.Bounds.Max.Y) + 0.5
+
+			showFrame := tr.frameAlpha > 0.002
+			fa := float32(tr.frameAlpha)
+			wg := float32(tr.waveGlow)
+
+			// Border width in normalized card coordinates (~1.6px).
+			borderU := 1.6 * invW
+			// Subtle frosted glass backing + crisp silver-slate -> warm-gold border.
+			tintA := (0.055 + 0.045*wg) * fa
+			borderA := (0.48 + 0.40*wg) * fa
+			borderR := (0.56 + (0.95-0.56)*wg) * borderA
+			borderG := (0.60 + (0.78-0.60)*wg) * borderA
+			borderB := (0.66 + (0.46-0.66)*wg) * borderA
+
+			// Downscale supersampling flag: when shrinking > 1.4x, 2x2 box keeps thin lines razor-sharp.
+			useSuper := (srcW*invW > 1.4) || (srcH/tr.hCard > 1.4)
+
+			for x := tr.minX; x < tr.maxX; x++ {
+				px := float64(x) + 0.5
+				off := x * 4
+
+				// 1. Soft drop shadow behind card.
+				if showFrame {
+					sdx := (px - tr.shadowDX) - tr.cx
+					su := sdx * invW
+					sScale := 1.0 + tr.persp*su
+					if sScale > 0.1 {
+						sdy := (py - tr.shadowDY) - tr.cy - sdx*tr.shearY
+						sv := sdy / (tr.hCard * sScale)
+						duOut := math.Abs(su) - 0.5
+						dvOut := math.Abs(sv) - 0.5
+						if duOut < 0.06 && dvOut < 0.06 {
+							var dist float64
+							if duOut > 0 && dvOut > 0 {
+								dist = math.Hypot(duOut, dvOut)
+							} else if duOut > 0 {
+								dist = duOut
+							} else if dvOut > 0 {
+								dist = dvOut
+							}
+							if dist < 0.055 {
+								k := 1.0 - dist/0.055
+								sa := float32(0.15*k*k) * fa
+								if sa > 0.001 {
+									inv := 1 - sa
+									rowBuf[off] = 0.11*sa + rowBuf[off]*inv
+									rowBuf[off+1] = 0.12*sa + rowBuf[off+1]*inv
+									rowBuf[off+2] = 0.17*sa + rowBuf[off+2]*inv
+									rowBuf[off+3] = sa + rowBuf[off+3]*inv
+								}
+							}
+						}
+					}
+				}
+
+				// 2. Card coordinate inverse mapping.
+				dx := px - tr.cx
+				u := dx * invW
+				yScale := 1.0 + tr.persp*u
+				if yScale <= 0.1 {
+					continue
+				}
+				invH := 1.0 / (tr.hCard * yScale)
+				dy := py - tr.cy - dx*tr.shearY
+				v := dy * invH
+
+				// Anti-aliased card boundary coverage (1px feather).
+				distU := 0.5 - math.Abs(u)
+				distV := 0.5 - math.Abs(v)
+				aaU := distU / invW
+				aaV := distV / invH
+				if aaU <= -0.5 || aaV <= -0.5 {
+					continue
+				}
+				edgeCov := float32(clampFloat(min(aaU+0.5, aaV+0.5), 0, 1))
+				if edgeCov <= 0 {
+					continue
+				}
+
+				// 3. Delicate frosted cel sheet backing.
+				if showFrame && tintA > 0.001 {
+					ta := tintA * edgeCov
+					inv := 1 - ta
+					rowBuf[off] = 0.99*ta + rowBuf[off]*inv
+					rowBuf[off+1] = 0.985*ta + rowBuf[off+1]*inv
+					rowBuf[off+2] = 0.965*ta + rowBuf[off+2]*inv
+					rowBuf[off+3] = ta + rowBuf[off+3]*inv
+				}
+
+				// 4. Bilinear-sampled layer artwork (skipping empty regions outside tight bounds).
+				sx := (u+0.5)*srcW - 0.5
+				sy := (v+0.5)*srcH - 0.5
+				if sx >= bMinX && sx <= bMaxX && sy >= bMinY && sy <= bMaxY {
+					var sr, sg, sb, sa float32
+					if useSuper {
+						stepX := 0.25 * srcW * invW
+						stepY := 0.25 * srcH * invH
+						sr, sg, sb, sa = samplePremulBox2x2(layer.Pix, layer.Width, layer.Height, sx, sy, stepX, stepY)
+					} else {
+						sr, sg, sb, sa = samplePremulBilinear(layer.Pix, layer.Width, layer.Height, sx, sy)
+					}
+					if sa > 0.0005 {
+						if edgeCov < 1 {
+							sr *= edgeCov
+							sg *= edgeCov
+							sb *= edgeCov
+							sa *= edgeCov
+						}
+						inv := 1 - sa
+						rowBuf[off] = sr + rowBuf[off]*inv
+						rowBuf[off+1] = sg + rowBuf[off+1]*inv
+						rowBuf[off+2] = sb + rowBuf[off+2]*inv
+						rowBuf[off+3] = sa + rowBuf[off+3]*inv
+					}
+				}
+
+				// 5. Crisp anti-aliased cel hairline border on top of sheet edge.
+				if showFrame {
+					borderV := 1.6 * invH
+					if distU < borderU || distV < borderV {
+						innerCov := float32(clampFloat(min((borderU-distU)/invW+0.5, 1), 0, 1))
+						innerCovV := float32(clampFloat(min((borderV-distV)/invH+0.5, 1), 0, 1))
+						bCov := max(innerCov, innerCovV) * edgeCov
+						ba := borderA * bCov
+						if ba > 0.001 {
+							inv := 1 - ba
+							rowBuf[off] = borderR*bCov + rowBuf[off]*inv
+							rowBuf[off+1] = borderG*bCov + rowBuf[off+1]*inv
+							rowBuf[off+2] = borderB*bCov + rowBuf[off+2]*inv
+							rowBuf[off+3] = ba + rowBuf[off+3]*inv
+						}
+					}
+				}
+			}
+		}
+
+		// Write scanline to straight-alpha NRGBA destination.
+		dRow := dst.Pix[y*dst.Stride : y*dst.Stride+outW*4]
+		for x := range outW {
+			o := x * 4
+			a := rowBuf[o+3]
+			if a <= 0.0005 {
+				dRow[o] = 0
+				dRow[o+1] = 0
+				dRow[o+2] = 0
+				dRow[o+3] = 0
+				continue
+			}
+			if a >= 0.9995 {
+				dRow[o] = floatToU8(rowBuf[o])
+				dRow[o+1] = floatToU8(rowBuf[o+1])
+				dRow[o+2] = floatToU8(rowBuf[o+2])
+				dRow[o+3] = 255
+			} else {
+				invA := 1.0 / a
+				dRow[o] = floatToU8(rowBuf[o] * invA)
+				dRow[o+1] = floatToU8(rowBuf[o+1] * invA)
+				dRow[o+2] = floatToU8(rowBuf[o+2] * invA)
+				dRow[o+3] = floatToU8(a)
+			}
+		}
+	}
+}
+
+func samplePremulBox2x2(pix []uint8, w, h int, sx, sy, dx, dy float64) (r, g, b, a float32) {
+	r0, g0, b0, a0 := samplePremulBilinear(pix, w, h, sx-dx, sy-dy)
+	r1, g1, b1, a1 := samplePremulBilinear(pix, w, h, sx+dx, sy-dy)
+	r2, g2, b2, a2 := samplePremulBilinear(pix, w, h, sx-dx, sy+dy)
+	r3, g3, b3, a3 := samplePremulBilinear(pix, w, h, sx+dx, sy+dy)
+	return (r0 + r1 + r2 + r3) * 0.25,
+		(g0 + g1 + g2 + g3) * 0.25,
+		(b0 + b1 + b2 + b3) * 0.25,
+		(a0 + a1 + a2 + a3) * 0.25
+}
+
+func samplePremulBilinear(pix []uint8, w, h int, sx, sy float64) (r, g, b, a float32) {
+	x0 := int(math.Floor(sx))
+	y0 := int(math.Floor(sy))
+	fx := float32(sx - float64(x0))
+	fy := float32(sy - float64(y0))
+	x1 := x0 + 1
+	y1 := y0 + 1
+
+	const inv255 = float32(1.0 / 255.0)
+	var r00, g00, b00, a00 float32
+	var r10, g10, b10, a10 float32
+	var r01, g01, b01, a01 float32
+	var r11, g11, b11, a11 float32
+
+	if y0 >= 0 && y0 < h {
+		row := y0 * w * 4
+		if x0 >= 0 && x0 < w {
+			o := row + x0*4
+			r00, g00, b00, a00 = float32(pix[o]), float32(pix[o+1]), float32(pix[o+2]), float32(pix[o+3])
+		}
+		if x1 >= 0 && x1 < w {
+			o := row + x1*4
+			r10, g10, b10, a10 = float32(pix[o]), float32(pix[o+1]), float32(pix[o+2]), float32(pix[o+3])
+		}
+	}
+	if y1 >= 0 && y1 < h {
+		row := y1 * w * 4
+		if x0 >= 0 && x0 < w {
+			o := row + x0*4
+			r01, g01, b01, a01 = float32(pix[o]), float32(pix[o+1]), float32(pix[o+2]), float32(pix[o+3])
+		}
+		if x1 >= 0 && x1 < w {
+			o := row + x1*4
+			r11, g11, b11, a11 = float32(pix[o]), float32(pix[o+1]), float32(pix[o+2]), float32(pix[o+3])
+		}
+	}
+
+	ix := 1 - fx
+	iy := 1 - fy
+	w00 := ix * iy * inv255
+	w10 := fx * iy * inv255
+	w01 := ix * fy * inv255
+	w11 := fx * fy * inv255
+
+	r = w00*r00 + w10*r10 + w01*r01 + w11*r11
+	g = w00*g00 + w10*g10 + w01*g01 + w11*g11
+	b = w00*b00 + w10*b10 + w01*b01 + w11*b11
+	a = w00*a00 + w10*a10 + w01*a01 + w11*a11
+	return r, g, b, a
+}
+
+// compositeFittedToViewport scales and centers src into outW x outH over matte using
+// premultiplied bilinear (or 2x2 area-box when downscaling) resampling.
+func compositeFittedToViewport(src *image.NRGBA, outW, outH int, matte color.NRGBA) *image.NRGBA {
+	srcW := src.Bounds().Dx()
+	srcH := src.Bounds().Dy()
+	dst := image.NewNRGBA(image.Rect(0, 0, outW, outH))
+
+	// Fast 1:1 exact path when viewport matches source dimensions.
+	if srcW == outW && srcH == outH {
+		if matte.A == 0 {
+			copy(dst.Pix, src.Pix)
+			return dst
+		}
+		compositeOverMatteNRGBA(dst, src, matte)
+		return dst
+	}
+
+	premul, _ := nrgbaToPremul(src)
+	scale := min(float64(outW)/float64(srcW), float64(outH)/float64(srcH))
+	fitW := float64(srcW) * scale
+	fitH := float64(srcH) * scale
+	offX := (float64(outW) - fitW) * 0.5
+	offY := (float64(outH) - fitH) * 0.5
+	invScale := 1.0 / scale
+	useSuper := invScale > 1.4
+
+	mA := float32(matte.A) / 255.0
+	mR := float32(matte.R) / 255.0 * mA
+	mG := float32(matte.G) / 255.0 * mA
+	mB := float32(matte.B) / 255.0 * mA
+
+	minX := max(0, int(math.Floor(offX)))
+	maxX := min(outW, int(math.Ceil(offX+fitW)))
+	minY := max(0, int(math.Floor(offY)))
+	maxY := min(outH, int(math.Ceil(offY+fitH)))
+
+	// Fill entire output with matte first.
+	for y := range outH {
+		row := dst.Pix[y*dst.Stride : y*dst.Stride+outW*4]
+		for x := 0; x < outW*4; x += 4 {
+			row[x] = matte.R
+			row[x+1] = matte.G
+			row[x+2] = matte.B
+			row[x+3] = matte.A
+		}
+	}
+
+	workers := min(runtime.NumCPU(), 16)
+	if workers < 1 || (maxY-minY) < 64 {
+		workers = 1
+	}
+	var wg sync.WaitGroup
+	rowsPerWorker := ((maxY - minY) + workers - 1) / workers
+	for w := range workers {
+		y0 := minY + w*rowsPerWorker
+		if y0 >= maxY {
+			break
+		}
+		y1 := min(maxY, y0+rowsPerWorker)
+		wg.Add(1)
+		go func(startY, endY int) {
+			defer wg.Done()
+			for y := startY; y < endY; y++ {
+				sy := (float64(y)+0.5-offY)*invScale - 0.5
+				row := dst.Pix[y*dst.Stride : y*dst.Stride+outW*4]
+				for x := minX; x < maxX; x++ {
+					sx := (float64(x)+0.5-offX)*invScale - 0.5
+					var sr, sg, sb, sa float32
+					if useSuper {
+						step := 0.25 * invScale
+						sr, sg, sb, sa = samplePremulBox2x2(premul, srcW, srcH, sx, sy, step, step)
+					} else {
+						sr, sg, sb, sa = samplePremulBilinear(premul, srcW, srcH, sx, sy)
+					}
+					if sa <= 0.0005 {
+						continue
+					}
+					inv := 1 - sa
+					r := sr + mR*inv
+					g := sg + mG*inv
+					b := sb + mB*inv
+					a := sa + mA*inv
+					o := x * 4
+					if a >= 0.9995 {
+						row[o] = floatToU8(r)
+						row[o+1] = floatToU8(g)
+						row[o+2] = floatToU8(b)
+						row[o+3] = 255
+					} else {
+						invA := 1.0 / a
+						row[o] = floatToU8(r * invA)
+						row[o+1] = floatToU8(g * invA)
+						row[o+2] = floatToU8(b * invA)
+						row[o+3] = floatToU8(a)
+					}
+				}
+			}
+		}(y0, y1)
+	}
+	wg.Wait()
+	return dst
+}
+
+func compositeOverMatteNRGBA(dst, src *image.NRGBA, matte color.NRGBA) {
+	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	mA := float32(matte.A) / 255.0
+	mR := float32(matte.R) / 255.0 * mA
+	mG := float32(matte.G) / 255.0 * mA
+	mB := float32(matte.B) / 255.0 * mA
+	for y := range h {
+		sRow := src.Pix[y*src.Stride : y*src.Stride+w*4]
+		dRow := dst.Pix[y*dst.Stride : y*dst.Stride+w*4]
+		for x := 0; x < w*4; x += 4 {
+			a := sRow[x+3]
+			switch a {
+			case 0:
+				dRow[x] = matte.R
+				dRow[x+1] = matte.G
+				dRow[x+2] = matte.B
+				dRow[x+3] = matte.A
+			case 255:
+				dRow[x] = sRow[x]
+				dRow[x+1] = sRow[x+1]
+				dRow[x+2] = sRow[x+2]
+				dRow[x+3] = 255
+			default:
+				sa := float32(a) / 255.0
+				inv := 1 - sa
+				outA := sa + mA*inv
+				r := (float32(sRow[x])/255.0)*sa + mR*inv
+				g := (float32(sRow[x+1])/255.0)*sa + mG*inv
+				b := (float32(sRow[x+2])/255.0)*sa + mB*inv
+				if outA >= 0.9995 {
+					dRow[x] = floatToU8(r)
+					dRow[x+1] = floatToU8(g)
+					dRow[x+2] = floatToU8(b)
+					dRow[x+3] = 255
+				} else {
+					invA := 1.0 / outA
+					dRow[x] = floatToU8(r * invA)
+					dRow[x+1] = floatToU8(g * invA)
+					dRow[x+2] = floatToU8(b * invA)
+					dRow[x+3] = floatToU8(outA)
+				}
+			}
+		}
+	}
+}
+
+func floatToU8(v float32) uint8 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 255
+	}
+	return uint8(v*255.0 + 0.5)
+}

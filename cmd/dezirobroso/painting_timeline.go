@@ -41,11 +41,10 @@ func runPaintingTimeline(args []string) error {
 
 func runPaintingTimelineGenerate(args []string) error {
 	fs := flag.NewFlagSet("painting-timeline generate", flag.ContinueOnError)
-	var mode, revID, fromRev, toRev, layerSpec, out, cuesOut string
-	var duration time.Duration
-	var holdFinal time.Duration
+	var mode, revID, fromRev, toRev, layerSpec, out, cuesOut, explodeStyle string
+	var duration, holdFinal, explodeDur time.Duration
 	var overlap float64
-	var guides, overwrite bool
+	var guides, overwrite, explodeReassemble, explodeFrames bool
 	timeout := 30 * time.Second
 
 	fs.StringVar(&mode, "mode", timeline.ModeComposed, "composed, revision or history")
@@ -57,6 +56,10 @@ func runPaintingTimelineGenerate(args []string) error {
 	fs.Float64Var(&overlap, "overlap", timeline.DefaultOverlap, "stroke overlap ratio in [0, 0.5]")
 	fs.BoolVar(&guides, "guides", true, "include construction guides early and hide at reveal")
 	fs.StringVar(&layerSpec, "layer", "", "comma-separated layer IDs filter")
+	fs.DurationVar(&explodeDur, "explode", 0, "optional post-painting 2.5D exploded-layer outro duration (e.g. 10s)")
+	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal or cascade")
+	fs.BoolVar(&explodeReassemble, "explode-reassemble", true, "reassemble exploded layers back into the finished painting")
+	fs.BoolVar(&explodeFrames, "explode-frames", true, "render delicate cel card frames and soft shadows during explode")
 	fs.StringVar(&out, "out", "", "optional output painting-timeline.json file")
 	fs.StringVar(&cuesOut, "cues-out", "", "optional output cue-sheet JSON file for audio/promo sync")
 	fs.BoolVar(&overwrite, "overwrite", false, "allow overwriting existing output files")
@@ -83,6 +86,10 @@ func runPaintingTimelineGenerate(args []string) error {
 	}
 	if visited["hold-final"] && holdFinal < 0 {
 		return errors.New("E_SCHEMA: -hold-final must be non-negative")
+	}
+	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames)
+	if err != nil {
+		return err
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -124,6 +131,7 @@ func runPaintingTimelineGenerate(args []string) error {
 			HoldFinalMS:   holdMS,
 			Overlap:       ov,
 			LayerFilter:   layers,
+			Explode:       explodeCfg,
 		})
 		if err != nil {
 			return err
@@ -140,6 +148,7 @@ func runPaintingTimelineGenerate(args []string) error {
 			IncludeGuides: &guidesOpt,
 			HoldFinalMS:   holdMS,
 			LayerFilter:   layers,
+			Explode:       explodeCfg,
 		})
 		if err != nil {
 			return err
@@ -156,6 +165,7 @@ func runPaintingTimelineGenerate(args []string) error {
 			IncludeGuides: &guidesOpt,
 			HoldFinalMS:   holdMS,
 			LayerFilter:   layers,
+			Explode:       explodeCfg,
 		})
 		if err != nil {
 			return err
@@ -201,9 +211,9 @@ func runPaintingTimelineGenerate(args []string) error {
 
 func runPaintingTimelineHistory(args []string) error {
 	fs := flag.NewFlagSet("painting-timeline history", flag.ContinueOnError)
-	var fromRev, toRev, layerSpec, out string
-	var duration time.Duration
-	var raw, guides, overwrite bool
+	var fromRev, toRev, layerSpec, out, explodeStyle string
+	var duration, explodeDur time.Duration
+	var raw, guides, overwrite, explodeReassemble, explodeFrames bool
 	timeout := 30 * time.Second
 
 	fs.BoolVar(&raw, "raw", false, "emit raw recorded history journal and revision summary")
@@ -212,6 +222,10 @@ func runPaintingTimelineHistory(args []string) error {
 	fs.DurationVar(&duration, "duration", 0, "target timeline duration (0 = auto)")
 	fs.BoolVar(&guides, "guides", true, "include construction guides")
 	fs.StringVar(&layerSpec, "layer", "", "comma-separated layer IDs filter")
+	fs.DurationVar(&explodeDur, "explode", 0, "optional post-painting 2.5D exploded-layer outro duration")
+	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal or cascade")
+	fs.BoolVar(&explodeReassemble, "explode-reassemble", true, "reassemble exploded layers back into the finished painting")
+	fs.BoolVar(&explodeFrames, "explode-frames", true, "render delicate cel card frames and soft shadows during explode")
 	fs.StringVar(&out, "out", "", "optional output JSON file")
 	fs.BoolVar(&overwrite, "overwrite", false, "allow overwriting existing output file")
 	fs.DurationVar(&timeout, "timeout", timeout, "time limit")
@@ -231,6 +245,10 @@ func runPaintingTimelineHistory(args []string) error {
 	visited := visitedFlags(fs)
 	if visited["duration"] && duration < 0 {
 		return errors.New("E_SCHEMA: -duration must be non-negative")
+	}
+	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames)
+	if err != nil {
+		return err
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -295,6 +313,7 @@ func runPaintingTimelineHistory(args []string) error {
 		DurationMS:    duration.Milliseconds(),
 		IncludeGuides: &guidesOpt,
 		LayerFilter:   splitLayerList(layerSpec),
+		Explode:       explodeCfg,
 	})
 	if err != nil {
 		return err
@@ -319,11 +338,11 @@ func runPaintingTimelineHistory(args []string) error {
 
 func runPaintingReplay(args []string) error {
 	fs := flag.NewFlagSet("painting-replay", flag.ContinueOnError)
-	var mode, timelineFile, revID, fromRev, toRev, layerSpec, resolution, matte, out string
-	var duration, atTime time.Duration
+	var mode, timelineFile, revID, fromRev, toRev, layerSpec, resolution, matte, out, explodeStyle string
+	var duration, atTime, explodeDur time.Duration
 	var fps, scale, crf int
 	var progress float64
-	var guides, overwrite bool
+	var guides, overwrite, explodeReassemble, explodeFrames bool
 	timeout := 5 * time.Minute
 
 	fs.StringVar(&mode, "mode", timeline.ModeComposed, "composed, revision or history (ignored when -timeline is set)")
@@ -334,6 +353,10 @@ func runPaintingReplay(args []string) error {
 	fs.StringVar(&layerSpec, "layer", "", "comma-separated layer IDs filter")
 	fs.BoolVar(&guides, "guides", true, "override construction guide visibility")
 	fs.DurationVar(&duration, "duration", 0, "output video duration (0 = use timeline duration)")
+	fs.DurationVar(&explodeDur, "explode", 0, "optional post-painting 2.5D exploded-layer outro duration (e.g. 10s)")
+	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal or cascade")
+	fs.BoolVar(&explodeReassemble, "explode-reassemble", true, "reassemble exploded layers back into the finished painting")
+	fs.BoolVar(&explodeFrames, "explode-frames", true, "render delicate cel card frames and soft shadows during explode")
 	fs.IntVar(&fps, "fps", timeline.DefaultFPS, "frames per second (1..120)")
 	fs.StringVar(&resolution, "resolution", "native", "native, 720p, 1080p, 4k or WxH")
 	fs.IntVar(&scale, "scale", 0, "raster scale 1..4 (0 = auto)")
@@ -373,6 +396,10 @@ func runPaintingReplay(args []string) error {
 	if visited["duration"] && duration <= 0 {
 		return errors.New("E_SCHEMA: -duration must be positive")
 	}
+	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames)
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -390,6 +417,27 @@ func runPaintingReplay(args []string) error {
 		tl, err = timeline.LoadTimeline(timelineFile)
 		if err != nil {
 			return err
+		}
+		if visited["explode"] {
+			if err := timeline.ApplyExplode(&tl, explodeCfg); err != nil {
+				return err
+			}
+		} else if tl.Explode.Enabled() && (visited["explode-style"] || visited["explode-reassemble"] || visited["explode-frames"]) {
+			cp := *tl.Explode
+			if visited["explode-style"] {
+				cp.Style = explodeStyle
+			}
+			if visited["explode-reassemble"] {
+				v := explodeReassemble
+				cp.Reassemble = &v
+			}
+			if visited["explode-frames"] {
+				v := explodeFrames
+				cp.CardFrame = &v
+			}
+			if err := timeline.ApplyExplode(&tl, &cp); err != nil {
+				return err
+			}
 		}
 	} else {
 		var guidesOpt *bool
@@ -409,6 +457,7 @@ func runPaintingReplay(args []string) error {
 				DurationMS:    genDurMS,
 				IncludeGuides: guidesOpt,
 				LayerFilter:   layers,
+				Explode:       explodeCfg,
 			})
 			if err != nil {
 				return err
@@ -420,6 +469,7 @@ func runPaintingReplay(args []string) error {
 				DurationMS:    genDurMS,
 				IncludeGuides: guidesOpt,
 				LayerFilter:   layers,
+				Explode:       explodeCfg,
 			})
 			if err != nil {
 				return err
@@ -431,6 +481,7 @@ func runPaintingReplay(args []string) error {
 				DurationMS:    genDurMS,
 				IncludeGuides: guidesOpt,
 				LayerFilter:   layers,
+				Explode:       explodeCfg,
 			})
 			if err != nil {
 				return err
@@ -465,18 +516,46 @@ func runPaintingReplay(args []string) error {
 		}
 		var img *image.NRGBA
 		var info timeline.FrameInfo
-		if visited["at"] {
-			img, info, err = engine.RenderAt(ctx, atTime.Milliseconds())
-		} else {
-			img, info, err = engine.RenderNormalized(ctx, progress)
-		}
-		if err != nil {
-			return err
-		}
-		if matte != "" {
-			img, err = flattenPNGOverMatte(img, matte)
+		resNorm := strings.ToLower(strings.TrimSpace(resolution))
+		useViewport := visited["resolution"] && resNorm != "" && resNorm != "native"
+		if useViewport {
+			cw, ch := engine.CanvasSize()
+			vpW, vpH, err := timeline.ParseResolution(resolution, cw, ch)
 			if err != nil {
 				return err
+			}
+			var matteColor color.NRGBA
+			if matte != "" {
+				matteColor, err = parseMatteNRGBA(matte)
+				if err != nil {
+					return err
+				}
+			}
+			sampleMS := atTime.Milliseconds()
+			if visited["progress"] {
+				sampleMS = int64(float64(tl.TotalDurationMS)*progress + 0.5)
+				if progress >= 1.0 {
+					sampleMS = tl.TotalDurationMS
+				}
+			}
+			img, info, err = engine.RenderViewportAt(ctx, sampleMS, vpW, vpH, matteColor)
+			if err != nil {
+				return err
+			}
+		} else {
+			if visited["at"] {
+				img, info, err = engine.RenderAt(ctx, atTime.Milliseconds())
+			} else {
+				img, info, err = engine.RenderNormalized(ctx, progress)
+			}
+			if err != nil {
+				return err
+			}
+			if matte != "" {
+				img, err = flattenPNGOverMatte(img, matte)
+				if err != nil {
+					return err
+				}
 			}
 		}
 		var encoded bytes.Buffer
@@ -513,9 +592,15 @@ func runPaintingReplay(args []string) error {
 	if err != nil {
 		return err
 	}
+	// When -duration was given together with -explode on an auto-generated timeline,
+	// tl.TotalDurationMS already includes paintDuration + explodeDuration; don't compress it back!
+	exportDur := duration
+	if timelineFile == "" && explodeCfg != nil {
+		exportDur = 0
+	}
 	report, err := timeline.ExportVideo(ctx, engine, timeline.VideoExportOptions{
 		Out:        out,
-		Duration:   duration,
+		Duration:   exportDur,
 		FPS:        fps,
 		Resolution: resolution,
 		Scale:      scale,
@@ -579,6 +664,38 @@ func saveBytesFile(path string, data []byte, overwrite bool) error {
 		return err
 	}
 	return nil
+}
+
+func buildExplodeConfig(dur time.Duration, style string, reassemble, frames bool) (*timeline.ExplodeConfig, error) {
+	if dur < 0 {
+		return nil, errors.New("E_SCHEMA: -explode must be non-negative")
+	}
+	if dur == 0 {
+		return nil, nil
+	}
+	r := reassemble
+	f := frames
+	cfg := &timeline.ExplodeConfig{
+		DurationMS: dur.Milliseconds(),
+		Style:      style,
+		Reassemble: &r,
+		CardFrame:  &f,
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func parseMatteNRGBA(hex string) (color.NRGBA, error) {
+	if len(hex) != 7 || hex[0] != '#' {
+		return color.NRGBA{}, fmt.Errorf("E_SCHEMA: expected #RRGGBB matte color, got %q", hex)
+	}
+	rgb, err := strconv.ParseUint(hex[1:], 16, 24)
+	if err != nil {
+		return color.NRGBA{}, fmt.Errorf("E_SCHEMA: invalid matte color %q", hex)
+	}
+	return color.NRGBA{R: uint8(rgb >> 16), G: uint8(rgb >> 8 & 255), B: uint8(rgb & 255), A: 255}, nil
 }
 
 func flattenPNGOverMatte(src *image.NRGBA, hex string) (*image.NRGBA, error) {

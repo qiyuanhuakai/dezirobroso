@@ -29,19 +29,131 @@ const (
 	EventMarkModify      = "mark_modify"
 	EventRevisionRestore = "revision_restore"
 
+	StageLayerExplode = "layer_explode"
+
+	ExplodeStyleIsometric  = "isometric"
+	ExplodeStyleHorizontal = "horizontal"
+	ExplodeStyleCascade    = "cascade"
+
 	EasingLinear    = "linear"
 	EasingEaseInOut = "ease_in_out"
 	EasingEaseOut   = "ease_out"
 	EasingEaseIn    = "ease_in"
 
-	DefaultDurationMS   int64   = 15000
-	DefaultHoldFinalMS  int64   = 1500
-	DefaultGuideOpacity float64 = 0.55
-	DefaultGuideColor   string  = "#91a99e"
-	DefaultOverlap      float64 = 0.15
+	DefaultDurationMS         int64   = 15000
+	DefaultHoldFinalMS        int64   = 1500
+	DefaultGuideOpacity       float64 = 0.55
+	DefaultGuideColor         string  = "#91a99e"
+	DefaultOverlap            float64 = 0.15
+	DefaultExplodeTiltDeg     float64 = 26.0
+	DefaultExplodeSpread      float64 = 1.0
+	DefaultExplodeHoldFinalMS int64   = 1000
 
 	maxTimelineBytes = 16 << 20
 )
+
+// ExplodeConfig configures an optional post-painting 2.5D exploded-layer breakdown outro.
+type ExplodeConfig struct {
+	DurationMS  int64   `json:"duration_ms"`
+	Style       string  `json:"style,omitempty"`
+	TiltDeg     float64 `json:"tilt_deg,omitempty"`
+	Spread      float64 `json:"spread,omitempty"`
+	CardFrame   *bool   `json:"card_frame,omitempty"`
+	Reassemble  *bool   `json:"reassemble,omitempty"`
+	HoldFinalMS int64   `json:"hold_final_ms,omitempty"`
+}
+
+func (c *ExplodeConfig) Enabled() bool {
+	return c != nil && c.DurationMS > 0
+}
+
+func (c *ExplodeConfig) ResolvedStyle() string {
+	if c == nil || c.Style == "" {
+		return ExplodeStyleIsometric
+	}
+	return c.Style
+}
+
+func (c *ExplodeConfig) ResolvedTiltDeg() float64 {
+	if c == nil || c.TiltDeg <= 0 {
+		return DefaultExplodeTiltDeg
+	}
+	return c.TiltDeg
+}
+
+func (c *ExplodeConfig) ResolvedSpread() float64 {
+	if c == nil || c.Spread <= 0 {
+		return DefaultExplodeSpread
+	}
+	return c.Spread
+}
+
+func (c *ExplodeConfig) ShowCardFrame() bool {
+	if c == nil || c.CardFrame == nil {
+		return true
+	}
+	return *c.CardFrame
+}
+
+func (c *ExplodeConfig) ShouldReassemble() bool {
+	if c == nil || c.Reassemble == nil {
+		return true
+	}
+	return *c.Reassemble
+}
+
+func (c *ExplodeConfig) ResolvedHoldFinalMS() int64 {
+	if !c.Enabled() || !c.ShouldReassemble() {
+		return 0
+	}
+	if c.HoldFinalMS < 0 {
+		return 0
+	}
+	if c.HoldFinalMS == 0 {
+		return min(DefaultExplodeHoldFinalMS, c.DurationMS/8)
+	}
+	return min(c.HoldFinalMS, c.DurationMS/2)
+}
+
+func (c *ExplodeConfig) Validate() error {
+	if c == nil {
+		return nil
+	}
+	if c.DurationMS < 0 {
+		return errors.New("E_SCHEMA: explode.duration_ms must be non-negative")
+	}
+	switch c.Style {
+	case "", ExplodeStyleIsometric, ExplodeStyleHorizontal, ExplodeStyleCascade:
+	default:
+		return fmt.Errorf("E_SCHEMA: unsupported explode style %q (use isometric, horizontal, or cascade)", c.Style)
+	}
+	if !(c.TiltDeg >= 0 && c.TiltDeg <= 60) {
+		return errors.New("E_SCHEMA: explode.tilt_deg must be in [0, 60]")
+	}
+	if !(c.Spread >= 0 && c.Spread <= 3) {
+		return errors.New("E_SCHEMA: explode.spread must be in [0, 3]")
+	}
+	if c.HoldFinalMS < 0 || (c.DurationMS > 0 && c.HoldFinalMS > c.DurationMS) {
+		return errors.New("E_SCHEMA: explode.hold_final_ms must be within [0, explode.duration_ms]")
+	}
+	return nil
+}
+
+func cloneExplodeConfig(c *ExplodeConfig) *ExplodeConfig {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	if c.CardFrame != nil {
+		v := *c.CardFrame
+		cp.CardFrame = &v
+	}
+	if c.Reassemble != nil {
+		v := *c.Reassemble
+		cp.Reassemble = &v
+	}
+	return &cp
+}
 
 // Timeline describes a replayable painting choreography or recorded history
 // without duplicating vector paths or frozen raster assets.
@@ -58,6 +170,7 @@ type Timeline struct {
 	GuideOpacity    float64         `json:"guide_opacity,omitempty"`
 	GuideColor      string          `json:"guide_color,omitempty"`
 	HoldFinalMS     int64           `json:"hold_final_ms,omitempty"`
+	Explode         *ExplodeConfig  `json:"explode,omitempty"`
 	Stages          []TimelineStage `json:"stages"`
 	Events          []TimelineEvent `json:"events"`
 }
@@ -281,6 +394,12 @@ func (tl Timeline) Validate() error {
 			return fmt.Errorf("E_SCHEMA: guide_color: %w", err)
 		}
 	}
+	if err := tl.Explode.Validate(); err != nil {
+		return err
+	}
+	if tl.Explode.Enabled() && tl.Explode.DurationMS > tl.TotalDurationMS {
+		return errors.New("E_SCHEMA: explode.duration_ms exceeds total_duration_ms")
+	}
 	for i, st := range tl.Stages {
 		if st.ID == "" {
 			return fmt.Errorf("E_SCHEMA: stage %d requires id", i)
@@ -338,18 +457,89 @@ func (tl Timeline) Validate() error {
 	return nil
 }
 
-// CueSheet exports deterministic stage markers and final reveal cue for audio/promo sync.
-func (tl Timeline) CueSheet() CueSheet {
-	cues := make([]CueMarker, 0, len(tl.Stages))
-	denom := float64(tl.TotalDurationMS)
+// PaintEndMS returns the timestamp where painting finishes (and the optional layer explode begins).
+func (tl Timeline) PaintEndMS() int64 {
+	if !tl.Explode.Enabled() {
+		return tl.TotalDurationMS
+	}
 	for _, st := range tl.Stages {
-		norm := 0.0
-		if denom > 0 {
-			norm = float64(st.StartMS) / denom
+		if st.ID == StageLayerExplode {
+			return st.StartMS
 		}
+	}
+	if tl.TotalDurationMS > tl.Explode.DurationMS {
+		return tl.TotalDurationMS - tl.Explode.DurationMS
+	}
+	return 0
+}
+
+// ApplyExplode attaches, updates, or disables the post-painting 2.5D exploded-layer outro on tl.
+func ApplyExplode(tl *Timeline, cfg *ExplodeConfig) error {
+	if tl == nil {
+		return errors.New("E_SCHEMA: timeline is required")
+	}
+	// Strip any prior layer_explode stage so ApplyExplode is idempotent.
+	paintEnd := tl.PaintEndMS()
+	filtered := tl.Stages[:0]
+	for _, st := range tl.Stages {
+		if st.ID != StageLayerExplode {
+			filtered = append(filtered, st)
+		}
+	}
+	tl.Stages = filtered
+	tl.TotalDurationMS = paintEnd
+	tl.Explode = nil
+
+	if cfg == nil || cfg.DurationMS <= 0 {
+		if cfg != nil {
+			if err := cfg.Validate(); err != nil {
+				return err
+			}
+		}
+		return tl.Validate()
+	}
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	cp := cloneExplodeConfig(cfg)
+	if cp.Style == "" {
+		cp.Style = ExplodeStyleIsometric
+	}
+	if cp.TiltDeg == 0 {
+		cp.TiltDeg = DefaultExplodeTiltDeg
+	}
+	if cp.Spread == 0 {
+		cp.Spread = DefaultExplodeSpread
+	}
+	tl.Explode = cp
+	explodeEnd := paintEnd + cp.DurationMS
+	tl.TotalDurationMS = explodeEnd
+	tl.Stages = append(tl.Stages, TimelineStage{
+		ID:      StageLayerExplode,
+		Label:   "拆层爆炸",
+		StartMS: paintEnd,
+		EndMS:   explodeEnd,
+	})
+	return tl.Validate()
+}
+
+// CueSheet exports deterministic stage markers and final reveal / explode cues for audio/promo sync.
+func (tl Timeline) CueSheet() CueSheet {
+	cues := make([]CueMarker, 0, len(tl.Stages)+3)
+	denom := float64(tl.TotalDurationMS)
+	normAt := func(ms int64) float64 {
+		if denom <= 0 {
+			return 0
+		}
+		return float64(ms) / denom
+	}
+	for _, st := range tl.Stages {
 		kind := "stage"
-		if st.ID == "reveal" {
+		switch st.ID {
+		case "reveal":
 			kind = "reveal"
+		case StageLayerExplode:
+			kind = "explode"
 		}
 		cues = append(cues, CueMarker{
 			ID:          st.ID,
@@ -357,8 +547,44 @@ func (tl Timeline) CueSheet() CueSheet {
 			Label:       st.Label,
 			TimeMS:      st.StartMS,
 			EndMS:       st.EndMS,
-			NormalizedT: norm,
+			NormalizedT: normAt(st.StartMS),
 		})
+	}
+	if tl.Explode.Enabled() {
+		startMS := tl.PaintEndMS()
+		dur := tl.Explode.DurationMS
+		hold := tl.Explode.ResolvedHoldFinalMS()
+		active := max(dur-hold, 1)
+		peakMS := startMS + int64(float64(active)*0.28)
+		cues = append(cues,
+			CueMarker{
+				ID:          "explode_start",
+				Kind:        "explode_subcue",
+				Label:       "开始拆层",
+				TimeMS:      startMS,
+				EndMS:       peakMS,
+				NormalizedT: normAt(startMS),
+			},
+			CueMarker{
+				ID:          "explode_peak",
+				Kind:        "explode_subcue",
+				Label:       "拆层展开峰值",
+				TimeMS:      peakMS,
+				EndMS:       startMS + int64(float64(active)*0.72),
+				NormalizedT: normAt(peakMS),
+			},
+		)
+		if tl.Explode.ShouldReassemble() {
+			reassembleMS := startMS + int64(float64(active)*0.72)
+			cues = append(cues, CueMarker{
+				ID:          "explode_reassemble",
+				Kind:        "explode_subcue",
+				Label:       "合层归位",
+				TimeMS:      reassembleMS,
+				EndMS:       startMS + active,
+				NormalizedT: normAt(reassembleMS),
+			})
+		}
 	}
 	return CueSheet{
 		Format:          "dezirobroso-painting-cues-v1",
