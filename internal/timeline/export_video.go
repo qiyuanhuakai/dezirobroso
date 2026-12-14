@@ -1,0 +1,424 @@
+package timeline
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"image"
+	"io"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"dezirobroso/internal/pilot"
+)
+
+const (
+	DefaultFPS        = 30
+	DefaultMatteColor = "#fffcf3"
+	DefaultCRF        = 15
+)
+
+// VideoExportOptions configures streaming RGBA-to-FFmpeg MP4 export.
+type VideoExportOptions struct {
+	Out        string
+	Duration   time.Duration
+	FPS        int
+	Resolution string
+	Scale      int
+	MatteColor string
+	CRF        int
+	Overwrite  bool
+	OnProgress func(frame, total int)
+}
+
+// VideoExportReport summarizes a completed MP4 export.
+type VideoExportReport struct {
+	Status      string `json:"status"`
+	File        string `json:"file"`
+	SHA256      string `json:"blob_sha256"`
+	Mode        string `json:"mode"`
+	RevisionID  string `json:"revision_id"`
+	Size        [2]int `json:"size"`
+	RasterScale int    `json:"raster_scale"`
+	FPS         int    `json:"fps"`
+	Frames      int    `json:"frames"`
+	DurationMS  int64  `json:"duration_ms"`
+	MatteColor  string `json:"matte_color"`
+}
+
+// ParseResolution resolves a resolution preset ("native", "720p", "1080p", "4k")
+// or explicit "WxH" string into even pixel dimensions suitable for yuv420p H.264.
+func ParseResolution(spec string, canvasW, canvasH int) (width, height int, err error) {
+	if canvasW <= 0 || canvasH <= 0 {
+		return 0, 0, errors.New("E_SCHEMA: canvas dimensions must be positive")
+	}
+	norm := strings.ToLower(strings.TrimSpace(spec))
+	switch norm {
+	case "", "native":
+		w, h := evenUp(canvasW), evenUp(canvasH)
+		if w > pilot.MaxCanvasDimension || h > pilot.MaxCanvasDimension {
+			return 0, 0, fmt.Errorf("E_RESOURCE_LIMIT: native output %dx%d exceeds maximum dimension %d", w, h, pilot.MaxCanvasDimension)
+		}
+		return w, h, nil
+	case "720p":
+		return 1280, 720, nil
+	case "1080p":
+		return 1920, 1080, nil
+	case "4k", "2160p":
+		return 3840, 2160, nil
+	}
+
+	wStr, hStr, ok := strings.Cut(norm, "x")
+	if !ok {
+		return 0, 0, fmt.Errorf("E_SCHEMA: unsupported resolution %q (use native, 720p, 1080p, 4k, or WxH)", spec)
+	}
+	w, errW := strconv.Atoi(strings.TrimSpace(wStr))
+	h, errH := strconv.Atoi(strings.TrimSpace(hStr))
+	if errW != nil || errH != nil || w < 2 || h < 2 || w > pilot.MaxCanvasDimension || h > pilot.MaxCanvasDimension {
+		return 0, 0, fmt.Errorf("E_SCHEMA: resolution %q must be WxH within [2, %d]", spec, pilot.MaxCanvasDimension)
+	}
+	if w%2 != 0 || h%2 != 0 {
+		return 0, 0, fmt.Errorf("E_SCHEMA: resolution %q must have even width and height for H.264 yuv420p", spec)
+	}
+	return w, h, nil
+}
+
+func evenUp(n int) int {
+	if n%2 != 0 {
+		return n + 1
+	}
+	return n
+}
+
+// ExportVideo streams rendered progressive RGBA frames directly into FFmpeg to encode an H.264 MP4.
+func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOptions) (VideoExportReport, error) {
+	var empty VideoExportReport
+	if engine == nil {
+		return empty, errors.New("E_SCHEMA: playback engine is required")
+	}
+	if opts.Out == "" {
+		return empty, errors.New("E_SCHEMA: video export requires -out")
+	}
+	if !strings.EqualFold(filepath.Ext(opts.Out), ".mp4") {
+		return empty, errors.New("E_SCHEMA: video export output must have .mp4 extension")
+	}
+	if !opts.Overwrite {
+		if _, err := os.Lstat(opts.Out); err == nil {
+			return empty, &os.PathError{Op: "create", Path: opts.Out, Err: os.ErrExist}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return empty, err
+		}
+	}
+
+	fps := opts.FPS
+	if fps == 0 {
+		fps = DefaultFPS
+	}
+	if fps < 1 || fps > 120 {
+		return empty, fmt.Errorf("E_SCHEMA: fps must be in [1, 120], got %d", fps)
+	}
+
+	crf := opts.CRF
+	if crf == 0 {
+		crf = DefaultCRF
+	}
+	if crf < 0 || crf > 51 {
+		return empty, fmt.Errorf("E_SCHEMA: crf must be in [0, 51], got %d", crf)
+	}
+
+	matteColor := opts.MatteColor
+	if matteColor == "" {
+		matteColor = DefaultMatteColor
+	}
+	matteRGB, err := parseHexRGB(matteColor)
+	if err != nil {
+		return empty, fmt.Errorf("E_SCHEMA: matte color: %w", err)
+	}
+
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return empty, errors.New("E_DEPENDENCY: ffmpeg not found in PATH; install FFmpeg to export MP4 videos")
+	}
+
+	baseW, baseH := engine.finalRev.Width, engine.finalRev.Height
+	resSpec := strings.ToLower(strings.TrimSpace(opts.Resolution))
+	isNative := resSpec == "" || resSpec == "native"
+
+	var targetW, targetH int
+	var scale int
+	if isNative {
+		scale = opts.Scale
+		if scale == 0 {
+			scale = engine.scale
+		}
+		if err := validateScale(baseW, baseH, scale); err != nil {
+			return empty, err
+		}
+		targetW, targetH, err = ParseResolution("native", baseW*scale, baseH*scale)
+		if err != nil {
+			return empty, err
+		}
+	} else {
+		targetW, targetH, err = ParseResolution(opts.Resolution, baseW, baseH)
+		if err != nil {
+			return empty, err
+		}
+		if opts.Scale > 0 {
+			scale = opts.Scale
+			if err := validateScale(baseW, baseH, scale); err != nil {
+				return empty, err
+			}
+		} else {
+			scale = chooseRasterScale(baseW, baseH, targetW, targetH)
+		}
+	}
+
+	exportEngine := engine
+	if scale != engine.scale {
+		newOpts := engine.opts
+		newOpts.Scale = scale
+		exportEngine, err = NewPlaybackEngine(engine.proj, engine.tl, newOpts)
+		if err != nil {
+			return empty, err
+		}
+	}
+
+	renderW, renderH := exportEngine.CanvasSize()
+	tl := exportEngine.Timeline()
+
+	durationMS := opts.Duration.Milliseconds()
+	if opts.Duration < 0 {
+		return empty, errors.New("E_SCHEMA: duration must be positive")
+	}
+	if durationMS == 0 {
+		durationMS = tl.TotalDurationMS
+		if durationMS <= 0 {
+			durationMS = DefaultDurationMS
+		}
+	}
+	totalFrames := max(1, int(math.Round(float64(durationMS)*float64(fps)/1000.0)))
+
+	// Find the last timestamp where any event changes state, so final hold frames reuse the rendered buffer.
+	var lastEventEndMS int64
+	for _, ev := range tl.Events {
+		if ev.EndMS > lastEventEndMS {
+			lastEventEndMS = ev.EndMS
+		}
+	}
+
+	tmpDir, err := os.MkdirTemp("", "dezirobroso-painting-replay-")
+	if err != nil {
+		return empty, err
+	}
+	defer os.RemoveAll(tmpDir)
+	tmpMP4 := filepath.Join(tmpDir, "replay.mp4")
+
+	vf := "setsar=1"
+	if renderW != targetW || renderH != targetH {
+		vf = fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease:flags=lanczos,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=0x%s,setsar=1",
+			targetW, targetH, targetW, targetH, strings.TrimPrefix(strings.ToUpper(matteColor), "#"))
+	}
+
+	// NOTE: Do NOT pass -nostdin because raw RGBA frames are streamed over pipe:0!
+	args := []string{
+		"-hide_banner", "-loglevel", "error",
+		"-f", "rawvideo", "-pixel_format", "rgba",
+		"-video_size", fmt.Sprintf("%dx%d", renderW, renderH),
+		"-framerate", strconv.Itoa(fps),
+		"-i", "pipe:0",
+		"-an",
+		"-vf", vf,
+		"-c:v", "libx264", "-preset", "fast", "-crf", strconv.Itoa(crf),
+		"-pix_fmt", "yuv420p",
+		"-movflags", "+faststart",
+		"-y", tmpMP4,
+	}
+
+	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+	hideEncoderWindow(cmd)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return empty, err
+	}
+	if err := cmd.Start(); err != nil {
+		return empty, fmt.Errorf("E_IO: start ffmpeg: %w", err)
+	}
+
+	frameBuf := make([]byte, renderW*renderH*4)
+	hasBuf := false
+	var prevSampleMS int64 = -1
+	var streamErr error
+
+	for i := range totalFrames {
+		if err := ctx.Err(); err != nil {
+			streamErr = err
+			break
+		}
+		t := 1.0
+		if totalFrames > 1 {
+			t = float64(i) / float64(totalFrames-1)
+		}
+		sampleMS := int64(math.Round(t * float64(tl.TotalDurationMS)))
+		if i == totalFrames-1 {
+			sampleMS = tl.TotalDurationMS
+		}
+
+		// Reuse identical rendered buffer during final clean hold (and zero-event timelines).
+		if !(hasBuf && sampleMS >= lastEventEndMS && prevSampleMS >= lastEventEndMS) {
+			img, _, err := exportEngine.RenderAt(ctx, sampleMS)
+			if err != nil {
+				streamErr = err
+				break
+			}
+			compositeOverMatte(frameBuf, img, matteRGB)
+			hasBuf = true
+			prevSampleMS = sampleMS
+		}
+
+		if _, err := stdin.Write(frameBuf); err != nil {
+			streamErr = fmt.Errorf("E_IO: write frame %d to ffmpeg: %w", i, err)
+			break
+		}
+		if opts.OnProgress != nil {
+			opts.OnProgress(i+1, totalFrames)
+		}
+	}
+
+	closeErr := stdin.Close()
+	waitErr := cmd.Wait()
+	if streamErr != nil {
+		if ctx.Err() != nil {
+			return empty, ctx.Err()
+		}
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return empty, fmt.Errorf("%w (ffmpeg: %s)", streamErr, msg)
+		}
+		return empty, streamErr
+	}
+	if closeErr != nil {
+		return empty, closeErr
+	}
+	if waitErr != nil {
+		if ctx.Err() != nil {
+			return empty, ctx.Err()
+		}
+		return empty, fmt.Errorf("E_IO: ffmpeg encode failed: %w %s", waitErr, strings.TrimSpace(stderr.String()))
+	}
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+
+	hashHex, err := copyFileWithSHA256(tmpMP4, opts.Out, opts.Overwrite)
+	if err != nil {
+		return empty, err
+	}
+
+	return VideoExportReport{
+		Status:      "ok",
+		File:        opts.Out,
+		SHA256:      hashHex,
+		Mode:        tl.Mode,
+		RevisionID:  tl.SourceRevision,
+		Size:        [2]int{targetW, targetH},
+		RasterScale: scale,
+		FPS:         fps,
+		Frames:      totalFrames,
+		DurationMS:  durationMS,
+		MatteColor:  matteColor,
+	}, nil
+}
+
+func validateScale(baseW, baseH, scale int) error {
+	if scale < 1 || scale > pilot.MaxRasterExportScale ||
+		baseW*scale > pilot.MaxCanvasDimension || baseH*scale > pilot.MaxCanvasDimension {
+		return fmt.Errorf("E_RESOURCE_LIMIT: raster scale must be 1 to %d and scaled canvas at most %d px",
+			pilot.MaxRasterExportScale, pilot.MaxCanvasDimension)
+	}
+	return nil
+}
+
+func chooseRasterScale(baseW, baseH, targetW, targetH int) int {
+	best := 1
+	for s := 1; s <= pilot.MaxRasterExportScale; s++ {
+		if baseW*s > pilot.MaxCanvasDimension || baseH*s > pilot.MaxCanvasDimension {
+			break
+		}
+		best = s
+		if baseW*s >= targetW || baseH*s >= targetH {
+			break
+		}
+	}
+	return best
+}
+
+// compositeOverMatte blends straight-alpha NRGBA pixels over an opaque RGB matte into packed RGBA dst.
+func compositeOverMatte(dst []byte, src *image.NRGBA, matte [3]uint8) {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	mR, mG, mB := uint32(matte[0]), uint32(matte[1]), uint32(matte[2])
+	for y := range h {
+		srcRow := src.Pix[y*src.Stride : y*src.Stride+w*4]
+		dstRow := dst[y*w*4 : (y+1)*w*4]
+		for x := 0; x < w*4; x += 4 {
+			a := uint32(srcRow[x+3])
+			switch a {
+			case 0:
+				dstRow[x] = matte[0]
+				dstRow[x+1] = matte[1]
+				dstRow[x+2] = matte[2]
+				dstRow[x+3] = 255
+			case 255:
+				dstRow[x] = srcRow[x]
+				dstRow[x+1] = srcRow[x+1]
+				dstRow[x+2] = srcRow[x+2]
+				dstRow[x+3] = 255
+			default:
+				inv := 255 - a
+				dstRow[x] = uint8((uint32(srcRow[x])*a + mR*inv + 127) / 255)
+				dstRow[x+1] = uint8((uint32(srcRow[x+1])*a + mG*inv + 127) / 255)
+				dstRow[x+2] = uint8((uint32(srcRow[x+2])*a + mB*inv + 127) / 255)
+				dstRow[x+3] = 255
+			}
+		}
+	}
+}
+
+func copyFileWithSHA256(srcPath, dstPath string, overwrite bool) (string, error) {
+	in, err := os.Open(srcPath)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
+		return "", err
+	}
+	flags := os.O_WRONLY | os.O_CREATE
+	if overwrite {
+		flags |= os.O_TRUNC
+	} else {
+		flags |= os.O_EXCL
+	}
+	out, err := os.OpenFile(dstPath, flags, 0644)
+	if err != nil {
+		return "", err
+	}
+	hasher := sha256.New()
+	_, copyErr := io.Copy(io.MultiWriter(out, hasher), in)
+	if err := errors.Join(copyErr, out.Close()); err != nil {
+		if !overwrite {
+			_ = os.Remove(dstPath)
+		}
+		return "", err
+	}
+	return fmt.Sprintf("%x", hasher.Sum(nil)), nil
+}
