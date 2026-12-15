@@ -692,6 +692,20 @@ func TestComposerFocalFirstPenFlowOrdering(t *testing.T) {
 	      ]
 	    },
 	    {
+	      "id": "left-arm", "name": "左臂与左手",
+	      "marks": [
+	        {"id": "left-arm-sleeve-fill", "stage": "base", "path": "M 130 340 L 210 340 L 210 430 L 130 430 Z", "color": "#2b3e68"},
+	        {"id": "left-hand-fill", "stage": "base", "path": "M 205 385 L 235 385 L 235 415 L 205 415 Z", "color": "#f4d6c4"},
+	        {"id": "left-arm-cuff-line", "stage": "lineart", "path": "M 190 360 Q 202 385 198 415", "color": "#151f42", "stroke": 2.0}
+	      ]
+	    },
+	    {
+	      "id": "right-arm", "name": "右臂与提灯手",
+	      "marks": [
+	        {"id": "right-hand-line", "stage": "lineart", "path": "M 325 350 Q 345 362 356 380", "color": "#42252d", "stroke": 1.8}
+	      ]
+	    },
+	    {
 	      "id": "lantern", "name": "灯笼",
 	      "marks": [
 	        {"id": "lantern-fill", "stage": "base", "source": "lantern", "color": "#f6c46a"},
@@ -739,6 +753,16 @@ func TestComposerFocalFirstPenFlowOrdering(t *testing.T) {
 	if evStart["face-line"] >= evStart["lantern-line"] || evStart["eye-left-lash"] >= evStart["branch-line"] {
 		t.Fatalf("expected face/eyes (%d/%d) strictly before lantern/branch (%d/%d)",
 			evStart["face-line"], evStart["eye-left-lash"], evStart["lantern-line"], evStart["branch-line"])
+	}
+	// 1b. Arm/hand lineart schedules with character garment strictly before lantern/branch props!
+	if evStart["left-arm-cuff-line"] >= evStart["lantern-line"] || evStart["right-hand-line"] >= evStart["branch-line"] {
+		t.Fatalf("expected arm/hand lineart (%d/%d) before lantern/branch (%d/%d)",
+			evStart["left-arm-cuff-line"], evStart["right-hand-line"], evStart["lantern-line"], evStart["branch-line"])
+	}
+	// 1c. Hand skin fill schedules with skin before arm sleeve fill!
+	if evStart["left-hand-fill"] >= evStart["left-arm-sleeve-fill"] {
+		t.Fatalf("expected left-hand-fill (%d) with skin before left-arm-sleeve-fill (%d)",
+			evStart["left-hand-fill"], evStart["left-arm-sleeve-fill"])
 	}
 	// 2. Eyes lineart before background branch detail / base fills
 	if evStart["eye-left-lash"] >= evStart["face-fill"] {

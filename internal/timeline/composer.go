@@ -869,7 +869,7 @@ func semanticPriority(phase string, item scheduledItem) int {
 		if containsAny(combined, "back-hair", "hair") {
 			return 48
 		}
-		if containsAny(combined, "collar", "ornament", "clasp", "garment", "coat", "haori", "hanfu", "sleeve", "obi", "sash", "ribbon", "cloth", "jade") {
+		if containsAny(combined, "collar", "ornament", "clasp", "garment", "coat", "haori", "hanfu", "sleeve", "arm", "hand", "wrist", "finger", "palm", "cuff", "obi", "sash", "ribbon", "cloth", "jade") {
 			return 60
 		}
 		if containsAny(combined, "lantern", "tassel", "cord", "prop") {
@@ -881,11 +881,13 @@ func semanticPriority(phase string, item scheduledItem) int {
 		return 65
 
 	case "base_fills":
-		// Backdrop/sky wash first -> skin -> back hair -> front hair -> eyes -> garment -> props/botanicals
+		// Backdrop/sky wash first -> skin -> back hair -> front hair -> eyes -> garment/arms -> props/botanicals
 		if containsAny(combined, "bg-sky", "backdrop", "halo", "sky", "moon", "cloud") {
 			return 10
 		}
-		if containsAny(combined, "face", "neck", "ear", "skin", "hand") && !containsAny(combined, "eye", "earring", "pendant") {
+		if containsAny(combined, "face", "neck", "ear", "skin", "hand", "wrist", "finger", "palm") &&
+			!containsAny(combined, "eye", "earring", "pendant") &&
+			!containsAny(id, "sleeve", "cuff", "cloth", "fabric", "trim") {
 			return 20
 		}
 		if containsAny(combined, "back-hair", "bun") {
@@ -897,7 +899,7 @@ func semanticPriority(phase string, item scheduledItem) int {
 		if containsAny(combined, "eye", "sclera", "iris", "pupil") {
 			return 40
 		}
-		if containsAny(combined, "collar", "garment", "coat", "haori", "hanfu", "sleeve", "obi", "sash", "ribbon", "ornament", "pendant", "hairpin", "jade") {
+		if containsAny(combined, "collar", "garment", "coat", "haori", "hanfu", "sleeve", "arm", "cuff", "obi", "sash", "ribbon", "ornament", "pendant", "hairpin", "jade") {
 			return 50
 		}
 		if containsAny(combined, "lantern", "branch", "blossom", "flower", "petal", "tassel") {
@@ -906,8 +908,10 @@ func semanticPriority(phase string, item scheduledItem) int {
 		return 55
 
 	case "shadows":
-		// Skin shadows/blush -> eye iris depth -> hair shadows -> garment folds -> lantern core -> background depth
-		if containsAny(combined, "face", "neck", "ear", "skin", "cheek", "blush", "nose", "mouth", "chin", "freckle") && !containsAny(combined, "eye") {
+		// Skin shadows/blush -> eye iris depth -> hair shadows -> garment/arm folds -> lantern core -> background depth
+		if containsAny(combined, "face", "neck", "ear", "skin", "cheek", "blush", "nose", "mouth", "chin", "freckle", "hand", "wrist", "finger", "palm") &&
+			!containsAny(combined, "eye") &&
+			!containsAny(id, "sleeve", "cuff", "cloth", "fabric", "trim") {
 			return 10
 		}
 		if containsAny(combined, "eye", "iris", "pupil", "lash") {
@@ -916,7 +920,7 @@ func semanticPriority(phase string, item scheduledItem) int {
 		if containsAny(combined, "front-hair", "fringe", "back-hair", "hair") {
 			return 30
 		}
-		if containsAny(combined, "collar", "garment", "coat", "haori", "hanfu", "sleeve", "obi", "sash", "ribbon", "pendant", "hairpin") {
+		if containsAny(combined, "collar", "garment", "coat", "haori", "hanfu", "sleeve", "arm", "cuff", "obi", "sash", "ribbon", "pendant", "hairpin") {
 			return 40
 		}
 		if containsAny(combined, "lantern", "branch", "blossom", "flower") {
@@ -934,7 +938,7 @@ func semanticPriority(phase string, item scheduledItem) int {
 		if containsAny(combined, "hair", "fringe") {
 			return 25
 		}
-		if containsAny(combined, "garment", "coat", "haori", "hanfu", "sleeve", "obi", "collar") {
+		if containsAny(combined, "garment", "coat", "haori", "hanfu", "sleeve", "arm", "cuff", "hand", "obi", "collar") {
 			return 35
 		}
 		if containsAny(combined, "lantern", "branch", "blossom") {
@@ -943,14 +947,16 @@ func semanticPriority(phase string, item scheduledItem) int {
 		return 55
 
 	case "highlights":
-		// Eye catchlights first -> skin/lip sheen -> hair sheen -> jewelry/lantern glow -> rim lighting -> floating petals/sparks/atmosphere
+		// Eye catchlights first -> skin/lip/hand sheen -> hair sheen -> jewelry/lantern glow -> rim lighting -> floating petals/sparks/atmosphere
 		if containsAny(combined, "eye", "catch", "iris", "pupil") {
 			return 10
 		}
-		if containsAny(combined, "face", "cheek", "mouth", "lip", "chin", "nose") {
+		if containsAny(combined, "face", "cheek", "mouth", "lip", "chin", "nose", "hand", "wrist", "finger", "palm") &&
+			!containsAny(combined, "rim") &&
+			!containsAny(id, "sleeve", "cuff", "cloth", "fabric") {
 			return 20
 		}
-		if containsAny(combined, "hair", "fringe", "crown", "sheen", "angel") {
+		if containsAny(combined, "hair", "fringe", "crown", "sheen", "angel") && !containsAny(combined, "rim") {
 			return 30
 		}
 		if containsAny(combined, "hairpin", "pendant", "stud", "earring", "collar", "ornament", "lantern", "glow", "bloom") && !containsAny(combined, "rim") {
