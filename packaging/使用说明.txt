@@ -10,6 +10,11 @@ Dezirobroso | Windows x64
 打开自动更新后，工作台启动时检查 GitHub，下载并校验新版本。
 可以选择「安装并重新打开」，也可以正常关闭工作台后让安装器继续。
 
+绘画回放与 2.5D 拆层爆炸
+打开目录工程后，点击顶栏「绘画回放」（或启动命令行传入 -replay），可切换编排回放、
+真实历史与版本演进，拖动进度、逐笔步进、筛选图层、开启「画完后拆层爆炸」并导出 MP4。
+详细命令行、MCP 工具与使用说明见安装目录 painting-replay.md。
+
 Inochi2D 模型
 打开或拖入 .inp，选择半身或全身，载入 JSON 时间线，使用并排对照和透明帧导出。
 绑定编辑可修改基础网格、已有关键形态、遮罩、层级、挂点和物理节点。先加入修改，
@@ -20,8 +25,11 @@ Agent Skill
 按需把安装目录 skills 下的以下文件夹分别复制到 %USERPROFILE%\.codex\skills，
 保留各自的子目录。重启 Codex 后使用对应入口。
 dezirobroso          $dezirobroso          分层绘画、参考临摹、ORA
+dezirobroso-replay   $dezirobroso-replay   可回放绘画、2.5D 拆层爆炸与过程视频
 dezirobroso-pixel    $dezirobroso-pixel    像素画、Aseprite、动画分镜
 dezirobroso-inochi   $dezirobroso-inochi   Inochi2D 绑定、直播回放和验收
+dezirobroso-pet      $dezirobroso-pet      桌宠制作、动作调校与演示视频
+dezirobroso-promo    $dezirobroso-promo    宣传片制作与 MyGo 渲染
 Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 
 可选 MCP

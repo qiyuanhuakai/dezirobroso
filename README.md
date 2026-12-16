@@ -22,9 +22,9 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 
 从 [GitHub Releases](https://github.com/qiyuanhuakai/dezirobroso/releases) 下载 `dezirobroso-*-windows-x64-setup.exe`，运行安装程序。支持 Windows 10 和 11 的 x64 环境。安装到当前用户，可在 Windows 的「已安装的应用」中卸载。开始菜单包含工作台、CLI 和中文使用说明。
 
-- **工作台**可打开目录工程、OpenRaster（`.ora`）和 Aseprite（`.ase`、`.aseprite`）。支持参考图分屏、局部诊断、笔画编辑、候选审阅、图层导出、像素动画预览和拼接。
-- **CLI**支持工程检查、修订、预览与提交，OpenRaster 图层检查和拆分，以及 PNG、ORA、PSD、SVG、Aseprite 和 Inochi2D 等格式的相应导出。
-- **像素动画**可以导出 Aseprite、精灵表和 MP4。MP4 导出需要 [FFmpeg](https://ffmpeg.org/download.html) 在 `PATH` 中。
+- **工作台**可打开目录工程、OpenRaster（`.ora`）和 Aseprite（`.ase`、`.aseprite`）。支持参考图分屏、局部诊断、笔画编辑、候选审阅、图层导出、绘画回放与 2.5D 拆层预览、像素动画预览和拼接。
+- **CLI**支持工程检查、修订、预览与提交，绘画时间线生成、历史回放与 2.5D 拆层视频导出，OpenRaster 图层检查和拆分，以及 PNG、ORA、PSD、SVG、Aseprite 和 Inochi2D 等格式的相应导出。
+- **视频导出**（绘画回放与像素动画 MP4）需要 [FFmpeg](https://ffmpeg.org/download.html) 在 `PATH` 中。
 - **Agent Skill**提供参考诊断、分层绘画和动画导出的操作流程。可以直接调用 CLI，也可配置本地 MCP。
 - **布料运行器**随应用安装，可用于配套的 Inochi2D 实时布料包。
 
@@ -115,6 +115,18 @@ dezirobroso capture-check model.inp capture.json timeline.json
 
 网格报告会列出风险所在的部件、参数、三角形和归一化轴位置。回放报告会指出模型或输入摘要不符、样本缺失和跳帧。时间线可选，桌面入口仅检查模型和记录。通过后仍需在 Inochi Session 对照真人回放检查脸型、头发遮挡和肩颈连接。详见[制作与验收指南](skills/dezirobroso-inochi/references/inochi-review.md)。
 
+## 绘画回放与 2.5D 拆层爆炸
+
+工程在 `init`、`commit` 和 `restore` 时会自动向 `timeline/history.jsonl` 记录操作历史，不改动原稿像素与版本摘要。打开工程后点击顶栏 **绘画回放**（或命令行传入 `-replay`）可实时拖拽进度、逐笔步进、按阶段跳转、筛选图层、切换编排/历史/版本模式、开启「画完后拆层爆炸」并直接导出 MP4。
+
+```powershell
+dezirobroso painting-timeline generate -mode composed -duration 40s -explode 10s -explode-style isometric -out timeline.json -cues-out cues.json drawing
+dezirobroso painting-replay -timeline timeline.json -progress 1.0 -scale 2 -out final-check.png drawing
+dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 -matte '#f7f2e6' -out replay.mp4 drawing
+```
+
+支持三种模式：`composed`（焦点优先落笔、连笔流向与自适应节奏）、`history`（还原真实操作历史）和 `revision`（版本演进）。开启 `-explode` 后，完稿无缝展开为全视口 2.5D 悬浮图层栈（`isometric`、`horizontal`、`cascade`），支持细框外投影与合拢复原，且完稿帧与 `export -format png` 逐像素一致。详见[绘画回放与拆层指南](docs/painting-replay.md)。
+
 ## Agent Skill 和 MCP
 
 从[仓库的 skills 目录](skills)或含有以下目录的安装包中选择需要的文件夹，分别复制到 `%USERPROFILE%\.codex\skills` 下。每个文件夹都应直接包含 `SKILL.md`，并保留其中的 `references`。重启 Codex 后可以按任务自动选择，也可以显式调用。
@@ -122,12 +134,13 @@ dezirobroso capture-check model.inp capture.json timeline.json
 | 入口 | 适用任务 |
 | --- | --- |
 | [`$dezirobroso`](skills/dezirobroso) | 工程编辑、临摹、线稿和风格诊断、ORA 分层 |
+| [`$dezirobroso-replay`](skills/dezirobroso-replay) | 可回放绘画时间线、真实历史回放、2.5D 拆层爆炸与高清过程视频制作 |
 | [`$dezirobroso-pixel`](skills/dezirobroso-pixel) | 像素画、Aseprite、逐帧动作、分镜检查和视频导出 |
 | [`$dezirobroso-inochi`](skills/dezirobroso-inochi) | Inochi2D 绑定、INP 导出、动作修复和直播验收 |
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-五个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.5 安装包在 skills 目录提供这五个技能。直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+六个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.6 安装包在 skills 目录提供这六个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -175,7 +188,7 @@ python pilot/check_ora.py out/replay-034
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.3.5
+./packaging/build-windows.ps1 -Version 0.3.6
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.5`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.6`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

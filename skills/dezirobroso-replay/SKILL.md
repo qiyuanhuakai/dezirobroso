@@ -1,0 +1,47 @@
+---
+name: dezirobroso-replay
+description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视频：规划语义部件分层与色线对齐原稿、管理多版本操作历史、生成编排/历史/版本时间线与 Cue 表、抽帧验收像素一致性，以及导出高清 MP4 回放。
+---
+
+# 可回放绘画与 2.5D 拆层爆炸
+
+用 Dezirobroso 的渐进笔触渲染与时间线引擎，把同一份分层原稿输出为**从辅助线、焦点优先线稿、底色、阴影、高光完稿到 2.5D 拆层爆炸**的高清绘画过程视频。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对 `painting_timeline` 与 `painting_timeline_explode` 能力。详细创作与排错清单见[制作与排错指南](references/production-guide.md)。
+
+## 三种回放模式与 2.5D 拆层尾声
+
+- **`composed`（编排回放）**：面向单版成稿的演出式回放。按「构图辅助线 → 焦点优先线稿（脸/眼/发/衣/臂手/道具/背景，连笔近邻流向）→ 底色 → 阴影 → 质感与高光 → 完稿」自适应分配阶段时长，并按笔画长度控制落笔速率；最终合成顺序严格保持自底向上。
+- **`history`（真实历史）**：读取工作区 `init`/`commit`/`restore` 自动记录的 `timeline/history.jsonl`，还原真实的增删改与撤回过程（缺少日志时自动回退到版本差分）。
+- **`revision`（版本演进）**：按 `r001`→`rNNN` 逐版对比展示阶段推进。
+- **2.5D 拆层爆炸（`-explode`）**：完稿后无缝切入全画幅 2.5D 展开（`isometric` 等轴、`horizontal` 水平扇展、`cascade` 斜向层叠），支持 `-explode-frames` 纤细透明赛璐珞卡框与外投影、`-explode-reassemble` 展示波浪后合拢复原。搭配 `-cues-out` 输出确定性阶段与拆层时间点，供 MyGo Render / 宣传片音频对齐。
+
+## 端到端制作流程
+
+1. **按语义部件分层，不要把线稿与填色拆成两个图层**：每个独立部件（如 `bg-sky`、`back-hair`、`garment`、`left-arm`、`head-face`、`eyes`、`front-hair`、`lantern`、`right-arm`）内部同时包含自己的 `base`、`shade`、`lineart` 笔画。时间线引擎会按 `Stage` 解耦落笔顺序，同时在 2.5D 拆层爆炸中保持每个部件完整有质感。
+2. **共享控制点与色线**：填充轮廓与 `PressureStroke`/`Source` 描边共用同一套贝塞尔控制点，避免露白错位；用与色块同色系加深的色线替代纯黑线。
+3. **真实多版本提交与双阶段放大复核**：通过 `init` 与 `preview`/`commit` 推进多版工作区，依次完成「纯线稿门禁（`export -stage lineart -scale 2`）→ 成稿门禁（`export -format png -scale 2`）」及脸部、双手、道具的 3×–4× 局部放大复核。
+4. **按事件规模匹配时长并生成时间线**：例如约 400–500 条事件的作品推荐 `50s` 绘画 + `10s` 拆层 = `60s`、`overlap 0.18`、温暖纸面底色 `#f7f2e6`、`-scale 2`。可先导出 `painting-timeline.json` 微调节奏，再渲染成片。
+5. **严格验收**：抽检关键进度帧确认落笔顺序、遮挡关系与 2.5D 展开清晰度，并验证 `progress=1.0`（或拆层前完稿帧）与 `export -format png` 像素 SHA-256 完全一致。
+
+## 常用命令、MCP 与桌面入口
+
+```powershell
+# 生成编排时间线 + 2.5D 拆层爆炸 + 阶段 Cue 表
+dezirobroso painting-timeline generate -mode composed -duration 50s -hold-final 2s -overlap 0.18 `
+  -explode 10s -explode-style isometric -explode-reassemble=true `
+  -out timeline.json -cues-out cues.json PROJECT
+
+# 检查真实历史日志或编译历史时间线
+dezirobroso painting-timeline history -raw PROJECT
+dezirobroso painting-timeline history -duration 24s -explode 8s -out history-timeline.json PROJECT
+
+# 单帧抽检（支持全宽屏 1080p 拆层预览与完稿像素比对）
+dezirobroso painting-replay -timeline timeline.json -progress 1.0 -scale 2 -out verify-final.png PROJECT
+dezirobroso painting-replay -timeline timeline.json -at 54s -resolution 1080p -matte '#f7f2e6' -out explode-peak.png PROJECT
+
+# 导出 1080p 30fps H.264 MP4（需 PATH 中有 FFmpeg）
+dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 `
+  -matte '#f7f2e6' -crf 16 -out showcase.mp4 PROJECT
+```
+
+- **MCP 工具**：`workbench_replay_timeline`、`workbench_replay_history`、`workbench_replay_frame`、`workbench_replay_export`（均支持 `explode`、`explode_style`、`explode_reassemble`、`explode_frames`，`workbench_replay_frame` 额外支持 `resolution`）。
+- **桌面工作台**：打开工程后点击顶栏「绘画回放」（或启动时传入 `-replay`），可在「阶段 / 图层 / 时间线」侧栏实时拖动进度、单笔步进、开关「画完后拆层爆炸」并直接导出 MP4。

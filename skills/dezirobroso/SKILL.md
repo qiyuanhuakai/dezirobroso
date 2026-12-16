@@ -23,4 +23,4 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 
 ## 专项任务
 
-安装了配套入口时，像素网格、Aseprite 和逐帧动画使用 `$dezirobroso-pixel`。L2D、虚拟主播或直播模型使用 `$dezirobroso-inochi`，按 Inochi2D 流程交付内含贴图的 `.inp`。跨任务时保留同一原稿版本和部件名称。仅安装本入口时，可从能力列表查询相应命令。
+安装了配套入口时，可回放绘画过程与 2.5D 拆层爆炸视频使用 `$dezirobroso-replay`。像素网格、Aseprite 和逐帧动画使用 `$dezirobroso-pixel`。L2D、虚拟主播或直播模型使用 `$dezirobroso-inochi`，按 Inochi2D 流程交付内含贴图的 `.inp`。跨任务时保留同一原稿版本和部件名称。仅安装本入口时，可从能力列表查询相应命令。

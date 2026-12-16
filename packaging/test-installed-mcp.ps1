@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory)]
     [string]$InstallDir,
     [Parameter(Mandatory)]
@@ -95,6 +95,9 @@ try {
     if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available) {
         throw 'MCP did not find the bundled CLI, cloth driver and Inochi2D toolkit'
     }
+    if (!$capabilities.engine.painting_timeline -or !$capabilities.engine.painting_timeline_explode) {
+        throw 'MCP did not report painting_timeline and painting_timeline_explode capabilities'
+    }
     $drawing = Invoke-Tool 'workbench_init_reference_ink' @{
         reference = 'reference.png'; guides = @{ title = '墨线安装测试'; regions = @() }
     }
@@ -104,6 +107,18 @@ try {
     $export = Invoke-Tool 'workbench_export_drawing' @{ project = $drawing.project; format = 'ora' }
     $ora = Invoke-Tool 'workbench_inspect_ora' @{ source = $export.path }
     if (!$ora.layers) { throw 'MCP could not read back the exported ORA' }
+    $replayTimeline = Invoke-Tool 'workbench_replay_timeline' @{
+        project = $drawing.project; mode = 'composed'; duration = '2s'; explode = '2s'; include_cues = $true
+    }
+    if (!$replayTimeline.event_count -or !(Test-Path -LiteralPath $replayTimeline.path) -or !(Test-Path -LiteralPath $replayTimeline.cues_path)) {
+        throw 'MCP painting replay timeline generation failed'
+    }
+    $replayFrame = Invoke-Tool 'workbench_replay_frame' @{
+        project = $drawing.project; timeline = $replayTimeline.path; progress = 1.0
+    }
+    if (!(Test-Path -LiteralPath $replayFrame.file)) {
+        throw 'MCP painting replay single-frame scrub failed'
+    }
     $likeness = Invoke-Tool 'workbench_review_likeness' @{
         reference = 'reference.png'; draft = 'reference.png'; regions = @{ ink = @(5, 2, 43, 31) }
     }

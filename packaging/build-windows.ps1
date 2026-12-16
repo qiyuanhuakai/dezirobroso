@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory)]
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string]$Version,
@@ -63,7 +63,7 @@ try {
     Copy-Item -LiteralPath @((Join-Path $goRoot 'LICENSE'), (Join-Path $goRoot 'PATENTS')) -Destination (Join-Path $notices 'go')
     & "$PSScriptRoot/copy-go-notices.ps1" -Modules $modules -Notices $notices
     Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $Iscc) 'license.txt') -Destination (Join-Path $notices 'InnoSetup-LICENSE.txt')
-    Copy-Item -LiteralPath @('packaging/cli.cmd', 'packaging/使用说明.txt', 'docs/inochi-studio.md', 'docs/desktop-pet.md') -Destination $payload
+    Copy-Item -LiteralPath @('packaging/cli.cmd', 'packaging/使用说明.txt', 'docs/inochi-studio.md', 'docs/desktop-pet.md', 'docs/painting-replay.md') -Destination $payload
     Copy-Item -LiteralPath 'skills' -Destination $payload -Recurse
     # Compile from the same layered examples shipped with this build.
     foreach ($name in 'shell-notes','tide-light') {
