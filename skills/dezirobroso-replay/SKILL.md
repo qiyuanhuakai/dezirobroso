@@ -18,7 +18,7 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 
 1. **按语义部件分层，不要把线稿与填色拆成两个图层**：每个独立部件（如 `bg-sky`、`back-hair`、`garment`、`left-arm`、`head-face`、`eyes`、`front-hair`、`lantern`、`right-arm`）内部同时包含自己的 `base`、`shade`、`lineart` 笔画。时间线引擎会按 `Stage` 解耦落笔顺序，同时在 2.5D 拆层爆炸中保持每个部件完整有质感。
 2. **共享控制点与色线**：填充轮廓与 `PressureStroke`/`Source` 描边共用同一套贝塞尔控制点，避免露白错位；用与色块同色系加深的色线替代纯黑线。
-3. **真实多版本提交与双阶段放大复核**：通过 `init` 与 `preview`/`commit` 推进多版工作区，依次完成「纯线稿门禁（`export -stage lineart -scale 2`）→ 成稿门禁（`export -format png -scale 2`）」及脸部、双手、道具的 3×–4× 局部放大复核。
+3. **真实多版本提交与双阶段放大复核**：通过 `init` 与 `preview`/`commit` 推进多版工作区，依次完成「纯线稿门禁（`dezirobroso render -mode lineart -scale 2 PROJECT lineart.png`）→ 成稿门禁（`dezirobroso export -format png -scale 2 -out final.png PROJECT`）」及脸部、双手、道具的 3×–4× 局部放大复核。
 4. **按事件规模匹配时长并生成时间线**：例如约 400–500 条事件的作品推荐 `50s` 绘画 + `10s` 拆层 = `60s`、`overlap 0.18`、温暖纸面底色 `#f7f2e6`、`-scale 2`。可先导出 `painting-timeline.json` 微调节奏，再渲染成片。
 5. **严格验收**：抽检关键进度帧确认落笔顺序、遮挡关系与 2.5D 展开清晰度，并验证 `progress=1.0`（或拆层前完稿帧）与 `export -format png` 像素 SHA-256 完全一致。
 

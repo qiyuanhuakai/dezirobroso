@@ -16,7 +16,7 @@
 
 ## 3. 线稿完整度与零突兀饰件
 
-- **先过纯线稿门禁**：上色前务必执行 `dezirobroso export -stage lineart -scale 2` 并直接看图。如果隐藏所有填色后出现缺鼻、缺下睫毛、缺袖折、缺梅花或灯笼结构悬空，说明线稿漏画，必须先补全。
+- **先过纯线稿门禁**：上色前务必执行 `dezirobroso render -mode lineart -scale 2 PROJECT lineart.png` 并直接看图。如果隐藏所有填色后出现缺鼻、缺下睫毛、缺袖折、缺梅花或灯笼结构悬空，说明线稿漏画，必须先补全。
 - **饰件与天象不要凭空弹出**：星芒、弯月、花瓣、发簪珠穗等元素应有对应的细轮廓或柔缓渐变显露，避免在底色或高光阶段以纯色块突然 `pop` 跳出。
 - **完整利用原生图元**：在 `Brief.Guides` 中绘制构图圆、头骨椭圆、面部十字、肩线和臂骨参考线（开场绘制，完稿自动淡出归零），配合 `PressureStroke`（`cubic-adaptive.v1` / `polyline-linear.v1`）、`Hatch`（`guide-hatch.v1` / `band-hatch.v1`）、`DryBrush`（`dry-grain.v1` / `dry-fiber.v1` / `dry-fiber-angle.v1`）、`Clip`、`occluded_by` 和 `opacity_q16`。
 
