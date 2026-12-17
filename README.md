@@ -143,7 +143,7 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.7 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.8 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -155,7 +155,7 @@ args = ['--workspace', 'D:\Art']
 
 MCP 会自动找到同一安装中的 CLI。升级时，把原有 MCP 服务项更新为上述配置。生成的文件默认写入画稿工作区下的 `out\agent-workbench`。
 
-参考图和画稿已对齐时，`workbench_review_likeness` 可按面部、发束等自定义区域核对。它分别报告外轮廓、笔线方向与位置、共同可见区域的色差，并输出初稿与修订稿对照。填写 `previous` 可同时核对上一版。
+参考图和画稿已对齐时，`workbench_review_likeness` 可按面部、发束等自定义区域核对。它分别报告外轮廓、笔线方向与位置、共同可见区域的色差，并输出初稿与修订稿对照。填写 `previous` 可同时核对上一版。命令行还提供 `dezirobroso ref-audit -ref REFERENCE.png [-out DIRECTORY] [-propose REQUEST.json] PROJECT`，基于图层遮挡归因统计各层可见像素 ΔE p50/p95 与轮廓 IoU，自动检测被遮挡色块泄露、色带分层、锯齿轮廓与内部镂空缺陷，生成四联诊断图并可输出遮挡安全的 `plan -request` 调色提案。
 
 ### 查看桌宠动作
 
@@ -191,7 +191,7 @@ python pilot/check_ora.py out/replay-034
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.3.7
+./packaging/build-windows.ps1 -Version 0.3.8
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.7`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.8`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

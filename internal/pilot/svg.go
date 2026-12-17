@@ -97,7 +97,7 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
-		d, err := svgPathData(path, 0)
+		d, _, err := svgPathData(path, 0)
 		if err != nil {
 			return report, err
 		}
@@ -116,7 +116,7 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 			if err := ctx.Err(); err != nil {
 				return report, err
 			}
-			d, err := svgPathData(path, 0)
+			d, _, err := svgPathData(path, 0)
 			if err != nil {
 				return report, err
 			}
@@ -157,13 +157,26 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 					report.RasterizedParts = append(report.RasterizedParts, part)
 				}
 			} else {
-				d, err := svgPathData(op.Path, op.Stroke)
+				d, isNativeStroke, err := svgPathData(op.Path, op.Stroke)
 				if err != nil {
 					return report, err
 				}
-				attrs := []string{"data-mark-id", op.ID, "d", d, "fill", op.Color, "fill-rule", "nonzero"}
-				if opacity := op.opacity(); opacity != 65535 {
-					attrs = append(attrs, "fill-opacity", strconv.FormatFloat(float64(opacity)/65535, 'f', -1, 64))
+				var attrs []string
+				if isNativeStroke {
+					attrs = []string{
+						"data-mark-id", op.ID, "d", d, "fill", "none",
+						"stroke", op.Color,
+						"stroke-width", strconv.FormatFloat(float64(op.Stroke), 'g', -1, 32),
+						"stroke-linecap", "round", "stroke-linejoin", "round",
+					}
+					if opacity := op.opacity(); opacity != 65535 {
+						attrs = append(attrs, "stroke-opacity", strconv.FormatFloat(float64(opacity)/65535, 'f', -1, 64))
+					}
+				} else {
+					attrs = []string{"data-mark-id", op.ID, "d", d, "fill", op.Color, "fill-rule", "nonzero"}
+					if opacity := op.opacity(); opacity != 65535 {
+						attrs = append(attrs, "fill-opacity", strconv.FormatFloat(float64(opacity)/65535, 'f', -1, 64))
+					}
 				}
 				if id := clipIDs[op.ClipPath]; id != "" {
 					attrs = append(attrs, "clip-path", "url(#"+id+")")
@@ -311,29 +324,70 @@ func (p *svgPath) LineTo(x, y float32) {
 
 func (p *svgPath) ClosePath() { p.append(" Z") }
 
-func svgPathData(path string, stroke float32) (string, error) {
-	segments, err := parseContours(path, stroke > 0)
-	if err != nil {
-		return "", err
-	}
-	var p svgPath
-	if stroke > 0 {
-		strokeContours(&p, segments, stroke/2)
-	} else {
-		for _, seg := range segments {
-			p.append(" " + seg.kind)
-			switch seg.kind {
-			case "C":
-				p.point(seg.points[0].x, seg.points[0].y)
-				p.point(seg.points[1].x, seg.points[1].y)
-				p.point(seg.points[2].x, seg.points[2].y)
-			case "Q":
-				p.point(seg.points[0].x, seg.points[0].y)
-				p.point(seg.points[1].x, seg.points[1].y)
-			case "M", "L":
-				p.point(seg.points[0].x, seg.points[0].y)
+func hasZeroLengthSubpath(segments []segment) bool {
+	var start, pen point
+	inSubpath := false
+	moved := false
+	for _, seg := range segments {
+		switch seg.kind {
+		case "M":
+			if inSubpath && !moved {
+				return true
 			}
+			start, pen = seg.points[0], seg.points[0]
+			inSubpath = true
+			moved = false
+		case "L":
+			if seg.points[0] != pen {
+				moved = true
+			}
+			pen = seg.points[0]
+		case "Q":
+			if seg.points[0] != pen || seg.points[1] != pen {
+				moved = true
+			}
+			pen = seg.points[1]
+		case "C":
+			if seg.points[0] != pen || seg.points[1] != pen || seg.points[2] != pen {
+				moved = true
+			}
+			pen = seg.points[2]
+		case "Z":
+			if pen != start {
+				moved = true
+			}
+			if !moved {
+				return true
+			}
+			inSubpath = false
 		}
 	}
-	return strings.TrimSpace(p.data.String()), p.err
+	return inSubpath && !moved
+}
+
+func svgPathData(path string, stroke float32) (string, bool, error) {
+	segments, err := parseContours(path, stroke > 0)
+	if err != nil {
+		return "", false, err
+	}
+	var p svgPath
+	if stroke > 0 && hasZeroLengthSubpath(segments) {
+		strokeContours(&p, segments, stroke/2)
+		return strings.TrimSpace(p.data.String()), false, p.err
+	}
+	for _, seg := range segments {
+		p.append(" " + seg.kind)
+		switch seg.kind {
+		case "C":
+			p.point(seg.points[0].x, seg.points[0].y)
+			p.point(seg.points[1].x, seg.points[1].y)
+			p.point(seg.points[2].x, seg.points[2].y)
+		case "Q":
+			p.point(seg.points[0].x, seg.points[0].y)
+			p.point(seg.points[1].x, seg.points[1].y)
+		case "M", "L":
+			p.point(seg.points[0].x, seg.points[0].y)
+		}
+	}
+	return strings.TrimSpace(p.data.String()), stroke > 0, p.err
 }

@@ -128,3 +128,35 @@ func TestSVGHybridEmbedsMaskedDryPaintInDrawingOrder(t *testing.T) {
 		t.Fatalf("disabled material still required raster export: %+v, %v", report, err)
 	}
 }
+
+func TestSVGUsesNativeStrokesForNonZeroLengthCurves(t *testing.T) {
+	half := uint16(32768)
+	rev, err := New().Revisions[0].RebuildDrawing(nil, []Layer{{
+		ID: "ink",
+		Marks: []Mark{{
+			ID:      "curve",
+			Stage:   Lineart,
+			Path:    "M 10 20 C 30 10 50 40 70 20",
+			Color:   "#4a3538",
+			Stroke:  1.5,
+			Opacity: &half,
+		}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if _, err := WriteSVG(t.Context(), &out, rev, "", SVGStrictVector); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if !strings.Contains(text, `fill="none"`) ||
+		!strings.Contains(text, `stroke="#4a3538"`) ||
+		!strings.Contains(text, `stroke-width="1.5"`) ||
+		!strings.Contains(text, `stroke-linecap="round"`) ||
+		!strings.Contains(text, `stroke-linejoin="round"`) ||
+		!strings.Contains(text, `stroke-opacity="0.5000076295109483"`) ||
+		!strings.Contains(text, `d="M 10 20 C 30 10 50 40 70 20"`) {
+		t.Fatalf("expected compact native SVG stroke, got:\n%s", text)
+	}
+}

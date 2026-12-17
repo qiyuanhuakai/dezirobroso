@@ -6,7 +6,7 @@ On Windows the installer defaults to `%LOCALAPPDATA%\Programs\Dezirobroso`. Use 
 
 ## Editable drawing
 
-Use `init -plan source-plan.json PROJECT` to initialize a directory project. Inspect it using `inspect PROJECT` and `pick -at X,Y PROJECT`. A revision-aware change uses `plan -request request.json PROJECT`, then `preview -request request.json -out CANDIDATE_DIR PROJECT`. After review, use `commit -proposal CANDIDATE_DIR/proposal.json PROJECT`. Inspect the proposed path reported by the preview.
+Use `init -plan source-plan.json PROJECT` to initialize a directory project. Inspect it using `inspect PROJECT` and `pick -at X,Y PROJECT`. Run occlusion-aware reference audits via `ref-audit -ref REFERENCE.png [-rev ID] [-layers ID,...] [-out DIRECTORY] [-propose REQUEST.json] [-max-delta F] PROJECT` to rank per-layer visible ΔE/IoU, detect occluded color leaks, banded gradients, jagged contours, and interior holes, render a 4-panel diagnostic board (`ref-audit-board.png`), and optionally emit an occlusion-safe `plan -request` calibration file. A revision-aware change uses `plan -request request.json PROJECT`, then `preview -request request.json -out CANDIDATE_DIR PROJECT`. After review, use `commit -proposal CANDIDATE_DIR/proposal.json PROJECT`. Inspect the proposed path reported by the preview.
 
 In MCP the corresponding tools include `workbench_inspect`, `workbench_pick`, `workbench_plan_edit`, `workbench_preview_edit` and `workbench_commit`. For reference studies, use `workbench_align_reference` when registration is needed, then choose from `workbench_diagnose_reference`, `workbench_diagnose_line_region` and `workbench_diagnose_style_region`. Review the tool schema to supply the intended image, alignment and patch bounds.
 

@@ -363,7 +363,9 @@ func runWorkspace(args []string) error {
 			DrawingRasterScaleMax         int                  `json:"drawing_raster_scale_max"`
 			MotionPSDMeshCoverage         bool                 `json:"motion_psd_cubism_mesh_coverage"`
 			SVGProfiles                   []string             `json:"svg_profiles"`
+			SVGNativeStrokes              bool                 `json:"svg_native_strokes"`
 			SVGOutputLimit                int                  `json:"svg_output_limit_bytes"`
+			RefAudit                      bool                 `json:"ref_audit"`
 			PSDProfiles                   []string             `json:"psd_profiles"`
 			PSDOutputLimit                int                  `json:"psd_output_limit_bytes"`
 			InochiProfiles                []string             `json:"inp_profiles"`
@@ -415,7 +417,9 @@ func runWorkspace(args []string) error {
 			DrawingRasterScaleMax:   pilot.MaxRasterExportScale,
 			MotionPSDMeshCoverage:   true,
 			ExportFormats:           []string{"png", "ora", "svg", "psd", "inp", "zip", "aseprite", "dzpet"}, SVGProfiles: []string{pilot.SVGStrictVector, pilot.SVGHybrid},
-			SVGOutputLimit: pilot.MaxSVGBytes,
+			SVGNativeStrokes:        true,
+			SVGOutputLimit:          pilot.MaxSVGBytes,
+			RefAudit:                true,
 			PSDProfiles:    []string{pilot.PSDDrawingProfile, pilot.PSDCubismProfile}, PSDOutputLimit: pilot.MaxPSDBytes,
 			InochiProfiles: []string{pilot.InochiProfile}, InochiOutputLimit: pilot.MaxInochiBytes,
 			InochiRigTranslations:         true,

@@ -31,6 +31,7 @@ const usage = `dezirobroso
   rig-audit [-sdk] [-timeline FILE] MODEL.inp|MODEL.inx|PET.dzpet
   capture-check MODEL.inp|PET.dzpet RECEIPT.json [TIMELINE.json]
   observe [-rev ID] [-from ID] -scope layer:ID|shape:ID|mark:ID [-context PX] -out DIRECTORY PROJECT
+  ref-audit -ref REFERENCE.png [-rev ID] [-layers ID,...] [-out DIRECTORY] [-propose REQUEST.json] [-max-delta F] PROJECT
   pick (-at X,Y | -points FILE) [-rev ID | -proposal FILE] [-mode full|lineart|base] [-scale N] [-limit N] [-include-occluded] DIRECTORY
   export -format png|ora|svg|psd|inp|dzpet|zip|aseprite [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-allow-controller-loss] [-inochi-stage-zoom N] [-layer ID | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE PROJECT
   plan -request FILE [-timeout DURATION] DIRECTORY
@@ -137,6 +138,40 @@ func run(args []string) error {
 			return printJSON(combined)
 		}
 		report, err := petpack.Audit(flags.Arg(0))
+		if err != nil {
+			return err
+		}
+		return printJSON(report)
+	case "ref-audit":
+		flags := flag.NewFlagSet("ref-audit", flag.ContinueOnError)
+		refPath := flags.String("ref", "", "reference PNG path")
+		rev := flags.String("rev", "", "revision (default current)")
+		layersCSV := flags.String("layers", "", "comma-separated layer IDs (default all)")
+		outDir := flags.String("out", "", "optional output directory for ref-audit.json and ref-audit-board.png")
+		propose := flags.String("propose", "", "optional output path for occlusion-safe plan request JSON")
+		maxDelta := flags.Float64("max-delta", 18.0, "max per-channel RGB shift for proposed color calibrations")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 1 {
+			return errors.New("usage: ref-audit -ref REFERENCE.png [-rev ID] [-layers ID,...] [-out DIRECTORY] [-propose REQUEST.json] [-max-delta F] PROJECT")
+		}
+		var layers []string
+		if strings.TrimSpace(*layersCSV) != "" {
+			for _, id := range strings.Split(*layersCSV, ",") {
+				if id = strings.TrimSpace(id); id != "" {
+					layers = append(layers, id)
+				}
+			}
+		}
+		report, err := workspace.RunRefAudit(context.Background(), flags.Arg(0), workspace.RefAuditOptions{
+			ReferencePath: *refPath,
+			Revision:      *rev,
+			Layers:        layers,
+			OutDir:        *outDir,
+			ProposePath:   *propose,
+			MaxDelta:      *maxDelta,
+		})
 		if err != nil {
 			return err
 		}
