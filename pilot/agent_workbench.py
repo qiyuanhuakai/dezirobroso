@@ -83,7 +83,9 @@ def bool_flag(name, value):
     return f"-{name}={'true' if value else 'false'}"
 
 
-def explode_flags(explode="", explode_style="", explode_reassemble=None, explode_frames=None):
+def explode_flags(explode="", explode_style="", explode_reassemble=None, explode_frames=None, explode_max_layers=0):
+    if explode_max_layers < 0:
+        raise ValueError("explode_max_layers must be >= 0")
     flags = []
     if explode:
         flags.extend(("-explode", explode))
@@ -93,6 +95,8 @@ def explode_flags(explode="", explode_style="", explode_reassemble=None, explode
         flags.append(bool_flag("explode-reassemble", explode_reassemble))
     if explode_frames is not None:
         flags.append(bool_flag("explode-frames", explode_frames))
+    if explode_max_layers > 0:
+        flags.extend(("-explode-max-layers", explode_max_layers))
     return tuple(flags)
 
 
@@ -1463,13 +1467,15 @@ def make_server(workspace):
         explode_style: str = "",
         explode_reassemble: bool | None = None,
         explode_frames: bool | None = None,
+        explode_max_layers: int = 0,
     ) -> dict[str, Any]:
         """Generate a painting replay timeline JSON (and optional stage cue sheet) for a project.
 
         Modes: composed (choreographed guides -> lineart -> base -> shade reveal of one revision),
         revision (diff across saved revisions), or history (real recorded workspace operations).
         Set explode (e.g. '8s') to append a post-painting 2.5D exploded-layer breakdown outro
-        (explode_style: 'isometric', 'horizontal', or 'cascade').
+        (explode_style: 'isometric', 'horizontal', 'cascade', 'sweep', or 'shelf'; optional
+        explode_max_layers > 0 coalesces contiguous layers into <= N sheets).
         Pass the returned path to workbench_replay_frame or workbench_replay_export, or edit it first.
         """
         project_path = workspace.path(project)
@@ -1488,7 +1494,7 @@ def make_server(workspace):
             flags.extend(("-overlap", str(overlap)))
         flags.append(bool_flag("guides", guides))
         flags.extend(layer_filter_flag(layers))
-        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames))
+        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames, explode_max_layers))
         if include_cues:
             flags.extend(("-cues-out", out / "painting-cues.json"))
         flags.extend(("-out", timeline_path))
@@ -1509,6 +1515,7 @@ def make_server(workspace):
         explode_style: str = "",
         explode_reassemble: bool | None = None,
         explode_frames: bool | None = None,
+        explode_max_layers: int = 0,
     ) -> dict[str, Any]:
         """Inspect raw workspace painting history or compile it into a replay timeline.
 
@@ -1533,7 +1540,7 @@ def make_server(workspace):
             flags.extend(("-duration", duration))
         flags.append(bool_flag("guides", guides))
         flags.extend(layer_filter_flag(layers))
-        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames))
+        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames, explode_max_layers))
         flags.extend(("-out", out_file))
         result = workspace.run("painting-timeline", "history", *flags, project_path)
         saved = read_json(out_file)
@@ -1558,6 +1565,7 @@ def make_server(workspace):
         explode_style: str = "",
         explode_reassemble: bool | None = None,
         explode_frames: bool | None = None,
+        explode_max_layers: int = 0,
     ) -> dict[str, Any]:
         """Render a single painting replay scrub PNG frame at normalized progress [0, 1] or timestamp (e.g. '3s').
 
@@ -1581,7 +1589,7 @@ def make_server(workspace):
         flags.extend(layer_filter_flag(layers))
         if guides is not None:
             flags.append(bool_flag("guides", guides))
-        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames))
+        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames, explode_max_layers))
         if resolution:
             flags.extend(("-resolution", resolution))
         flags.extend(("-scale", scale))
@@ -1614,12 +1622,15 @@ def make_server(workspace):
         explode_style: str = "",
         explode_reassemble: bool | None = None,
         explode_frames: bool | None = None,
+        explode_max_layers: int = 0,
     ) -> dict[str, Any]:
         """Export a painting replay MP4 video (requires FFmpeg on PATH).
 
         Use mode ('composed', 'revision', 'history') for automatic generation, or pass a saved/edited
         timeline JSON. Resolution accepts 'native', '720p', '1080p', '4k', or 'WxH'.
-        Optional explode (e.g. '8s') appends a post-painting 2.5D exploded-layer breakdown outro.
+        Optional explode (e.g. '8s') appends a post-painting 2.5D exploded-layer breakdown outro
+        (explode_style: 'isometric', 'horizontal', 'cascade', 'sweep', or 'shelf'; optional
+        explode_max_layers > 0 coalesces contiguous layers into <= N sheets).
         """
         project_path = workspace.path(project)
         out_file = workspace.output("painting-replay") / "replay.mp4"
@@ -1636,7 +1647,7 @@ def make_server(workspace):
         flags.extend(layer_filter_flag(layers))
         if guides is not None:
             flags.append(bool_flag("guides", guides))
-        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames))
+        flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames, explode_max_layers))
         if duration is not None:
             flags.extend(("-duration", duration))
         flags.extend(("-fps", fps, "-resolution", resolution))

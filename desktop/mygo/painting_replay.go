@@ -76,6 +76,8 @@ type studioReplay struct {
 	explodeStyle      string
 	explodeStyleLabel string
 	explodeReassemble bool
+	explodeMaxLayers  int
+	explodeMaxDraft   string
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -117,6 +119,8 @@ var replayExplodeStyleChoices = []struct {
 	{"等轴 2.5D", timeline.ExplodeStyleIsometric},
 	{"水平扇展", timeline.ExplodeStyleHorizontal},
 	{"斜向层叠", timeline.ExplodeStyleCascade},
+	{"长卷扫视", timeline.ExplodeStyleSweep},
+	{"多排展墙", timeline.ExplodeStyleShelf},
 }
 
 func replayExplodeStyleLabels() []string {
@@ -291,6 +295,7 @@ func newStudioReplay(projectPath, revID, title string, proj *timeline.ProjectDat
 		explodeStyle:      timeline.ExplodeStyleIsometric,
 		explodeStyleLabel: replayExplodeStyleChoices[0].label,
 		explodeReassemble: true,
+		explodeMaxDraft:   "0",
 		ctx:               ctx,
 		cancel:            cancel,
 		jobs:              make(chan replayRenderJob, 1),
@@ -363,6 +368,7 @@ func (r *studioReplay) explodeConfig() *timeline.ExplodeConfig {
 		DurationMS: r.explodeDurationMS,
 		Style:      r.explodeStyle,
 		Reassemble: &reassemble,
+		MaxLayers:  r.explodeMaxLayers,
 	}
 }
 
@@ -717,7 +723,7 @@ func (s *studio) applyReplayTiming(r *studioReplay) {
 	r.durationDraft = formatSecondsDraft(r.durationMS)
 	r.overlapDraft = fmt.Sprintf("%.2f", r.overlap)
 	if r.explodeEnabled {
-		if err := r.parseExplodeDuration(); err != nil {
+		if err := r.parseExplodeSettings(); err != nil {
 			r.message = err.Error()
 			return
 		}
@@ -730,13 +736,24 @@ func (s *studio) applyReplayTiming(r *studioReplay) {
 	s.submitReplayRender(r)
 }
 
-func (r *studioReplay) parseExplodeDuration() error {
+func (r *studioReplay) parseExplodeSettings() error {
 	sec, err := strconv.ParseFloat(strings.TrimSpace(r.explodeDurDraft), 64)
 	if err != nil || math.IsNaN(sec) || math.IsInf(sec, 0) || sec < 1 || sec > 60 {
 		return errors.New("拆层爆炸时长须在 1 到 60 秒之间。")
 	}
+	maxText := strings.TrimSpace(r.explodeMaxDraft)
+	maxLayers := 0
+	if maxText != "" {
+		parsed, parseErr := strconv.Atoi(maxText)
+		if parseErr != nil || parsed < 0 || parsed > 256 {
+			return errors.New("合并层数须为 0 到 256 的整数（0 表示全部原层）。")
+		}
+		maxLayers = parsed
+	}
 	r.explodeDurationMS = int64(math.Round(sec * 1000))
 	r.explodeDurDraft = formatSecondsDraft(r.explodeDurationMS)
+	r.explodeMaxLayers = maxLayers
+	r.explodeMaxDraft = strconv.Itoa(maxLayers)
 	return nil
 }
 
@@ -748,7 +765,7 @@ func (s *studio) applyReplayExplodeStyle(r *studioReplay) {
 func (s *studio) applyReplayExplode(r *studioReplay) {
 	r.pause()
 	if r.explodeEnabled {
-		if err := r.parseExplodeDuration(); err != nil {
+		if err := r.parseExplodeSettings(); err != nil {
 			r.message = err.Error()
 			return
 		}
@@ -809,6 +826,8 @@ func (s *studio) loadReplayTimelineFile(r *studioReplay, path string) {
 		r.explodeStyle = tl.Explode.ResolvedStyle()
 		r.explodeStyleLabel = replayExplodeLabelFor(r.explodeStyle)
 		r.explodeReassemble = tl.Explode.ShouldReassemble()
+		r.explodeMaxLayers = tl.Explode.MaxLayers
+		r.explodeMaxDraft = strconv.Itoa(tl.Explode.MaxLayers)
 	} else {
 		r.explodeEnabled = false
 	}
@@ -1282,6 +1301,12 @@ func (s *studio) replayView() {
 										defer s.refresh()
 										s.applyReplayExplode(r)
 									})
+								})
+								ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+									caption("合并层数")
+									s.textField("replay-explode-max-layers", &r.explodeMaxDraft, "合并层数（0=全部）").
+										Style(style.Grow(1), style.MinWidth(0), style.Height(30)).Disabled(disabled)
+									caption("0=原层")
 								})
 								s.checkbox("replay-explode-reassemble", &r.explodeReassemble, "展示后合拢复原", func() {
 									s.applyReplayExplode(r)

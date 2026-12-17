@@ -385,13 +385,35 @@ func TestStudioPaintingReplayExplodeControls(t *testing.T) {
 		t.Fatal("t=1.0 with reassemble enabled did not return pixel-identical finished artwork")
 	}
 
-	// Switch explode style and disable reassemble -> t=1.0 stays exploded.
+	// Switch explode style (horizontal -> sweep -> shelf) and test MaxLayers coalescing.
 	click("时间线")
 	click("拆层风格")
 	click("水平扇展")
 	if r.explodeStyle != timeline.ExplodeStyleHorizontal || r.tl.Explode.ResolvedStyle() != timeline.ExplodeStyleHorizontal {
 		t.Fatalf("expected horizontal explode style, got state=%q tl=%q", r.explodeStyle, r.tl.Explode.ResolvedStyle())
 	}
+	click("拆层风格")
+	click("长卷扫视")
+	if r.explodeStyle != timeline.ExplodeStyleSweep || r.tl.Explode.ResolvedStyle() != timeline.ExplodeStyleSweep {
+		t.Fatalf("expected sweep explode style, got state=%q tl=%q", r.explodeStyle, r.tl.Explode.ResolvedStyle())
+	}
+	click("拆层风格")
+	click("多排展墙")
+	if r.explodeStyle != timeline.ExplodeStyleShelf || r.tl.Explode.ResolvedStyle() != timeline.ExplodeStyleShelf {
+		t.Fatalf("expected shelf explode style, got state=%q tl=%q", r.explodeStyle, r.tl.Explode.ResolvedStyle())
+	}
+	click("合并层数（0=全部）")
+	tester.Key(ui.Cmd, ui.KeyA)
+	tester.Type("2")
+	click("应用")
+	if r.explodeMaxLayers != 2 || r.tl.Explode.MaxLayers != 2 {
+		t.Fatalf("expected explode max_layers=2, got state=%d tl=%d msg=%q", r.explodeMaxLayers, r.tl.Explode.MaxLayers, r.message)
+	}
+	s.seekReplayMS(r, r.tl.TotalDurationMS)
+	if !bytes.Equal(r.image.Pix, fullPix) {
+		t.Fatal("t=1.0 with shelf + max_layers=2 and reassemble=true did not preserve pixel identity")
+	}
+
 	click("展示后合拢复原")
 	if r.explodeReassemble || r.tl.Explode.ShouldReassemble() {
 		t.Fatalf("unchecking reassemble did not update explode config")

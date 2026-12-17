@@ -12,7 +12,7 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 - **`composed`（编排回放）**：面向单版成稿的演出式回放。按「构图辅助线 → 焦点优先线稿（脸/眼/发/衣/臂手/道具/背景，连笔近邻流向）→ 底色 → 阴影 → 质感与高光 → 完稿」自适应分配阶段时长，并按笔画长度控制落笔速率；最终合成顺序严格保持自底向上。
 - **`history`（真实历史）**：读取工作区 `init`/`commit`/`restore` 自动记录的 `timeline/history.jsonl`，还原真实的增删改与撤回过程（缺少日志时自动回退到版本差分）。
 - **`revision`（版本演进）**：按 `r001`→`rNNN` 逐版对比展示阶段推进。
-- **2.5D 拆层爆炸（`-explode`）**：完稿后无缝切入全画幅 2.5D 展开（`isometric` 等轴、`horizontal` 水平扇展、`cascade` 斜向层叠），支持 `-explode-frames` 纤细透明赛璐珞卡框与外投影、`-explode-reassemble` 展示波浪后合拢复原。搭配 `-cues-out` 输出确定性阶段与拆层时间点，供 MyGo Render / 宣传片音频对齐。
+- **2.5D 拆层爆炸（`-explode`）**：完稿后无缝切入全画幅 2.5D 展开，支持五种风格：`isometric` 等轴、`horizontal` 水平扇展、`cascade` 斜向层叠，以及面向多图层大型工程的 **`sweep`（长卷扫视：大卡间距 + 虚拟运镜逐层巡礼，适合 20–100+ 原层）** 与 **`shelf`（多排展墙：15–54+ 层自动分 2–4 排单帧全览）**；另支持 `-explode-max-layers N` 按自底向上连续语义合并为 `≤N` 张卡、`-explode-frames` 纤细赛璐珞卡框与外投影、`-explode-reassemble` 展示后合拢复原。搭配 `-cues-out` 输出确定性阶段与拆层时间点，供 MyGo Render / 宣传片音频对齐。
 
 ## 端到端制作流程
 
@@ -32,7 +32,7 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
   - 落笔顺序与自底向上合成顺序严格解耦，交付必验完稿帧与 `t=1.0` 同 `export -format png` 逐像素零差异。
   - 避免节奏忽快忽慢：使用自适应阶段配比、弧长/面积分级速度与 `400–700ms` 的 `guide_hide` 淡出，并按事件量拉宽时长（如 450+ 事件用 `50s` 绘 + `10s` 拆层 = `60s`）。
   - 某个步骤观众看不出在画什么时（典型如大量 1–2% 不透明度的柔光/星云），用 `-phase-duration id=4s` 钉住步骤时长、`-phase-merge a+b` 把相邻步骤压成一个阶段，或用 `-auto-compress` 自动识别并压缩不显眼步骤（阈值 `-compress-opacity` / `-compress-ratio` / `-compress-scale`）；`generate` 的 JSON 摘要会回显每阶段时长便于核对。
-  - 多层 2.5D 拆层采用外缘掩码投影（`1 - edgeCov`）、层数反比微光泽与宽屏全视口 `RenderViewportAt`；工程侧注意 `history.jsonl` 崩溃修复、异步导出隔离 `PlaybackEngine`、FFmpeg `pipe:0` 禁用 `-nostdin` 与奇数尺寸偶化。
+  - 多层 2.5D 拆层采用外缘掩码投影（`1 - edgeCov`）、层数反比微光泽与宽屏全视口 `RenderViewportAt`；20–50+ 层大型工程优先用 `-explode-style sweep`（逐层大卡长卷扫视）或 `shelf`（多排单帧展墙），也可加 `-explode-max-layers 16` 合并临近微层。工程侧注意 `history.jsonl` 崩溃修复、异步导出隔离 `PlaybackEngine`、FFmpeg `pipe:0` 禁用 `-nostdin` 与奇数尺寸偶化。
 - 完整的 **现象 → 根因 → 规范解法** 排查清单见[制作与排错指南](references/production-guide.md)。
 
 ## 常用命令、MCP 与桌面入口
@@ -42,6 +42,14 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 dezirobroso painting-timeline generate -mode composed -duration 50s -hold-final 2s -overlap 0.18 `
   -explode 10s -explode-style isometric -explode-reassemble=true `
   -out timeline.json -cues-out cues.json PROJECT
+
+# 大型多图层工程（如 40+ 层）使用长卷扫视 sweep 或多排展墙 shelf（可选 -explode-max-layers 合并微层）
+dezirobroso painting-timeline generate -mode composed -duration 52s -hold-final 2s -overlap 0.18 `
+  -explode 16s -explode-style sweep -explode-reassemble=true `
+  -out timeline-sweep.json -cues-out cues.json PROJECT
+dezirobroso painting-timeline generate -mode composed -duration 52s -hold-final 2s `
+  -explode 12s -explode-style shelf -explode-max-layers 18 `
+  -out timeline-shelf.json PROJECT
 
 # 手动钉住步骤时长 / 把不显眼的步骤压缩在一起（可选）
 dezirobroso painting-timeline generate -mode composed -duration 50s -auto-compress `
@@ -65,5 +73,5 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
   -matte '#f7f2e6' -crf 16 -music music.wav -overwrite -out showcase-music.mp4 PROJECT
 ```
 
-- **MCP 工具**：`workbench_replay_timeline`、`workbench_replay_history`、`workbench_replay_frame`、`workbench_replay_export`（均支持 `explode`、`explode_style`、`explode_reassemble`、`explode_frames`，`workbench_replay_frame` 额外支持 `resolution`）。
-- **桌面工作台**：打开工程后点击顶栏「绘画回放」（或启动时传入 `-replay`），可在「阶段 / 图层 / 时间线」侧栏实时拖动进度、单笔步进、开关「画完后拆层爆炸」并直接导出 MP4。
+- **MCP 工具**：`workbench_replay_timeline`、`workbench_replay_history`、`workbench_replay_frame`、`workbench_replay_export`（均支持 `explode`、`explode_style`（`isometric`/`horizontal`/`cascade`/`sweep`/`shelf`）、`explode_max_layers`、`explode_reassemble`、`explode_frames`，`workbench_replay_frame` 额外支持 `resolution`）。
+- **桌面工作台**：打开工程后点击顶栏「绘画回放」（或启动时传入 `-replay`），可在「阶段 / 图层 / 时间线」侧栏实时拖动进度、单笔步进、开关「画完后拆层爆炸」（含 `长卷扫视`/`多排展墙` 与 `合并层数`）并直接导出 MP4。

@@ -111,6 +111,12 @@ class PaintingReplayMCPTest(unittest.TestCase):
             self.aw.layer_filter_flag(["face,eyes"])
         with self.assertRaises(ValueError):
             self.aw.layer_filter_flag(["   "])
+        with self.assertRaises(ValueError):
+            self.aw.explode_flags(explode_max_layers=-1)
+        self.assertEqual(
+            self.aw.explode_flags(explode="8s", explode_style="sweep", explode_max_layers=16),
+            ("-explode", "8s", "-explode-style", "sweep", "-explode-max-layers", 16),
+        )
 
         root, _, tools = self.make_workspace()
         with self.assertRaisesRegex(ValueError, "either progress .* or at"):
@@ -126,7 +132,10 @@ class PaintingReplayMCPTest(unittest.TestCase):
         self.assertEqual(engine["painting_timeline_format"], "dezirobroso-painting-timeline-v1")
         self.assertEqual(engine["painting_timeline_modes"], ["composed", "revision", "history"])
         self.assertTrue(engine["painting_timeline_explode"])
-        self.assertEqual(engine["painting_timeline_explode_styles"], ["isometric", "horizontal", "cascade"])
+        self.assertEqual(
+            engine["painting_timeline_explode_styles"],
+            ["isometric", "horizontal", "cascade", "sweep", "shelf"],
+        )
 
     def test_timeline_history_frame_and_export_end_to_end(self):
         root, ws, tools = self.make_workspace()
@@ -294,7 +303,34 @@ class PaintingReplayMCPTest(unittest.TestCase):
         self.assertEqual(peak_frame["size"], [1280, 720])
         self.assertTrue(Path(peak_frame["file"]).is_file())
 
-        # 4. Export explode MP4 video
+        # 4. Verify sweep + shelf + explode_max_layers timeline and widescreen frame rendering
+        sweep_tl = tools["workbench_replay_timeline"](
+            str(project),
+            mode="composed",
+            duration="2s",
+            explode="3s",
+            explode_style="sweep",
+            explode_max_layers=2,
+        )
+        sweep_doc = json.loads(Path(sweep_tl["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(sweep_doc["explode"]["style"], "sweep")
+        self.assertEqual(sweep_doc["explode"]["max_layers"], 2)
+
+        shelf_frame = tools["workbench_replay_frame"](
+            str(project),
+            progress=0.75,
+            mode="composed",
+            explode="3s",
+            explode_style="shelf",
+            explode_max_layers=2,
+            resolution="720p",
+            matte="#fffcf3",
+        )
+        self.assertEqual(shelf_frame["status"], "ok")
+        self.assertEqual(shelf_frame["size"], [1280, 720])
+        self.assertTrue(Path(shelf_frame["file"]).is_file())
+
+        # 5. Export explode MP4 video
         if shutil.which("ffmpeg") is None:
             self.skipTest("ffmpeg not available on PATH")
         video = tools["workbench_replay_export"](
