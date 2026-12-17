@@ -29,7 +29,7 @@ func workspaceCommand(args []string) bool {
 	switch args[0] {
 	case "init", "migrate", "fork", "capabilities", "observe", "pick", "export", "preview", "commit", "restore",
 		"ora-layers", "ora-split", "pixel-animation", "pixel-review", "pixel-frame-diff", "pixel-frame-project", "pixel-frame-copy", "pixel-sequence",
-		"painting-timeline", "painting-replay":
+		"painting-timeline", "painting-replay", "painting-soundtrack":
 		return true
 	case "plan":
 		for _, arg := range args[1:] {
@@ -49,6 +49,9 @@ func runWorkspace(args []string) error {
 	}
 	if name == "painting-replay" {
 		return runPaintingReplay(args[1:])
+	}
+	if name == "painting-soundtrack" {
+		return runPaintingSoundtrack(args[1:])
 	}
 	cmd := flag.NewFlagSet(name, flag.ContinueOnError)
 	cmd.Usage = func() { fmt.Fprintln(cmd.Output(), usage) }

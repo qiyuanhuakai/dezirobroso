@@ -20,7 +20,9 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 1. `init`、`commit` 与 `restore` 会自动向工程的 `timeline/history.jsonl` 追加操作记录，不改变原稿像素或版本哈希。
 2. 按需选择回放模式：`composed` 按「辅助线 → 焦点优先线稿 → 底色 → 阴影 → 高光完稿」编排单版绘画过程；`history` 还原真实编辑与删改历史；`revision` 逐版对比演进。
 3. 可先生成并按需调整 `painting-timeline.json`（可附带阶段 cue 表，以及 `-explode` 画完后 2.5D 拆层爆炸尾声），抽帧核对关键进度，确认完稿帧与最终成稿像素一致，再导出 MP4（需要 PATH 中有 FFmpeg）。
+4. 节奏不理想时用 `-phase-duration id=8s` 钉住某个步骤的时长、`-phase-merge a+b` 把相邻步骤合成一个阶段、`-auto-compress` 自动压缩不显眼的步骤；`generate` 的 JSON 摘要会回显每阶段时长。
+5. 需要配乐时用 `painting-soundtrack synth` 按同一份时间线合成（改时间线必须重新合成），或 `painting-replay -music FILE` 导出后直接混流。
 
 ## 专项任务
 
-安装了配套入口时，可回放绘画过程与 2.5D 拆层爆炸视频使用 `$dezirobroso-replay`。像素网格、Aseprite 和逐帧动画使用 `$dezirobroso-pixel`。L2D、虚拟主播或直播模型使用 `$dezirobroso-inochi`，按 Inochi2D 流程交付内含贴图的 `.inp`。跨任务时保留同一原稿版本和部件名称。仅安装本入口时，可从能力列表查询相应命令。
+安装了配套入口时，可回放绘画过程与 2.5D 拆层爆炸视频使用 `$dezirobroso-replay`。按时间线合成配乐、混入外部音轨或带配乐导出使用 `$dezirobroso-soundtrack`。像素网格、Aseprite 和逐帧动画使用 `$dezirobroso-pixel`。L2D、虚拟主播或直播模型使用 `$dezirobroso-inochi`，按 Inochi2D 流程交付内含贴图的 `.inp`。跨任务时保留同一原稿版本和部件名称。仅安装本入口时，可从能力列表查询相应命令。

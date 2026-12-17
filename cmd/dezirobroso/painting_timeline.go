@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"dezirobroso/internal/pilot"
+	"dezirobroso/internal/soundtrack"
 	"dezirobroso/internal/timeline"
 	"dezirobroso/internal/workspace"
 )
@@ -45,6 +46,7 @@ func runPaintingTimelineGenerate(args []string) error {
 	var duration, holdFinal, explodeDur time.Duration
 	var overlap float64
 	var guides, overwrite, explodeReassemble, explodeFrames bool
+	var phaseFlags phaseFlagValues
 	timeout := 30 * time.Second
 
 	fs.StringVar(&mode, "mode", timeline.ModeComposed, "composed, revision or history")
@@ -64,6 +66,7 @@ func runPaintingTimelineGenerate(args []string) error {
 	fs.StringVar(&cuesOut, "cues-out", "", "optional output cue-sheet JSON file for audio/promo sync")
 	fs.BoolVar(&overwrite, "overwrite", false, "allow overwriting existing output files")
 	fs.DurationVar(&timeout, "timeout", timeout, "time limit")
+	registerPhaseFlags(fs, &phaseFlags)
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -86,6 +89,10 @@ func runPaintingTimelineGenerate(args []string) error {
 	}
 	if visited["hold-final"] && holdFinal < 0 {
 		return errors.New("E_SCHEMA: -hold-final must be non-negative")
+	}
+	phaseTiming, err := phaseFlags.timing()
+	if err != nil {
+		return err
 	}
 	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames)
 	if err != nil {
@@ -132,6 +139,7 @@ func runPaintingTimelineGenerate(args []string) error {
 			Overlap:       ov,
 			LayerFilter:   layers,
 			Explode:       explodeCfg,
+			PhaseTiming:   phaseTiming,
 		})
 		if err != nil {
 			return err
@@ -191,11 +199,12 @@ func runPaintingTimelineGenerate(args []string) error {
 		Format          string `json:"format"`
 		Mode            string `json:"mode"`
 		Path            string `json:"path"`
-		CuesPath        string `json:"cues_path,omitempty"`
-		SourceRevision  string `json:"source_revision"`
-		TotalDurationMS int64  `json:"total_duration_ms"`
-		Stages          int    `json:"stage_count"`
-		Events          int    `json:"event_count"`
+		CuesPath        string         `json:"cues_path,omitempty"`
+		SourceRevision  string         `json:"source_revision"`
+		TotalDurationMS int64          `json:"total_duration_ms"`
+		Stages          int            `json:"stage_count"`
+		Events          int            `json:"event_count"`
+		StageTable      []stageSummary `json:"stages,omitempty"`
 	}{
 		Status:          "ok",
 		Format:          tl.Format,
@@ -206,6 +215,7 @@ func runPaintingTimelineGenerate(args []string) error {
 		TotalDurationMS: tl.TotalDurationMS,
 		Stages:          len(tl.Stages),
 		Events:          len(tl.Events),
+		StageTable:      summarizeStages(tl),
 	})
 }
 
@@ -341,8 +351,10 @@ func runPaintingReplay(args []string) error {
 	var mode, timelineFile, revID, fromRev, toRev, layerSpec, resolution, matte, out, explodeStyle string
 	var duration, atTime, explodeDur time.Duration
 	var fps, scale, crf int
-	var progress float64
+	var progress, musicGain float64
+	var music string
 	var guides, overwrite, explodeReassemble, explodeFrames bool
+	var phaseFlags phaseFlagValues
 	timeout := 5 * time.Minute
 
 	fs.StringVar(&mode, "mode", timeline.ModeComposed, "composed, revision or history (ignored when -timeline is set)")
@@ -365,8 +377,11 @@ func runPaintingReplay(args []string) error {
 	fs.DurationVar(&atTime, "at", 0, "render single PNG frame at timestamp")
 	fs.Float64Var(&progress, "progress", 0, "render single PNG frame at normalized progress in [0, 1]")
 	fs.StringVar(&out, "out", "", "output .mp4 (or .png with -at / -progress)")
+	fs.StringVar(&music, "music", "", "optional audio file to mux into the exported video (e.g. painting-soundtrack synth output)")
+	fs.Float64Var(&musicGain, "music-gain", 0, "audio gain in [0, 4] when -music is set (0 keeps the source level)")
 	fs.BoolVar(&overwrite, "overwrite", false, "allow overwriting existing output file")
 	fs.DurationVar(&timeout, "timeout", timeout, "time limit")
+	registerPhaseFlags(fs, &phaseFlags)
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -384,6 +399,9 @@ func runPaintingReplay(args []string) error {
 		return errors.New("E_SCHEMA: timeout must be positive")
 	}
 	visited := visitedFlags(fs)
+	if music != "" && (visited["at"] || visited["progress"]) {
+		return errors.New("E_SCHEMA: -music requires a video export (remove -at / -progress)")
+	}
 	if visited["at"] && visited["progress"] {
 		return errors.New("E_SCHEMA: choose either -at or -progress, not both")
 	}
@@ -395,6 +413,10 @@ func runPaintingReplay(args []string) error {
 	}
 	if visited["duration"] && duration <= 0 {
 		return errors.New("E_SCHEMA: -duration must be positive")
+	}
+	phaseTiming, err := phaseFlags.timing()
+	if err != nil {
+		return err
 	}
 	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames)
 	if err != nil {
@@ -414,6 +436,9 @@ func runPaintingReplay(args []string) error {
 
 	var tl timeline.Timeline
 	if timelineFile != "" {
+		if phaseFlags.visited(fs) {
+			return errors.New("E_SCHEMA: phase timing flags require an auto-generated timeline (omit -timeline)")
+		}
 		tl, err = timeline.LoadTimeline(timelineFile)
 		if err != nil {
 			return err
@@ -458,6 +483,7 @@ func runPaintingReplay(args []string) error {
 				IncludeGuides: guidesOpt,
 				LayerFilter:   layers,
 				Explode:       explodeCfg,
+				PhaseTiming:   phaseTiming,
 			})
 			if err != nil {
 				return err
@@ -611,13 +637,192 @@ func runPaintingReplay(args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(report)
+	if music == "" {
+		return printJSON(report)
+	}
+	if err := muxMusicInto(ctx, out, music, musicGain); err != nil {
+		return err
+	}
+	if data, readErr := os.ReadFile(out); readErr == nil {
+		report.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	return printJSON(struct {
+		timeline.VideoExportReport
+		Music     string  `json:"music"`
+		MusicGain float64 `json:"music_gain,omitempty"`
+	}{report, music, musicGain})
+}
+
+// muxMusicInto muxes an audio track into an exported replay video in place.
+func muxMusicInto(ctx context.Context, videoPath, musicPath string, gain float64) error {
+	tmp := filepath.Join(filepath.Dir(videoPath), "."+filepath.Base(videoPath)+".music.mp4")
+	defer os.Remove(tmp)
+	if err := soundtrack.Mux(ctx, soundtrack.MuxOptions{
+		Video:     videoPath,
+		Audio:     musicPath,
+		Out:       tmp,
+		Gain:      gain,
+		Overwrite: true,
+	}); err != nil {
+		return err
+	}
+	return os.Rename(tmp, videoPath)
 }
 
 func visitedFlags(fs *flag.FlagSet) map[string]bool {
 	m := make(map[string]bool)
 	fs.Visit(func(f *flag.Flag) { m[f.Name] = true })
 	return m
+}
+
+// stringListFlag collects repeated and/or comma-separated flag values.
+type stringListFlag []string
+
+func (s *stringListFlag) String() string { return strings.Join(*s, ",") }
+
+func (s *stringListFlag) Set(v string) error {
+	for _, part := range strings.Split(v, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			*s = append(*s, trimmed)
+		}
+	}
+	return nil
+}
+
+// mergeListFlag collects repeated phase-merge groups; ';' separates groups inside one occurrence.
+type mergeListFlag []string
+
+func (m *mergeListFlag) String() string { return strings.Join(*m, ";") }
+
+func (m *mergeListFlag) Set(v string) error {
+	for _, part := range strings.Split(v, ";") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			*m = append(*m, trimmed)
+		}
+	}
+	return nil
+}
+
+// phaseFlagValues holds the manual step-timing flags shared by painting-timeline and painting-replay.
+type phaseFlagValues struct {
+	durations    stringListFlag
+	merges       mergeListFlag
+	autoCompress bool
+	scale        float64
+	opacity      float64
+	ratio        float64
+}
+
+const phaseFlagUsage = "step ids: guides, structure, lineart, base_fills, shadows, textures, highlights, reveal"
+
+func registerPhaseFlags(fs *flag.FlagSet, v *phaseFlagValues) {
+	fs.Var(&v.durations, "phase-duration", "pin a step length, e.g. -phase-duration lineart=8s -phase-duration highlights=10% (repeatable; "+phaseFlagUsage+")")
+	fs.Var(&v.merges, "phase-merge", "compress adjacent steps into one stage, e.g. -phase-merge textures+highlights (repeatable; ';' separates groups)")
+	fs.BoolVar(&v.autoCompress, "auto-compress", false, "auto-detect inconspicuous steps (mostly low-opacity marks) and compress them")
+	fs.Float64Var(&v.scale, "compress-scale", timeline.DefaultCompressScale, "time scale in (0, 1] applied to compressed step groups")
+	fs.Float64Var(&v.opacity, "compress-opacity", timeline.DefaultCompressOpacity, "marks below this opacity in [0, 1] count as inconspicuous")
+	fs.Float64Var(&v.ratio, "compress-ratio", timeline.DefaultCompressRatio, "a step is compressed once this share in [0, 1] of its weight is inconspicuous")
+}
+
+func (v *phaseFlagValues) visited(fs *flag.FlagSet) bool {
+	seen := visitedFlags(fs)
+	return seen["phase-duration"] || seen["phase-merge"] || seen["auto-compress"] ||
+		seen["compress-scale"] || seen["compress-opacity"] || seen["compress-ratio"]
+}
+
+func (v *phaseFlagValues) timing() (timeline.PhaseTiming, error) {
+	pt := timeline.PhaseTiming{
+		AutoCompress:    v.autoCompress,
+		CompressScale:   v.scale,
+		CompressOpacity: v.opacity,
+		CompressRatio:   v.ratio,
+	}
+	if !(v.scale > 0 && v.scale <= 1) {
+		return pt, errors.New("E_SCHEMA: -compress-scale must be in (0, 1]")
+	}
+	if !(v.opacity > 0 && v.opacity <= 1) {
+		return pt, errors.New("E_SCHEMA: -compress-opacity must be in (0, 1]")
+	}
+	if !(v.ratio > 0 && v.ratio <= 1) {
+		return pt, errors.New("E_SCHEMA: -compress-ratio must be in (0, 1]")
+	}
+
+	for _, spec := range v.durations {
+		id, raw, ok := strings.Cut(spec, "=")
+		id = strings.TrimSpace(id)
+		raw = strings.TrimSpace(raw)
+		if !ok || id == "" || raw == "" {
+			return pt, fmt.Errorf("E_SCHEMA: -phase-duration expects id=VALUE, got %q", spec)
+		}
+		if strings.HasSuffix(raw, "%") {
+			pct, err := strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64)
+			if err != nil || !(pct > 0 && pct <= 100) {
+				return pt, fmt.Errorf("E_SCHEMA: -phase-duration %q: percentage must be in (0, 100]", spec)
+			}
+			if pt.Shares == nil {
+				pt.Shares = make(map[string]float64)
+			}
+			if _, dup := pt.Shares[id]; dup {
+				return pt, fmt.Errorf("E_SCHEMA: -phase-duration: phase %q pinned twice", id)
+			}
+			pt.Shares[id] = pct / 100
+			continue
+		}
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return pt, fmt.Errorf("E_SCHEMA: -phase-duration %q: expected a positive duration (8s, 1500ms) or percentage (25%%)", spec)
+		}
+		if pt.Durations == nil {
+			pt.Durations = make(map[string]int64)
+		}
+		if _, dup := pt.Durations[id]; dup {
+			return pt, fmt.Errorf("E_SCHEMA: -phase-duration: phase %q pinned twice", id)
+		}
+		pt.Durations[id] = d.Milliseconds()
+	}
+
+	for _, spec := range v.merges {
+		fields := strings.FieldsFunc(spec, func(r rune) bool { return r == '+' || r == ',' })
+		ids := make([]string, 0, len(fields))
+		for _, f := range fields {
+			if id := strings.TrimSpace(f); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) < 2 {
+			return pt, fmt.Errorf("E_SCHEMA: -phase-merge expects at least 2 phases joined by '+', got %q", spec)
+		}
+		pt.Merge = append(pt.Merge, ids)
+	}
+	return pt, nil
+}
+
+type stageSummary struct {
+	ID         string `json:"id"`
+	Label      string `json:"label"`
+	StartMS    int64  `json:"start_ms"`
+	EndMS      int64  `json:"end_ms"`
+	DurationMS int64  `json:"duration_ms"`
+	Events     int    `json:"events"`
+}
+
+func summarizeStages(tl timeline.Timeline) []stageSummary {
+	counts := make(map[string]int, len(tl.Stages))
+	for _, ev := range tl.Events {
+		counts[ev.StageID]++
+	}
+	out := make([]stageSummary, 0, len(tl.Stages))
+	for _, st := range tl.Stages {
+		out = append(out, stageSummary{
+			ID:         st.ID,
+			Label:      st.Label,
+			StartMS:    st.StartMS,
+			EndMS:      st.EndMS,
+			DurationMS: st.EndMS - st.StartMS,
+			Events:     counts[st.ID],
+		})
+	}
+	return out
 }
 
 func splitLayerList(spec string) []string {

@@ -37,6 +37,8 @@ try {
     $versions = (Get-Content dub.selections.json -Raw | ConvertFrom-Json -AsHashtable).versions
     foreach ($name in $versions.Keys) {
         $version = $versions[$name]
+        # path 依赖（例如 inochi2d）没有 DUB_HOME 包目录，许可已在上面单独复制
+        if ($version -isnot [string]) { continue }
         $dir = "$env:DUB_HOME/packages/$name/$version/$name"
         $license = Get-ChildItem -LiteralPath $dir -File | Where-Object Name -Match '^LICENSE(\.md|\.txt)?$' | Select-Object -First 1
         if ($license) {

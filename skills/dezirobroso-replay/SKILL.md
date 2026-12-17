@@ -31,6 +31,7 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 - **时间轴节奏与渲染/导出**：
   - 落笔顺序与自底向上合成顺序严格解耦，交付必验完稿帧与 `t=1.0` 同 `export -format png` 逐像素零差异。
   - 避免节奏忽快忽慢：使用自适应阶段配比、弧长/面积分级速度与 `400–700ms` 的 `guide_hide` 淡出，并按事件量拉宽时长（如 450+ 事件用 `50s` 绘 + `10s` 拆层 = `60s`）。
+  - 某个步骤观众看不出在画什么时（典型如大量 1–2% 不透明度的柔光/星云），用 `-phase-duration id=4s` 钉住步骤时长、`-phase-merge a+b` 把相邻步骤压成一个阶段，或用 `-auto-compress` 自动识别并压缩不显眼步骤（阈值 `-compress-opacity` / `-compress-ratio` / `-compress-scale`）；`generate` 的 JSON 摘要会回显每阶段时长便于核对。
   - 多层 2.5D 拆层采用外缘掩码投影（`1 - edgeCov`）、层数反比微光泽与宽屏全视口 `RenderViewportAt`；工程侧注意 `history.jsonl` 崩溃修复、异步导出隔离 `PlaybackEngine`、FFmpeg `pipe:0` 禁用 `-nostdin` 与奇数尺寸偶化。
 - 完整的 **现象 → 根因 → 规范解法** 排查清单见[制作与排错指南](references/production-guide.md)。
 
@@ -41,6 +42,11 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 dezirobroso painting-timeline generate -mode composed -duration 50s -hold-final 2s -overlap 0.18 `
   -explode 10s -explode-style isometric -explode-reassemble=true `
   -out timeline.json -cues-out cues.json PROJECT
+
+# 手动钉住步骤时长 / 把不显眼的步骤压缩在一起（可选）
+dezirobroso painting-timeline generate -mode composed -duration 50s -auto-compress `
+  -phase-merge textures+highlights -phase-duration "textures+highlights=6s" `
+  -out timeline.json PROJECT
 
 # 检查真实历史日志或编译历史时间线
 dezirobroso painting-timeline history -raw PROJECT
@@ -53,6 +59,10 @@ dezirobroso painting-replay -timeline timeline.json -at 54s -resolution 1080p -m
 # 导出 1080p 30fps H.264 MP4（需 PATH 中有 FFmpeg）
 dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 `
   -matte '#f7f2e6' -crf 16 -out showcase.mp4 PROJECT
+
+# 导出后直接混入配乐（-music-gain 可再调音量；不能与 -at / -progress 同用）
+dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 `
+  -matte '#f7f2e6' -crf 16 -music music.wav -overwrite -out showcase-music.mp4 PROJECT
 ```
 
 - **MCP 工具**：`workbench_replay_timeline`、`workbench_replay_history`、`workbench_replay_frame`、`workbench_replay_export`（均支持 `explode`、`explode_style`、`explode_reassemble`、`explode_frames`，`workbench_replay_frame` 额外支持 `resolution`）。

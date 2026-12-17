@@ -1,6 +1,7 @@
 package timeline
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -19,6 +20,169 @@ type ComposeOptions struct {
 	Overlap       float64
 	LayerFilter   []string
 	Explode       *ExplodeConfig
+	// PhaseTiming optionally pins step lengths and compresses inconspicuous steps.
+	PhaseTiming PhaseTiming
+}
+
+// PhaseTiming lets callers pin how long each painting step lasts and squeeze
+// inconspicuous steps together. The zero value keeps the fully automatic behaviour.
+type PhaseTiming struct {
+	// Durations pins absolute per-phase durations in milliseconds (phase id -> ms).
+	// The special id "reveal" pins the whole reveal window (guide dissolve + final hold).
+	Durations map[string]int64
+	// Shares pins a phase's share (0, 1] of the drawing budget (phase id -> share).
+	Shares map[string]float64
+	// Merge compresses groups of adjacent phases into a single stage.
+	Merge [][]string
+	// AutoCompress detects inconspicuous phases (mostly low-opacity marks) and compresses them.
+	AutoCompress bool
+	// CompressScale scales the time demand of compressed groups (default DefaultCompressScale).
+	CompressScale float64
+	// CompressOpacity is the normalized opacity below which a mark counts as inconspicuous.
+	CompressOpacity float64
+	// CompressRatio is the weight fraction of inconspicuous marks above which a phase is compressed.
+	CompressRatio float64
+}
+
+const (
+	// DefaultCompressScale keeps compressed groups brisk without turning them into a single pop.
+	DefaultCompressScale = 0.4
+	// DefaultCompressOpacity treats marks below 12% opacity as visually negligible.
+	DefaultCompressOpacity = 0.12
+	// DefaultCompressRatio compresses a phase once half of its weight is inconspicuous.
+	DefaultCompressRatio = 0.5
+)
+
+const revealPhaseID = "reveal"
+
+func knownPhaseIDs() []string {
+	ids := make([]string, 0, len(composedPhases))
+	for _, spec := range composedPhases {
+		ids = append(ids, spec.id)
+	}
+	if !slices.Contains(ids, revealPhaseID) {
+		ids = append(ids, revealPhaseID)
+	}
+	return ids
+}
+
+func isKnownPhase(id string) bool {
+	if id == revealPhaseID {
+		return true
+	}
+	for _, spec := range composedPhases {
+		if spec.id == id {
+			return true
+		}
+	}
+	return false
+}
+
+func resolvePhaseTiming(pt PhaseTiming) PhaseTiming {
+	if pt.CompressScale <= 0 {
+		pt.CompressScale = DefaultCompressScale
+	}
+	if pt.CompressScale > 1 {
+		pt.CompressScale = 1
+	}
+	if pt.CompressOpacity <= 0 {
+		pt.CompressOpacity = DefaultCompressOpacity
+	}
+	if pt.CompressOpacity > 1 {
+		pt.CompressOpacity = 1
+	}
+	if pt.CompressRatio <= 0 {
+		pt.CompressRatio = DefaultCompressRatio
+	}
+	if pt.CompressRatio > 1 {
+		pt.CompressRatio = 1
+	}
+	return pt
+}
+
+// groupKeys returns the canonical "a+b" ids of the declared merge groups, ordered by
+// composed phase order, so callers may pin a whole compressed group by its id.
+func (pt PhaseTiming) groupKeys() map[string]bool {
+	order := make(map[string]int, len(composedPhases))
+	for i, spec := range composedPhases {
+		order[spec.id] = i
+	}
+	out := make(map[string]bool, len(pt.Merge))
+	for _, group := range pt.Merge {
+		ids := slices.Clone(group)
+		slices.SortFunc(ids, func(a, b string) int { return order[a] - order[b] })
+		out[strings.Join(ids, "+")] = true
+	}
+	return out
+}
+
+func (pt PhaseTiming) validate() error {
+	seen := make(map[string]bool, len(composedPhases))
+	for gi, group := range pt.Merge {
+		if len(group) < 2 {
+			return fmt.Errorf("E_SCHEMA: phase merge group %d needs at least 2 phases", gi+1)
+		}
+		for _, id := range group {
+			if !isKnownPhase(id) || id == revealPhaseID {
+				return fmt.Errorf("E_SCHEMA: unknown or non-mergeable phase %q in merge group %d (expected one of %s)", id, gi+1, strings.Join(knownPhaseIDs(), ", "))
+			}
+			if seen[id] {
+				return fmt.Errorf("E_SCHEMA: phase %q appears in more than one merge group", id)
+			}
+			seen[id] = true
+		}
+	}
+	groupKeys := pt.groupKeys()
+	for id, ms := range pt.Durations {
+		if !isKnownPhase(id) && !groupKeys[id] {
+			return fmt.Errorf("E_SCHEMA: unknown phase %q in phase durations (expected one of %s, or a declared -phase-merge group id)", id, strings.Join(knownPhaseIDs(), ", "))
+		}
+		if ms <= 0 {
+			return fmt.Errorf("E_SCHEMA: phase %q duration must be positive, got %dms", id, ms)
+		}
+	}
+	for id, share := range pt.Shares {
+		if !isKnownPhase(id) && !groupKeys[id] {
+			return fmt.Errorf("E_SCHEMA: unknown phase %q in phase shares (expected one of %s, or a declared -phase-merge group id)", id, strings.Join(knownPhaseIDs(), ", "))
+		}
+		if id == revealPhaseID {
+			return errors.New("E_SCHEMA: phase \"reveal\" only accepts an absolute duration")
+		}
+		if !(share > 0 && share <= 1) {
+			return fmt.Errorf("E_SCHEMA: phase %q share must be in (0, 1], got %v", id, share)
+		}
+		if _, dup := pt.Durations[id]; dup {
+			return fmt.Errorf("E_SCHEMA: phase %q has both a pinned duration and a pinned share", id)
+		}
+	}
+	return nil
+}
+// markIsInconspicuous reports whether revealing a mark barely changes the picture:
+// very low opacity washes/glows (and faint dry-brush stamps) still cost timeline
+// events but are almost invisible to viewers, so they are prime compression candidates.
+func markIsInconspicuous(mark pilot.Mark, op pilot.Operation, opacityThreshold float64) bool {
+	if op.Opacity != nil {
+		return float64(*op.Opacity)/65535.0 < opacityThreshold
+	}
+	if mark.Dry != nil && mark.OverridePath == "" {
+		return float64(mark.Dry.Opacity)/65535.0 < opacityThreshold
+	}
+	return false
+}
+
+func phaseInconspicuousRatio(items []scheduledItem) float64 {
+	var total, low float64
+	for _, it := range items {
+		w := max(it.complexity, 0.7)
+		total += w
+		if it.inconspicuous {
+			low += w
+		}
+	}
+	if total <= 0 {
+		return 0
+	}
+	return low / total
 }
 
 type phaseSpec struct {
@@ -54,12 +218,18 @@ type scheduledItem struct {
 	centerX    float64
 	centerY    float64
 	sortOrder  int
+	// inconspicuous marks barely change the picture when revealed (very low opacity).
+	inconspicuous bool
 }
 
 // Compose auto-choreographs a single revision into a multi-phase artistic painting timeline:
 // guides -> structure -> detail lineart -> base fills -> shadows -> textures -> highlights -> hide guides & final reveal.
 func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timeline, error) {
 	if err := validateRevisionLayers(rev, opts.LayerFilter); err != nil {
+		return Timeline{}, err
+	}
+	timing := resolvePhaseTiming(opts.PhaseTiming)
+	if err := timing.validate(); err != nil {
 		return Timeline{}, err
 	}
 
@@ -156,6 +326,8 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 				centerX:    cx,
 				centerY:    cy,
 				sortOrder:  layerIdx*10000 + markIdx,
+
+				inconspicuous: markIsInconspicuous(mark, op, timing.CompressOpacity),
 			})
 		}
 	}
@@ -168,42 +340,57 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		}
 	}
 
-	// Build active phase list and allocate time adaptively by blending artistic base weight (35%)
-	// with actual stroke density/complexity demand (65%).
-	paintBudget := totalDuration - holdFinal
-	if paintBudget < 0 {
-		paintBudget = 0
-	}
-
-	var guideHideMS int64
-	if includeGuides && paintBudget > 0 {
-		// Crisp guide dissolve (~2% of paint budget, clamped to 400..700ms) instead of a multi-second stall.
-		guideHideMS = int64(math.Round(float64(paintBudget) * 0.02))
-		if guideHideMS < 400 {
-			guideHideMS = 400
-		}
-		if guideHideMS > 700 {
-			guideHideMS = 700
-		}
-		if maxHide := paintBudget / 4; maxHide > 0 && guideHideMS > maxHide {
-			guideHideMS = maxHide
+	// Build active phase list, resolve pinned step lengths and compressed groups, then allocate
+	// time adaptively by blending artistic base weight (35%) with stroke density demand (65%).
+	paintBudget := max(totalDuration-holdFinal, 0)
+	guideHideMS := guideHideDuration(paintBudget, includeGuides)
+	if revealMS := timing.Durations[revealPhaseID]; revealMS > 0 {
+		// A pinned reveal window covers both the guide dissolve and the final hold.
+		for range 4 {
+			holdFinal = max(revealMS-guideHideMS, 0)
+			paintBudget = max(totalDuration-holdFinal, 0)
+			guideHideMS = guideHideDuration(paintBudget, includeGuides)
 		}
 	}
-	drawBudget := paintBudget - guideHideMS
-	if drawBudget < 0 {
-		drawBudget = 0
-	}
+	drawBudget := max(paintBudget-guideHideMS, 0)
 
 	var drawPhases []phaseSpec
 	for _, spec := range composedPhases {
-		if spec.id == "reveal" {
+		if spec.id == revealPhaseID {
 			continue
 		}
 		if len(buckets[spec.id]) > 0 {
 			drawPhases = append(drawPhases, spec)
 		}
 	}
-	phaseDurations := allocatePhaseDurations(drawPhases, buckets, drawBudget)
+
+	groups, err := resolvePhaseGroups(drawPhases, buckets, timing)
+	if err != nil {
+		return Timeline{}, err
+	}
+	consumed := make(map[string]bool, len(timing.Durations)+len(timing.Shares))
+	for i := range groups {
+		fixed, err := resolveGroupFixedMS(&groups[i], timing, drawBudget, consumed)
+		if err != nil {
+			return Timeline{}, err
+		}
+		groups[i].fixedMS = fixed
+	}
+	for id := range timing.Durations {
+		if id != revealPhaseID && !consumed[id] {
+			return Timeline{}, fmt.Errorf("E_SCHEMA: phase %q has no events in this revision and cannot be pinned", id)
+		}
+	}
+	for id := range timing.Shares {
+		if !consumed[id] {
+			return Timeline{}, fmt.Errorf("E_SCHEMA: phase %q has no events in this revision and cannot be pinned", id)
+		}
+	}
+
+	phaseDurations, err := allocateGroupDurations(groups, buckets, drawBudget, timing)
+	if err != nil {
+		return Timeline{}, err
+	}
 
 	tl := Timeline{
 		Format:          Format,
@@ -225,30 +412,26 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		return fmt.Sprintf("ev-%04d-%s", eventNum, prefix)
 	}
 
-	for i, spec := range drawPhases {
+	for i, g := range groups {
 		phaseStart := cursorMS
-		var phaseEnd int64
-		if i == len(drawPhases)-1 {
-			phaseEnd = drawBudget
-		} else {
-			phaseEnd = min(drawBudget, phaseStart+phaseDurations[i])
-		}
+		phaseEnd := min(drawBudget, phaseStart+phaseDurations[i])
 		if phaseEnd < phaseStart {
 			phaseEnd = phaseStart
 		}
 
-		items := buckets[spec.id]
+		items := g.items
+		isGuides := len(g.members) == 1 && g.members[0].id == "guides"
 		phaseOverlap := overlap
-		if spec.id == "guides" || len(items) <= 1 {
+		if isGuides || len(items) <= 1 {
 			phaseOverlap = min(phaseOverlap, 0.08)
 		}
-		allowFloor := spec.id != "guides" && phaseOverlap > 0
+		allowFloor := !isGuides && phaseOverlap > 0
 		scheduled := scheduleItemsRhythmic(items, phaseStart, phaseEnd, phaseOverlap, allowFloor)
 		for _, sc := range scheduled {
 			ev := TimelineEvent{
-				ID:          nextEventID(sc.item.stageID),
+				ID:          nextEventID(g.id),
 				Kind:        sc.item.kind,
-				StageID:     spec.id,
+				StageID:     g.id,
 				RevisionID:  rev.ID,
 				LayerID:     sc.item.layerID,
 				MarkID:      sc.item.markID,
@@ -261,8 +444,8 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 			tl.Events = append(tl.Events, ev)
 		}
 		tl.Stages = append(tl.Stages, TimelineStage{
-			ID:      spec.id,
-			Label:   spec.label,
+			ID:      g.id,
+			Label:   g.label,
 			StartMS: phaseStart,
 			EndMS:   phaseEnd,
 		})
@@ -271,7 +454,7 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 
 	if includeGuides {
 		hideStart := cursorMS
-		hideEnd := paintBudget
+		hideEnd := min(paintBudget, hideStart+guideHideMS)
 		if hideEnd < hideStart {
 			hideEnd = hideStart
 		}
@@ -298,6 +481,9 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		})
 	}
 
+	// The final hold absorbs any slack left over by pinned phase durations.
+	tl.HoldFinalMS = max(totalDuration-cursorMS-guideHideMS, 0)
+
 	if opts.Explode != nil {
 		if err := ApplyExplode(&tl, opts.Explode); err != nil {
 			return Timeline{}, err
@@ -313,38 +499,223 @@ type scheduledWindow struct {
 	endMS   int64
 }
 
-// allocatePhaseDurations blends each drawing phase's artistic base weight (35%) with its
-// effective stroke-density demand (65%), clamped to sensible bounds so dense lineart/highlights
-// never rush into a blur and sparse guides/textures never drag.
-func allocatePhaseDurations(phases []phaseSpec, buckets map[string][]scheduledItem, drawBudget int64) []int64 {
-	n := len(phases)
+// guideHideDuration returns the crisp guide dissolve length (~2% of the paint budget,
+// clamped to 400..700ms) instead of a multi-second stall.
+func guideHideDuration(paintBudget int64, includeGuides bool) int64 {
+	if !includeGuides || paintBudget <= 0 {
+		return 0
+	}
+	hide := int64(math.Round(float64(paintBudget) * 0.02))
+	if hide < 400 {
+		hide = 400
+	}
+	if hide > 700 {
+		hide = 700
+	}
+	if maxHide := paintBudget / 4; maxHide > 0 && hide > maxHide {
+		hide = maxHide
+	}
+	return hide
+}
+
+// phaseGroup is one scheduling unit: a single composed phase, or several adjacent phases
+// compressed into a single stage.
+type phaseGroup struct {
+	id         string
+	label      string
+	members    []phaseSpec
+	items      []scheduledItem
+	compressed bool
+	fixedMS    int64 // > 0 when the caller pinned this group's length
+}
+
+// resolvePhaseGroups turns the active phases into scheduling groups, honouring explicit
+// merge groups and (optionally) auto-compressing runs of inconspicuous phases.
+func resolvePhaseGroups(drawPhases []phaseSpec, buckets map[string][]scheduledItem, pt PhaseTiming) ([]phaseGroup, error) {
+	pos := make(map[string]int, len(drawPhases))
+	byID := make(map[string]phaseSpec, len(drawPhases))
+	for i, spec := range drawPhases {
+		pos[spec.id] = i
+		byID[spec.id] = spec
+	}
+
+	claimed := make(map[string]int, len(drawPhases))
+	explicit := make([][]string, len(pt.Merge))
+	for gi, group := range pt.Merge {
+		idxs := make([]int, 0, len(group))
+		for _, id := range group {
+			p, ok := pos[id]
+			if !ok {
+				return nil, fmt.Errorf("E_SCHEMA: phase %q has no events in this revision and cannot be merged", id)
+			}
+			idxs = append(idxs, p)
+		}
+		slices.Sort(idxs)
+		for i := 1; i < len(idxs); i++ {
+			if idxs[i] != idxs[i-1]+1 {
+				return nil, fmt.Errorf("E_SCHEMA: merge group %v must contain adjacent phases in composed order", group)
+			}
+		}
+		ids := make([]string, len(idxs))
+		for i, p := range idxs {
+			ids[i] = drawPhases[p].id
+			claimed[ids[i]] = gi
+		}
+		explicit[gi] = ids
+	}
+
+	emitted := make([]bool, len(pt.Merge))
+	groups := make([]phaseGroup, 0, len(drawPhases))
+	for i := 0; i < len(drawPhases); i++ {
+		spec := drawPhases[i]
+		if gi, ok := claimed[spec.id]; ok {
+			if emitted[gi] {
+				continue
+			}
+			emitted[gi] = true
+			groups = append(groups, newPhaseGroup(byID, explicit[gi], buckets, true))
+			continue
+		}
+		if pt.AutoCompress && phaseInconspicuousRatio(buckets[spec.id]) >= pt.CompressRatio {
+			run := []string{spec.id}
+			for j := i + 1; j < len(drawPhases); j++ {
+				next := drawPhases[j]
+				if _, ok := claimed[next.id]; ok {
+					break
+				}
+				if phaseInconspicuousRatio(buckets[next.id]) < pt.CompressRatio {
+					break
+				}
+				run = append(run, next.id)
+				i = j
+			}
+			groups = append(groups, newPhaseGroup(byID, run, buckets, true))
+			continue
+		}
+		groups = append(groups, newPhaseGroup(byID, []string{spec.id}, buckets, false))
+	}
+	return groups, nil
+}
+
+func newPhaseGroup(byID map[string]phaseSpec, ids []string, buckets map[string][]scheduledItem, compressed bool) phaseGroup {
+	g := phaseGroup{compressed: compressed}
+	labels := make([]string, 0, len(ids))
+	for _, id := range ids {
+		spec := byID[id]
+		g.members = append(g.members, spec)
+		g.items = append(g.items, buckets[id]...)
+		labels = append(labels, spec.label)
+	}
+	g.id = strings.Join(ids, "+")
+	g.label = strings.Join(labels, " + ")
+	return g
+}
+
+// resolveGroupFixedMS resolves a pinned length for one group. Either the group id
+// (e.g. "textures+highlights") or any member phase id may be used as the key; pinning
+// more than one of them is ambiguous and rejected.
+func resolveGroupFixedMS(g *phaseGroup, pt PhaseTiming, drawBudget int64, consumed map[string]bool) (int64, error) {
+	keys := make([]string, 0, len(g.members)+1)
+	keys = append(keys, g.id)
+	for _, m := range g.members {
+		if m.id != g.id {
+			keys = append(keys, m.id)
+		}
+	}
+	var hits []string
+	for _, k := range keys {
+		if _, ok := pt.Durations[k]; ok {
+			hits = append(hits, k)
+		}
+		if _, ok := pt.Shares[k]; ok {
+			hits = append(hits, k)
+		}
+	}
+	if len(hits) == 0 {
+		return 0, nil
+	}
+	if len(hits) > 1 {
+		return 0, fmt.Errorf("E_SCHEMA: phase group %q has conflicting pinned lengths (%s); pin only one key", g.id, strings.Join(hits, ", "))
+	}
+	key := hits[0]
+	consumed[key] = true
+	if ms, ok := pt.Durations[key]; ok {
+		return ms, nil
+	}
+	return max(int64(math.Round(float64(drawBudget)*pt.Shares[key])), 1), nil
+}
+
+func phaseDemand(id string, items []scheduledItem) float64 {
+	var wSum float64
+	for _, it := range items {
+		wSum += max(it.complexity, 0.7)
+	}
+	avgW := wSum / float64(max(len(items), 1))
+	d := math.Pow(float64(len(items)), 0.85) * math.Pow(avgW, 0.35)
+	if id == "guides" {
+		// Construction guides should feel brisk and architectural.
+		d *= 0.55
+	}
+	return d
+}
+
+// allocateGroupDurations honours pinned group lengths first, then splits the remaining budget
+// across unpinned groups by blending each group's artistic base weight (35%) with its
+// stroke-density demand (65%), clamped to sensible bounds so dense lineart never rushes into
+// a blur and sparse steps never drag. Compressed groups have their demand scaled down.
+func allocateGroupDurations(groups []phaseGroup, buckets map[string][]scheduledItem, drawBudget int64, pt PhaseTiming) ([]int64, error) {
+	n := len(groups)
 	if n == 0 {
-		return nil
+		return nil, nil
 	}
+	durs := make([]int64, n)
 	if drawBudget <= 0 {
-		return make([]int64, n)
+		for _, g := range groups {
+			if g.fixedMS > 0 {
+				return nil, fmt.Errorf("E_SCHEMA: phase %q is pinned to %dms but the drawing budget is 0ms", g.id, g.fixedMS)
+			}
+		}
+		return durs, nil
 	}
-	if n == 1 {
-		return []int64{drawBudget}
+
+	var fixedSum int64
+	var pool []int
+	for i, g := range groups {
+		if g.fixedMS > 0 {
+			durs[i] = g.fixedMS
+			fixedSum += g.fixedMS
+			continue
+		}
+		pool = append(pool, i)
+	}
+	if fixedSum > drawBudget {
+		return nil, fmt.Errorf("E_SCHEMA: pinned phase durations (%dms) exceed the drawing budget (%dms); raise -duration or shorten pinned phases", fixedSum, drawBudget)
+	}
+	remaining := drawBudget - fixedSum
+	if len(pool) == 0 {
+		return durs, nil
+	}
+	if len(pool) == 1 {
+		durs[pool[0]] = remaining
+		return durs, nil
 	}
 
 	baseSum := 0.0
-	demands := make([]float64, n)
+	demands := make([]float64, len(pool))
 	demandSum := 0.0
-	for i, spec := range phases {
-		baseSum += spec.weight
-		items := buckets[spec.id]
-		var wSum float64
-		for _, it := range items {
-			wSum += max(it.complexity, 0.7)
+	for k, gi := range pool {
+		g := groups[gi]
+		w := 0.0
+		d := 0.0
+		for _, m := range g.members {
+			w += m.weight
+			d += phaseDemand(m.id, buckets[m.id])
 		}
-		avgW := wSum / float64(max(len(items), 1))
-		d := math.Pow(float64(len(items)), 0.85) * math.Pow(avgW, 0.35)
-		if spec.id == "guides" {
-			// Construction guides should feel brisk and architectural.
-			d *= 0.55
+		if g.compressed {
+			d *= pt.CompressScale
 		}
-		demands[i] = d
+		baseSum += w
+		demands[k] = d
 		demandSum += d
 	}
 	if baseSum <= 0 {
@@ -354,53 +725,59 @@ func allocatePhaseDurations(phases []phaseSpec, buckets map[string][]scheduledIt
 		demandSum = 1
 	}
 
-	shares := make([]float64, n)
-	for i, spec := range phases {
-		baseNorm := spec.weight / baseSum
-		demandNorm := demands[i] / demandSum
-		shares[i] = 0.35*baseNorm + 0.65*demandNorm
+	shares := make([]float64, len(pool))
+	for k, gi := range pool {
+		g := groups[gi]
+		w := 0.0
+		for _, m := range g.members {
+			w += m.weight
+		}
+		shares[k] = 0.35*(w/baseSum) + 0.65*(demands[k]/demandSum)
 	}
 
-	// Apply gentle artistic guardrails when 3+ phases are active, then renormalize cleanly.
-	if n >= 3 {
+	// Apply gentle artistic guardrails to single-phase groups when 3+ groups compete,
+	// then renormalize cleanly.
+	if len(pool) >= 3 {
 		for pass := 0; pass < 2; pass++ {
 			sum := 0.0
-			for i, spec := range phases {
-				switch spec.id {
-				case "guides":
-					shares[i] = clampFloat(shares[i], 0.04, 0.075)
-				case "structure":
-					shares[i] = clampFloat(shares[i], 0.12, 0.24)
-				case "lineart":
-					shares[i] = clampFloat(shares[i], 0.06, 0.34)
-				case "textures":
-					shares[i] = clampFloat(shares[i], 0.04, 0.16)
+			for k, gi := range pool {
+				g := groups[gi]
+				if len(g.members) == 1 {
+					switch g.members[0].id {
+					case "guides":
+						shares[k] = clampFloat(shares[k], 0.04, 0.075)
+					case "structure":
+						shares[k] = clampFloat(shares[k], 0.12, 0.24)
+					case "lineart":
+						shares[k] = clampFloat(shares[k], 0.06, 0.34)
+					case "textures":
+						shares[k] = clampFloat(shares[k], 0.04, 0.16)
+					}
 				}
-				sum += shares[i]
+				sum += shares[k]
 			}
 			if sum > 0 {
-				for i := range shares {
-					shares[i] /= sum
+				for k := range shares {
+					shares[k] /= sum
 				}
 			}
 		}
 	}
 
-	durs := make([]int64, n)
 	var assigned int64
-	for i := range n {
-		if i == n-1 {
-			durs[i] = max(drawBudget-assigned, 0)
-		} else {
-			d := max(int64(math.Round(float64(drawBudget)*shares[i])), 1)
-			if assigned+d > drawBudget {
-				d = max(drawBudget-assigned, 0)
-			}
-			durs[i] = d
-			assigned += d
+	for k, gi := range pool {
+		if k == len(pool)-1 {
+			durs[gi] = max(remaining-assigned, 0)
+			continue
 		}
+		d := max(int64(math.Round(float64(remaining)*shares[k])), 1)
+		if assigned+d > remaining {
+			d = max(remaining-assigned, 0)
+		}
+		durs[gi] = d
+		assigned += d
 	}
-	return durs
+	return durs, nil
 }
 
 func scheduleItems(items []scheduledItem, startMS, endMS int64, overlap float64) []scheduledWindow {

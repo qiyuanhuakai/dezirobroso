@@ -55,7 +55,9 @@ const usage = `dezirobroso
   pixel-frame-copy -frame FRAME -project DIRECTORY [-rev ID] -out FILE INPUT
   painting-timeline generate [-mode composed|revision|history] [-rev ID | -from ID -to ID] [-duration DURATION] [-hold-final DURATION] [-overlap F] [-guides] [-layer ID,...] [-explode DURATION] [-explode-style isometric|horizontal|cascade] [-explode-reassemble] [-explode-frames] [-out FILE] [-cues-out FILE] [-overwrite] PROJECT
   painting-timeline history [-raw] [-from ID] [-to ID] [-duration DURATION] [-guides] [-layer ID,...] [-explode DURATION] [-explode-style isometric|horizontal|cascade] [-out FILE] [-overwrite] PROJECT
-  painting-replay [-mode composed|revision|history | -timeline FILE] [-rev ID | -from ID -to ID] [-layer ID,...] [-guides] [-duration DURATION] [-explode DURATION] [-explode-style isometric|horizontal|cascade] [-explode-reassemble] [-explode-frames] [-fps N] [-resolution SPEC] [-scale N] [-matte '#RRGGBB'] [-crf N] [-at DURATION | -progress T] [-overwrite] -out FILE PROJECT
+  painting-replay [-mode composed|revision|history | -timeline FILE] [-rev ID | -from ID -to ID] [-layer ID,...] [-guides] [-duration DURATION] [-explode DURATION] [-explode-style isometric|horizontal|cascade] [-explode-reassemble] [-explode-frames] [-fps N] [-resolution SPEC] [-scale N] [-matte '#RRGGBB'] [-crf N] [-music FILE] [-music-gain F] [-at DURATION | -progress T] [-overwrite] -out FILE PROJECT
+  painting-soundtrack synth -timeline FILE -out FILE.wav [-style ambient|sketch] [-key NOTE] [-minor] [-seed N] [-gain F] [-brush] [-brush-gain F] [-tempo F] [-sample-rate N] [-overwrite]
+  painting-soundtrack mux -video FILE -audio FILE -out FILE.mp4 [-gain F] [-fade-in DURATION] [-fade-out DURATION] [-overwrite]
   diff -from ID [-to ID] PROJECT PNG
   inspect [-rev ID] [-scope workflow|motion|motion-coverage] [-from ID] PROJECT
   fork [-rev ID] SOURCE DESTINATION`

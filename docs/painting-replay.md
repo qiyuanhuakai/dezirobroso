@@ -51,6 +51,57 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
   -matte '#f7f2e6' -crf 16 -out replay.mp4 PROJECT
 ```
 
+## 配乐（`painting-soundtrack`）
+
+给导出的回放视频配上与时间线同步的音乐：
+
+```powershell
+# 按阶段与拆层节点合成确定性配乐（纯 Go 合成，无外部素材）
+dezirobroso painting-soundtrack synth -timeline timeline.json -out music.wav -overwrite
+
+# 导出时直接混入，或事后用 mux 混入任意音轨
+dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 -music music.wav -out showcase.mp4 PROJECT
+dezirobroso painting-soundtrack mux -video showcase.mp4 -audio my-track.mp3 -out showcase-music.mp4 -fade-out 2s -overwrite
+```
+
+配乐结构：每个绘画阶段一个和弦（pad 渐强 + 起始钟音 + 稀疏琶音），`reveal` 回到主和弦，`explode_start` 上行 riser，`explode_peak` 宽和弦冲击，`explode_reassemble` 下行五声音阶；每一笔还会叠加极轻的笔触噪声（`-brush`，默认增益 0.06 并做了低通，基本不抢音乐）。默认音色偏安静：`-gain 0.55`、`-tempo 56`，实测 `mean_volume` 约 −21 dB。可用 `-style ambient|sketch`、`-key`、`-minor`、`-seed`、`-gain`、`-brush-gain`、`-tempo` 调整；同一时间线 + 同一种子必得同一条配乐。完整用法与验收清单见 [`$dezirobroso-soundtrack`](../skills/dezirobroso-soundtrack/SKILL.md)。
+
+## 手动配置步骤时长与压缩不显眼步骤
+
+`composed` 模式默认按「美术基础权重 35% + 笔触密度需求 65%」自动分配每个步骤的时长。当某个步骤观众看不出在画什么（典型如大量 1–2% 不透明度的柔光环、星云光晕）时，可以手动接管：
+
+| 参数 | 作用 |
+| --- | --- |
+| `-phase-duration id=8s` | 钉住某一步骤的绝对时长（可重复；支持 `8s` / `1500ms` / `25%` 占绘画预算比例）。未钉住的步骤按原算法瓜分剩余预算。 |
+| `-phase-merge a+b` | 把相邻步骤压成一个阶段（同一调度窗口、同一 stage id，如 `textures+highlights`）；可重复，`;` 可在一次出现里分隔多组。 |
+| `-auto-compress` | 自动识别「不显眼步骤」（低不透明度笔画占该步骤权重 ≥ `-compress-ratio`）并把相邻的不显眼步骤压缩在一起。 |
+| `-compress-scale` | 压缩组的时间需求缩放系数，默认 `0.4`。 |
+| `-compress-opacity` | 低于该不透明度（`[0, 1]`，默认 `0.12`）的笔画算作不显眼。 |
+| `-compress-ratio` | 步骤内不显眼笔画权重占比达到该值（默认 `0.5`，即过半）即判定为不显眼步骤。 |
+
+步骤 id：`guides`、`structure`、`lineart`、`base_fills`、`shadows`、`textures`、`highlights`、`reveal`（`reveal` 表示「辅助线淡出 + 成图定格」整段，只接受绝对时长）。
+
+```powershell
+# 高光阶段只给 4 秒，并把排线与高光压成一个阶段
+dezirobroso painting-timeline generate -mode composed -duration 50s -hold-final 2s `
+  -phase-duration highlights=4s -phase-merge textures+highlights `
+  -out timeline.json PROJECT
+
+# 不指定具体步骤，让工具自己找出看不出来的步骤并压缩
+dezirobroso painting-timeline generate -mode composed -duration 50s -auto-compress `
+  -out timeline.json PROJECT
+```
+
+约束与行为：
+
+- 钉住的时长总和超过绘画预算会直接报错（`E_SCHEMA`），不会静默截断；请调大 `-duration` 或缩短钉住值。
+- 钉住值用不完的预算会留给最后的成图定格，总时长不变。
+- 钉住或合并一个当前版本里没有事件的步骤会报错，避免静默无效。
+- 合并组必须是合成顺序上相邻的步骤；同一阶段被多个键同时钉住会报歧义错误。
+- 合并组本身可以用它的 id 钉住，例如 `-phase-merge textures+highlights -phase-duration "textures+highlights=6s"`；用组内任一步骤 id 钉住也等价。
+- `painting-replay` 在不带 `-timeline`（现场生成时间线）时支持同一组参数；带 `-timeline` 时使用这些参数会报错。
+- `generate` 的 JSON 摘要新增 `stages` 字段（每阶段的起止、时长与事件数），便于核对分配结果。
+
 ## 桌面工作台与 MCP
 
 - **桌面工作台**：打开绘画工程后，点击顶栏 **绘画回放**（或在启动命令行传入 `-replay`）进入回放面板，返回画稿无需重新加载工程。面板提供：
