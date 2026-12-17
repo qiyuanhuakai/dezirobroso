@@ -436,7 +436,7 @@ func runWorkspace(args []string) error {
 			PaintingTimelineFormat:        timeline.Format,
 			PaintingTimelineModes:         []string{timeline.ModeComposed, timeline.ModeRevision, timeline.ModeHistory},
 			PaintingTimelineExplode:       true,
-			PaintingTimelineExplodeStyles: []string{timeline.ExplodeStyleIsometric, timeline.ExplodeStyleHorizontal, timeline.ExplodeStyleCascade},
+			PaintingTimelineExplodeStyles: []string{timeline.ExplodeStyleIsometric, timeline.ExplodeStyleHorizontal, timeline.ExplodeStyleCascade, timeline.ExplodeStyleSweep, timeline.ExplodeStyleShelf},
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

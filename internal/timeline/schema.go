@@ -34,6 +34,8 @@ const (
 	ExplodeStyleIsometric  = "isometric"
 	ExplodeStyleHorizontal = "horizontal"
 	ExplodeStyleCascade    = "cascade"
+	ExplodeStyleSweep      = "sweep"
+	ExplodeStyleShelf      = "shelf"
 
 	EasingLinear    = "linear"
 	EasingEaseInOut = "ease_in_out"
@@ -61,6 +63,7 @@ type ExplodeConfig struct {
 	CardFrame   *bool   `json:"card_frame,omitempty"`
 	Reassemble  *bool   `json:"reassemble,omitempty"`
 	HoldFinalMS int64   `json:"hold_final_ms,omitempty"`
+	MaxLayers   int     `json:"max_layers,omitempty"`
 }
 
 func (c *ExplodeConfig) Enabled() bool {
@@ -115,6 +118,19 @@ func (c *ExplodeConfig) ResolvedHoldFinalMS() int64 {
 	return min(c.HoldFinalMS, c.DurationMS/2)
 }
 
+func (c *ExplodeConfig) phaseRatios() (expandRatio, holdEndRatio float64) {
+	if c.ResolvedStyle() == ExplodeStyleSweep {
+		if c.ShouldReassemble() {
+			return 0.18, 0.80
+		}
+		return 0.20, 0.96
+	}
+	if c.ShouldReassemble() {
+		return 0.31, 0.78
+	}
+	return 0.30, 0.96
+}
+
 func (c *ExplodeConfig) Validate() error {
 	if c == nil {
 		return nil
@@ -123,9 +139,9 @@ func (c *ExplodeConfig) Validate() error {
 		return errors.New("E_SCHEMA: explode.duration_ms must be non-negative")
 	}
 	switch c.Style {
-	case "", ExplodeStyleIsometric, ExplodeStyleHorizontal, ExplodeStyleCascade:
+	case "", ExplodeStyleIsometric, ExplodeStyleHorizontal, ExplodeStyleCascade, ExplodeStyleSweep, ExplodeStyleShelf:
 	default:
-		return fmt.Errorf("E_SCHEMA: unsupported explode style %q (use isometric, horizontal, or cascade)", c.Style)
+		return fmt.Errorf("E_SCHEMA: unsupported explode style %q (use isometric, horizontal, cascade, sweep, or shelf)", c.Style)
 	}
 	if !(c.TiltDeg >= 0 && c.TiltDeg <= 60) {
 		return errors.New("E_SCHEMA: explode.tilt_deg must be in [0, 60]")
@@ -135,6 +151,9 @@ func (c *ExplodeConfig) Validate() error {
 	}
 	if c.HoldFinalMS < 0 || (c.DurationMS > 0 && c.HoldFinalMS > c.DurationMS) {
 		return errors.New("E_SCHEMA: explode.hold_final_ms must be within [0, explode.duration_ms]")
+	}
+	if c.MaxLayers < 0 {
+		return errors.New("E_SCHEMA: explode.max_layers must be non-negative")
 	}
 	return nil
 }
@@ -552,12 +571,7 @@ func (tl Timeline) CueSheet() CueSheet {
 		dur := tl.Explode.DurationMS
 		hold := tl.Explode.ResolvedHoldFinalMS()
 		active := max(dur-hold, 1)
-		expandRatio := 0.30
-		holdEndRatio := 0.96
-		if tl.Explode.ShouldReassemble() {
-			expandRatio = 0.31
-			holdEndRatio = 0.78
-		}
+		expandRatio, holdEndRatio := tl.Explode.phaseRatios()
 		peakMS := startMS + int64(float64(active)*expandRatio)
 		reassembleMS := startMS + int64(float64(active)*holdEndRatio)
 		cues = append(cues,

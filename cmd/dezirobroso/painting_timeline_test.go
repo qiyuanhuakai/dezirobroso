@@ -86,7 +86,7 @@ func TestCapabilitiesIncludesPaintingTimeline(t *testing.T) {
 		t.Fatalf("parse capabilities: %v", err)
 	}
 	if !capDoc.PaintingTimeline || capDoc.PaintingTimelineFormat != timeline.Format || len(capDoc.PaintingTimelineModes) != 3 ||
-		!capDoc.PaintingTimelineExplode || len(capDoc.PaintingTimelineExplodeStyles) != 3 {
+		!capDoc.PaintingTimelineExplode || len(capDoc.PaintingTimelineExplodeStyles) != 5 {
 		t.Fatalf("unexpected painting timeline capabilities: %+v", capDoc)
 	}
 }
@@ -254,7 +254,34 @@ func TestPaintingTimelineGenerateHistoryAndReplayCLI(t *testing.T) {
 		}
 	}
 
+	// 6b. Large-layer explode CLI flags: sweep, shelf, and -explode-max-layers!
+	sweepTLPath := filepath.Join(outDir, "sweep-timeline.json")
+	if _, err := runCLIForTest(t, "painting-timeline", "generate",
+		"-duration", "2s", "-explode", "3s", "-explode-style", "sweep", "-explode-max-layers", "2",
+		"-out", sweepTLPath, dir); err != nil {
+		t.Fatalf("painting-timeline generate -explode-style sweep: %v", err)
+	}
+	sweepTL, err := timeline.LoadTimeline(sweepTLPath)
+	if err != nil {
+		t.Fatalf("LoadTimeline(sweep): %v", err)
+	}
+	if sweepTL.Explode == nil || sweepTL.Explode.Style != timeline.ExplodeStyleSweep || sweepTL.Explode.MaxLayers != 2 {
+		t.Fatalf("unexpected sweep timeline explode config: %+v", sweepTL.Explode)
+	}
+	shelfPNG := filepath.Join(outDir, "shelf-peak-720p.png")
+	if _, err := runCLIForTest(t, "painting-replay", "-timeline", sweepTLPath,
+		"-explode-style", "shelf", "-explode-max-layers", "2",
+		"-at", "3500ms", "-resolution", "720p", "-matte", "#f7f2e6", "-out", shelfPNG, dir); err != nil {
+		t.Fatalf("painting-replay shelf override PNG: %v", err)
+	}
+	if _, err := os.Stat(shelfPNG); err != nil {
+		t.Fatalf("expected shelf PNG: %v", err)
+	}
+
 	// 7. Error handling checks
+	if _, err := runCLIForTest(t, "painting-timeline", "generate", "-explode", "2s", "-explode-max-layers", "-1", dir); err == nil || !strings.Contains(err.Error(), "E_SCHEMA") {
+		t.Fatalf("expected E_SCHEMA for negative -explode-max-layers, got %v", err)
+	}
 	if _, err := runCLIForTest(t, "painting-replay", "-at", "1s", "-progress", "0.5", "-out", filepath.Join(outDir, "bad.png"), dir); err == nil || !strings.Contains(err.Error(), "E_SCHEMA") {
 		t.Fatalf("expected E_SCHEMA for -at + -progress conflict, got %v", err)
 	}

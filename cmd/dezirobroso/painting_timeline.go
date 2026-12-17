@@ -44,6 +44,7 @@ func runPaintingTimelineGenerate(args []string) error {
 	fs := flag.NewFlagSet("painting-timeline generate", flag.ContinueOnError)
 	var mode, revID, fromRev, toRev, layerSpec, out, cuesOut, explodeStyle string
 	var duration, holdFinal, explodeDur time.Duration
+	var explodeMaxLayers int
 	var overlap float64
 	var guides, overwrite, explodeReassemble, explodeFrames bool
 	var phaseFlags phaseFlagValues
@@ -59,9 +60,10 @@ func runPaintingTimelineGenerate(args []string) error {
 	fs.BoolVar(&guides, "guides", true, "include construction guides early and hide at reveal")
 	fs.StringVar(&layerSpec, "layer", "", "comma-separated layer IDs filter")
 	fs.DurationVar(&explodeDur, "explode", 0, "optional post-painting 2.5D exploded-layer outro duration (e.g. 10s)")
-	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal or cascade")
+	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal, cascade, sweep or shelf")
 	fs.BoolVar(&explodeReassemble, "explode-reassemble", true, "reassemble exploded layers back into the finished painting")
 	fs.BoolVar(&explodeFrames, "explode-frames", true, "render delicate cel card frames and soft shadows during explode")
+	fs.IntVar(&explodeMaxLayers, "explode-max-layers", 0, "coalesce exploded layers into at most N balanced sheets (0 = all visible layers)")
 	fs.StringVar(&out, "out", "", "optional output painting-timeline.json file")
 	fs.StringVar(&cuesOut, "cues-out", "", "optional output cue-sheet JSON file for audio/promo sync")
 	fs.BoolVar(&overwrite, "overwrite", false, "allow overwriting existing output files")
@@ -94,7 +96,7 @@ func runPaintingTimelineGenerate(args []string) error {
 	if err != nil {
 		return err
 	}
-	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames)
+	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames, explodeMaxLayers)
 	if err != nil {
 		return err
 	}
@@ -195,10 +197,10 @@ func runPaintingTimelineGenerate(args []string) error {
 		return err
 	}
 	return printJSON(struct {
-		Status          string `json:"status"`
-		Format          string `json:"format"`
-		Mode            string `json:"mode"`
-		Path            string `json:"path"`
+		Status          string         `json:"status"`
+		Format          string         `json:"format"`
+		Mode            string         `json:"mode"`
+		Path            string         `json:"path"`
 		CuesPath        string         `json:"cues_path,omitempty"`
 		SourceRevision  string         `json:"source_revision"`
 		TotalDurationMS int64          `json:"total_duration_ms"`
@@ -223,6 +225,7 @@ func runPaintingTimelineHistory(args []string) error {
 	fs := flag.NewFlagSet("painting-timeline history", flag.ContinueOnError)
 	var fromRev, toRev, layerSpec, out, explodeStyle string
 	var duration, explodeDur time.Duration
+	var explodeMaxLayers int
 	var raw, guides, overwrite, explodeReassemble, explodeFrames bool
 	timeout := 30 * time.Second
 
@@ -233,9 +236,10 @@ func runPaintingTimelineHistory(args []string) error {
 	fs.BoolVar(&guides, "guides", true, "include construction guides")
 	fs.StringVar(&layerSpec, "layer", "", "comma-separated layer IDs filter")
 	fs.DurationVar(&explodeDur, "explode", 0, "optional post-painting 2.5D exploded-layer outro duration")
-	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal or cascade")
+	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal, cascade, sweep or shelf")
 	fs.BoolVar(&explodeReassemble, "explode-reassemble", true, "reassemble exploded layers back into the finished painting")
 	fs.BoolVar(&explodeFrames, "explode-frames", true, "render delicate cel card frames and soft shadows during explode")
+	fs.IntVar(&explodeMaxLayers, "explode-max-layers", 0, "coalesce exploded layers into at most N balanced sheets (0 = all visible layers)")
 	fs.StringVar(&out, "out", "", "optional output JSON file")
 	fs.BoolVar(&overwrite, "overwrite", false, "allow overwriting existing output file")
 	fs.DurationVar(&timeout, "timeout", timeout, "time limit")
@@ -256,7 +260,7 @@ func runPaintingTimelineHistory(args []string) error {
 	if visited["duration"] && duration < 0 {
 		return errors.New("E_SCHEMA: -duration must be non-negative")
 	}
-	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames)
+	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames, explodeMaxLayers)
 	if err != nil {
 		return err
 	}
@@ -350,7 +354,7 @@ func runPaintingReplay(args []string) error {
 	fs := flag.NewFlagSet("painting-replay", flag.ContinueOnError)
 	var mode, timelineFile, revID, fromRev, toRev, layerSpec, resolution, matte, out, explodeStyle string
 	var duration, atTime, explodeDur time.Duration
-	var fps, scale, crf int
+	var fps, scale, crf, explodeMaxLayers int
 	var progress, musicGain float64
 	var music string
 	var guides, overwrite, explodeReassemble, explodeFrames bool
@@ -366,9 +370,10 @@ func runPaintingReplay(args []string) error {
 	fs.BoolVar(&guides, "guides", true, "override construction guide visibility")
 	fs.DurationVar(&duration, "duration", 0, "output video duration (0 = use timeline duration)")
 	fs.DurationVar(&explodeDur, "explode", 0, "optional post-painting 2.5D exploded-layer outro duration (e.g. 10s)")
-	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal or cascade")
+	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal, cascade, sweep or shelf")
 	fs.BoolVar(&explodeReassemble, "explode-reassemble", true, "reassemble exploded layers back into the finished painting")
 	fs.BoolVar(&explodeFrames, "explode-frames", true, "render delicate cel card frames and soft shadows during explode")
+	fs.IntVar(&explodeMaxLayers, "explode-max-layers", 0, "coalesce exploded layers into at most N balanced sheets (0 = all visible layers)")
 	fs.IntVar(&fps, "fps", timeline.DefaultFPS, "frames per second (1..120)")
 	fs.StringVar(&resolution, "resolution", "native", "native, 720p, 1080p, 4k or WxH")
 	fs.IntVar(&scale, "scale", 0, "raster scale 1..4 (0 = auto)")
@@ -418,7 +423,7 @@ func runPaintingReplay(args []string) error {
 	if err != nil {
 		return err
 	}
-	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames)
+	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames, explodeMaxLayers)
 	if err != nil {
 		return err
 	}
@@ -447,7 +452,7 @@ func runPaintingReplay(args []string) error {
 			if err := timeline.ApplyExplode(&tl, explodeCfg); err != nil {
 				return err
 			}
-		} else if tl.Explode.Enabled() && (visited["explode-style"] || visited["explode-reassemble"] || visited["explode-frames"]) {
+		} else if tl.Explode.Enabled() && (visited["explode-style"] || visited["explode-reassemble"] || visited["explode-frames"] || visited["explode-max-layers"]) {
 			cp := *tl.Explode
 			if visited["explode-style"] {
 				cp.Style = explodeStyle
@@ -459,6 +464,9 @@ func runPaintingReplay(args []string) error {
 			if visited["explode-frames"] {
 				v := explodeFrames
 				cp.CardFrame = &v
+			}
+			if visited["explode-max-layers"] {
+				cp.MaxLayers = explodeMaxLayers
 			}
 			if err := timeline.ApplyExplode(&tl, &cp); err != nil {
 				return err
@@ -871,9 +879,12 @@ func saveBytesFile(path string, data []byte, overwrite bool) error {
 	return nil
 }
 
-func buildExplodeConfig(dur time.Duration, style string, reassemble, frames bool) (*timeline.ExplodeConfig, error) {
+func buildExplodeConfig(dur time.Duration, style string, reassemble, frames bool, maxLayers int) (*timeline.ExplodeConfig, error) {
 	if dur < 0 {
 		return nil, errors.New("E_SCHEMA: -explode must be non-negative")
+	}
+	if maxLayers < 0 {
+		return nil, errors.New("E_SCHEMA: -explode-max-layers must be non-negative")
 	}
 	if dur == 0 {
 		return nil, nil
@@ -885,6 +896,7 @@ func buildExplodeConfig(dur time.Duration, style string, reassemble, frames bool
 		Style:      style,
 		Reassemble: &r,
 		CardFrame:  &f,
+		MaxLayers:  maxLayers,
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err

@@ -3,6 +3,7 @@ package timeline
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"math"
 	"os"
@@ -77,6 +78,33 @@ func TestExplodeSchemaApplyAndCues(t *testing.T) {
 	}
 	if err := (&ExplodeConfig{DurationMS: -100}).Validate(); err == nil {
 		t.Fatal("expected error for negative duration")
+	}
+	if err := (&ExplodeConfig{DurationMS: 3000, MaxLayers: -1}).Validate(); err == nil {
+		t.Fatal("expected error for negative max_layers")
+	}
+	for _, st := range []string{ExplodeStyleSweep, ExplodeStyleShelf} {
+		if err := (&ExplodeConfig{DurationMS: 5000, Style: st, MaxLayers: 12}).Validate(); err != nil {
+			t.Fatalf("expected valid explode config for %s, got %v", st, err)
+		}
+	}
+
+	// Sweep cue timings should align with 0.18..0.80 active ratios.
+	if err := ApplyExplode(&tl, &ExplodeConfig{DurationMS: 10000, Style: ExplodeStyleSweep, HoldFinalMS: 1000}); err != nil {
+		t.Fatalf("ApplyExplode(sweep): %v", err)
+	}
+	sweepCues := tl.CueSheet()
+	var gotPeak, gotReassemble int64
+	for _, c := range sweepCues.Cues {
+		if c.ID == "explode_peak" {
+			gotPeak = c.TimeMS
+		}
+		if c.ID == "explode_reassemble" {
+			gotReassemble = c.TimeMS
+		}
+	}
+	// activeDur = 9000, paintEnd = 8000 -> peak = 8000 + 1620 = 9620, reassemble = 8000 + 7200 = 15200.
+	if gotPeak != 9620 || gotReassemble != 15200 {
+		t.Fatalf("unexpected sweep cue times: peak=%d reassemble=%d", gotPeak, gotReassemble)
 	}
 }
 
@@ -253,4 +281,308 @@ func TestExplodeVideoExportFFmpeg(t *testing.T) {
 		}
 	}
 	_ = time.Second
+}
+
+func makeSyntheticMultiLayerRevision(n int) pilot.Revision {
+	names := []string{
+		"rear-left", "rear-right", "rear-interior", "neck", "train",
+		"outsole-left", "outsole-right", "leg-left", "leg-right", "chest",
+		"sleeve-left", "sleeve-right", "skirt", "middle-skirt", "bodice",
+		"face-base", "brow-left", "brow-right", "eye-left", "eye-right",
+		"nose", "mouth", "fringe-left", "fringe-right",
+	}
+	palette := []string{
+		"#6d4c41", "#795548", "#5d4037", "#f8d5c2", "#f6c6d4",
+		"#8d6e63", "#8d6e63", "#f8d5c2", "#f8d5c2", "#f8d5c2",
+		"#f9dbe4", "#f9dbe4", "#f2b8cb", "#f7ccd9", "#eb9cb6",
+		"#fae0d0", "#4e342e", "#4e342e", "#3d5afe", "#3d5afe",
+		"#d89e8c", "#d86b7a", "#6d4c41", "#6d4c41",
+	}
+	rev := pilot.Revision{
+		ID:      "r001",
+		Width:   256,
+		Height:  384,
+		Profile: pilot.RenderProfile,
+	}
+	for i := range n {
+		id := fmt.Sprintf("layer-%02d", i+1)
+		if i < len(names) {
+			id = names[i]
+		}
+		col := palette[i%len(palette)]
+		// Give each layer a distinct colored rectangle spanning different canvas regions
+		// so every layer is non-empty and visually distinguishable.
+		colIdx := i % 4
+		rowIdx := (i / 4) % 6
+		x0 := 24 + colIdx*50
+		y0 := 24 + rowIdx*56
+		w, h := 44, 48
+		// Make brow/eye/nose/mouth micro-layers smaller to exercise semantic + mass coalescing.
+		if i >= 16 && i <= 21 {
+			w, h = 16, 12
+		}
+		path := fmt.Sprintf("M %d %d L %d %d L %d %d L %d %d Z", x0, y0, x0+w, y0, x0+w, y0+h, x0, y0+h)
+		markID := id + "-fill"
+		rev.Layers = append(rev.Layers, pilot.Layer{
+			ID:   id,
+			Name: id,
+			Marks: []pilot.Mark{{
+				ID:    markID,
+				Stage: pilot.Base,
+				Path:  path,
+				Color: col,
+			}},
+		})
+		rev.Frozen = append(rev.Frozen, pilot.Operation{
+			ID:    markID,
+			Stage: pilot.Base,
+			Path:  path,
+			Color: col,
+		})
+	}
+	return rev
+}
+
+func TestExplodeSweepShelfAndMaxLayersOn24Layers(t *testing.T) {
+	rev := makeSyntheticMultiLayerRevision(24)
+	proj := &ProjectData{
+		Revisions: []pilot.Revision{rev},
+		ByID:      map[string]pilot.Revision{rev.ID: rev},
+	}
+	wantFull, err := pilot.RenderAtScale(t.Context(), rev, "full", "", 1)
+	if err != nil {
+		t.Fatalf("RenderAtScale(24 layers): %v", err)
+	}
+	matte := color.NRGBA{R: 0xf7, G: 0xf2, B: 0xe6, A: 255}
+
+	if shelfRowCount(14) != 1 || shelfRowCount(24) != 2 || shelfRowCount(44) != 3 || shelfRowCount(60) != 4 {
+		t.Fatalf("unexpected shelfRowCount thresholds: 14=%d 24=%d 44=%d 60=%d",
+			shelfRowCount(14), shelfRowCount(24), shelfRowCount(44), shelfRowCount(60))
+	}
+
+	// 1. Sweep mode on 24 layers: spacious ribbon, frustum culling, widescreen coverage, 0-diff continuity!
+	t.Run("sweep-24-layers", func(t *testing.T) {
+		tl, err := Compose(rev, "proj-24", ComposeOptions{
+			DurationMS: 2000,
+			Explode: &ExplodeConfig{
+				DurationMS: 8000,
+				Style:      ExplodeStyleSweep,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Compose(sweep): %v", err)
+		}
+		eng, err := NewPlaybackEngine(proj, tl, PlaybackOptions{Scale: 1})
+		if err != nil {
+			t.Fatalf("NewPlaybackEngine(sweep): %v", err)
+		}
+
+		atPaintEnd, _, err := eng.RenderAt(t.Context(), tl.PaintEndMS())
+		if err != nil {
+			t.Fatalf("RenderAt(PaintEndMS): %v", err)
+		}
+		mustEqualImages(t, "sweep PaintEndMS", atPaintEnd, wantFull)
+
+		atFinal, _, err := eng.RenderNormalized(t.Context(), 1.0)
+		if err != nil {
+			t.Fatalf("RenderNormalized(1.0): %v", err)
+		}
+		mustEqualImages(t, "sweep t=1.0 reassembled", atFinal, wantFull)
+
+		// Verify frustum culling during sweep pan and distinct camera views at start/mid/end.
+		startPanMS := tl.PaintEndMS() + 1400
+		midPanMS := tl.PaintEndMS() + 3600
+		endPanMS := tl.PaintEndMS() + 5600
+
+		evStart := eng.evaluateExplode(startPanMS)
+		trStart := eng.computeCardTransforms(evStart, 1280, 720)
+		culled := 0
+		for _, tr := range trStart {
+			if tr.minX >= tr.maxX || tr.minY >= tr.maxY {
+				culled++
+			}
+		}
+		if culled == 0 {
+			t.Fatalf("expected frustum culling on 24-layer sweep ribbon at 1280x720, got 0 culled cards")
+		}
+		if len(trStart) >= 2 {
+			stepX := trStart[1].cx - trStart[0].cx
+			if stepX < 50 {
+				t.Fatalf("expected spacious sweep spacing (>=50px at 720p), got %.2fpx", stepX)
+			}
+		}
+
+		imgStart, _, err := eng.RenderViewportAt(t.Context(), startPanMS, 1280, 720, matte)
+		if err != nil {
+			t.Fatalf("RenderViewportAt(startPan): %v", err)
+		}
+		imgMid, _, err := eng.RenderViewportAt(t.Context(), midPanMS, 1280, 720, matte)
+		if err != nil {
+			t.Fatalf("RenderViewportAt(midPan): %v", err)
+		}
+		imgEnd, _, err := eng.RenderViewportAt(t.Context(), endPanMS, 1280, 720, matte)
+		if err != nil {
+			t.Fatalf("RenderViewportAt(endPan): %v", err)
+		}
+		if bytes.Equal(imgStart.Pix, imgMid.Pix) || bytes.Equal(imgMid.Pix, imgEnd.Pix) {
+			t.Fatal("expected sweep camera pan to visibly move across layers")
+		}
+
+		// Mid-pan must fill both left and right wings of 1280x720.
+		leftWing, rightWing := 0, 0
+		for y := range 720 {
+			for x := 0; x < 260; x++ {
+				if imgMid.NRGBAAt(x, y) != matte {
+					leftWing++
+				}
+			}
+			for x := 1020; x < 1280; x++ {
+				if imgMid.NRGBAAt(x, y) != matte {
+					rightWing++
+				}
+			}
+		}
+		if leftWing < 500 || rightWing < 500 {
+			t.Fatalf("sweep mid-pan did not fill widescreen viewport (left=%d, right=%d)", leftWing, rightWing)
+		}
+	})
+
+	// 2. Shelf mode on 24 layers: 2-row 2.5D exhibition wall + 0-diff continuity!
+	t.Run("shelf-24-layers", func(t *testing.T) {
+		tl, err := Compose(rev, "proj-24", ComposeOptions{
+			DurationMS: 2000,
+			Explode: &ExplodeConfig{
+				DurationMS: 6000,
+				Style:      ExplodeStyleShelf,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Compose(shelf): %v", err)
+		}
+		eng, err := NewPlaybackEngine(proj, tl, PlaybackOptions{Scale: 1})
+		if err != nil {
+			t.Fatalf("NewPlaybackEngine(shelf): %v", err)
+		}
+
+		atPaintEnd, _, err := eng.RenderAt(t.Context(), tl.PaintEndMS())
+		if err != nil {
+			t.Fatalf("RenderAt(PaintEndMS): %v", err)
+		}
+		mustEqualImages(t, "shelf PaintEndMS", atPaintEnd, wantFull)
+
+		atFinal, _, err := eng.RenderNormalized(t.Context(), 1.0)
+		if err != nil {
+			t.Fatalf("RenderNormalized(1.0): %v", err)
+		}
+		mustEqualImages(t, "shelf t=1.0 reassembled", atFinal, wantFull)
+
+		peakMS := tl.PaintEndMS() + 2800
+		peakImg, _, err := eng.RenderViewportAt(t.Context(), peakMS, 1280, 720, matte)
+		if err != nil {
+			t.Fatalf("RenderViewportAt(shelf peak): %v", err)
+		}
+		trPeak := eng.computeCardTransforms(eng.evaluateExplode(peakMS), 1280, 720)
+		if len(trPeak) != 24 {
+			t.Fatalf("expected 24 shelf transforms, got %d", len(trPeak))
+		}
+		upperRow, lowerRow := 0, 0
+		for _, tr := range trPeak {
+			if tr.cy < 360 {
+				upperRow++
+			} else {
+				lowerRow++
+			}
+		}
+		if upperRow != 12 || lowerRow != 12 {
+			t.Fatalf("expected 12 upper and 12 lower shelf cards, got upper=%d lower=%d", upperRow, lowerRow)
+		}
+		leftWing, rightWing := 0, 0
+		for y := range 720 {
+			for x := 0; x < 260; x++ {
+				if peakImg.NRGBAAt(x, y) != matte {
+					leftWing++
+				}
+			}
+			for x := 1020; x < 1280; x++ {
+				if peakImg.NRGBAAt(x, y) != matte {
+					rightWing++
+				}
+			}
+		}
+		if leftWing < 500 || rightWing < 500 {
+			t.Fatalf("shelf peak did not fill widescreen viewport (left=%d, right=%d)", leftWing, rightWing)
+		}
+	})
+
+	// 3. Reassemble=false works cleanly for both sweep and shelf.
+	for _, st := range []string{ExplodeStyleSweep, ExplodeStyleShelf} {
+		t.Run(st+"-no-reassemble", func(t *testing.T) {
+			noReassemble := false
+			tl, err := Compose(rev, "proj-24", ComposeOptions{
+				DurationMS: 1000,
+				Explode: &ExplodeConfig{
+					DurationMS: 4000,
+					Style:      st,
+					Reassemble: &noReassemble,
+				},
+			})
+			if err != nil {
+				t.Fatalf("Compose(%s no-reassemble): %v", st, err)
+			}
+			eng, err := NewPlaybackEngine(proj, tl, PlaybackOptions{Scale: 1})
+			if err != nil {
+				t.Fatalf("NewPlaybackEngine: %v", err)
+			}
+			endImg, _, err := eng.RenderNormalized(t.Context(), 1.0)
+			if err != nil {
+				t.Fatalf("RenderNormalized(1.0): %v", err)
+			}
+			if bytes.Equal(endImg.Pix, wantFull.Pix) {
+				t.Fatalf("expected %s Reassemble=false at t=1.0 to remain exploded", st)
+			}
+		})
+	}
+
+	// 4. MaxLayers=8 coalescing reduces 24 layers to 8 balanced sheets while preserving exact t=1.0 identity!
+	t.Run("max-layers-8-coalescing", func(t *testing.T) {
+		tl, err := Compose(rev, "proj-24", ComposeOptions{
+			DurationMS: 1500,
+			Explode: &ExplodeConfig{
+				DurationMS: 4000,
+				Style:      ExplodeStyleIsometric,
+				MaxLayers:  8,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Compose(MaxLayers=8): %v", err)
+		}
+		eng, err := NewPlaybackEngine(proj, tl, PlaybackOptions{Scale: 1})
+		if err != nil {
+			t.Fatalf("NewPlaybackEngine: %v", err)
+		}
+		if _, _, err := eng.RenderViewportAt(t.Context(), tl.PaintEndMS()+1800, 1280, 720, matte); err != nil {
+			t.Fatalf("RenderViewportAt(coalesced peak): %v", err)
+		}
+		if len(eng.explodeLayers) != 8 {
+			t.Fatalf("expected 8 coalesced sheets, got %d", len(eng.explodeLayers))
+		}
+		for i, sheet := range eng.explodeLayers {
+			if sheet.Bounds.Empty() || sheet.NZPixels == 0 {
+				t.Fatalf("coalesced sheet %d (%s) is unexpectedly empty", i, sheet.ID)
+			}
+		}
+
+		// Exact 0-diff identity at PaintEndMS and t=1.0!
+		atPaintEnd, _, err := eng.RenderAt(t.Context(), tl.PaintEndMS())
+		if err != nil {
+			t.Fatalf("RenderAt(PaintEndMS): %v", err)
+		}
+		mustEqualImages(t, "coalesced PaintEndMS", atPaintEnd, wantFull)
+
+		atFinal, _, err := eng.RenderNormalized(t.Context(), 1.0)
+		if err != nil {
+			t.Fatalf("RenderNormalized(1.0): %v", err)
+		}
+		mustEqualImages(t, "coalesced t=1.0 reassembled", atFinal, wantFull)
+	})
 }
