@@ -938,3 +938,188 @@ func TestComposerAdaptivePhaseBudgetAndStrokeRhythm(t *testing.T) {
 	}
 	mustEqualImages(t, "adaptive pacing t=1.0", got, want)
 }
+
+func TestComposerFullBodyLive2DOrderingAndReadableGlide(t *testing.T) {
+	// Realistic bottom-to-top Live2D / Inochi2D full-body layer stack (like Shen Hongxue / petal)
+	// where back hair, outsoles, legs, and skirts sit at the bottom of the layer tree while face,
+	// eyes, fringe, and petal shoes sit near the top.
+	plan := pilot.Plan{
+		Format: pilot.PlanFormat,
+		Canvas: [2]int{512, 768},
+		Brief:  pilot.Brief{Title: "full-body-live2d-order", Prompt: "Verify full-body focal order and readable stroke glide"},
+		Shapes: map[string]pilot.Shape{
+			"rear-left-shape":    {Path: "M 120 120 L 220 120 L 220 520 L 120 520 Z"},
+			"outsole-left-shape": {Path: "M 200 690 L 245 690 L 245 735 L 200 735 Z"},
+			"leg-left-shape":     {Path: "M 205 420 L 245 420 L 245 690 L 205 690 Z"},
+			"skirt-shape":        {Path: "M 150 320 L 360 320 L 390 560 L 120 560 Z"},
+			"bodice-shape":       {Path: "M 200 220 L 312 220 L 312 340 L 200 340 Z"},
+			"corsage-shape":      {Path: "M 235 315 L 275 315 L 275 350 L 235 350 Z"},
+			"face-shape":         {Path: "M 205 90 L 307 90 L 307 195 L 205 195 Z"},
+			"eye-shape":          {Path: "M 222 135 L 248 135 L 248 152 L 222 152 Z"},
+			"fringe-shape":       {Path: "M 200 80 L 312 80 L 312 138 L 200 138 Z"},
+			"shoe-shape":         {Path: "M 202 665 L 248 665 L 248 730 L 202 730 Z"},
+		},
+		Layers: []pilot.Layer{
+			{
+				ID: "rear-left", Name: "后发左",
+				Marks: []pilot.Mark{
+					{ID: "rear-left-base", Stage: pilot.Base, Source: "rear-left-shape", Color: "#6d4c41"},
+					{ID: "rear-left-shade", Stage: pilot.Shade, Clip: "rear-left-shape", Path: "M 120 260 L 220 260 L 220 520 L 120 520 Z", Color: "#4e342e"},
+					{ID: "rear-left-line", Stage: pilot.Lineart, Source: "rear-left-shape", Color: "#3e2723", Stroke: 2.5},
+				},
+			},
+			{
+				ID: "outsole-left", Name: "鞋底左",
+				Marks: []pilot.Mark{
+					{ID: "outsole-left-base", Stage: pilot.Base, Source: "outsole-left-shape", Color: "#8d6e63"},
+					{ID: "outsole-left-line", Stage: pilot.Lineart, Source: "outsole-left-shape", Color: "#4e342e", Stroke: 2.0},
+				},
+			},
+			{
+				ID: "petal-leg-left", Name: "左腿",
+				Marks: []pilot.Mark{
+					{ID: "petal-leg-left-base", Stage: pilot.Base, Source: "leg-left-shape", Color: "#fae0d0"},
+					{ID: "petal-leg-left-shade", Stage: pilot.Shade, Clip: "leg-left-shape", Path: "M 205 540 L 245 540 L 245 690 L 205 690 Z", Color: "#e5bba4"},
+					{ID: "petal-leg-left-line", Stage: pilot.Lineart, Path: "M 206 420 Q 204 560 212 690", Color: "#5a3c35", Stroke: 2.0},
+				},
+			},
+			{
+				ID: "skirt", Name: "长裙",
+				Marks: []pilot.Mark{
+					{ID: "skirt-base", Stage: pilot.Base, Source: "skirt-shape", Color: "#f2b8cb"},
+					{ID: "skirt-shade", Stage: pilot.Shade, Clip: "skirt-shape", Path: "M 150 440 L 380 440 L 390 560 L 120 560 Z", Color: "#d892aa"},
+					{ID: "skirt-line", Stage: pilot.Lineart, Source: "skirt-shape", Color: "#6a4252", Stroke: 2.4},
+				},
+			},
+			{
+				ID: "bodice", Name: "上身胸衣",
+				Marks: []pilot.Mark{
+					{ID: "bodice-base", Stage: pilot.Base, Source: "bodice-shape", Color: "#f5c2d2"},
+					{ID: "bodice-shade", Stage: pilot.Shade, Clip: "bodice-shape", Path: "M 200 280 L 312 280 L 312 340 L 200 340 Z", Color: "#d48da4"},
+					{ID: "bodice-line", Stage: pilot.Lineart, Source: "bodice-shape", Color: "#6a4252", Stroke: 2.2},
+				},
+			},
+			{
+				ID: "ball-waist-corsage", Name: "腰间花饰",
+				Marks: []pilot.Mark{
+					{ID: "corsage-base", Stage: pilot.Base, Source: "corsage-shape", Color: "#ffccd8"},
+					{ID: "corsage-shade", Stage: pilot.Shade, Clip: "corsage-shape", Path: "M 235 332 L 275 332 L 275 350 L 235 350 Z", Color: "#e090a4"},
+					{ID: "corsage-line", Stage: pilot.Lineart, Source: "corsage-shape", Color: "#7c4758", Stroke: 1.8},
+				},
+			},
+			{
+				ID: "face-base", Name: "面部底色",
+				Marks: []pilot.Mark{
+					{ID: "face-base-fill", Stage: pilot.Base, Source: "face-shape", Color: "#fce4d6"},
+					{ID: "face-base-shade", Stage: pilot.Shade, Clip: "face-shape", Path: "M 205 160 L 307 160 L 307 195 L 205 195 Z", Color: "#e8bca6"},
+					{ID: "face-base-line", Stage: pilot.Lineart, Source: "face-shape", Color: "#5a3c35", Stroke: 2.2},
+				},
+			},
+			{
+				ID: "eye-left", Name: "左眼",
+				Marks: []pilot.Mark{
+					{ID: "eye-left-base", Stage: pilot.Base, Source: "eye-shape", Color: "#7e57c2"},
+					{ID: "eye-left-shade", Stage: pilot.Shade, Clip: "eye-shape", Path: "M 222 135 L 248 135 L 248 144 L 222 144 Z", Color: "#4527a0"},
+					{ID: "eye-left-line", Stage: pilot.Lineart, Path: "M 220 142 Q 235 130 250 142", Color: "#2b1d28", Stroke: 2.2},
+				},
+			},
+			{
+				ID: "fringe-center", Name: "中刘海",
+				Marks: []pilot.Mark{
+					{ID: "fringe-center-base", Stage: pilot.Base, Source: "fringe-shape", Color: "#795548"},
+					{ID: "fringe-center-shade", Stage: pilot.Shade, Clip: "fringe-shape", Path: "M 200 110 L 312 110 L 312 138 L 200 138 Z", Color: "#5d4037"},
+					{ID: "fringe-center-line", Stage: pilot.Lineart, Source: "fringe-shape", Color: "#3e2723", Stroke: 2.0},
+				},
+			},
+			{
+				ID: "petal-shoe-left", Name: "左花瓣鞋",
+				Marks: []pilot.Mark{
+					{ID: "petal-shoe-left-base", Stage: pilot.Base, Source: "shoe-shape", Color: "#f4b8c8"},
+					{ID: "petal-shoe-left-shade", Stage: pilot.Shade, Clip: "shoe-shape", Path: "M 202 700 L 248 700 L 248 730 L 202 730 Z", Color: "#c97e95"},
+					{ID: "petal-shoe-left-line", Stage: pilot.Lineart, Source: "shoe-shape", Color: "#6a4252", Stroke: 2.0},
+				},
+			},
+		},
+	}
+
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pilot.ReadPlan(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("ReadPlan: %v", err)
+	}
+	rev := p.Revisions[0]
+	proj := &ProjectData{Revisions: p.Revisions, ByID: map[string]pilot.Revision{rev.ID: rev}}
+	tl, err := Compose(rev, "proj-live2d", ComposeOptions{
+		DurationMS: 40000,
+		Overlap:    0.18,
+		PhaseTiming: PhaseTiming{
+			Durations: map[string]int64{
+				"structure": 10000,
+				"lineart":   10000,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+
+	evStart := make(map[string]int64, len(tl.Events))
+	evDur := make(map[string]int64, len(tl.Events))
+	evStage := make(map[string]string, len(tl.Events))
+	for _, ev := range tl.Events {
+		evStart[ev.MarkID] = ev.StartMS
+		evDur[ev.MarkID] = ev.EndMS - ev.StartMS
+		evStage[ev.MarkID] = ev.StageID
+	}
+
+	// 1. Phase split: face/eye/fringe/bodice/leg in structure; rear-hair/skirt/corsage/outsole/shoe in lineart!
+	for _, id := range []string{"face-base-line", "eye-left-line", "fringe-center-line", "bodice-line", "petal-leg-left-line"} {
+		if evStage[id] != "structure" {
+			t.Fatalf("expected %q in structure, got %q", id, evStage[id])
+		}
+	}
+	for _, id := range []string{"rear-left-line", "skirt-line", "corsage-line", "outsole-left-line", "petal-shoe-left-line"} {
+		if evStage[id] != "lineart" {
+			t.Fatalf("expected %q in lineart, got %q", id, evStage[id])
+		}
+	}
+
+	// 2. Strict focal top-to-bottom order in structure, lineart, base_fills, and shadows!
+	mustOrder := func(label string, ids ...string) {
+		t.Helper()
+		for i := 1; i < len(ids); i++ {
+			a, b := ids[i-1], ids[i]
+			if evStart[a] >= evStart[b] {
+				t.Fatalf("%s: expected %q (%dms) strictly before %q (%dms)", label, a, evStart[a], b, evStart[b])
+			}
+		}
+	}
+	mustOrder("structure", "face-base-line", "eye-left-line", "fringe-center-line", "bodice-line", "petal-leg-left-line")
+	mustOrder("lineart", "rear-left-line", "skirt-line", "corsage-line", "outsole-left-line")
+	mustOrder("base_fills", "face-base-fill", "petal-leg-left-base", "eye-left-base", "fringe-center-base", "rear-left-base", "bodice-base", "skirt-base", "corsage-base", "petal-shoe-left-base")
+	mustOrder("shadows", "face-base-shade", "petal-leg-left-shade", "eye-left-shade", "fringe-center-shade", "rear-left-shade", "bodice-shade", "skirt-shade", "corsage-shade", "petal-shoe-left-shade")
+
+	// 3. Long sweeping contours must have clearly visible stroke durations (>= 350ms) when budget allows.
+	if evDur["rear-left-line"] < 350 || evDur["skirt-line"] < 350 {
+		t.Fatalf("expected long sweeping contours >= 350ms, got rear-left=%dms skirt=%dms",
+			evDur["rear-left-line"], evDur["skirt-line"])
+	}
+
+	// 4. Exact t=1.0 pixel-for-pixel identity!
+	eng, err := NewPlaybackEngine(proj, tl, PlaybackOptions{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := eng.RenderNormalized(t.Context(), 1.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := pilot.RenderAtScale(t.Context(), rev, "full", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustEqualImages(t, "full-body live2d t=1.0", got, want)
+}

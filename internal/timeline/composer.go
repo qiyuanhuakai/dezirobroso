@@ -157,6 +157,7 @@ func (pt PhaseTiming) validate() error {
 	}
 	return nil
 }
+
 // markIsInconspicuous reports whether revealing a mark barely changes the picture:
 // very low opacity washes/glows (and faint dry-brush stamps) still cost timeline
 // events but are almost invisible to viewers, so they are prime compression candidates.
@@ -785,9 +786,9 @@ func scheduleItems(items []scheduledItem, startMS, endMS int64, overlap float64)
 }
 
 // scheduleItemsRhythmic schedules items inside [startMS, endMS] with durations proportional to each
-// mark's physical complexity. When allowFloor is true (normal artistic overlap mode), short marks
-// receive a complexity-scaled minimum visible floor (tiny flicks ~150-210ms, medium ~240-360ms,
-// long sweeping contours ~380-480ms) with bounded concurrency (~2x step) so phrasing stays musical.
+// mark's physical complexity. When allowFloor is true (normal artistic overlap mode), marks receive
+// a complexity-scaled minimum visible floor (tiny details ~160-250ms, medium contours ~260-360ms,
+// long sweeping hero contours ~380-680ms) with bounded concurrency so phrasing stays readable and musical.
 // When overlap == 0 (allowFloor == false), events remain strictly sequential and non-overlapping.
 func scheduleItemsRhythmic(items []scheduledItem, startMS, endMS int64, overlap float64, allowFloor bool) []scheduledWindow {
 	n := len(items)
@@ -829,11 +830,13 @@ func scheduleItemsRhythmic(items []scheduledItem, startMS, endMS int64, overlap 
 		baseDur := weights[i] * unit
 		visDur := baseDur
 		if allowFloor && phaseSpan > 0 {
-			// Complexity-proportional floor: tiny flicks/ornaments ~150-210ms, medium ~240-360ms,
-			// major sweeping contours/fills ~380-480ms. Cap expansion to keep concurrency clean (~2.3x step).
+			// Complexity-proportional visible glide floor:
+			// tiny flicks/details ~160-240ms, medium strokes ~260-360ms, long sweeping contours ~380-680ms.
+			// Bound expansion proportionally to baseDur so dense stages keep clean concurrency while
+			// generous stages let hero contours glide visibly across many frames.
 			wNorm := clampFloat((weights[i]-0.7)/(4.5-0.7), 0, 1)
-			floorMS := 150.0 + 330.0*wNorm
-			maxAllowed := max(baseDur*2.35, 165.0)
+			floorMS := 160.0 + 520.0*math.Pow(wNorm, 1.15)
+			maxAllowed := max(baseDur*4.0, 165.0+185.0*wNorm)
 			if floorMS > maxAllowed {
 				floorMS = maxAllowed
 			}
@@ -939,26 +942,20 @@ func classifyMark(
 
 	idLower := strings.ToLower(mark.ID)
 	layerLower := strings.ToLower(layer.ID + " " + layer.Name)
+	combined := idLower + " " + layerLower
+	idToks := semanticTokens(idLower)
+	combToks := semanticTokens(combined)
+
 	maxDim := max(metrics.Bounds.Dx(), metrics.Bounds.Dy())
 	isTiny := maxDim > 0 && maxDim <= 14
 	isSoft := op.Opacity != nil && *op.Opacity < 38000
 	isStroked := op.Stroke > 0 || (mark.Pressure != nil && mark.OverridePath == "")
-	isSmallOrnament := containsAny(idLower, "star", "spark", "petal", "blossom", "flower", "dot", "gleam", "ornament", "glint", "stud", "catch")
+	isSmallOrnament := hasWord(idToks, "star", "spark", "blossom", "flower", "dot", "gleam", "ornament", "glint", "stud", "catch", "catchlight") ||
+		isFloralPetal(idToks)
 
 	switch mark.Stage {
 	case pilot.Lineart:
-		combined := idLower + " " + layerLower
-		isBgOrProp := containsAny(combined, "branch", "twig", "blossom", "flower", "petal", "lantern", "tassel", "cord", "moon", "bg", "sky", "backdrop", "halo", "cloud", "prop")
-		isFocalPortrait := !isBgOrProp &&
-			!containsAny(idLower, "earring", "pendant", "hairpin", "stud", "hook", "hair", "fringe") &&
-			containsAny(combined, "face", "head", "jaw", "chin", "neck", "ear", "collarbone", "eye", "brow", "eyebrow", "lash", "lid", "iris", "pupil", "nose", "mouth", "lip")
-		majorThresholdW := max(rev.Width/4, 64)
-		majorThresholdH := max(rev.Height/4, 64)
-		isMajor := !isBgOrProp && (isFocalPortrait || mark.Source != "" || metrics.Bounds.Dx() >= majorThresholdW || metrics.Bounds.Dy() >= majorThresholdH)
-		phase = "lineart"
-		if isMajor {
-			phase = "structure"
-		}
+		phase = classifyLineartPhase(rev, idToks, combToks, combined, mark, metrics)
 		if isStroked {
 			return phase, pilot.RevealStroke, EasingEaseOut
 		}
@@ -986,7 +983,7 @@ func classifyMark(
 		return "base_fills", pilot.RevealWipe, EasingEaseInOut
 
 	default: // pilot.Shade
-		isHighlight := isHighlightMark(idLower, layerLower, mark, layer.ID, layerBaseLum, shapeBaseLum)
+		isHighlight := isHighlightMark(idLower, layerLower, idToks, mark, layer.ID, layerBaseLum, shapeBaseLum)
 		phase = "shadows"
 		if isHighlight {
 			phase = "highlights"
@@ -1000,14 +997,54 @@ func classifyMark(
 			}
 			return phase, pilot.RevealRadial, EasingEaseOut
 		}
-		if isSoft || containsAny(idLower, "blush", "cheek", "freckle") {
+		if isSoft || hasWord(idToks, "blush", "cheek", "freckle") {
 			return phase, pilot.RevealFade, EasingEaseInOut
 		}
-		if containsAny(idLower, "halo", "glow", "bloom", "moon", "orb") || isRadialCandidate(idLower, layerLower, metrics) {
+		if hasWord(idToks, "halo", "glow", "bloom", "moon", "orb") || isRadialCandidate(idLower, layerLower, metrics) {
 			return phase, pilot.RevealRadial, EasingEaseInOut
 		}
 		return phase, pilot.RevealWipe, EasingEaseInOut
 	}
+}
+
+// classifyLineartPhase splits lineart cleanly into two artistic passes:
+//   - "structure": focal head/face, ears/brows/eyes/nose/mouth, neck/chest/torso, front/framing hair,
+//     and core figure silhouette (bodice, hands, arms, legs) — drawn FIRST.
+//   - "lineart": back hair, layered sleeves/cuffs/skirts/train/ribbons, ornaments/corsage/hairpins,
+//     footwear/shoes/outsoles, and props/background — drawn SECOND.
+func classifyLineartPhase(
+	rev pilot.Revision,
+	idToks, combToks []string,
+	combined string,
+	mark pilot.Mark,
+	metrics pilot.MarkMetrics,
+) string {
+	// 1. Secondary / outer passes ALWAYS stay in "lineart" (never pull shoes, back hair, ruffles,
+	//    ornaments, or background ahead of the face & figure!).
+	if isBgOrPropSemantic(combToks, combined) ||
+		isFootwearSemantic(combToks) ||
+		isOrnamentSemantic(combToks) ||
+		isGarmentLayerSemantic(combToks, idToks, combined) ||
+		isBackHairSemantic(combToks, combined) {
+		return "lineart"
+	}
+
+	// 2. Focal portrait head/features, front hair, and core figure ALWAYS enter "structure".
+	if isFaceHeadSemantic(combToks) ||
+		isFacialFeatureSemantic(combToks) ||
+		isNeckChestTorsoSemantic(combToks) ||
+		isFrontHairSemantic(combToks, combined) ||
+		isCoreFigureSemantic(combToks) {
+		return "structure"
+	}
+
+	// 3. Fallback for unnamed/abstract artwork: major silhouette contours go to "structure".
+	majorThresholdW := max(rev.Width/4, 64)
+	majorThresholdH := max(rev.Height/4, 64)
+	if mark.Source != "" || metrics.Bounds.Dx() >= majorThresholdW || metrics.Bounds.Dy() >= majorThresholdH {
+		return "structure"
+	}
+	return "lineart"
 }
 
 func isRadialCandidate(idLower, layerLower string, metrics pilot.MarkMetrics) bool {
@@ -1020,13 +1057,16 @@ func isRadialCandidate(idLower, layerLower string, metrics pilot.MarkMetrics) bo
 
 func isHighlightMark(
 	idLower, layerLower string,
+	idToks []string,
 	mark pilot.Mark,
 	layerID string,
 	layerBaseLum map[string]float64,
 	shapeBaseLum map[string]float64,
 ) bool {
 	hasShadowWord := containsAny(idLower, "shadow", "shade", "dark", "fold", "crease", "occlusion", "cast", "core", "blush", "cheek", "freckle", "depth", "mist", "under")
-	hasHighlightWord := containsAny(idLower, "highlight", "rim", "spark", "gleam", "glow", "shine", "catch", "star", "petal", "light", "bloom", "spec", "dot", "glint", "halo-inset", "sheen", "bounce", "stud")
+	hasHighlightWord := hasWord(idToks, "highlight", "rim", "spark", "gleam", "glow", "shine", "catch", "catchlight", "star", "light", "bloom", "spec", "specular", "dot", "glint", "sheen", "bounce", "stud") ||
+		containsAny(idLower, "halo-inset") ||
+		isFloralPetal(idToks)
 	if hasHighlightWord && !hasShadowWord {
 		return true
 	}
@@ -1046,6 +1086,88 @@ func isHighlightMark(
 		return lum > base+0.04
 	}
 	return lum >= 0.72
+}
+
+func semanticTokens(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	})
+}
+
+func hasWord(tokens []string, words ...string) bool {
+	for _, t := range tokens {
+		for _, w := range words {
+			if t == w || t == w+"s" || t == w+"es" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isFloralPetal reports whether "petal" appears as a floral ornament rather than a
+// costume/project prefix on a body, garment, or shoe part (e.g. "petal-leg-left", "petal-shoe-left").
+func isFloralPetal(tokens []string) bool {
+	if !hasWord(tokens, "petal") {
+		return false
+	}
+	if hasWord(tokens, "leg", "hand", "arm", "wrist", "finger", "palm", "shoe", "outsole", "boot", "sock",
+		"skirt", "sleeve", "cuff", "dress", "bodice", "train", "body", "face", "head", "hair", "neck", "chest", "torso") {
+		return false
+	}
+	return true
+}
+
+func isFaceHeadSemantic(toks []string) bool {
+	return hasWord(toks, "face", "head", "jaw", "chin", "forehead") &&
+		!hasWord(toks, "hair", "fringe", "bang", "hairpin")
+}
+
+func isFacialFeatureSemantic(toks []string) bool {
+	return hasWord(toks, "ear", "brow", "eyebrow", "eye", "lash", "eyelash", "lid", "eyelid", "iris", "pupil", "sclera", "nose", "mouth", "lip") &&
+		!hasWord(toks, "earring", "pendant", "hairpin", "pin", "stud", "hook")
+}
+
+func isNeckChestTorsoSemantic(toks []string) bool {
+	return hasWord(toks, "neck", "chest", "collarbone", "shoulder", "torso")
+}
+
+func isFrontHairSemantic(toks []string, combined string) bool {
+	return hasWord(toks, "fringe", "bang", "crown", "temple", "wisp") ||
+		containsAny(combined, "front-hair", "front_hair", "side-hair", "side_hair", "long-lock", "long_lock", "side-lock", "side_lock")
+}
+
+func isBackHairSemantic(toks []string, combined string) bool {
+	return hasWord(toks, "rear", "bun", "ponytail", "twintail") ||
+		containsAny(combined, "back-hair", "back_hair", "backhair")
+}
+
+func isCoreFigureSemantic(toks []string) bool {
+	return hasWord(toks, "bodice", "hand", "wrist", "finger", "palm", "arm", "leg", "thigh", "knee", "ankle", "calf", "body")
+}
+
+func isGarmentLayerSemantic(combToks, idToks []string, combined string) bool {
+	// If a layer is e.g. "left-arm" holding both a sleeve fill and a bare hand mark,
+	// let explicit hand/skin marks stay with core figure/skin rather than garment.
+	if hasWord(idToks, "hand", "wrist", "finger", "palm", "skin") && !hasWord(idToks, "sleeve", "cuff", "cloth", "fabric", "trim", "ribbon") {
+		return false
+	}
+	return hasWord(combToks, "sleeve", "cuff", "collar", "skirt", "train", "dress", "garment", "hanfu", "coat", "haori", "obi", "sash", "ribbon", "cloak", "cape", "frill", "ruffle", "lace", "cloth", "fabric") ||
+		containsAny(combined, "middle-skirt", "middle_skirt", "undershadow")
+}
+
+func isOrnamentSemantic(toks []string) bool {
+	return hasWord(toks, "corsage", "hairpin", "pin", "pendant", "earring", "ornament", "clasp", "jade", "pearl", "stud", "hook", "brooch", "flower", "blossom") ||
+		isFloralPetal(toks)
+}
+
+func isFootwearSemantic(toks []string) bool {
+	return hasWord(toks, "shoe", "outsole", "boot", "sock", "heel", "sandal", "slipper")
+}
+
+func isBgOrPropSemantic(toks []string, combined string) bool {
+	return hasWord(toks, "branch", "twig", "lantern", "tassel", "cord", "moon", "bg", "sky", "backdrop", "halo", "cloud", "prop") ||
+		containsAny(combined, "bg-sky", "bg-branch")
 }
 
 func containsAny(s string, words ...string) bool {
@@ -1214,138 +1336,244 @@ func semanticPriority(phase string, item scheduledItem) int {
 	id := strings.ToLower(item.markID)
 	layer := strings.ToLower(item.layerID + " " + item.layerName)
 	combined := id + " " + layer
+	idToks := semanticTokens(id)
+	combToks := semanticTokens(combined)
 
 	switch phase {
 	case "structure", "lineart":
-		// 1. Face & head silhouette -> 2. Neck & ears -> 3. Eyes/brows/nose/mouth
-		// -> 4. Front hair -> 5. Back hair & hairpins -> 6. Garment & collar -> 7. Props -> 8. Background
-		if containsAny(id, "brow", "eyebrow") {
-			return 28
+		// Full-body top-to-bottom focal order:
+		// 1. Face & head -> 2. Ears -> 3. Brows/eyes/nose/mouth -> 4. Neck/chest/torso
+		// -> 5. Front/framing hair -> 6. Core figure (bodice, hands, arms, legs)
+		// -> 7. Back hair -> 8. Sleeves/cuffs/skirts/train/ribbons
+		// -> 9. Ornaments/corsage/hairpins/pendants -> 10. Shoes/outsoles -> 11. Props/background.
+		if isBgOrPropSemantic(combToks, combined) {
+			if hasWord(combToks, "lantern", "tassel", "cord", "prop") {
+				return 86
+			}
+			return 92
 		}
-		if containsAny(id, "eye", "lash", "lid", "iris", "pupil") || containsAny(layer, "eye") {
-			return 30
+		if isFootwearSemantic(combToks) {
+			return 78
 		}
-		if containsAny(id, "nose") {
-			return 32
-		}
-		if containsAny(id, "mouth", "lip") {
-			return 34
-		}
-		if containsAny(combined, "face", "head", "jaw", "chin") && !containsAny(id, "hair", "fringe") {
-			return 10
-		}
-		if containsAny(combined, "neck", "ear", "collarbone") && !containsAny(id, "earring", "pendant", "stud", "hook") {
-			return 20
-		}
-		if containsAny(combined, "front-hair", "fringe", "bang", "wisp", "side-lock") {
-			return 40
-		}
-		if containsAny(combined, "hairpin", "pin", "earring", "pendant", "stud", "hook", "pearl", "bun") {
-			return 52
-		}
-		if containsAny(combined, "back-hair", "hair") {
-			return 48
-		}
-		if containsAny(combined, "collar", "ornament", "clasp", "garment", "coat", "haori", "hanfu", "sleeve", "arm", "hand", "wrist", "finger", "palm", "cuff", "obi", "sash", "ribbon", "cloth", "jade") {
-			return 60
-		}
-		if containsAny(combined, "lantern", "tassel", "cord", "prop") {
+		if isOrnamentSemantic(combToks) {
+			if hasWord(combToks, "corsage") {
+				return 68
+			}
 			return 72
 		}
-		if containsAny(combined, "branch", "twig", "blossom", "flower", "petal", "moon", "bg", "sky", "backdrop", "halo", "cloud") {
-			return 82
+		if isBackHairSemantic(combToks, combined) {
+			return 56
 		}
-		return 65
+		if isGarmentLayerSemantic(combToks, idToks, combined) {
+			switch {
+			case hasWord(combToks, "sleeve", "cuff"):
+				return 60
+			case hasWord(combToks, "skirt", "dress", "garment", "hanfu", "coat", "haori", "collar") || containsAny(combined, "middle-skirt", "undershadow"):
+				return 62
+			case hasWord(combToks, "train"):
+				return 64
+			default:
+				return 66
+			}
+		}
+		if hasWord(combToks, "brow", "eyebrow") {
+			return 18
+		}
+		if hasWord(combToks, "eye", "lash", "eyelash", "lid", "eyelid", "iris", "pupil", "sclera") {
+			return 20
+		}
+		if hasWord(combToks, "nose") {
+			return 22
+		}
+		if hasWord(combToks, "mouth", "lip") {
+			return 24
+		}
+		if isFaceHeadSemantic(combToks) {
+			return 10
+		}
+		if hasWord(combToks, "ear") && !hasWord(combToks, "earring") {
+			return 14
+		}
+		if isNeckChestTorsoSemantic(combToks) {
+			if hasWord(combToks, "neck", "collarbone") {
+				return 28
+			}
+			return 30
+		}
+		if isFrontHairSemantic(combToks, combined) {
+			switch {
+			case hasWord(combToks, "fringe", "bang"):
+				return 36
+			case hasWord(combToks, "crown"):
+				return 38
+			case hasWord(combToks, "temple"):
+				return 40
+			default:
+				return 42
+			}
+		}
+		if hasWord(combToks, "bodice") {
+			return 46
+		}
+		if hasWord(combToks, "hand", "wrist", "finger", "palm", "arm") {
+			return 48
+		}
+		if hasWord(combToks, "leg", "thigh", "knee", "ankle", "calf", "body") {
+			return 50
+		}
+		if hasWord(combToks, "hair") {
+			return 56
+		}
+		return 74
 
 	case "base_fills":
-		// Backdrop/sky wash first -> skin -> back hair -> front hair -> eyes -> garment/arms -> props/botanicals
-		if containsAny(combined, "bg-sky", "backdrop", "halo", "sky", "moon", "cloud") {
+		// Backdrop/sky wash -> face/ear/neck/chest/hands/legs skin -> brows/eyes/nose/mouth
+		// -> front hair -> back hair -> bodice/sleeves/skirts/train -> ornaments/hairpins -> shoes -> props.
+		if hasWord(combToks, "backdrop", "halo", "sky", "moon", "cloud") || containsAny(combined, "bg-sky") {
 			return 10
 		}
-		if containsAny(combined, "face", "neck", "ear", "skin", "hand", "wrist", "finger", "palm") &&
-			!containsAny(combined, "eye", "earring", "pendant") &&
-			!containsAny(id, "sleeve", "cuff", "cloth", "fabric", "trim") {
-			return 20
+		if isBgOrPropSemantic(combToks, combined) {
+			return 86
 		}
-		if containsAny(combined, "back-hair", "bun") {
+		if isFootwearSemantic(combToks) {
+			return 78
+		}
+		if isOrnamentSemantic(combToks) {
+			return 72
+		}
+		if isFacialFeatureSemantic(combToks) && !hasWord(combToks, "ear") {
 			return 30
 		}
-		if containsAny(combined, "front-hair", "fringe", "hair") {
-			return 35
+		if (isFaceHeadSemantic(combToks) || isNeckChestTorsoSemantic(combToks) || hasWord(combToks, "ear", "skin")) &&
+			!isGarmentLayerSemantic(combToks, idToks, combined) {
+			return 20
 		}
-		if containsAny(combined, "eye", "sclera", "iris", "pupil") {
+		if hasWord(combToks, "hand", "wrist", "finger", "palm", "leg", "thigh", "knee", "ankle", "calf") &&
+			!isGarmentLayerSemantic(combToks, idToks, combined) {
+			return 24
+		}
+		if isFrontHairSemantic(combToks, combined) {
+			return 36
+		}
+		if isBackHairSemantic(combToks, combined) || hasWord(combToks, "hair") {
 			return 40
 		}
-		if containsAny(combined, "collar", "garment", "coat", "haori", "hanfu", "sleeve", "arm", "cuff", "obi", "sash", "ribbon", "ornament", "pendant", "hairpin", "jade") {
-			return 50
+		if hasWord(combToks, "bodice") {
+			return 48
 		}
-		if containsAny(combined, "lantern", "branch", "blossom", "flower", "petal", "tassel") {
-			return 62
+		if isGarmentLayerSemantic(combToks, idToks, combined) {
+			switch {
+			case hasWord(combToks, "sleeve", "cuff", "collar"):
+				return 52
+			case hasWord(combToks, "skirt", "dress", "garment", "hanfu", "coat", "haori") || containsAny(combined, "middle-skirt", "undershadow"):
+				return 56
+			case hasWord(combToks, "train"):
+				return 60
+			default:
+				return 64
+			}
 		}
-		return 55
+		return 66
 
 	case "shadows":
-		// Skin shadows/blush -> eye iris depth -> hair shadows -> garment/arm folds -> lantern core -> background depth
-		if containsAny(combined, "face", "neck", "ear", "skin", "cheek", "blush", "nose", "mouth", "chin", "freckle", "hand", "wrist", "finger", "palm") &&
-			!containsAny(combined, "eye") &&
-			!containsAny(id, "sleeve", "cuff", "cloth", "fabric", "trim") {
-			return 10
+		// Face/ear/neck/chest/hands/legs skin -> brows/eyes/nose/mouth -> front hair -> back hair
+		// -> bodice/sleeves/skirts/train -> ornaments -> shoes -> props -> background depth.
+		if isBgOrPropSemantic(combToks, combined) {
+			if hasWord(combToks, "lantern", "branch", "twig", "prop") {
+				return 76
+			}
+			return 84
 		}
-		if containsAny(combined, "eye", "iris", "pupil", "lash") {
-			return 20
+		if isFootwearSemantic(combToks) {
+			return 68
 		}
-		if containsAny(combined, "front-hair", "fringe", "back-hair", "hair") {
+		if isOrnamentSemantic(combToks) {
+			return 62
+		}
+		if hasWord(combToks, "brow", "eyebrow", "eye", "iris", "pupil", "lash", "eyelash", "lid", "eyelid", "sclera") {
+			return 22
+		}
+		if (isFaceHeadSemantic(combToks) || isNeckChestTorsoSemantic(combToks) || hasWord(combToks, "ear", "skin", "cheek", "blush", "nose", "mouth", "lip", "freckle")) &&
+			!isGarmentLayerSemantic(combToks, idToks, combined) {
+			return 12
+		}
+		if hasWord(combToks, "hand", "wrist", "finger", "palm", "leg", "thigh", "knee", "ankle", "calf") &&
+			!isGarmentLayerSemantic(combToks, idToks, combined) {
+			return 16
+		}
+		if isFrontHairSemantic(combToks, combined) {
 			return 30
 		}
-		if containsAny(combined, "collar", "garment", "coat", "haori", "hanfu", "sleeve", "arm", "cuff", "obi", "sash", "ribbon", "pendant", "hairpin") {
-			return 40
+		if isBackHairSemantic(combToks, combined) || hasWord(combToks, "hair") {
+			return 34
 		}
-		if containsAny(combined, "lantern", "branch", "blossom", "flower") {
-			return 50
+		if hasWord(combToks, "bodice") {
+			return 44
 		}
-		if containsAny(combined, "bg", "sky", "backdrop", "halo", "mist", "moon") {
-			return 60
+		if isGarmentLayerSemantic(combToks, idToks, combined) {
+			switch {
+			case hasWord(combToks, "sleeve", "cuff", "collar"):
+				return 48
+			case hasWord(combToks, "skirt", "dress", "garment", "hanfu", "coat", "haori") || containsAny(combined, "middle-skirt", "undershadow"):
+				return 52
+			case hasWord(combToks, "train"):
+				return 56
+			default:
+				return 58
+			}
 		}
-		return 45
+		return 60
 
 	case "textures":
-		if containsAny(combined, "face", "cheek", "blush", "neck", "skin") {
+		if isFaceHeadSemantic(combToks) || isNeckChestTorsoSemantic(combToks) || hasWord(combToks, "cheek", "blush", "skin") {
 			return 15
 		}
-		if containsAny(combined, "hair", "fringe") {
+		if isFrontHairSemantic(combToks, combined) || isBackHairSemantic(combToks, combined) || hasWord(combToks, "hair") {
 			return 25
 		}
-		if containsAny(combined, "garment", "coat", "haori", "hanfu", "sleeve", "arm", "cuff", "hand", "obi", "collar") {
+		if hasWord(combToks, "bodice") || isGarmentLayerSemantic(combToks, idToks, combined) || isCoreFigureSemantic(combToks) {
 			return 35
 		}
-		if containsAny(combined, "lantern", "branch", "blossom") {
-			return 45
+		if isFootwearSemantic(combToks) || isOrnamentSemantic(combToks) {
+			return 42
+		}
+		if isBgOrPropSemantic(combToks, combined) {
+			return 50
 		}
 		return 55
 
 	case "highlights":
-		// Eye catchlights first -> skin/lip/hand sheen -> hair sheen -> jewelry/lantern glow -> rim lighting -> floating petals/sparks/atmosphere
-		if containsAny(combined, "eye", "catch", "iris", "pupil") {
+		// Eye catchlights -> skin/lip/face/body sheen -> front hair sheen -> back hair sheen
+		// -> garment/bodice/skirts sheen -> ornaments/hairpins/lantern glow -> shoes -> rim lighting -> atmosphere/bg.
+		if hasWord(combToks, "rim") {
+			return 68
+		}
+		if hasWord(combToks, "atmosphere", "spark", "star", "dot", "bg", "moon", "sky") || containsAny(combined, "halo-inset") {
+			return 76
+		}
+		if hasWord(combToks, "eye", "catch", "catchlight", "iris", "pupil") {
 			return 10
 		}
-		if containsAny(combined, "face", "cheek", "mouth", "lip", "chin", "nose", "hand", "wrist", "finger", "palm") &&
-			!containsAny(combined, "rim") &&
-			!containsAny(id, "sleeve", "cuff", "cloth", "fabric") {
+		if (isFaceHeadSemantic(combToks) || isNeckChestTorsoSemantic(combToks) || hasWord(combToks, "ear", "cheek", "mouth", "lip", "nose", "hand", "wrist", "finger", "palm", "leg", "skin")) &&
+			!isGarmentLayerSemantic(combToks, idToks, combined) && !isFootwearSemantic(combToks) {
 			return 20
 		}
-		if containsAny(combined, "hair", "fringe", "crown", "sheen", "angel") && !containsAny(combined, "rim") {
-			return 30
+		if isFrontHairSemantic(combToks, combined) || hasWord(combToks, "angel", "sheen") {
+			return 28
 		}
-		if containsAny(combined, "hairpin", "pendant", "stud", "earring", "collar", "ornament", "lantern", "glow", "bloom") && !containsAny(combined, "rim") {
-			return 40
+		if isBackHairSemantic(combToks, combined) || hasWord(combToks, "hair") {
+			return 32
 		}
-		if containsAny(combined, "rim") {
+		if hasWord(combToks, "bodice") || isGarmentLayerSemantic(combToks, idToks, combined) {
+			return 42
+		}
+		if isOrnamentSemantic(combToks) || hasWord(combToks, "lantern", "glow", "bloom") {
 			return 50
 		}
-		if containsAny(combined, "atmosphere", "petal", "spark", "star", "dot", "halo-inset", "bg", "moon") {
-			return 60
+		if isFootwearSemantic(combToks) {
+			return 58
 		}
-		return 45
+		return 60
 	}
 	return 50
 }
