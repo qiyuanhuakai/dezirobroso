@@ -2066,16 +2066,15 @@ func estimateFilledShapeTip(op Operation, p float64, style RevealStyle, wipeAngl
 		return StrokeTip{X: cx, Y: cy, DirX: dx, DirY: dy, Radius: rad, Valid: true}
 	}
 	edge := minP + p*span
-	// Intersect polygon edges with line x*dx + y*dy = edge so the brush stays strictly inside the shape.
+	// Intersect polygon edges with line x*dx + y*dy = edge so the brush stays strictly inside a filled span.
 	perpX, perpY := -dy, dx
-	perpMin, perpMax := math.Inf(1), math.Inf(-1)
-	hitCount := 0
+	var hits []float64
 	for _, c := range contours {
 		for i := 1; i < len(c.points); i++ {
 			a, b := c.points[i-1], c.points[i]
 			pa := float64(a.x)*dx + float64(a.y)*dy - edge
 			pb := float64(b.x)*dx + float64(b.y)*dy - edge
-			if (pa <= 0 && pb >= 0) || (pa >= 0 && pb <= 0) {
+			if (pa <= 0 && pb > 0) || (pb <= 0 && pa > 0) {
 				denom := pa - pb
 				t := 0.5
 				if math.Abs(denom) > 1e-9 {
@@ -2083,26 +2082,32 @@ func estimateFilledShapeTip(op Operation, p float64, style RevealStyle, wipeAngl
 				}
 				ix := float64(a.x) + t*float64(b.x-a.x)
 				iy := float64(a.y) + t*float64(b.y-a.y)
-				q := ix*perpX + iy*perpY
-				if q < perpMin {
-					perpMin = q
-				}
-				if q > perpMax {
-					perpMax = q
-				}
-				hitCount++
+				hits = append(hits, ix*perpX+iy*perpY)
 			}
 		}
 	}
 	var x, y float64
-	if hitCount > 0 {
-		midPerp := 0.5 * (perpMin + perpMax)
-		// Subtle painterly zig-zag sway across wide washes while staying strictly inside the slice.
-		if style == RevealWipe && (perpMax-perpMin) > 24 {
-			midPerp += math.Sin(p*2.5*math.Pi) * (perpMax - perpMin) * 0.16
+	if len(hits) >= 2 {
+		slices.Sort(hits)
+		// Pick the widest even-odd filled interval [hits[2k], hits[2k+1]] so concave shapes never put the tip in empty space.
+		bestLo, bestHi := hits[0], hits[1]
+		bestSpan := bestHi - bestLo
+		for k := 0; k+1 < len(hits); k += 2 {
+			if spanQ := hits[k+1] - hits[k]; spanQ > bestSpan {
+				bestSpan = spanQ
+				bestLo, bestHi = hits[k], hits[k+1]
+			}
+		}
+		midPerp := 0.5 * (bestLo + bestHi)
+		if style == RevealWipe && bestSpan > 24 {
+			midPerp += math.Sin(p*2.5*math.Pi) * bestSpan * 0.14
+			midPerp = min(max(midPerp, bestLo), bestHi)
 		}
 		x = edge*dx + midPerp*perpX
 		y = edge*dy + midPerp*perpY
+	} else if len(hits) == 1 {
+		x = edge*dx + hits[0]*perpX
+		y = edge*dy + hits[0]*perpY
 	} else {
 		cProj := cx*dx + cy*dy
 		x = cx + (edge-cProj)*dx

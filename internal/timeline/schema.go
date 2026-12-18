@@ -127,9 +127,9 @@ func (c *ExplodeConfig) ResolvedHoldFinalMS() int64 {
 func (c *ExplodeConfig) phaseRatios() (expandRatio, holdEndRatio float64) {
 	if c.ResolvedStyle() == ExplodeStyleSweep {
 		if c.ShouldReassemble() {
-			return 0.18, 0.80
+			return 0.14, 0.84
 		}
-		return 0.20, 0.96
+		return 0.16, 0.96
 	}
 	if c.ShouldReassemble() {
 		return 0.31, 0.78

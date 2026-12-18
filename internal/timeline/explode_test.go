@@ -88,7 +88,7 @@ func TestExplodeSchemaApplyAndCues(t *testing.T) {
 		}
 	}
 
-	// Sweep cue timings should align with 0.18..0.80 active ratios.
+	// Sweep cue timings should align with 0.14..0.84 active ratios.
 	if err := ApplyExplode(&tl, &ExplodeConfig{DurationMS: 10000, Style: ExplodeStyleSweep, HoldFinalMS: 1000}); err != nil {
 		t.Fatalf("ApplyExplode(sweep): %v", err)
 	}
@@ -102,8 +102,8 @@ func TestExplodeSchemaApplyAndCues(t *testing.T) {
 			gotReassemble = c.TimeMS
 		}
 	}
-	// activeDur = 9000, paintEnd = 8000 -> peak = 8000 + 1620 = 9620, reassemble = 8000 + 7200 = 15200.
-	if gotPeak != 9620 || gotReassemble != 15200 {
+	// activeDur = 9000, paintEnd = 8000 -> peak = 8000 + 1260 = 9260, reassemble = 8000 + 7560 = 15560.
+	if gotPeak != 9260 || gotReassemble != 15560 {
 		t.Fatalf("unexpected sweep cue times: peak=%d reassemble=%d", gotPeak, gotReassemble)
 	}
 }

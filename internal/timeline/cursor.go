@@ -10,9 +10,9 @@ import (
 const (
 	cursorFadeInMS   int64   = 150
 	cursorFadeOutMS  int64   = 280
-	cursorHopMS      int64   = 85
-	cursorHopMinDist float64 = 20.0
-	cursorTrailMS    int64   = 180
+	cursorHopMS      int64   = 35
+	cursorHopMinDist float64 = 40.0
+	cursorTrailMS    int64   = 160
 	cursorTrailSteps int     = 8
 )
 
@@ -363,24 +363,24 @@ func drawPaintingCursor(dst *image.NRGBA, ev cursorEval, cfg *CursorConfig, fitS
 		drawCursorTrail(dst, ev.trail, fitScale, offX, offY, uiScale, alpha, pR, pG, pB)
 	}
 
-	// 2. Contact halo & targeting glint at the exact active tip pixel (tipX, tipY).
+	// 2. Contact halo at the exact active tip pixel (tipX, tipY).
 	haloR := 8.5 * uiScale
 	if ev.softWash {
-		haloR = 13.5 * uiScale
+		haloR = 14.0 * uiScale
 	}
-	haloStrength := float32((0.24 - 0.14*lift)) * alpha
+	haloStrength := float32((0.20 - 0.12*lift)) * alpha
 	if haloStrength > 0.004 {
 		drawSoftDisc(dst, tipX, tipY, haloR, pR, pG, pB, haloStrength)
 	}
 
 	switch cfg.ResolvedStyle() {
 	case CursorStyleRing:
-		ringR := max(7.5*uiScale, min(ev.radius*fitScale, 28.0*uiScale))
-		drawRingCursor(dst, tipX, tipY, ringR, uiScale, alpha, lift, pR, pG, pB)
+		ringR := max(8.5*uiScale, min(ev.radius*fitScale, 30.0*uiScale))
+		drawRingCursorSSAA(dst, tipX, tipY, ringR, uiScale, alpha, lift, pR, pG, pB)
 	case CursorStylePen:
-		drawStylusCursor(dst, tipX, tipY, uiScale, alpha, lift, pR, pG, pB, true)
+		drawStylusCursorSSAA(dst, tipX, tipY, uiScale, alpha, lift, pR, pG, pB, true)
 	default: // CursorStyleBrush
-		drawStylusCursor(dst, tipX, tipY, uiScale, alpha, lift, pR, pG, pB, false)
+		drawStylusCursorSSAA(dst, tipX, tipY, uiScale, alpha, lift, pR, pG, pB, false)
 	}
 }
 
@@ -460,11 +460,60 @@ func drawSoftDisc(dst *image.NRGBA, cx, cy, r float64, cr, cg, cb, maxAlpha floa
 	}
 }
 
-func drawRingCursor(dst *image.NRGBA, tipX, tipY, radius, uiScale float64, alpha float32, lift float64, pR, pG, pB float32) {
+// overPremul composites straight color (sr,sg,sb) with alpha sa over premultiplied (pr,pg,pb,pa).
+func overPremul(pr, pg, pb, pa, sr, sg, sb, sa float32) (float32, float32, float32, float32) {
+	if sa <= 0 {
+		return pr, pg, pb, pa
+	}
+	inv := 1.0 - sa
+	return sr*sa + pr*inv, sg*sa + pg*inv, sb*sa + pb*inv, sa + pa*inv
+}
+
+// blendPremulOverNRGBA composites a premultiplied float32 sample onto dst at (x, y).
+func blendPremulOverNRGBA(dst *image.NRGBA, x, y int, pr, pg, pb, pa float32) {
+	if pa <= 0.0015 {
+		return
+	}
+	off := dst.PixOffset(x, y)
+	if pa >= 0.999 {
+		dst.Pix[off] = floatToU8(pr)
+		dst.Pix[off+1] = floatToU8(pg)
+		dst.Pix[off+2] = floatToU8(pb)
+		dst.Pix[off+3] = 255
+		return
+	}
+	da := float32(dst.Pix[off+3]) / 255.0
+	dr := float32(dst.Pix[off]) / 255.0 * da
+	dg := float32(dst.Pix[off+1]) / 255.0 * da
+	db := float32(dst.Pix[off+2]) / 255.0 * da
+	inv := 1.0 - pa
+	outA := pa + da*inv
+	outR := pr + dr*inv
+	outG := pg + dg*inv
+	outB := pb + db*inv
+	if outA >= 0.9995 {
+		dst.Pix[off] = floatToU8(outR)
+		dst.Pix[off+1] = floatToU8(outG)
+		dst.Pix[off+2] = floatToU8(outB)
+		dst.Pix[off+3] = 255
+		return
+	}
+	if outA <= 0.0005 {
+		return
+	}
+	invA := 1.0 / outA
+	dst.Pix[off] = floatToU8(outR * invA)
+	dst.Pix[off+1] = floatToU8(outG * invA)
+	dst.Pix[off+2] = floatToU8(outB * invA)
+	dst.Pix[off+3] = floatToU8(outA)
+}
+
+// drawRingCursorSSAA renders a 4x4 supersampled (16x MSAA) tablet brush reticle + active pigment dot.
+func drawRingCursorSSAA(dst *image.NRGBA, tipX, tipY, radius, uiScale float64, alpha float32, lift float64, pR, pG, pB float32) {
 	b := dst.Bounds()
 	w, h := b.Dx(), b.Dy()
 	r := radius * (1.0 + 0.14*lift)
-	tickLen := 3.5 * uiScale
+	tickLen := 4.0 * uiScale
 	pad := int(math.Ceil(r+tickLen)) + 4
 	minX := max(0, int(math.Floor(tipX))-pad)
 	maxX := min(w, int(math.Ceil(tipX))+pad)
@@ -474,54 +523,62 @@ func drawRingCursor(dst *image.NRGBA, tipX, tipY, radius, uiScale float64, alpha
 		return
 	}
 
-	outerW := max(1.1, 1.4*uiScale)
-	innerW := max(0.9, 1.1*uiScale)
-	dotR := max(1.8, 2.4*uiScale)
+	outerHalf := max(0.75, 1.05*uiScale)
+	innerHalf := max(0.60, 0.85*uiScale)
+	dotR := max(1.7, 2.3*uiScale)
+	tickHalfW := max(0.55, 0.72*uiScale)
+	const inv16 = float32(1.0 / 16.0)
+	var subOff = [4]float64{0.125, 0.375, 0.625, 0.875}
 
 	for y := minY; y < maxY; y++ {
-		dy := (float64(y) + 0.5) - tipY
 		for x := minX; x < maxX; x++ {
-			dx := (float64(x) + 0.5) - tipX
-			dist := math.Hypot(dx, dy)
+			var accR, accG, accB, accA float32
+			for _, oy := range subOff {
+				dy := (float64(y) + oy) - tipY
+				for _, ox := range subOff {
+					dx := (float64(x) + ox) - tipX
+					dist := math.Hypot(dx, dy)
+					var pr, pg, pb, pa float32
 
-			// Outer dark contrast ring (visible on ivory/light paper).
-			dOuter := math.Abs(dist - (r + innerW*0.7))
-			if dOuter < outerW {
-				cov := float32(clampFloat((outerW-dOuter)/0.9, 0, 1))
-				blendNRGBAPixel(dst, x, y, 0.16, 0.15, 0.20, 0.72*alpha*cov)
-			}
-			// Inner crisp ivory ring (visible on dark hair/night skies).
-			dInner := math.Abs(dist - r)
-			if dInner < innerW {
-				cov := float32(clampFloat((innerW-dInner)/0.9, 0, 1))
-				blendNRGBAPixel(dst, x, y, 0.99, 0.98, 0.96, 0.92*alpha*cov)
-			}
-			// 4 subtle cardinal micro-ticks outside ring.
-			if dist >= r+outerW*0.5 && dist <= r+outerW*0.5+tickLen {
-				axisDist := min(math.Abs(dx), math.Abs(dy))
-				if axisDist < 1.1*uiScale {
-					cov := float32(clampFloat((1.1*uiScale-axisDist)/0.8, 0, 1))
-					blendNRGBAPixel(dst, x, y, 0.20, 0.18, 0.24, 0.65*alpha*cov)
+					// Outer dark contrast ring (visible on ivory/blush paper).
+					if math.Abs(dist-(r+innerHalf)) <= outerHalf {
+						pr, pg, pb, pa = overPremul(pr, pg, pb, pa, 0.15, 0.13, 0.19, 0.78)
+					}
+					// Inner luminous ivory ring (visible on dark hair/lines).
+					if math.Abs(dist-r) <= innerHalf {
+						pr, pg, pb, pa = overPremul(pr, pg, pb, pa, 0.99, 0.98, 0.96, 0.94)
+					}
+					// 4 cardinal micro-ticks outside ring.
+					if dist >= r+outerHalf+innerHalf*0.4 && dist <= r+outerHalf+innerHalf*0.4+tickLen {
+						if min(math.Abs(dx), math.Abs(dy)) <= tickHalfW {
+							pr, pg, pb, pa = overPremul(pr, pg, pb, pa, 0.18, 0.16, 0.22, 0.72)
+						}
+					}
+					// Crisp center pinpoint dot tinted with active pigment + bright rim.
+					if dist <= dotR+0.9*uiScale {
+						if dist <= dotR {
+							pr, pg, pb, pa = overPremul(pr, pg, pb, pa, pR, pG, pB, 0.96)
+						} else {
+							pr, pg, pb, pa = overPremul(pr, pg, pb, pa, 0.99, 0.98, 0.96, 0.88)
+						}
+					}
+					accR += pr
+					accG += pg
+					accB += pb
+					accA += pa
 				}
 			}
-			// Crisp targeting center dot tinted with active pigment + bright center rim.
-			if dist < dotR+1.0 {
-				if dist < dotR {
-					cov := float32(clampFloat((dotR-dist)/0.85, 0, 1))
-					blendNRGBAPixel(dst, x, y, pR, pG, pB, 0.95*alpha*cov)
-				} else {
-					cov := float32(clampFloat((dotR+0.9-dist)/0.9, 0, 1))
-					blendNRGBAPixel(dst, x, y, 0.98, 0.97, 0.96, 0.85*alpha*cov)
-				}
+			if accA > 0 {
+				blendPremulOverNRGBA(dst, x, y, accR*inv16*alpha, accG*inv16*alpha, accB*inv16*alpha, accA*inv16*alpha)
 			}
 		}
 	}
 }
 
-// drawStylusCursor renders a sleek, hi-DPI SDF anti-aliased artist brush (penMode=false)
-// or precision drafting/fountain pen nib (penMode=true) angled ~38° upper-right so its
-// exact tip touches (tipX, tipY).
-func drawStylusCursor(dst *image.NRGBA, tipX, tipY, uiScale float64, alpha float32, lift float64, pR, pG, pB float32, penMode bool) {
+// drawStylusCursorSSAA renders a 4x4 supersampled (16x MSAA) studio-grade artist sable brush
+// (penMode=false) or precision steel fountain/drafting pen nib (penMode=true) angled ~38° upper-right
+// so its needle-sharp tip touches the exact active drawing pixel (tipX, tipY).
+func drawStylusCursorSSAA(dst *image.NRGBA, tipX, tipY, uiScale float64, alpha float32, lift float64, pR, pG, pB float32, penMode bool) {
 	b := dst.Bounds()
 	w, h := b.Dx(), b.Dy()
 
@@ -532,18 +589,18 @@ func drawStylusCursor(dst *image.NRGBA, tipX, tipY, uiScale float64, alpha float
 	pxVec := -ay          // +0.788 (perpendicular down-right)
 	pyVec := ax           // +0.616
 
-	totalLen := 46.0 * uiScale
+	totalLen := 58.0 * uiScale
 	if penMode {
-		totalLen = 43.0 * uiScale
+		totalLen = 54.0 * uiScale
 	}
-	maxHalfW := 4.4 * uiScale
-	liftShiftX := (3.0 + 5.0*lift) * uiScale
-	liftShiftY := (5.0 + 6.5*lift) * uiScale
+	maxHalfW := 4.8 * uiScale
+	liftShiftX := (3.2 + 5.2*lift) * uiScale
+	liftShiftY := (5.2 + 6.8*lift) * uiScale
 
-	// Compute tight bounding box covering brush + shadow + tip glint.
+	// Tight bounding box covering brush + soft drop shadow + contrast rim.
 	endX := tipX + ax*totalLen
 	endY := tipY + ay*totalLen
-	pad := int(math.Ceil(maxHalfW + 12.0*uiScale))
+	pad := int(math.Ceil(maxHalfW + 13.0*uiScale))
 	minX := max(0, int(math.Floor(min(tipX, endX)))-pad)
 	maxX := min(w, int(math.Ceil(max(tipX, endX)+liftShiftX))+pad)
 	minY := max(0, int(math.Floor(min(tipY, endY)))-pad)
@@ -552,39 +609,49 @@ func drawStylusCursor(dst *image.NRGBA, tipX, tipY, uiScale float64, alpha float
 		return
 	}
 
+	bristleEnd := 15.5 * uiScale
+	ferruleEnd := 23.0 * uiScale
+	nibEnd := 17.0 * uiScale
+	collarEnd := 21.0 * uiScale
+
 	profileHalfW := func(u float64) float64 {
 		if u < 0 || u > totalLen {
 			return -1
 		}
 		if penMode {
-			nibEnd := 14.0 * uiScale
 			if u <= nibEnd {
 				t := u / nibEnd
-				return (0.45 + 2.85*math.Pow(t, 0.82)) * uiScale
+				// Fine needle point flaring into beveled fountain-nib shoulders.
+				shoulder := math.Sin(math.Pow(t, 0.72) * math.Pi * 0.62)
+				return (0.28 + 3.45*shoulder) * uiScale
 			}
-			// Tapered drafting barrel with rounded end cap.
-			t := (u - nibEnd) / (totalLen - nibEnd)
-			hw := (3.30 - 0.95*t) * uiScale
+			if u <= collarEnd {
+				return 3.55 * uiScale
+			}
+			t := (u - collarEnd) / (totalLen - collarEnd)
+			hw := (3.70 - 1.35*t) * uiScale
 			capDist := totalLen - u
 			if capDist < hw {
 				hw = math.Sqrt(max(0, hw*hw-(hw-capDist)*(hw-capDist)))
 			}
 			return hw
 		}
-		// Brush profile: organic teardrop calligraphy bristle -> slim ferrule -> wooden handle.
-		bristleEnd := 12.0 * uiScale
-		ferruleEnd := 18.0 * uiScale
+		// Classical sable artist brush profile:
+		// needle-sharp flame-like bristle tip -> sleek champagne-gold ferrule -> sculpted walnut/ebony handle.
 		if u <= bristleEnd {
 			t := u / bristleEnd
-			// Swells cleanly from fine point to lush belly at t~0.7, tucking neatly into ferrule.
-			belly := math.Sin(math.Pow(t, 0.78) * math.Pi * 0.82)
-			return (0.45 + 3.15*belly) * uiScale
+			// Needle-sharp tip swelling smoothly to a lush sable belly at t~0.68, tucking neatly into ferrule.
+			belly := math.Sin(math.Pow(t, 0.85) * math.Pi * 0.82)
+			return (0.26 + 3.65*belly) * uiScale
 		}
 		if u <= ferruleEnd {
-			return 2.95 * uiScale
+			t := (u - bristleEnd) / (ferruleEnd - bristleEnd)
+			return (3.35 + 0.25*t) * uiScale
 		}
+		// Sculpted painter's handle: gentle ergonomic swell near ferrule, tapering gracefully to rounded tail.
 		t := (u - ferruleEnd) / (totalLen - ferruleEnd)
-		hw := (3.00 - 0.95*t) * uiScale
+		swell := math.Sin(math.Min(t*2.4, 1.0) * math.Pi * 0.5)
+		hw := (3.60 + 0.50*swell*(1.0-t) - 1.75*math.Pow(t, 1.15)) * uiScale
 		capDist := totalLen - u
 		if capDist < hw {
 			hw = math.Sqrt(max(0, hw*hw-(hw-capDist)*(hw-capDist)))
@@ -592,18 +659,23 @@ func drawStylusCursor(dst *image.NRGBA, tipX, tipY, uiScale float64, alpha float
 		return hw
 	}
 
-	outlineW := max(0.85, 1.05*uiScale)
-	shadowBlur := (2.6 + 2.2*lift) * uiScale
-	shadowAlphaMax := float32(0.24*(1.0-0.35*lift)) * alpha
+	rimW := max(0.85, 1.05*uiScale)
+	shadowBlur := (3.2 + 2.4*lift) * uiScale
+	shadowAlphaMax := float32(0.22*(1.0-0.35*lift)) * alpha
+	glintR := max(1.1, 1.5*uiScale)
+	glintAlpha := float32(0.75 * (1.0 - 0.55*lift))
+	const inv16 = float32(1.0 / 16.0)
+	var subOff = [4]float64{0.125, 0.375, 0.625, 0.875}
 
 	for y := minY; y < maxY; y++ {
-		py := float64(y) + 0.5
+		// Center-sample soft drop shadow once per pixel (Gaussian blur is already smooth).
+		pyC := float64(y) + 0.5
 		for x := minX; x < maxX; x++ {
-			px := float64(x) + 0.5
+			pxC := float64(x) + 0.5
 
 			// 1. Soft offset drop shadow underneath brush.
-			sdx := (px - liftShiftX) - tipX
-			sdy := (py - liftShiftY) - tipY
+			sdx := (pxC - liftShiftX) - tipX
+			sdy := (pyC - liftShiftY) - tipY
 			su := sdx*ax + sdy*ay
 			if su >= -shadowBlur && su <= totalLen+shadowBlur {
 				scu := clampFloat(su, 0, totalLen)
@@ -621,104 +693,131 @@ func drawStylusCursor(dst *image.NRGBA, tipX, tipY, uiScale float64, alpha float
 				}
 			}
 
-			// 2. Main brush / pen body SDF.
-			dx := px - tipX
-			dy := py - tipY
-			u := dx*ax + dy*ay
-			v := dx*pxVec + dy*pyVec
+			// Fast pixel-level reject before 4x4 SSAA loop.
+			dxC := pxC - tipX
+			dyC := pyC - tipY
+			uC := dxC*ax + dyC*ay
+			vC := math.Abs(dxC*pxVec + dyC*pyVec)
+			if uC < -rimW-2 || uC > totalLen+rimW+2 || vC > maxHalfW+rimW+2 {
+				continue
+			}
 
-			if u >= -outlineW-1 && u <= totalLen+outlineW+1 {
-				cu := clampFloat(u, 0, totalLen)
-				hw := profileHalfW(cu)
-				if hw > 0 {
-					absV := math.Abs(v)
-					dist := math.Hypot(max(0, absV-hw), u-cu)
-					if dist < outlineW+1.0 {
-						// Subtle pale rim halo for visibility against dark hair/lines.
-						rimCov := float32(clampFloat((outlineW+0.5-dist)/1.1, 0, 1))
-						bodyCov := float32(clampFloat((0.5-dist)/1.0, 0, 1))
-						if rimCov > bodyCov {
-							ra := (rimCov - bodyCov) * 0.72 * alpha
-							if ra > 0.002 {
-								blendNRGBAPixel(dst, x, y, 0.99, 0.98, 0.96, ra)
-							}
-						}
-						if bodyCov > 0.002 {
-							vn := clampFloat(v/max(hw, 1e-6), -1, 1) // -1 = upper-left lit side, +1 = shaded side
-							spec := float32(math.Exp(-math.Pow((vn+0.38)/0.34, 2)))
-							shade := float32(clampFloat(0.5*(vn+1.0), 0, 1))
+			// 2. 4x4 supersampled (16x MSAA) body + contrast rim + fine metallic details + tip glint.
+			var accR, accG, accB, accA float32
+			for _, oy := range subOff {
+				py := float64(y) + oy
+				dy := py - tipY
+				for _, ox := range subOff {
+					px := float64(x) + ox
+					dx := px - tipX
+					u := dx*ax + dy*ay
+					v := dx*pxVec + dy*pyVec
 
-							var cr, cg, cb float32
-							if penMode {
-								nibEnd := 14.0 * uiScale
-								ringEnd := 17.0 * uiScale
-								switch {
-								case u <= nibEnd:
-									// Brushed steel fountain nib + fine center slit & breather hole.
-									cr = 0.76 - 0.24*shade + 0.22*spec
-									cg = 0.79 - 0.24*shade + 0.21*spec
-									cb = 0.84 - 0.22*shade + 0.16*spec
-									if u < 3.5*uiScale {
-										// Pigment-dipped nib point.
-										k := float32(1.0 - u/(3.5*uiScale))
-										cr = cr*(1-k*0.65) + pR*k*0.65
-										cg = cg*(1-k*0.65) + pG*k*0.65
-										cb = cb*(1-k*0.65) + pB*k*0.65
-									} else if math.Abs(v) < 0.45*uiScale && u < 9.5*uiScale {
-										// Nib slit.
-										cr, cg, cb = 0.22, 0.22, 0.28
+					var pr, pg, pb, pa float32
+					if u >= -rimW && u <= totalLen+rimW {
+						cu := clampFloat(u, 0, totalLen)
+						hw := profileHalfW(cu)
+						if hw > 0 {
+							absV := math.Abs(v)
+							dist := math.Hypot(max(0, absV-hw), u-cu)
+							if dist <= 0 {
+								vn := clampFloat(v/max(hw, 1e-6), -1, 1) // -1 = upper-left lit bevel, +1 = lower shaded side
+								spec := float32(math.Exp(-math.Pow((vn+0.42)/0.28, 2)))
+								bounce := float32(math.Exp(-math.Pow((vn-0.72)/0.26, 2))) * 0.12
+								shade := float32(clampFloat(0.5*(vn+1.0), 0, 1))
+
+								var cr, cg, cb float32
+								if penMode {
+									switch {
+									case u <= nibEnd:
+										// Brushed steel fountain nib with beveled shoulders, fine center slit & breather hole.
+										cr = 0.78 - 0.28*shade + 0.24*spec + bounce
+										cg = 0.81 - 0.28*shade + 0.22*spec + bounce
+										cb = 0.86 - 0.26*shade + 0.18*spec + bounce
+										if u < 4.5*uiScale {
+											k := float32(1.0 - u/(4.5*uiScale))
+											cr = cr*(1-k*0.70) + pR*k*0.70
+											cg = cg*(1-k*0.70) + pG*k*0.70
+											cb = cb*(1-k*0.70) + pB*k*0.70
+										}
+										// Precision nib slit and circular breather hole.
+										breatherDist := math.Hypot(u-10.2*uiScale, v)
+										if breatherDist < 0.78*uiScale || (math.Abs(v) < 0.28*uiScale && u > 1.2*uiScale && u < 10.2*uiScale) {
+											cr, cg, cb = 0.18, 0.17, 0.22
+										}
+									case u <= collarEnd:
+										// Polished silver/chrome collar with fine groove rings.
+										cr = 0.86 - 0.30*shade + 0.18*spec + bounce
+										cg = 0.88 - 0.30*shade + 0.16*spec + bounce
+										cb = 0.92 - 0.26*shade + 0.12*spec + bounce
+										if math.Abs(u-nibEnd) < 0.45*uiScale || math.Abs(u-collarEnd) < 0.45*uiScale {
+											cr *= 0.52
+											cg *= 0.52
+											cb *= 0.56
+										}
+									default:
+										// Sleek matte charcoal-graphite drafting barrel with crisp highlight ridge.
+										cr = 0.23 - 0.09*shade + 0.24*spec + bounce
+										cg = 0.24 - 0.09*shade + 0.24*spec + bounce
+										cb = 0.29 - 0.10*shade + 0.26*spec + bounce
 									}
-								case u <= ringEnd:
-									// Polished silver/chrome collar ring.
-									cr = 0.84 - 0.28*shade + 0.16*spec
-									cg = 0.86 - 0.28*shade + 0.14*spec
-									cb = 0.90 - 0.24*shade + 0.10*spec
-								default:
-									// Sleek matte graphite barrel with soft specular ridge.
-									cr = 0.24 - 0.08*shade + 0.18*spec
-									cg = 0.25 - 0.08*shade + 0.18*spec
-									cb = 0.30 - 0.09*shade + 0.20*spec
+								} else {
+									switch {
+									case u <= bristleEnd:
+										// Sable calligraphy bristle: dark-ink belly smoothly dipped into active pigment at needle point.
+										tipBlend := float32(clampFloat(1.0-u/(7.5*uiScale), 0, 1))
+										tipBlend = tipBlend * tipBlend
+										grain := float32(0.03 * math.Sin(vn*9.0))
+										baseR := float32(0.19 - 0.07*shade + 0.18*spec + bounce + grain)
+										baseG := float32(0.15 - 0.06*shade + 0.15*spec + bounce + grain)
+										baseB := float32(0.18 - 0.07*shade + 0.16*spec + bounce + grain)
+										cr = baseR*(1-tipBlend*0.80) + pR*tipBlend*0.80
+										cg = baseG*(1-tipBlend*0.80) + pG*tipBlend*0.80
+										cb = baseB*(1-tipBlend*0.80) + pB*tipBlend*0.80
+									case u <= ferruleEnd:
+										// Brushed champagne-gold metallic ferrule with razor-thin crimped seam grooves.
+										cr = 0.82 - 0.28*shade + 0.22*spec + bounce
+										cg = 0.70 - 0.25*shade + 0.24*spec + bounce
+										cb = 0.48 - 0.18*shade + 0.26*spec + bounce
+										if math.Abs(u-bristleEnd) < 0.42*uiScale ||
+											math.Abs(u-(bristleEnd+1.6*uiScale)) < 0.34*uiScale ||
+											math.Abs(u-(ferruleEnd-1.6*uiScale)) < 0.34*uiScale ||
+											math.Abs(u-ferruleEnd) < 0.42*uiScale {
+											cr *= 0.56
+											cg *= 0.54
+											cb *= 0.52
+										}
+									default:
+										// Sculpted rosewood/ebony studio brush handle with lengthwise glossy specular ridge.
+										cr = 0.28 - 0.10*shade + 0.28*spec + bounce
+										cg = 0.21 - 0.08*shade + 0.22*spec + bounce
+										cb = 0.24 - 0.09*shade + 0.22*spec + bounce
+									}
 								}
-							} else {
-								bristleEnd := 12.0 * uiScale
-								ferruleEnd := 18.0 * uiScale
-								switch {
-								case u <= bristleEnd:
-									// Fine calligraphy bristle: rich dark ink base blending into active pigment at the very tip.
-									tipBlend := float32(clampFloat(1.0-u/(6.5*uiScale), 0, 1))
-									baseR := float32(0.18 - 0.06*shade + 0.14*spec)
-									baseG := float32(0.15 - 0.05*shade + 0.12*spec)
-									baseB := float32(0.19 - 0.06*shade + 0.14*spec)
-									cr = baseR*(1-tipBlend*0.72) + pR*tipBlend*0.72
-									cg = baseG*(1-tipBlend*0.72) + pG*tipBlend*0.72
-									cb = baseB*(1-tipBlend*0.72) + pB*tipBlend*0.72
-								case u <= ferruleEnd:
-									// Champagne-gold metallic ferrule with warm specular sheen.
-									cr = 0.78 - 0.24*shade + 0.20*spec
-									cg = 0.66 - 0.22*shade + 0.22*spec
-									cb = 0.44 - 0.16*shade + 0.24*spec
-								default:
-									// Warm dark-ebony / rosewood studio brush handle.
-									cr = 0.27 - 0.09*shade + 0.22*spec
-									cg = 0.22 - 0.08*shade + 0.18*spec
-									cb = 0.25 - 0.09*shade + 0.18*spec
-								}
+								pr, pg, pb, pa = overPremul(pr, pg, pb, pa, clampF32(cr), clampF32(cg), clampF32(cb), 1.0)
+							} else if dist <= rimW {
+								// Crisp soft ivory contrast rim so brush pops on dark hair and light paper alike.
+								rk := float32(1.0 - dist/rimW)
+								pr, pg, pb, pa = overPremul(pr, pg, pb, pa, 0.99, 0.98, 0.96, 0.82*rk)
 							}
-							blendNRGBAPixel(dst, x, y, clampF32(cr), clampF32(cg), clampF32(cb), bodyCov*alpha)
 						}
 					}
+
+					// Subtle pinpoint targeting glint right at exact (tipX, tipY) when touching canvas.
+					if tipDist := math.Hypot(dx, dy); tipDist <= glintR {
+						gk := float32(1.0 - tipDist/glintR)
+						pr, pg, pb, pa = overPremul(pr, pg, pb, pa, 1.0, 0.99, 0.95, glintAlpha*gk)
+					}
+
+					accR += pr
+					accG += pg
+					accB += pb
+					accA += pa
 				}
 			}
 
-			// 3. Crisp 2px targeting pinpoint glint right at (tipX, tipY) when touching canvas.
-			tipDist := math.Hypot(dx, dy)
-			glintR := max(1.3, 1.8*uiScale)
-			if tipDist < glintR+0.8 {
-				cov := float32(clampFloat((glintR+0.4-tipDist)/0.9, 0, 1))
-				ga := float32(0.85*(1.0-0.55*lift)) * alpha * cov
-				if ga > 0.002 {
-					blendNRGBAPixel(dst, x, y, 1.0, 0.98, 0.94, ga)
-				}
+			if accA > 0 {
+				blendPremulOverNRGBA(dst, x, y, accR*inv16*alpha, accG*inv16*alpha, accB*inv16*alpha, accA*inv16*alpha)
 			}
 		}
 	}
