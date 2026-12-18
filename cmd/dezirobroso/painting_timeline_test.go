@@ -84,6 +84,9 @@ func TestCapabilitiesIncludesPaintingTimeline(t *testing.T) {
 		PaintingTimelineCursor        bool     `json:"painting_timeline_cursor"`
 		PaintingTimelineCursorStyles  []string `json:"painting_timeline_cursor_styles"`
 		PaintingTimelineVariants      bool     `json:"painting_timeline_variants"`
+		PaintingReplayHWEncodeModes   []string `json:"painting_replay_hw_encode_modes"`
+		PaintingReplayHWEncoders      []string `json:"painting_replay_hw_encoders"`
+		PaintingReplayGPUModes        []string `json:"painting_replay_gpu_modes"`
 	}
 	if err := json.Unmarshal([]byte(out), &capDoc); err != nil {
 		t.Fatalf("parse capabilities: %v", err)
@@ -91,7 +94,9 @@ func TestCapabilitiesIncludesPaintingTimeline(t *testing.T) {
 	if !capDoc.PaintingTimeline || capDoc.PaintingTimelineFormat != timeline.Format || len(capDoc.PaintingTimelineModes) != 3 ||
 		!capDoc.PaintingTimelineExplode || len(capDoc.PaintingTimelineExplodeStyles) != 5 ||
 		!capDoc.PaintingTimelineCursor || len(capDoc.PaintingTimelineCursorStyles) != 3 ||
-		!capDoc.PaintingTimelineVariants {
+		!capDoc.PaintingTimelineVariants || len(capDoc.PaintingReplayHWEncodeModes) != 3 ||
+		len(capDoc.PaintingReplayHWEncoders) != 3 || capDoc.PaintingReplayHWEncoders[0] != "h264_nvenc" ||
+		len(capDoc.PaintingReplayGPUModes) != 3 {
 		t.Fatalf("unexpected painting timeline capabilities: %+v", capDoc)
 	}
 }
@@ -207,9 +212,31 @@ func TestPaintingTimelineGenerateHistoryAndReplayCLI(t *testing.T) {
 		if err := json.Unmarshal([]byte(mp4Out), &rep); err != nil {
 			t.Fatalf("decode mp4 report: %v", err)
 		}
-		if rep.Status != "ok" || rep.Frames != 12 || rep.Size != [2]int{320, 240} {
+		if rep.Status != "ok" || rep.Frames != 12 || rep.Size != [2]int{320, 240} || rep.Encoder == "" {
 			t.Fatalf("unexpected mp4 report: %+v", rep)
 		}
+
+		// -hw-encode off pins libx264; -gpu is forwarded to the render accelerator.
+		t.Setenv("DEZIROBROSO_GPU", "")
+		swOut, err := runCLIForTest(t, "painting-replay",
+			"-timeline", tlPath, "-duration", "1s", "-fps", "12", "-resolution", "320x240",
+			"-hw-encode", "off", "-gpu", "off", "-overwrite", "-out", mp4Path, dir)
+		if err != nil {
+			t.Fatalf("painting-replay -hw-encode off: %v (%s)", err, swOut)
+		}
+		var swRep timeline.VideoExportReport
+		if err := json.Unmarshal([]byte(swOut), &swRep); err != nil || swRep.Encoder != timeline.EncoderLibx264 || swRep.Frames != 12 {
+			t.Fatalf("unexpected -hw-encode off report: %+v (%v)", swRep, err)
+		}
+		if got := os.Getenv("DEZIROBROSO_GPU"); got != "off" {
+			t.Fatalf("-gpu off not applied, DEZIROBROSO_GPU=%q", got)
+		}
+	}
+	if _, err := runCLIForTest(t, "painting-replay", "-hw-encode", "nvenc", "-out", filepath.Join(outDir, "x.mp4"), dir); err == nil || !strings.Contains(err.Error(), "E_SCHEMA") {
+		t.Fatalf("expected E_SCHEMA for bad -hw-encode, got %v", err)
+	}
+	if _, err := runCLIForTest(t, "painting-replay", "-gpu", "cuda", "-out", filepath.Join(outDir, "x.mp4"), dir); err == nil || !strings.Contains(err.Error(), "E_SCHEMA") {
+		t.Fatalf("expected E_SCHEMA for bad -gpu, got %v", err)
 	}
 
 	// 6. Exploded-layer CLI flags: generate with -explode, single-frame widescreen viewport PNG, and MP4!

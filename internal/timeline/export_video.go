@@ -36,6 +36,14 @@ type VideoExportOptions struct {
 	MatteColor string
 	CRF        int
 	Overwrite  bool
+	// HardwareEncode selects the H.264 encoder: "off" uses libx264 exactly as
+	// before; "auto" uses the first working hardware encoder (h264_nvenc,
+	// h264_qsv, h264_amf; probed once per process) and falls back to libx264;
+	// "on" requires a hardware encoder. Empty consults DEZIROBROSO_HW_ENCODE,
+	// then defaults to "off".
+	HardwareEncode string
+	// OnProgress is called after each frame is handed to FFmpeg. It runs on the
+	// export's writer goroutine, never concurrently with itself.
 	OnProgress func(frame, total int)
 }
 
@@ -52,6 +60,9 @@ type VideoExportReport struct {
 	Frames      int    `json:"frames"`
 	DurationMS  int64  `json:"duration_ms"`
 	MatteColor  string `json:"matte_color"`
+	// Encoder is the FFmpeg H.264 encoder that produced the file (libx264,
+	// h264_nvenc, h264_qsv or h264_amf).
+	Encoder string `json:"encoder"`
 }
 
 // ParseResolution resolves a resolution preset ("native", "720p", "1080p", "4k")
@@ -141,6 +152,11 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 	matteRGB, err := parseHexRGB(matteColor)
 	if err != nil {
 		return empty, fmt.Errorf("E_SCHEMA: matte color: %w", err)
+	}
+
+	hwMode, err := normalizeHardwareEncode(opts.HardwareEncode)
+	if err != nil {
+		return empty, err
 	}
 
 	ffmpegPath, err := exec.LookPath("ffmpeg")
@@ -248,37 +264,26 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 	defer os.RemoveAll(tmpDir)
 	tmpMP4 := filepath.Join(tmpDir, "replay.mp4")
 
-	// NOTE: Do NOT pass -nostdin because raw RGBA frames are streamed over pipe:0!
-	args := []string{
-		"-hide_banner", "-loglevel", "error",
-		"-f", "rawvideo", "-pixel_format", "rgba",
-		"-video_size", fmt.Sprintf("%dx%d", pipeW, pipeH),
-		"-framerate", strconv.Itoa(fps),
-		"-i", "pipe:0",
-		"-an",
-		"-vf", vf,
-		"-c:v", "libx264", "-preset", "fast", "-crf", strconv.Itoa(crf),
-		"-pix_fmt", "yuv420p",
-		"-movflags", "+faststart",
-		"-y", tmpMP4,
-	}
-
-	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
-	hideEncoderWindow(cmd)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdin, err := cmd.StdinPipe()
+	enc, err := selectVideoEncoder(ctx, ffmpegPath, hwMode, targetW, targetH)
 	if err != nil {
 		return empty, err
 	}
-	if err := cmd.Start(); err != nil {
-		return empty, fmt.Errorf("E_IO: start ffmpeg: %w", err)
+	// NOTE: Do NOT pass -nostdin because raw RGBA frames are streamed over pipe:0!
+	ffmpegArgs := func(enc videoEncoder) []string {
+		args := []string{
+			"-hide_banner", "-loglevel", "error",
+			"-f", "rawvideo", "-pixel_format", "rgba",
+			"-video_size", fmt.Sprintf("%dx%d", pipeW, pipeH),
+			"-framerate", strconv.Itoa(fps),
+			"-i", "pipe:0",
+			"-an",
+			"-vf", vf,
+		}
+		args = append(args, enc.codecArgs(crf)...)
+		return append(args, "-movflags", "+faststart", "-y", tmpMP4)
 	}
 
-	frameBuf := make([]byte, pipeW*pipeH*4)
 	matteNRGBA := color.NRGBA{R: matteRGB[0], G: matteRGB[1], B: matteRGB[2], A: 255}
-	hasBuf := false
-	var prevSampleMS int64 = -1
 	var explodeHoldStartMS int64 = tl.TotalDurationMS + 1
 	if useExplodeViewport && tl.Explode.ShouldReassemble() {
 		hold := tl.Explode.ResolvedHoldFinalMS()
@@ -286,82 +291,85 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 			explodeHoldStartMS = tl.TotalDurationMS - hold
 		}
 	}
-	var streamErr error
-
-	for i := range totalFrames {
-		if err := ctx.Err(); err != nil {
-			streamErr = err
-			break
+	sampleAt := func(i int) int64 {
+		if i == totalFrames-1 {
+			return tl.TotalDurationMS
 		}
 		t := 1.0
 		if totalFrames > 1 {
 			t = float64(i) / float64(totalFrames-1)
 		}
-		sampleMS := int64(math.Round(t * float64(tl.TotalDurationMS)))
-		if i == totalFrames-1 {
-			sampleMS = tl.TotalDurationMS
-		}
-
-		// Reuse identical rendered buffer during intact holds (painting reveal hold or post-reassemble hold).
-		canReuse := false
-		if hasBuf {
-			if !useExplodeViewport {
-				canReuse = sampleMS >= lastEventEndMS && prevSampleMS >= lastEventEndMS
-			} else {
+		return int64(math.Round(t * float64(tl.TotalDurationMS)))
+	}
+	// newJob builds the frame source over an isolated engine. Both closures run on
+	// the renderer goroutine only, so prevSampleMS needs no synchronization.
+	newJob := func(eng *PlaybackEngine) frameJob {
+		var prevSampleMS int64 = -1
+		return frameJob{
+			total:     totalFrames,
+			frameSize: pipeW * pipeH * 4,
+			// Reuse the identical rendered buffer during intact holds (painting
+			// reveal hold or post-reassemble hold).
+			reuse: func(i int) bool {
+				sampleMS := sampleAt(i)
+				if !useExplodeViewport {
+					return sampleMS >= lastEventEndMS && prevSampleMS >= lastEventEndMS
+				}
 				inPaintHold := sampleMS >= lastEventEndMS && sampleMS <= paintEndMS && prevSampleMS >= lastEventEndMS && prevSampleMS <= paintEndMS
 				inExplodeHold := sampleMS >= explodeHoldStartMS && prevSampleMS >= explodeHoldStartMS
-				canReuse = inPaintHold || inExplodeHold
-			}
-		}
-
-		if !canReuse {
-			if useExplodeViewport {
-				img, _, err := exportEngine.RenderViewportAt(ctx, sampleMS, targetW, targetH, matteNRGBA)
-				if err != nil {
-					streamErr = err
-					break
+				return inPaintHold || inExplodeHold
+			},
+			render: func(ctx context.Context, i int, dst []byte) error {
+				sampleMS := sampleAt(i)
+				if useExplodeViewport {
+					img, _, err := eng.RenderViewportAt(ctx, sampleMS, targetW, targetH, matteNRGBA)
+					if err != nil {
+						return err
+					}
+					copy(dst, img.Pix)
+				} else {
+					img, _, err := eng.RenderAt(ctx, sampleMS)
+					if err != nil {
+						return err
+					}
+					compositeOverMatteParallel(dst, img, matteRGB)
 				}
-				copy(frameBuf, img.Pix)
-			} else {
-				img, _, err := exportEngine.RenderAt(ctx, sampleMS)
-				if err != nil {
-					streamErr = err
-					break
-				}
-				compositeOverMatte(frameBuf, img, matteRGB)
-			}
-			hasBuf = true
-			prevSampleMS = sampleMS
-		}
-
-		if _, err := stdin.Write(frameBuf); err != nil {
-			streamErr = fmt.Errorf("E_IO: write frame %d to ffmpeg: %w", i, err)
-			break
-		}
-		if opts.OnProgress != nil {
-			opts.OnProgress(i+1, totalFrames)
+				prevSampleMS = sampleMS
+				return nil
+			},
 		}
 	}
 
-	closeErr := stdin.Close()
-	waitErr := cmd.Wait()
-	if streamErr != nil {
+	pass := runEncodePass(ctx, ffmpegPath, ffmpegArgs(enc), newJob(exportEngine), opts.OnProgress)
+	if enc.hardware() && hwMode == HardwareEncodeAuto && ctx.Err() == nil && pass.encoderFailed() {
+		// The hardware encoder accepted the probe but rejected this stream (size,
+		// driver state, session limits...). Remember that and redo it on libx264.
+		hwProbe.markFailed(enc.name, targetW, targetH)
+		retryEngine, err := NewPlaybackEngine(engine.proj, engine.tl, newOpts)
+		if err != nil {
+			return empty, err
+		}
+		enc = libx264Encoder
+		pass = runEncodePass(ctx, ffmpegPath, ffmpegArgs(enc), newJob(retryEngine), opts.OnProgress)
+	}
+
+	if pass.streamErr != nil {
 		if ctx.Err() != nil {
 			return empty, ctx.Err()
 		}
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return empty, fmt.Errorf("%w (ffmpeg: %s)", streamErr, msg)
+		if pass.stderr != "" {
+			return empty, fmt.Errorf("%w (ffmpeg: %s)", pass.streamErr, pass.stderr)
 		}
-		return empty, streamErr
+		return empty, pass.streamErr
 	}
-	if closeErr != nil {
-		return empty, closeErr
+	if pass.closeErr != nil {
+		return empty, pass.closeErr
 	}
-	if waitErr != nil {
+	if pass.waitErr != nil {
 		if ctx.Err() != nil {
 			return empty, ctx.Err()
 		}
-		return empty, fmt.Errorf("E_IO: ffmpeg encode failed: %w %s", waitErr, strings.TrimSpace(stderr.String()))
+		return empty, fmt.Errorf("E_IO: ffmpeg encode failed: %w %s", pass.waitErr, pass.stderr)
 	}
 	if err := ctx.Err(); err != nil {
 		return empty, err
@@ -384,7 +392,51 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 		Frames:      totalFrames,
 		DurationMS:  durationMS,
 		MatteColor:  matteColor,
+		Encoder:     enc.name,
 	}, nil
+}
+
+// encodePassResult carries the outcome of one FFmpeg encode attempt.
+type encodePassResult struct {
+	streamErr error
+	closeErr  error
+	waitErr   error
+	stderr    string
+	started   bool
+}
+
+// encoderFailed reports whether FFmpeg (not rendering) broke the attempt.
+func (r encodePassResult) encoderFailed() bool {
+	if !r.started {
+		return false
+	}
+	if r.streamErr != nil {
+		return isEncoderFailure(r.streamErr)
+	}
+	return r.closeErr != nil || r.waitErr != nil
+}
+
+// runEncodePass starts FFmpeg with args and streams job's frames into its stdin.
+// stdin is closed exactly once, after the frame pipeline (and its writer
+// goroutine) has fully stopped.
+func runEncodePass(ctx context.Context, ffmpegPath string, args []string, job frameJob, onProgress func(frame, total int)) encodePassResult {
+	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+	hideEncoderWindow(cmd)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return encodePassResult{streamErr: err}
+	}
+	if err := cmd.Start(); err != nil {
+		return encodePassResult{streamErr: fmt.Errorf("E_IO: start ffmpeg: %w", err)}
+	}
+	res := encodePassResult{started: true}
+	res.streamErr = pipeFrames(ctx, job, stdin, exportPipelineDepth, onProgress)
+	res.closeErr = stdin.Close()
+	res.waitErr = cmd.Wait()
+	res.stderr = strings.TrimSpace(stderr.String())
+	return res
 }
 
 func validateScale(baseW, baseH, scale int) error {

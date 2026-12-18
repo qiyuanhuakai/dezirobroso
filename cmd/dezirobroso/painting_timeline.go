@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -383,7 +384,7 @@ func runPaintingReplay(args []string) error {
 	var duration, atTime, explodeDur time.Duration
 	var fps, scale, crf, explodeMaxLayers int
 	var progress, musicGain, cursorScale float64
-	var music string
+	var music, hwEncode, gpuMode string
 	var guides, includeVariants, overwrite, explodeReassemble, explodeFrames, cursorEnabled, cursorTrail bool
 	var phaseFlags phaseFlagValues
 	timeout := 5 * time.Minute
@@ -411,6 +412,8 @@ func runPaintingReplay(args []string) error {
 	fs.IntVar(&scale, "scale", 0, "raster scale 1..4 (0 = auto)")
 	fs.StringVar(&matte, "matte", "", "background matte #RRGGBB (default #fffcf3 for MP4, transparent for PNG)")
 	fs.IntVar(&crf, "crf", timeline.DefaultCRF, "H.264 CRF quality (0..51)")
+	fs.StringVar(&hwEncode, "hw-encode", timeline.HardwareEncodeAuto, "hardware H.264 encoding: auto (NVENC/QSV/AMF if working, else libx264), on (require hardware) or off (libx264); default honors "+timeline.HardwareEncodeEnv)
+	fs.StringVar(&gpuMode, "gpu", "auto", "GPU layer-effect acceleration: auto, on or off (default honors "+gpuRenderModeEnv+")")
 	fs.DurationVar(&atTime, "at", 0, "render single PNG frame at timestamp")
 	fs.Float64Var(&progress, "progress", 0, "render single PNG frame at normalized progress in [0, 1]")
 	fs.StringVar(&out, "out", "", "output .mp4 (or .png with -at / -progress)")
@@ -450,6 +453,18 @@ func runPaintingReplay(args []string) error {
 	}
 	if visited["duration"] && duration <= 0 {
 		return errors.New("E_SCHEMA: -duration must be positive")
+	}
+	hwEncode = strings.ToLower(strings.TrimSpace(hwEncode))
+	if !slices.Contains(timeline.HardwareEncodeModes(), hwEncode) {
+		return fmt.Errorf("E_SCHEMA: -hw-encode must be auto, on or off, got %q", hwEncode)
+	}
+	if !visited["hw-encode"] && os.Getenv(timeline.HardwareEncodeEnv) != "" {
+		hwEncode = "" // let the environment override the CLI default
+	}
+	if visited["gpu"] {
+		if err := setGPURenderMode(gpuMode); err != nil {
+			return err
+		}
 	}
 	phaseTiming, err := phaseFlags.timing()
 	if err != nil {
@@ -698,14 +713,15 @@ func runPaintingReplay(args []string) error {
 		exportDur = 0
 	}
 	report, err := timeline.ExportVideo(ctx, engine, timeline.VideoExportOptions{
-		Out:        out,
-		Duration:   exportDur,
-		FPS:        fps,
-		Resolution: resolution,
-		Scale:      scale,
-		MatteColor: matte,
-		CRF:        crf,
-		Overwrite:  overwrite,
+		Out:            out,
+		Duration:       exportDur,
+		FPS:            fps,
+		Resolution:     resolution,
+		Scale:          scale,
+		MatteColor:     matte,
+		CRF:            crf,
+		Overwrite:      overwrite,
+		HardwareEncode: hwEncode,
 	})
 	if err != nil {
 		return err

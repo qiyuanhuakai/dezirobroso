@@ -407,6 +407,9 @@ func runWorkspace(args []string) error {
 			PaintingTimelineCursor        bool                 `json:"painting_timeline_cursor"`
 			PaintingTimelineCursorStyles  []string             `json:"painting_timeline_cursor_styles"`
 			PaintingTimelineVariants      bool                 `json:"painting_timeline_variants"`
+			PaintingReplayHWEncodeModes   []string             `json:"painting_replay_hw_encode_modes"`
+			PaintingReplayHWEncoders      []string             `json:"painting_replay_hw_encoders"`
+			PaintingReplayGPUModes        []string             `json:"painting_replay_gpu_modes"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -496,6 +499,9 @@ func runWorkspace(args []string) error {
 			PaintingTimelineCursor:        true,
 			PaintingTimelineCursorStyles:  []string{timeline.CursorStyleBrush, timeline.CursorStylePen, timeline.CursorStyleRing},
 			PaintingTimelineVariants:      true,
+			PaintingReplayHWEncodeModes:   timeline.HardwareEncodeModes(),
+			PaintingReplayHWEncoders:      timeline.HardwareH264Encoders(),
+			PaintingReplayGPUModes:        gpuRenderModes,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})
