@@ -29,6 +29,7 @@ const (
 	EventMarkModify      = "mark_modify"
 	EventRevisionRestore = "revision_restore"
 
+	StageVariants     = "variants"
 	StageLayerExplode = "layer_explode"
 
 	ExplodeStyleIsometric  = "isometric"
@@ -36,6 +37,10 @@ const (
 	ExplodeStyleCascade    = "cascade"
 	ExplodeStyleSweep      = "sweep"
 	ExplodeStyleShelf      = "shelf"
+
+	CursorStyleBrush = "brush"
+	CursorStylePen   = "pen"
+	CursorStyleRing  = "ring"
 
 	EasingLinear    = "linear"
 	EasingEaseInOut = "ease_in_out"
@@ -50,6 +55,7 @@ const (
 	DefaultExplodeTiltDeg     float64 = 26.0
 	DefaultExplodeSpread      float64 = 1.0
 	DefaultExplodeHoldFinalMS int64   = 1000
+	DefaultCursorScale        float64 = 1.0
 
 	maxTimelineBytes = 16 << 20
 )
@@ -174,6 +180,92 @@ func cloneExplodeConfig(c *ExplodeConfig) *ExplodeConfig {
 	return &cp
 }
 
+// CursorConfig configures an optional live artist brush/pen/reticle cursor overlay
+// that tracks the active stroke tip during painting and fades cleanly to zero before reveal.
+type CursorConfig struct {
+	Enabled   bool    `json:"enabled"`
+	Style     string  `json:"style,omitempty"`      // "brush" (default) | "pen" | "ring"
+	Scale     float64 `json:"scale,omitempty"`      // default 1.0, range [0.4, 3.0]
+	ShowTrail *bool   `json:"show_trail,omitempty"` // default true
+}
+
+func (c *CursorConfig) Active() bool {
+	return c != nil && c.Enabled
+}
+
+func (c *CursorConfig) ResolvedStyle() string {
+	if c == nil || c.Style == "" {
+		return CursorStyleBrush
+	}
+	return c.Style
+}
+
+func (c *CursorConfig) ResolvedScale() float64 {
+	if c == nil || c.Scale <= 0 {
+		return DefaultCursorScale
+	}
+	return c.Scale
+}
+
+func (c *CursorConfig) ShouldShowTrail() bool {
+	if c == nil || c.ShowTrail == nil {
+		return true
+	}
+	return *c.ShowTrail
+}
+
+func (c *CursorConfig) Validate() error {
+	if c == nil {
+		return nil
+	}
+	switch c.Style {
+	case "", CursorStyleBrush, CursorStylePen, CursorStyleRing:
+	default:
+		return fmt.Errorf("E_SCHEMA: unsupported cursor style %q (use brush, pen, or ring)", c.Style)
+	}
+	if c.Scale != 0 && !(c.Scale >= 0.4 && c.Scale <= 3.0) {
+		return errors.New("E_SCHEMA: cursor.scale must be in [0.4, 3.0]")
+	}
+	return nil
+}
+
+func cloneCursorConfig(c *CursorConfig) *CursorConfig {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	if c.ShowTrail != nil {
+		v := *c.ShowTrail
+		cp.ShowTrail = &v
+	}
+	return &cp
+}
+
+// ApplyCursor attaches, updates, or disables the live painting cursor overlay on tl.
+func ApplyCursor(tl *Timeline, cfg *CursorConfig) error {
+	if tl == nil {
+		return errors.New("E_SCHEMA: timeline is required")
+	}
+	if cfg != nil {
+		if err := cfg.Validate(); err != nil {
+			return err
+		}
+	}
+	if cfg == nil || !cfg.Enabled {
+		tl.Cursor = nil
+		return tl.Validate()
+	}
+	cp := cloneCursorConfig(cfg)
+	if cp.Style == "" {
+		cp.Style = CursorStyleBrush
+	}
+	if cp.Scale == 0 {
+		cp.Scale = DefaultCursorScale
+	}
+	tl.Cursor = cp
+	return tl.Validate()
+}
+
 // Timeline describes a replayable painting choreography or recorded history
 // without duplicating vector paths or frozen raster assets.
 type Timeline struct {
@@ -186,9 +278,11 @@ type Timeline struct {
 	Canvas          [2]int          `json:"canvas"`
 	TotalDurationMS int64           `json:"total_duration_ms"`
 	IncludeGuides   bool            `json:"include_guides"`
+	IncludeVariants bool            `json:"include_variants,omitempty"`
 	GuideOpacity    float64         `json:"guide_opacity,omitempty"`
 	GuideColor      string          `json:"guide_color,omitempty"`
 	HoldFinalMS     int64           `json:"hold_final_ms,omitempty"`
+	Cursor          *CursorConfig   `json:"cursor,omitempty"`
 	Explode         *ExplodeConfig  `json:"explode,omitempty"`
 	Stages          []TimelineStage `json:"stages"`
 	Events          []TimelineEvent `json:"events"`
@@ -210,6 +304,8 @@ type TimelineEvent struct {
 	RevisionID   string            `json:"revision_id,omitempty"`
 	FromRevision string            `json:"from_revision,omitempty"`
 	LayerID      string            `json:"layer_id,omitempty"`
+	VariantGroup string            `json:"variant_group,omitempty"`
+	VariantName  string            `json:"variant_name,omitempty"`
 	MarkID       string            `json:"mark_id,omitempty"`
 	GuideIndex   *int              `json:"guide_index,omitempty"`
 	StartMS      int64             `json:"start_ms"`
@@ -412,6 +508,9 @@ func (tl Timeline) Validate() error {
 		if _, err := parseHexRGB(tl.GuideColor); err != nil {
 			return fmt.Errorf("E_SCHEMA: guide_color: %w", err)
 		}
+	}
+	if err := tl.Cursor.Validate(); err != nil {
+		return err
 	}
 	if err := tl.Explode.Validate(); err != nil {
 		return err
@@ -632,10 +731,20 @@ func relativeLuminance(hex string) float64 {
 }
 
 func layerAllowed(layer pilot.Layer, filter map[string]bool) bool {
+	return layerAllowedWithVariants(layer, filter, false)
+}
+
+func layerAllowedWithVariants(layer pilot.Layer, filter map[string]bool, includeVariants bool) bool {
 	if len(filter) > 0 {
 		return filter[layer.ID]
 	}
-	return !layer.ReferenceOnly && !layer.Alternate
+	if layer.ReferenceOnly {
+		return false
+	}
+	if layer.Alternate {
+		return includeVariants
+	}
+	return true
 }
 
 func makeLayerFilter(ids []string) map[string]bool {

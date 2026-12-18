@@ -16,13 +16,14 @@ import (
 // explodedLayer caches a pre-rasterized layer bitmap in premultiplied RGBA
 // together with its tight non-transparent pixel bounds for fast sparse sampling.
 type explodedLayer struct {
-	ID       string
-	Name     string
-	Width    int
-	Height   int
-	Pix      []uint8 // Premultiplied RGBA, stride = Width*4
-	Bounds   image.Rectangle
-	NZPixels int
+	ID          string
+	Name        string
+	Width       int
+	Height      int
+	Pix         []uint8 // Premultiplied RGBA, stride = Width*4
+	Bounds      image.Rectangle
+	NZPixels    int
+	IsAlternate bool
 }
 
 type explodeEval struct {
@@ -36,17 +37,19 @@ type explodeEval struct {
 }
 
 type cardTransform struct {
-	cx, cy     float64
-	wCard      float64
-	hCard      float64
-	shearY     float64
-	persp      float64
-	waveGlow   float64
-	frameAlpha float64
-	shadowDX   float64
-	shadowDY   float64
-	minX, maxX int
-	minY, maxY int
+	cx, cy      float64
+	wCard       float64
+	hCard       float64
+	shearY      float64
+	persp       float64
+	waveGlow    float64
+	frameAlpha  float64
+	opacityMul  float32
+	isAlternate bool
+	shadowDX    float64
+	shadowDY    float64
+	minX, maxX  int
+	minY, maxY  int
 }
 
 // evaluateExplode computes the smooth 2.5D explode choreography parameters at timeMS.
@@ -213,7 +216,7 @@ func (e *PlaybackEngine) ensureExplodeCache(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !layerAllowed(layer, e.layerFilter) {
+		if !layerAllowedWithVariants(layer, e.layerFilter, e.tl.IncludeVariants) {
 			continue
 		}
 		img, err := pilot.RenderAtScale(ctx, e.finalRev, "full", layer.ID, e.scale)
@@ -225,13 +228,14 @@ func (e *PlaybackEngine) ensureExplodeCache(ctx context.Context) error {
 			continue
 		}
 		layers = append(layers, explodedLayer{
-			ID:       layer.ID,
-			Name:     layer.Name,
-			Width:    img.Bounds().Dx(),
-			Height:   img.Bounds().Dy(),
-			Pix:      pix,
-			Bounds:   bounds,
-			NZPixels: nz,
+			ID:          layer.ID,
+			Name:        layer.Name,
+			Width:       img.Bounds().Dx(),
+			Height:      img.Bounds().Dy(),
+			Pix:         pix,
+			Bounds:      bounds,
+			NZPixels:    nz,
+			IsAlternate: layer.Alternate,
 		})
 	}
 
@@ -277,6 +281,9 @@ func coalesceExplodedLayers(layers []explodedLayer, maxLayers int) []explodedLay
 			mass := float64(a.nz+b.nz) / avgTargetNZ
 			countFactor := float64((a.end-a.start)+(b.end-b.start)) / avgTargetCount
 			affinity := layerSemanticAffinity(layers[a.end-1].ID, layers[b.start].ID)
+			if layers[a.end-1].IsAlternate != layers[b.start].IsAlternate {
+				affinity *= 12.0
+			}
 			cost := (mass + 0.35*countFactor) * affinity
 			if cost < bestCost {
 				bestCost = cost
@@ -307,13 +314,14 @@ func coalesceExplodedLayers(layers []explodedLayer, maxLayers int) []explodedLay
 		}
 		nz := countNonZeroAlpha(pix, w, bounds)
 		out[i] = explodedLayer{
-			ID:       first.ID + ".." + last.ID,
-			Name:     first.Name + " + " + last.Name,
-			Width:    w,
-			Height:   h,
-			Pix:      pix,
-			Bounds:   bounds,
-			NZPixels: nz,
+			ID:          first.ID + ".." + last.ID,
+			Name:        first.Name + " + " + last.Name,
+			Width:       w,
+			Height:      h,
+			Pix:         pix,
+			Bounds:      bounds,
+			NZPixels:    nz,
+			IsAlternate: first.IsAlternate,
 		}
 	}
 	return out
@@ -478,6 +486,14 @@ func (e *PlaybackEngine) RenderViewportAt(ctx context.Context, timeMS int64, out
 			return nil, FrameInfo{}, err
 		}
 		out := compositeFittedToViewport(img, outW, outH, matte)
+		if e.tl.Cursor.Active() {
+			srcW := float64(img.Bounds().Dx())
+			srcH := float64(img.Bounds().Dy())
+			vpScale := min(float64(outW)/srcW, float64(outH)/srcH)
+			offX := (float64(outW) - srcW*vpScale) * 0.5
+			offY := (float64(outH) - srcH*vpScale) * 0.5
+			e.overlayPaintingCursor(out, timeMS, vpScale*float64(e.scale), offX, offY)
+		}
 		return out, info, nil
 	}
 
@@ -521,6 +537,30 @@ func (e *PlaybackEngine) explodeFrameInfo(timeMS int64) FrameInfo {
 	}
 }
 
+func smoothstep(edge0, edge1, x float64) float64 {
+	if edge1 <= edge0 {
+		if x >= edge1 {
+			return 1
+		}
+		return 0
+	}
+	t := clampFloat((x-edge0)/(edge1-edge0), 0, 1)
+	return t * t * (3 - 2*t)
+}
+
+func (e *PlaybackEngine) applyAlternateFade(transforms []cardTransform, expand float64) []cardTransform {
+	altOpacity := float32(smoothstep(0.0, 0.22, expand))
+	for i := range transforms {
+		if e.explodeLayers[i].IsAlternate {
+			transforms[i].isAlternate = true
+			transforms[i].opacityMul = altOpacity
+		} else {
+			transforms[i].opacityMul = 1.0
+		}
+	}
+	return transforms
+}
+
 func (e *PlaybackEngine) computeCardTransforms(ev explodeEval, outW, outH int) []cardTransform {
 	n := len(e.explodeLayers)
 	if n == 0 {
@@ -528,9 +568,9 @@ func (e *PlaybackEngine) computeCardTransforms(ev explodeEval, outW, outH int) [
 	}
 	switch e.tl.Explode.ResolvedStyle() {
 	case ExplodeStyleSweep:
-		return e.computeSweepCardTransforms(ev, outW, outH)
+		return e.applyAlternateFade(e.computeSweepCardTransforms(ev, outW, outH), ev.expand)
 	case ExplodeStyleShelf:
-		return e.computeShelfCardTransforms(ev, outW, outH)
+		return e.applyAlternateFade(e.computeShelfCardTransforms(ev, outW, outH), ev.expand)
 	}
 	cfg := e.tl.Explode
 	srcW := float64(e.explodeFinal.Bounds().Dx())
@@ -679,7 +719,7 @@ func (e *PlaybackEngine) computeCardTransforms(ev explodeEval, outW, outH int) [
 
 		transforms[i] = buildCardTransform(cx, cy, wCard, hCard, curShearY, curPersp, waveBump, frameAlpha, shadowDX, shadowDY, shadowPad, outW, outH)
 	}
-	return transforms
+	return e.applyAlternateFade(transforms, ev.expand)
 }
 
 func buildCardTransform(
@@ -841,7 +881,7 @@ func (e *PlaybackEngine) computeSweepCardTransforms(ev explodeEval, outW, outH i
 
 		transforms[i] = buildCardTransform(cx, cy, wCard, hCard, curShearY, curPersp, waveBump, frameAlpha, shadowDX, shadowDY, shadowPad, outW, outH)
 	}
-	return transforms
+	return e.applyAlternateFade(transforms, ev.expand)
 }
 
 // shelfRowCount picks balanced exhibition-wall rows for n layers.
@@ -997,11 +1037,11 @@ func (e *PlaybackEngine) renderExplodeViewport(ctx context.Context, ev explodeEv
 	dst := image.NewNRGBA(image.Rect(0, 0, outW, outH))
 	layers := e.explodeLayers
 
-	// Pre-filter frustum-culled cards once per frame so scanlines skip offscreen cards completely.
+	// Pre-filter frustum-culled and fully transparent alternate cards once per frame.
 	visible := make([]int, 0, len(layers))
 	for i := range layers {
 		tr := &transforms[i]
-		if tr.minX < tr.maxX && tr.minY < tr.maxY && tr.wCard > 0 && tr.hCard > 0 {
+		if tr.minX < tr.maxX && tr.minY < tr.maxY && tr.wCard > 0 && tr.hCard > 0 && tr.opacityMul > 0.001 {
 			visible = append(visible, i)
 		}
 	}
@@ -1078,8 +1118,12 @@ func renderExplodeBand(
 			bMinY := float64(layer.Bounds.Min.Y) - 1.5
 			bMaxY := float64(layer.Bounds.Max.Y) + 0.5
 
+			opMul := tr.opacityMul
+			if opMul <= 0.001 {
+				continue
+			}
 			showFrame := tr.frameAlpha > 0.002
-			fa := float32(tr.frameAlpha)
+			fa := float32(tr.frameAlpha) * opMul
 			wg := float32(tr.waveGlow)
 			layerCount := float64(max(len(layers), 1))
 			tintDensity := float32(min(1.0, 6.0/layerCount))
@@ -1087,13 +1131,20 @@ func renderExplodeBand(
 
 			// Border width in normalized card coordinates (~1.6px).
 			borderU := 1.6 * invW
-			// Crystal-clear bright warm-white cel tint (scaled by layer count so 12-20 sheets stay vibrant)
-			// plus crisp silver-slate -> luminous warm-gold hairline border on wave pass.
+			// Crystal-clear bright warm-white cel tint (scaled by layer count so 12-44+ sheets stay vibrant)
+			// plus crisp silver-slate (or cool-lavender/pearl for swap variants) -> luminous warm-gold hairline border.
 			tintA := (0.014 + 0.028*wg) * tintDensity * fa
 			borderA := (0.44 + 0.46*wg) * fa
-			borderR := (0.55 + (0.96-0.55)*wg) * borderA
-			borderG := (0.60 + (0.78-0.60)*wg) * borderA
-			borderB := (0.67 + (0.42-0.67)*wg) * borderA
+			baseBR, baseBG, baseBB := float32(0.55), float32(0.60), float32(0.67)
+			tintR, tintG, tintB := float32(1.0), float32(0.996), float32(0.985)
+			if tr.isAlternate {
+				baseBR, baseBG, baseBB = 0.62, 0.56, 0.86
+				tintR, tintG, tintB = 0.96, 0.94, 1.0
+				borderA = (0.52 + 0.42*wg) * fa
+			}
+			borderR := (baseBR + (0.96-baseBR)*wg) * borderA
+			borderG := (baseBG + (0.78-baseBG)*wg) * borderA
+			borderB := (baseBB + (0.42-baseBB)*wg) * borderA
 
 			// Downscale supersampling flag: when shrinking > 1.4x, 2x2 box keeps thin lines razor-sharp.
 			useSuper := (srcW*invW > 1.4) || (srcH/tr.hCard > 1.4)
@@ -1164,9 +1215,9 @@ func renderExplodeBand(
 				if showFrame && tintA > 0.0005 {
 					ta := tintA * edgeCov
 					inv := 1 - ta
-					rowBuf[off] = 1.0*ta + rowBuf[off]*inv
-					rowBuf[off+1] = 0.996*ta + rowBuf[off+1]*inv
-					rowBuf[off+2] = 0.985*ta + rowBuf[off+2]*inv
+					rowBuf[off] = tintR*ta + rowBuf[off]*inv
+					rowBuf[off+1] = tintG*ta + rowBuf[off+1]*inv
+					rowBuf[off+2] = tintB*ta + rowBuf[off+2]*inv
 					rowBuf[off+3] = ta + rowBuf[off+3]*inv
 				}
 
@@ -1183,11 +1234,12 @@ func renderExplodeBand(
 						sr, sg, sb, sa = samplePremulBilinear(layer.Pix, layer.Width, layer.Height, sx, sy)
 					}
 					if sa > 0.0005 {
-						if edgeCov < 1 {
-							sr *= edgeCov
-							sg *= edgeCov
-							sb *= edgeCov
-							sa *= edgeCov
+						scaleCov := edgeCov * opMul
+						if scaleCov < 1 {
+							sr *= scaleCov
+							sg *= scaleCov
+							sb *= scaleCov
+							sa *= scaleCov
 						}
 						inv := 1 - sa
 						rowBuf[off] = sr + rowBuf[off]*inv

@@ -209,11 +209,22 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 	}
 	totalFrames := max(1, int(math.Round(float64(durationMS)*float64(fps)/1000.0)))
 
-	// Find the last timestamp where any painting event changes state, so hold frames reuse the rendered buffer.
+	// Find the last timestamp where any painting event, variant pose swap, or cursor fade-out
+	// changes state, so hold frames reuse the rendered buffer only once the frame is truly static.
 	var lastEventEndMS int64
 	for _, ev := range tl.Events {
 		if ev.EndMS > lastEventEndMS {
 			lastEventEndMS = ev.EndMS
+		}
+	}
+	for _, st := range tl.Stages {
+		if st.ID == StageVariants && st.EndMS > lastEventEndMS {
+			lastEventEndMS = st.EndMS
+		}
+	}
+	if tl.Cursor.Active() {
+		if fadeEnd := cursorFadeOutEndMS(tl); fadeEnd > lastEventEndMS {
+			lastEventEndMS = fadeEnd
 		}
 	}
 

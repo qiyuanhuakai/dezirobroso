@@ -389,6 +389,9 @@ func runWorkspace(args []string) error {
 			PaintingTimelineModes         []string             `json:"painting_timeline_modes"`
 			PaintingTimelineExplode       bool                 `json:"painting_timeline_explode"`
 			PaintingTimelineExplodeStyles []string             `json:"painting_timeline_explode_styles"`
+			PaintingTimelineCursor        bool                 `json:"painting_timeline_cursor"`
+			PaintingTimelineCursorStyles  []string             `json:"painting_timeline_cursor_styles"`
+			PaintingTimelineVariants      bool                 `json:"painting_timeline_variants"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion", "edit_path_length", "set_path", "translate_path", "scale_path", "add_shape", "add_layer", "add_marks", "remove_mark", "remove_layer", "set_layer_lock", "set_layer_variant", "set_pressure_stroke", "set_hatch", "set_dry_brush", "reseed", "set_motion_parts", "set_inochi_rig", "clear_inochi_rig"},
 			RequestOperationLimit: workspace.MaxRequestOperations, DeclaredWriteIDLimit: workspace.MaxDeclaredWriteIDs,
@@ -444,6 +447,9 @@ func runWorkspace(args []string) error {
 			PaintingTimelineModes:         []string{timeline.ModeComposed, timeline.ModeRevision, timeline.ModeHistory},
 			PaintingTimelineExplode:       true,
 			PaintingTimelineExplodeStyles: []string{timeline.ExplodeStyleIsometric, timeline.ExplodeStyleHorizontal, timeline.ExplodeStyleCascade, timeline.ExplodeStyleSweep, timeline.ExplodeStyleShelf},
+			PaintingTimelineCursor:        true,
+			PaintingTimelineCursorStyles:  []string{timeline.CursorStyleBrush, timeline.CursorStylePen, timeline.CursorStyleRing},
+			PaintingTimelineVariants:      true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

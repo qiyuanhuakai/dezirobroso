@@ -864,3 +864,45 @@ func TestMeasureOperationAllPrimitives(t *testing.T) {
 		t.Fatalf("expected thin ribbon aspect (%v) >> square aspect (%v)", rm.AspectRatio, sm.AspectRatio)
 	}
 }
+
+func TestEstimateOperationTipAndGuideTip(t *testing.T) {
+	rev := buildAllPrimitivesRevision(t)
+	idx := 0
+	for _, layer := range rev.Layers {
+		for _, mark := range layer.Marks {
+			op := rev.Frozen[idx]
+			idx++
+			m, err := MeasureOperation(mark, op)
+			if err != nil {
+				t.Fatalf("MeasureOperation(%s): %v", mark.ID, err)
+			}
+			for _, style := range []RevealStyle{RevealAuto, RevealStroke, RevealWipe, RevealContour, RevealRadial, RevealFade} {
+				for _, p := range []float64{0.0, 0.35, 0.75, 1.0} {
+					tip := EstimateOperationTip(mark, op, p, style, 0, true, false)
+					if !tip.Valid {
+						t.Fatalf("expected valid tip for %s (style=%q, p=%v)", mark.ID, style, p)
+					}
+					if math.IsNaN(tip.X) || math.IsNaN(tip.Y) || math.IsInf(tip.X, 0) || math.IsInf(tip.Y, 0) || tip.Radius <= 0 {
+						t.Fatalf("invalid tip values for %s (style=%q, p=%v): %+v", mark.ID, style, p, tip)
+					}
+					margin := 16.0
+					if tip.X < float64(m.Bounds.Min.X)-margin || tip.X > float64(m.Bounds.Max.X)+margin ||
+						tip.Y < float64(m.Bounds.Min.Y)-margin || tip.Y > float64(m.Bounds.Max.Y)+margin {
+						t.Fatalf("tip out of bounds for %s (style=%q, p=%v): tip=(%.1f,%.1f) bounds=%v",
+							mark.ID, style, p, tip.X, tip.Y, m.Bounds)
+					}
+				}
+			}
+		}
+	}
+	for i, g := range rev.Brief.Guides {
+		t0 := EstimateGuideTip(g, 0.1)
+		t1 := EstimateGuideTip(g, 0.9)
+		if !t0.Valid || !t1.Valid {
+			t.Fatalf("guide %d returned invalid tip: t0=%+v t1=%+v", i, t0, t1)
+		}
+		if math.Hypot(t1.X-t0.X, t1.Y-t0.Y) < 1.0 {
+			t.Fatalf("guide %d tip did not advance: t0=%+v t1=%+v", i, t0, t1)
+		}
+	}
+}

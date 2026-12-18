@@ -12,14 +12,16 @@ import (
 
 // ComposeOptions configures automatic artistic choreography for a single revision.
 type ComposeOptions struct {
-	RevisionID    string
-	DurationMS    int64
-	IncludeGuides *bool
-	GuideOpacity  float64
-	HoldFinalMS   int64
-	Overlap       float64
-	LayerFilter   []string
-	Explode       *ExplodeConfig
+	RevisionID      string
+	DurationMS      int64
+	IncludeGuides   *bool
+	IncludeVariants bool
+	GuideOpacity    float64
+	HoldFinalMS     int64
+	Overlap         float64
+	LayerFilter     []string
+	Cursor          *CursorConfig
+	Explode         *ExplodeConfig
 	// PhaseTiming optionally pins step lengths and compresses inconspicuous steps.
 	PhaseTiming PhaseTiming
 }
@@ -200,25 +202,30 @@ var composedPhases = []phaseSpec{
 	{id: "shadows", label: "明暗阴影", weight: 0.16},
 	{id: "textures", label: "排线与干刷质感", weight: 0.12},
 	{id: "highlights", label: "高光与氛围点缀", weight: 0.10},
+	{id: StageVariants, label: "差分绘制", weight: 0.10},
 	{id: "reveal", label: "隐藏辅助线与成图展示", weight: 0.06},
 }
 
 type scheduledItem struct {
-	kind       string
-	stageID    string
-	layerID    string
-	layerName  string
-	layerIdx   int
-	markIdx    int
-	markID     string
-	guideIndex *int
-	style      pilot.RevealStyle
-	easing     string
-	complexity float64
-	isPrimary  bool
-	centerX    float64
-	centerY    float64
-	sortOrder  int
+	kind           string
+	stageID        string
+	layerID        string
+	layerName      string
+	layerIdx       int
+	markIdx        int
+	markID         string
+	guideIndex     *int
+	style          pilot.RevealStyle
+	easing         string
+	complexity     float64
+	isPrimary      bool
+	centerX        float64
+	centerY        float64
+	sortOrder      int
+	variantGroup   string
+	variantName    string
+	variantSlotIdx int
+	stageRank      int
 	// inconspicuous marks barely change the picture when revealed (very low opacity).
 	inconspicuous bool
 }
@@ -298,13 +305,34 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 	}
 
 	// Classify all selected marks into artistic phases while preserving compositing independence.
+	variantSlotOrder := make(map[string]int)
+	nextVariantSlot := 0
 	frozenIdx := 0
 	for layerIdx, layer := range rev.Layers {
 		allowed := layerAllowed(layer, filter)
+		isVariantLayer := false
+		if !allowed && opts.IncludeVariants && layer.Alternate && !layer.ReferenceOnly && (len(filter) == 0 || filter[layer.ID]) {
+			isVariantLayer = true
+		}
+		var slotKey string
+		var slotIdx int
+		if isVariantLayer {
+			slotKey = layer.VariantName
+			if slotKey == "" {
+				slotKey = layer.ID
+			}
+			var exists bool
+			slotIdx, exists = variantSlotOrder[slotKey]
+			if !exists {
+				slotIdx = nextVariantSlot
+				variantSlotOrder[slotKey] = slotIdx
+				nextVariantSlot++
+			}
+		}
 		for markIdx, mark := range layer.Marks {
 			op := rev.Frozen[frozenIdx]
 			frozenIdx++
-			if !allowed {
+			if !allowed && !isVariantLayer {
 				continue
 			}
 			metrics, _ := pilot.MeasureOperation(mark, op)
@@ -312,6 +340,37 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 			complexity := markComplexity(mark, op, metrics)
 			cx := float64(metrics.Bounds.Min.X+metrics.Bounds.Max.X) * 0.5
 			cy := float64(metrics.Bounds.Min.Y+metrics.Bounds.Max.Y) * 0.5
+			if isVariantLayer {
+				stageRank := 2
+				switch mark.Stage {
+				case pilot.Lineart:
+					stageRank = 0
+				case pilot.Base:
+					stageRank = 1
+				}
+				buckets[StageVariants] = append(buckets[StageVariants], scheduledItem{
+					kind:           EventMarkDraw,
+					stageID:        StageVariants,
+					layerID:        layer.ID,
+					layerName:      layer.Name,
+					layerIdx:       layerIdx,
+					markIdx:        markIdx,
+					markID:         mark.ID,
+					style:          style,
+					easing:         easing,
+					complexity:     complexity,
+					isPrimary:      mark.Source != "" || metrics.ArcLength >= float64(max(rev.Width, rev.Height))*0.28,
+					centerX:        cx,
+					centerY:        cy,
+					sortOrder:      layerIdx*10000 + markIdx,
+					variantGroup:   layer.VariantGroup,
+					variantName:    slotKey,
+					variantSlotIdx: slotIdx,
+					stageRank:      stageRank,
+					inconspicuous:  markIsInconspicuous(mark, op, timing.CompressOpacity),
+				})
+				continue
+			}
 			buckets[phase] = append(buckets[phase], scheduledItem{
 				kind:       EventMarkDraw,
 				stageID:    phase,
@@ -339,6 +398,23 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		if items := buckets[phaseID]; len(items) > 1 {
 			buckets[phaseID] = orderPhaseItems(phaseID, items)
 		}
+	}
+	if items := buckets[StageVariants]; len(items) > 1 {
+		// Group alternate pose layers cleanly by variant slot (e.g. wave -> fist),
+		// drawing lineart -> base -> shade inside each slot.
+		slices.SortStableFunc(items, func(a, b scheduledItem) int {
+			if a.variantSlotIdx != b.variantSlotIdx {
+				return a.variantSlotIdx - b.variantSlotIdx
+			}
+			if a.stageRank != b.stageRank {
+				return a.stageRank - b.stageRank
+			}
+			if a.layerIdx != b.layerIdx {
+				return a.layerIdx - b.layerIdx
+			}
+			return a.markIdx - b.markIdx
+		})
+		buckets[StageVariants] = items
 	}
 
 	// Build active phase list, resolve pinned step lengths and compressed groups, then allocate
@@ -401,6 +477,7 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		Canvas:          [2]int{rev.Width, rev.Height},
 		TotalDurationMS: totalDuration,
 		IncludeGuides:   includeGuides,
+		IncludeVariants: opts.IncludeVariants,
 		GuideOpacity:    guideOpacity,
 		GuideColor:      DefaultGuideColor,
 		HoldFinalMS:     holdFinal,
@@ -422,25 +499,33 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 
 		items := g.items
 		isGuides := len(g.members) == 1 && g.members[0].id == "guides"
+		isVariants := len(g.members) == 1 && g.members[0].id == StageVariants
 		phaseOverlap := overlap
 		if isGuides || len(items) <= 1 {
 			phaseOverlap = min(phaseOverlap, 0.08)
 		}
 		allowFloor := !isGuides && phaseOverlap > 0
-		scheduled := scheduleItemsRhythmic(items, phaseStart, phaseEnd, phaseOverlap, allowFloor)
+		var scheduled []scheduledWindow
+		if isVariants {
+			scheduled = scheduleVariantSlots(items, phaseStart, phaseEnd, phaseOverlap, allowFloor)
+		} else {
+			scheduled = scheduleItemsRhythmic(items, phaseStart, phaseEnd, phaseOverlap, allowFloor)
+		}
 		for _, sc := range scheduled {
 			ev := TimelineEvent{
-				ID:          nextEventID(g.id),
-				Kind:        sc.item.kind,
-				StageID:     g.id,
-				RevisionID:  rev.ID,
-				LayerID:     sc.item.layerID,
-				MarkID:      sc.item.markID,
-				GuideIndex:  sc.item.guideIndex,
-				StartMS:     sc.startMS,
-				EndMS:       sc.endMS,
-				Easing:      sc.item.easing,
-				RevealStyle: sc.item.style,
+				ID:           nextEventID(g.id),
+				Kind:         sc.item.kind,
+				StageID:      g.id,
+				RevisionID:   rev.ID,
+				LayerID:      sc.item.layerID,
+				VariantGroup: sc.item.variantGroup,
+				VariantName:  sc.item.variantName,
+				MarkID:       sc.item.markID,
+				GuideIndex:   sc.item.guideIndex,
+				StartMS:      sc.startMS,
+				EndMS:        sc.endMS,
+				Easing:       sc.item.easing,
+				RevealStyle:  sc.item.style,
 			}
 			tl.Events = append(tl.Events, ev)
 		}
@@ -485,6 +570,12 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 	// The final hold absorbs any slack left over by pinned phase durations.
 	tl.HoldFinalMS = max(totalDuration-cursorMS-guideHideMS, 0)
 
+	if opts.Cursor != nil {
+		if err := ApplyCursor(&tl, opts.Cursor); err != nil {
+			return Timeline{}, err
+		}
+	}
+
 	if opts.Explode != nil {
 		if err := ApplyExplode(&tl, opts.Explode); err != nil {
 			return Timeline{}, err
@@ -492,6 +583,55 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 	}
 
 	return tl, tl.Validate()
+}
+
+// scheduleVariantSlots splits the variants stage across distinct pose slots (e.g. wave -> fist),
+// reserving a brief pose-showcase hold (~700ms) at the end of each slot before swapping to the next.
+func scheduleVariantSlots(items []scheduledItem, startMS, endMS int64, overlap float64, allowFloor bool) []scheduledWindow {
+	if len(items) == 0 {
+		return nil
+	}
+	type slotBucket struct {
+		items  []scheduledItem
+		weight float64
+	}
+	var slots []slotBucket
+	for _, it := range items {
+		if len(slots) == 0 || slots[len(slots)-1].items[0].variantSlotIdx != it.variantSlotIdx {
+			slots = append(slots, slotBucket{})
+		}
+		b := &slots[len(slots)-1]
+		b.items = append(b.items, it)
+		b.weight += max(it.complexity, 0.7)
+	}
+	totalSpan := max(endMS-startMS, 0)
+	totalWeight := 0.0
+	for _, s := range slots {
+		totalWeight += s.weight
+	}
+	if totalWeight <= 0 {
+		totalWeight = 1
+	}
+
+	out := make([]scheduledWindow, 0, len(items))
+	cursor := startMS
+	for i, s := range slots {
+		var slotEnd int64
+		if i == len(slots)-1 {
+			slotEnd = endMS
+		} else {
+			// Blend equal slot share (35%) with complexity share (65%) so every pose gets screen time.
+			share := 0.35/float64(len(slots)) + 0.65*(s.weight/totalWeight)
+			dur := max(int64(math.Round(float64(totalSpan)*share)), 1)
+			slotEnd = min(endMS, cursor+dur)
+		}
+		slotSpan := max(slotEnd-cursor, 0)
+		poseHold := min(int64(700), slotSpan/4)
+		drawEnd := max(cursor, slotEnd-poseHold)
+		out = append(out, scheduleItemsRhythmic(s.items, cursor, drawEnd, overlap, allowFloor)...)
+		cursor = slotEnd
+	}
+	return out
 }
 
 type scheduledWindow struct {

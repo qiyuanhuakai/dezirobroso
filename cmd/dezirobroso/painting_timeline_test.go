@@ -81,12 +81,17 @@ func TestCapabilitiesIncludesPaintingTimeline(t *testing.T) {
 		PaintingTimelineModes         []string `json:"painting_timeline_modes"`
 		PaintingTimelineExplode       bool     `json:"painting_timeline_explode"`
 		PaintingTimelineExplodeStyles []string `json:"painting_timeline_explode_styles"`
+		PaintingTimelineCursor        bool     `json:"painting_timeline_cursor"`
+		PaintingTimelineCursorStyles  []string `json:"painting_timeline_cursor_styles"`
+		PaintingTimelineVariants      bool     `json:"painting_timeline_variants"`
 	}
 	if err := json.Unmarshal([]byte(out), &capDoc); err != nil {
 		t.Fatalf("parse capabilities: %v", err)
 	}
 	if !capDoc.PaintingTimeline || capDoc.PaintingTimelineFormat != timeline.Format || len(capDoc.PaintingTimelineModes) != 3 ||
-		!capDoc.PaintingTimelineExplode || len(capDoc.PaintingTimelineExplodeStyles) != 5 {
+		!capDoc.PaintingTimelineExplode || len(capDoc.PaintingTimelineExplodeStyles) != 5 ||
+		!capDoc.PaintingTimelineCursor || len(capDoc.PaintingTimelineCursorStyles) != 3 ||
+		!capDoc.PaintingTimelineVariants {
 		t.Fatalf("unexpected painting timeline capabilities: %+v", capDoc)
 	}
 }
@@ -278,7 +283,33 @@ func TestPaintingTimelineGenerateHistoryAndReplayCLI(t *testing.T) {
 		t.Fatalf("expected shelf PNG: %v", err)
 	}
 
+	// 6c. Live cursor & include-variants CLI flags!
+	curTLPath := filepath.Join(outDir, "cursor-timeline.json")
+	if _, err := runCLIForTest(t, "painting-timeline", "generate",
+		"-duration", "3s", "-cursor", "-cursor-style", "pen", "-cursor-scale", "1.2", "-include-variants",
+		"-out", curTLPath, dir); err != nil {
+		t.Fatalf("painting-timeline generate -cursor -include-variants: %v", err)
+	}
+	curTL, err := timeline.LoadTimeline(curTLPath)
+	if err != nil {
+		t.Fatalf("LoadTimeline(cursor): %v", err)
+	}
+	if !curTL.Cursor.Active() || curTL.Cursor.Style != timeline.CursorStylePen || curTL.Cursor.Scale != 1.2 || !curTL.IncludeVariants {
+		t.Fatalf("unexpected cursor/variants timeline config: cursor=%+v variants=%v", curTL.Cursor, curTL.IncludeVariants)
+	}
+	curMidPNG := filepath.Join(outDir, "cursor-mid.png")
+	if _, err := runCLIForTest(t, "painting-replay", "-timeline", curTLPath,
+		"-cursor-style", "ring", "-at", "1s", "-resolution", "720p", "-matte", "#faf4f6", "-out", curMidPNG, dir); err != nil {
+		t.Fatalf("painting-replay -cursor-style ring override: %v", err)
+	}
+	if _, err := os.Stat(curMidPNG); err != nil {
+		t.Fatalf("expected cursor mid PNG: %v", err)
+	}
+
 	// 7. Error handling checks
+	if _, err := runCLIForTest(t, "painting-timeline", "generate", "-cursor", "-cursor-style", "bogus", dir); err == nil || !strings.Contains(err.Error(), "E_SCHEMA") {
+		t.Fatalf("expected E_SCHEMA for bogus -cursor-style, got %v", err)
+	}
 	if _, err := runCLIForTest(t, "painting-timeline", "generate", "-explode", "2s", "-explode-max-layers", "-1", dir); err == nil || !strings.Contains(err.Error(), "E_SCHEMA") {
 		t.Fatalf("expected E_SCHEMA for negative -explode-max-layers, got %v", err)
 	}

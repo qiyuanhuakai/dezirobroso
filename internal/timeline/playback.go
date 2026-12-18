@@ -37,21 +37,31 @@ type indexedMark struct {
 	op       pilot.Operation
 }
 
+type variantSlotWindow struct {
+	startMS      int64
+	endMS        int64
+	variantName  string
+	activeGroups map[string]bool
+	activeLayers map[string]bool
+}
+
 // PlaybackEngine evaluates a Timeline against ProjectData and renders cached progressive frames.
 type PlaybackEngine struct {
-	proj        *ProjectData
-	tl          Timeline
-	opts        PlaybackOptions
-	scale       int
-	layerFilter map[string]bool
-	showGuides  bool
-	guideColor  string
-	guideAlpha  float64
-	finalRev    pilot.Revision
-	guideRev    pilot.Revision
-	revMarks    map[string]map[string]indexedMark
-	revOrder    map[string][]indexedMark
-	session     *pilot.ProgressiveSession
+	proj         *ProjectData
+	tl           Timeline
+	opts         PlaybackOptions
+	scale        int
+	layerFilter  map[string]bool
+	showGuides   bool
+	guideColor   string
+	guideAlpha   float64
+	finalRev     pilot.Revision
+	guideRev     pilot.Revision
+	revMarks     map[string]map[string]indexedMark
+	revOrder     map[string][]indexedMark
+	layerMeta    map[string]pilot.Layer
+	variantSlots []variantSlotWindow
+	session      *pilot.ProgressiveSession
 
 	// Lazy cache for post-painting 2.5D exploded-layer outro (cleared on ResetCache).
 	explodeReady  bool
@@ -115,6 +125,10 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 	}
 
 	filter := makeLayerFilter(opts.LayerFilter)
+	layerMeta := make(map[string]pilot.Layer, len(finalRev.Layers))
+	for _, layer := range finalRev.Layers {
+		layerMeta[layer.ID] = layer
+	}
 	revMarks := make(map[string]map[string]indexedMark, len(proj.Revisions))
 	revOrder := make(map[string][]indexedMark, len(proj.Revisions))
 	for _, rev := range proj.Revisions {
@@ -122,7 +136,7 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 		order := make([]indexedMark, 0, len(rev.Frozen))
 		frozenIdx := 0
 		for lIdx, layer := range rev.Layers {
-			allowed := layerAllowed(layer, filter)
+			allowed := layerAllowedWithVariants(layer, filter, tl.IncludeVariants)
 			for mIdx, mark := range layer.Marks {
 				if frozenIdx >= len(rev.Frozen) {
 					break
@@ -147,21 +161,118 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 		revOrder[rev.ID] = order
 	}
 
+	variantSlots := buildVariantSlotWindows(tl, layerMeta)
+
 	return &PlaybackEngine{
-		proj:        proj,
-		tl:          tl,
-		opts:        opts,
-		scale:       scale,
-		layerFilter: filter,
-		showGuides:  showGuides,
-		guideColor:  guideColor,
-		guideAlpha:  guideAlpha,
-		finalRev:    finalRev,
-		guideRev:    guideRev,
-		revMarks:    revMarks,
-		revOrder:    revOrder,
-		session:     session,
+		proj:         proj,
+		tl:           tl,
+		opts:         opts,
+		scale:        scale,
+		layerFilter:  filter,
+		showGuides:   showGuides,
+		guideColor:   guideColor,
+		guideAlpha:   guideAlpha,
+		finalRev:     finalRev,
+		guideRev:     guideRev,
+		revMarks:     revMarks,
+		revOrder:     revOrder,
+		layerMeta:    layerMeta,
+		variantSlots: variantSlots,
+		session:      session,
 	}, nil
+}
+
+// buildVariantSlotWindows derives deterministic [startMS, endMS) pose-swap windows
+// from the variants stage events so PlaybackEngine cleanly swaps base & alternate layers.
+func buildVariantSlotWindows(tl Timeline, layerMeta map[string]pilot.Layer) []variantSlotWindow {
+	if !tl.IncludeVariants {
+		return nil
+	}
+	var stageEnd int64 = -1
+	for _, st := range tl.Stages {
+		if st.ID == StageVariants {
+			stageEnd = st.EndMS
+			break
+		}
+	}
+	var slots []variantSlotWindow
+	for _, ev := range tl.Events {
+		if ev.StageID != StageVariants {
+			continue
+		}
+		vName := ev.VariantName
+		vGroup := ev.VariantGroup
+		if meta, ok := layerMeta[ev.LayerID]; ok {
+			if vName == "" {
+				vName = meta.VariantName
+			}
+			if vGroup == "" {
+				vGroup = meta.VariantGroup
+			}
+		}
+		if vName == "" {
+			vName = ev.LayerID
+		}
+		if len(slots) == 0 || slots[len(slots)-1].variantName != vName {
+			if len(slots) > 0 {
+				slots[len(slots)-1].endMS = ev.StartMS
+			}
+			slots = append(slots, variantSlotWindow{
+				startMS:      ev.StartMS,
+				endMS:        ev.EndMS,
+				variantName:  vName,
+				activeGroups: make(map[string]bool),
+				activeLayers: make(map[string]bool),
+			})
+		}
+		cur := &slots[len(slots)-1]
+		if ev.EndMS > cur.endMS {
+			cur.endMS = ev.EndMS
+		}
+		if ev.LayerID != "" {
+			cur.activeLayers[ev.LayerID] = true
+		}
+		if vGroup != "" {
+			cur.activeGroups[vGroup] = true
+		}
+	}
+	if len(slots) > 0 && stageEnd > slots[len(slots)-1].endMS {
+		slots[len(slots)-1].endMS = stageEnd
+	}
+	return slots
+}
+
+func (e *PlaybackEngine) activeVariantSlot(timeMS int64) *variantSlotWindow {
+	for i := range e.variantSlots {
+		s := &e.variantSlots[i]
+		if timeMS >= s.startMS && timeMS < s.endMS {
+			return s
+		}
+	}
+	return nil
+}
+
+func (e *PlaybackEngine) layerVisibleAtSlot(layerID string, slot *variantSlotWindow) bool {
+	if !e.tl.IncludeVariants {
+		return true
+	}
+	meta, ok := e.layerMeta[layerID]
+	if !ok {
+		return true
+	}
+	if slot == nil {
+		// Outside the variants stage (including reveal, PaintEndMS, and t=1.0),
+		// hide all alternate pose layers and restore default base layers for exact 0-diff identity.
+		return !meta.Alternate
+	}
+	if meta.Alternate {
+		return slot.activeLayers[layerID]
+	}
+	// Hide default base layer when an alternate in the same VariantGroup is actively showcased.
+	if meta.VariantGroup != "" && slot.activeGroups[meta.VariantGroup] && !slot.activeLayers[layerID] {
+		return false
+	}
+	return true
 }
 
 // Timeline returns a copy of the engine's Timeline.
@@ -359,6 +470,7 @@ func (e *PlaybackEngine) Evaluate(timeMS int64) (pilot.ProgressiveFrame, FrameIn
 
 	// Assemble ProgressiveEntries in exact bottom-to-top document compositing order.
 	refOrder := e.revOrder[activeRevID]
+	activeSlot := e.activeVariantSlot(timeMS)
 	entries := make([]pilot.ProgressiveEntry, 0, len(states))
 	emitted := make(map[string]bool, len(states))
 
@@ -378,7 +490,7 @@ func (e *PlaybackEngine) Evaluate(timeMS int64) (pilot.ProgressiveFrame, FrameIn
 			continue
 		}
 		if mMap, ok := e.revMarks[st.revID]; ok {
-			if im, ok := mMap[markID]; ok {
+			if im, ok := mMap[markID]; ok && e.layerVisibleAtSlot(im.layerID, activeSlot) {
 				extras = append(extras, extraEntry{im: im, state: st})
 			}
 		}
@@ -399,6 +511,9 @@ func (e *PlaybackEngine) Evaluate(timeMS int64) (pilot.ProgressiveFrame, FrameIn
 			extraCursor++
 			entries = e.appendStateEntries(entries, ex.im.mark.ID, ex.state)
 			emitted[ex.im.mark.ID] = true
+		}
+		if !e.layerVisibleAtSlot(refIM.layerID, activeSlot) {
+			continue
 		}
 		if st, ok := states[refIM.mark.ID]; ok && st.active && !emitted[refIM.mark.ID] {
 			entries = e.appendStateEntries(entries, refIM.mark.ID, st)
@@ -522,7 +637,14 @@ func (e *PlaybackEngine) RenderAt(ctx context.Context, timeMS int64) (*image.NRG
 		w, h := e.CanvasSize()
 		return e.RenderViewportAt(ctx, timeMS, w, h, color.NRGBA{})
 	}
-	return e.renderPaintingAt(ctx, timeMS)
+	img, info, err := e.renderPaintingAt(ctx, timeMS)
+	if err != nil {
+		return nil, FrameInfo{}, err
+	}
+	if e.tl.Cursor.Active() {
+		e.overlayPaintingCursor(img, timeMS, float64(e.scale), 0, 0)
+	}
+	return img, info, nil
 }
 
 func (e *PlaybackEngine) renderPaintingAt(ctx context.Context, timeMS int64) (*image.NRGBA, FrameInfo, error) {

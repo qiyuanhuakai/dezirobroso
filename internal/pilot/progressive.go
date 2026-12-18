@@ -67,6 +67,14 @@ type MarkMetrics struct {
 	SubCount    int     // Hatch lines, dry grains, or contours
 }
 
+// StrokeTip describes the instantaneous canvas-space drawing tip position, tangent, and suggested radius.
+type StrokeTip struct {
+	X, Y       float64 // Canvas-space coordinates (before scale)
+	DirX, DirY float64 // Approximate tangent direction (unit vector if known)
+	Radius     float64 // Suggested brush radius in canvas px
+	Valid      bool
+}
+
 const (
 	defaultGuideColor   = "#91a99e"
 	maxCachedMarkBytes  = 128 << 20
@@ -1720,4 +1728,395 @@ func scaleQ16(f float64) uint16 {
 		return 0
 	}
 	return uint16(math.Round(f * 65535))
+}
+
+// EstimateGuideTip computes the instantaneous canvas-space drawing tip for a composition guide.
+func EstimateGuideTip(g Guide, progress float64) StrokeTip {
+	style := RevealContour
+	if g.Stroke > 0 {
+		style = RevealStroke
+	}
+	return EstimateOperationTip(
+		Mark{Stage: Lineart, Path: g.Path, Stroke: g.Stroke},
+		Operation{Path: g.Path, Stroke: g.Stroke},
+		progress,
+		style,
+		0,
+		true,
+		false,
+	)
+}
+
+// EstimateOperationTip computes the instantaneous canvas-space drawing tip position, tangent,
+// and suggested brush radius for any Dezirobroso mark primitive at progress in [0, 1].
+func EstimateOperationTip(
+	mark Mark,
+	op Operation,
+	progress float64,
+	style RevealStyle,
+	wipeAngleDeg float64,
+	autoAngle bool,
+	reverse bool,
+) StrokeTip {
+	p := clamp01(progress)
+	if op.isDryStamp() {
+		return estimateDryTip(op, p, reverse)
+	}
+	useStroke := style == RevealAuto || style == RevealStroke
+	if useStroke {
+		if mark.Hatch != nil && mark.OverridePath == "" && len(op.HatchSlots) > 0 {
+			return estimateHatchTip(op, p, reverse)
+		}
+		if mark.Pressure != nil && mark.OverridePath == "" && mark.Pressure.Available() {
+			return estimatePressureTip(mark, op, p, reverse)
+		}
+		if op.Stroke > 0 {
+			return estimateUniformStrokeTip(op, p, reverse)
+		}
+	}
+	effStyle := style
+	if effStyle == RevealAuto || effStyle == RevealStroke {
+		if mark.Stage == Lineart {
+			effStyle = RevealContour
+		} else {
+			effStyle = RevealWipe
+		}
+	}
+	return estimateFilledShapeTip(op, p, effStyle, wipeAngleDeg, autoAngle, reverse)
+}
+
+func estimateDryTip(op Operation, p float64, reverse bool) StrokeTip {
+	grains := op.DryGrains
+	n := len(grains)
+	if n == 0 {
+		return StrokeTip{}
+	}
+	idx := int(math.Floor(p * float64(n)))
+	if idx >= n {
+		idx = n - 1
+	}
+	if reverse {
+		idx = max(0, n-1-idx)
+	}
+	g := grains[idx]
+	x := float64(g.X) / dryGrid
+	y := float64(g.Y) / dryGrid
+	r := max(2.0, float64(max(g.Radius, max(g.RadiusX, g.RadiusY)))/dryGrid)
+	var dx, dy float64
+	if n > 1 {
+		a := grains[max(0, idx-1)]
+		b := grains[min(n-1, idx+1)]
+		dx = float64(b.X-a.X) / dryGrid
+		dy = float64(b.Y-a.Y) / dryGrid
+		if reverse {
+			dx, dy = -dx, -dy
+		}
+		dx, dy = normalizeVec2(dx, dy)
+	}
+	return StrokeTip{X: x, Y: y, DirX: dx, DirY: dy, Radius: r, Valid: true}
+}
+
+func estimateHatchTip(op Operation, p float64, reverse bool) StrokeTip {
+	lines := strings.Split(op.Path, "\n")
+	n := len(lines)
+	if n == 0 {
+		return StrokeTip{}
+	}
+	f := p * float64(n)
+	full := int(math.Floor(f))
+	frac := f - float64(full)
+	idx := full
+	if idx >= n {
+		idx = n - 1
+		frac = 1.0
+	}
+	if reverse {
+		idx = max(0, n-1-idx)
+	}
+	segs, err := parsePath(lines[idx])
+	if err != nil || len(segs) < 5 || segs[0].kind != "M" {
+		return estimateFilledShapeTip(op, p, RevealContour, 0, true, reverse)
+	}
+	t := float32(clamp01(frac))
+	if reverse {
+		t = 1 - t
+	}
+	// Straight quad: M p0 L p1 L p2 L p3 Z
+	if segs[1].kind == "L" && segs[2].kind == "L" && segs[3].kind == "L" {
+		p0, p1, p2, p3 := segs[0].points[0], segs[1].points[0], segs[2].points[0], segs[3].points[0]
+		a := point{(p0.x + p3.x) * 0.5, (p0.y + p3.y) * 0.5}
+		b := point{(p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5}
+		pt := lerpPoint(a, b, t)
+		dx, dy := float64(b.x-a.x), float64(b.y-a.y)
+		if reverse {
+			dx, dy = -dx, -dy
+		}
+		dx, dy = normalizeVec2(dx, dy)
+		rad := max(1.0, math.Hypot(float64(p3.x-p0.x), float64(p3.y-p0.y))*0.5)
+		return StrokeTip{X: float64(pt.x), Y: float64(pt.y), DirX: dx, DirY: dy, Radius: rad, Valid: true}
+	}
+	// Bowed cubic: M p0 C c1 c2 p1 L p2 C c3 c4 p3 Z
+	if segs[1].kind == "C" && segs[2].kind == "L" && segs[3].kind == "C" {
+		p0 := segs[0].points[0]
+		c1, c2, p1 := segs[1].points[0], segs[1].points[1], segs[1].points[2]
+		p2 := segs[2].points[0]
+		c3, c4, p3 := segs[3].points[0], segs[3].points[1], segs[3].points[2]
+		_, _, _, top, _, _, _ := splitCubic(p0, c1, c2, p1, t)
+		_, _, _, bot, _, _, _ := splitCubic(p2, c3, c4, p3, 1-t)
+		x := float64(top.x+bot.x) * 0.5
+		y := float64(top.y+bot.y) * 0.5
+		dx, dy := float64(p1.x-p0.x), float64(p1.y-p0.y)
+		if reverse {
+			dx, dy = -dx, -dy
+		}
+		dx, dy = normalizeVec2(dx, dy)
+		rad := max(1.0, math.Hypot(float64(top.x-bot.x), float64(top.y-bot.y))*0.5)
+		return StrokeTip{X: x, Y: y, DirX: dx, DirY: dy, Radius: rad, Valid: true}
+	}
+	return estimateFilledShapeTip(op, p, RevealContour, 0, true, reverse)
+}
+
+func estimatePressureTip(mark Mark, op Operation, p float64, reverse bool) StrokeTip {
+	g, err := buildMarkGeom(mark, op)
+	if err != nil || len(g.pressurePoints) == 0 {
+		return StrokeTip{}
+	}
+	pts := g.pressurePoints
+	maxW := mark.Pressure.MaxWidth
+	if len(pts) == 1 || g.pressureTotal <= 1e-6 {
+		return StrokeTip{
+			X:      pts[0][0],
+			Y:      pts[0][1],
+			Radius: max(1.0, pts[0][2]*maxW*0.5),
+			Valid:  true,
+		}
+	}
+	target := p * g.pressureTotal
+	if reverse {
+		target = (1 - p) * g.pressureTotal
+	}
+	for i := 1; i < len(pts); i++ {
+		s0, s1 := g.pressureCumLen[i-1], g.pressureCumLen[i]
+		if target <= s1 || i == len(pts)-1 {
+			segLen := s1 - s0
+			t := 0.0
+			if segLen > 1e-9 {
+				t = clamp01((target - s0) / segLen)
+			}
+			sp := lerpPressure(pts[i-1], pts[i], t)
+			dx, dy := pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]
+			if reverse {
+				dx, dy = -dx, -dy
+			}
+			dx, dy = normalizeVec2(dx, dy)
+			return StrokeTip{
+				X:      sp[0],
+				Y:      sp[1],
+				DirX:   dx,
+				DirY:   dy,
+				Radius: max(1.0, sp[2]*maxW*0.5),
+				Valid:  true,
+			}
+		}
+	}
+	last := pts[len(pts)-1]
+	return StrokeTip{X: last[0], Y: last[1], Radius: max(1.0, last[2]*maxW*0.5), Valid: true}
+}
+
+func estimateUniformStrokeTip(op Operation, p float64, reverse bool) StrokeTip {
+	segments, err := parseContours(op.Path, true)
+	if err != nil {
+		return StrokeTip{}
+	}
+	contours, totalLen := flattenContours(segments)
+	if len(contours) == 0 {
+		return StrokeTip{}
+	}
+	rad := max(1.0, float64(op.Stroke)*0.5)
+	if totalLen <= 1e-6 {
+		for _, c := range contours {
+			if len(c.points) > 0 {
+				return StrokeTip{X: float64(c.points[0].x), Y: float64(c.points[0].y), Radius: rad, Valid: true}
+			}
+		}
+		return StrokeTip{}
+	}
+	target := p * totalLen
+	if reverse {
+		target = (1 - p) * totalLen
+	}
+	for ci, c := range contours {
+		if len(c.points) == 0 {
+			continue
+		}
+		if target > c.offset+c.length && ci < len(contours)-1 {
+			continue
+		}
+		if len(c.points) == 1 || c.length <= 1e-6 {
+			return StrokeTip{X: float64(c.points[0].x), Y: float64(c.points[0].y), Radius: rad, Valid: true}
+		}
+		local := clamp01((target-c.offset)/c.length) * c.length
+		for i := 1; i < len(c.points); i++ {
+			s0, s1 := c.cumLen[i-1], c.cumLen[i]
+			if local <= s1 || i == len(c.points)-1 {
+				segLen := s1 - s0
+				t := float32(0)
+				if segLen > 1e-9 {
+					t = float32(clamp01((local - s0) / segLen))
+				}
+				u, v := c.points[i-1], c.points[i]
+				pt := lerpPoint(u, v, t)
+				dx, dy := float64(v.x-u.x), float64(v.y-u.y)
+				if reverse {
+					dx, dy = -dx, -dy
+				}
+				dx, dy = normalizeVec2(dx, dy)
+				return StrokeTip{X: float64(pt.x), Y: float64(pt.y), DirX: dx, DirY: dy, Radius: rad, Valid: true}
+			}
+		}
+	}
+	lastC := contours[len(contours)-1]
+	lastP := lastC.points[len(lastC.points)-1]
+	return StrokeTip{X: float64(lastP.x), Y: float64(lastP.y), Radius: rad, Valid: true}
+}
+
+func estimateFilledShapeTip(op Operation, p float64, style RevealStyle, wipeAngleDeg float64, autoAngle, reverse bool) StrokeTip {
+	segments, err := parseContours(op.Path, op.Stroke > 0)
+	if err != nil {
+		return StrokeTip{}
+	}
+	contours, _ := flattenContours(segments)
+	var allPts []point
+	for _, c := range contours {
+		allPts = append(allPts, c.points...)
+	}
+	if len(allPts) == 0 {
+		return StrokeTip{}
+	}
+	var sumX, sumY float64
+	for _, pt := range allPts {
+		sumX += float64(pt.x)
+		sumY += float64(pt.y)
+	}
+	cx := sumX / float64(len(allPts))
+	cy := sumY / float64(len(allPts))
+	bounds := pointsBounds(allPts, 0)
+	minDim := float64(min(max(bounds.Dx(), 1), max(bounds.Dy(), 1)))
+	rad := min(max(minDim*0.10, 2.5), 16.0)
+
+	if style == RevealFade || style == RevealPop {
+		return StrokeTip{X: cx, Y: cy, Radius: rad, Valid: true}
+	}
+	if style == RevealRadial {
+		var maxR float64
+		for _, pt := range allPts {
+			if d := math.Hypot(float64(pt.x)-cx, float64(pt.y)-cy); d > maxR {
+				maxR = d
+			}
+		}
+		rp := p
+		if reverse {
+			rp = 1 - p
+		}
+		angle := -math.Pi*0.25 + rp*math.Pi*1.15
+		dist := rp * maxR * 0.65
+		dx, dy := math.Cos(angle), math.Sin(angle)
+		x := min(max(cx+dx*dist, float64(bounds.Min.X)), float64(bounds.Max.X))
+		y := min(max(cy+dy*dist, float64(bounds.Min.Y)), float64(bounds.Max.Y))
+		return StrokeTip{
+			X:      x,
+			Y:      y,
+			DirX:   dx,
+			DirY:   dy,
+			Radius: rad,
+			Valid:  true,
+		}
+	}
+
+	// RevealWipe or RevealContour: glide cleanly along the moving sweep frontier inside the polygon.
+	var dx, dy float64
+	usePrincipal := style == RevealContour || (autoAngle && sanitizeFloat(wipeAngleDeg) == 0)
+	if usePrincipal {
+		_, angleDeg := pointsPCA(allPts)
+		radAng := angleDeg * math.Pi / 180.0
+		dx, dy = math.Cos(radAng), math.Sin(radAng)
+		if dy < -1e-6 || (math.Abs(dy) <= 1e-6 && dx < 0) {
+			dx, dy = -dx, -dy
+		}
+	} else {
+		radAng := sanitizeFloat(wipeAngleDeg) * math.Pi / 180.0
+		dx, dy = math.Cos(radAng), math.Sin(radAng)
+	}
+	if reverse {
+		dx, dy = -dx, -dy
+	}
+
+	minP, maxP := math.Inf(1), math.Inf(-1)
+	for _, pt := range allPts {
+		proj := float64(pt.x)*dx + float64(pt.y)*dy
+		if proj < minP {
+			minP = proj
+		}
+		if proj > maxP {
+			maxP = proj
+		}
+	}
+	span := maxP - minP
+	if span <= 1e-6 {
+		return StrokeTip{X: cx, Y: cy, DirX: dx, DirY: dy, Radius: rad, Valid: true}
+	}
+	edge := minP + p*span
+	// Intersect polygon edges with line x*dx + y*dy = edge so the brush stays strictly inside the shape.
+	perpX, perpY := -dy, dx
+	perpMin, perpMax := math.Inf(1), math.Inf(-1)
+	hitCount := 0
+	for _, c := range contours {
+		for i := 1; i < len(c.points); i++ {
+			a, b := c.points[i-1], c.points[i]
+			pa := float64(a.x)*dx + float64(a.y)*dy - edge
+			pb := float64(b.x)*dx + float64(b.y)*dy - edge
+			if (pa <= 0 && pb >= 0) || (pa >= 0 && pb <= 0) {
+				denom := pa - pb
+				t := 0.5
+				if math.Abs(denom) > 1e-9 {
+					t = clamp01(pa / denom)
+				}
+				ix := float64(a.x) + t*float64(b.x-a.x)
+				iy := float64(a.y) + t*float64(b.y-a.y)
+				q := ix*perpX + iy*perpY
+				if q < perpMin {
+					perpMin = q
+				}
+				if q > perpMax {
+					perpMax = q
+				}
+				hitCount++
+			}
+		}
+	}
+	var x, y float64
+	if hitCount > 0 {
+		midPerp := 0.5 * (perpMin + perpMax)
+		// Subtle painterly zig-zag sway across wide washes while staying strictly inside the slice.
+		if style == RevealWipe && (perpMax-perpMin) > 24 {
+			midPerp += math.Sin(p*2.5*math.Pi) * (perpMax - perpMin) * 0.16
+		}
+		x = edge*dx + midPerp*perpX
+		y = edge*dy + midPerp*perpY
+	} else {
+		cProj := cx*dx + cy*dy
+		x = cx + (edge-cProj)*dx
+		y = cy + (edge-cProj)*dy
+		x = min(max(x, float64(bounds.Min.X)), float64(bounds.Max.X))
+		y = min(max(y, float64(bounds.Min.Y)), float64(bounds.Max.Y))
+	}
+	return StrokeTip{X: x, Y: y, DirX: dx, DirY: dy, Radius: rad, Valid: true}
+}
+
+func normalizeVec2(dx, dy float64) (float64, float64) {
+	l := math.Hypot(dx, dy)
+	if l <= 1e-9 || math.IsNaN(l) || math.IsInf(l, 0) {
+		return 0, 0
+	}
+	return dx / l, dy / l
 }

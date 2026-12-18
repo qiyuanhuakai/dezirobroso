@@ -12,14 +12,16 @@ import (
 
 // HistoryOptions configures timeline construction from workspace history or revision diffs.
 type HistoryOptions struct {
-	Mode          string
-	FromRevision  string
-	ToRevision    string
-	DurationMS    int64
-	IncludeGuides *bool
-	HoldFinalMS   int64
-	LayerFilter   []string
-	Explode       *ExplodeConfig
+	Mode            string
+	FromRevision    string
+	ToRevision      string
+	DurationMS      int64
+	IncludeGuides   *bool
+	IncludeVariants bool
+	HoldFinalMS     int64
+	LayerFilter     []string
+	Cursor          *CursorConfig
+	Explode         *ExplodeConfig
 }
 
 type revMarkEntry struct {
@@ -352,6 +354,14 @@ func buildHistoryTimeline(proj *ProjectData, opts HistoryOptions) (Timeline, err
 			StartMS: cursorMS,
 			EndMS:   totalDuration,
 		})
+	}
+
+	tl.IncludeVariants = opts.IncludeVariants
+
+	if opts.Cursor != nil {
+		if err := ApplyCursor(&tl, opts.Cursor); err != nil {
+			return Timeline{}, err
+		}
 	}
 
 	if opts.Explode != nil {

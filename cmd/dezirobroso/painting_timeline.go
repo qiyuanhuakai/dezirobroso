@@ -42,11 +42,11 @@ func runPaintingTimeline(args []string) error {
 
 func runPaintingTimelineGenerate(args []string) error {
 	fs := flag.NewFlagSet("painting-timeline generate", flag.ContinueOnError)
-	var mode, revID, fromRev, toRev, layerSpec, out, cuesOut, explodeStyle string
+	var mode, revID, fromRev, toRev, layerSpec, out, cuesOut, explodeStyle, cursorStyle string
 	var duration, holdFinal, explodeDur time.Duration
 	var explodeMaxLayers int
-	var overlap float64
-	var guides, overwrite, explodeReassemble, explodeFrames bool
+	var overlap, cursorScale float64
+	var guides, includeVariants, overwrite, explodeReassemble, explodeFrames, cursorEnabled, cursorTrail bool
 	var phaseFlags phaseFlagValues
 	timeout := 30 * time.Second
 
@@ -58,7 +58,12 @@ func runPaintingTimelineGenerate(args []string) error {
 	fs.DurationVar(&holdFinal, "hold-final", 1500*time.Millisecond, "final reveal hold duration")
 	fs.Float64Var(&overlap, "overlap", timeline.DefaultOverlap, "stroke overlap ratio in [0, 0.5]")
 	fs.BoolVar(&guides, "guides", true, "include construction guides early and hide at reveal")
+	fs.BoolVar(&includeVariants, "include-variants", false, "draw alternate variant/pose layers in a dedicated variants stage and include them in 2.5D explode")
 	fs.StringVar(&layerSpec, "layer", "", "comma-separated layer IDs filter")
+	fs.BoolVar(&cursorEnabled, "cursor", false, "render a live painting brush cursor tracking the active stroke tip")
+	fs.StringVar(&cursorStyle, "cursor-style", timeline.CursorStyleBrush, "brush, pen or ring")
+	fs.Float64Var(&cursorScale, "cursor-scale", timeline.DefaultCursorScale, "cursor size scale in [0.4, 3.0]")
+	fs.BoolVar(&cursorTrail, "cursor-trail", true, "draw a subtle fading pigment trail behind the moving cursor")
 	fs.DurationVar(&explodeDur, "explode", 0, "optional post-painting 2.5D exploded-layer outro duration (e.g. 10s)")
 	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal, cascade, sweep or shelf")
 	fs.BoolVar(&explodeReassemble, "explode-reassemble", true, "reassemble exploded layers back into the finished painting")
@@ -93,6 +98,10 @@ func runPaintingTimelineGenerate(args []string) error {
 		return errors.New("E_SCHEMA: -hold-final must be non-negative")
 	}
 	phaseTiming, err := phaseFlags.timing()
+	if err != nil {
+		return err
+	}
+	cursorCfg, err := buildCursorConfig(cursorEnabled, cursorStyle, cursorScale, cursorTrail)
 	if err != nil {
 		return err
 	}
@@ -134,14 +143,16 @@ func runPaintingTimelineGenerate(args []string) error {
 			return err
 		}
 		tl, err = timeline.Compose(rev, proj.ProjectID, timeline.ComposeOptions{
-			RevisionID:    rev.ID,
-			DurationMS:    duration.Milliseconds(),
-			IncludeGuides: &guidesOpt,
-			HoldFinalMS:   holdMS,
-			Overlap:       ov,
-			LayerFilter:   layers,
-			Explode:       explodeCfg,
-			PhaseTiming:   phaseTiming,
+			RevisionID:      rev.ID,
+			DurationMS:      duration.Milliseconds(),
+			IncludeGuides:   &guidesOpt,
+			IncludeVariants: includeVariants,
+			HoldFinalMS:     holdMS,
+			Overlap:         ov,
+			LayerFilter:     layers,
+			Cursor:          cursorCfg,
+			Explode:         explodeCfg,
+			PhaseTiming:     phaseTiming,
 		})
 		if err != nil {
 			return err
@@ -152,13 +163,15 @@ func runPaintingTimelineGenerate(args []string) error {
 			durMS = duration.Milliseconds()
 		}
 		tl, err = timeline.BuildFromRevisions(proj, timeline.HistoryOptions{
-			FromRevision:  fromRev,
-			ToRevision:    toRev,
-			DurationMS:    durMS,
-			IncludeGuides: &guidesOpt,
-			HoldFinalMS:   holdMS,
-			LayerFilter:   layers,
-			Explode:       explodeCfg,
+			FromRevision:    fromRev,
+			ToRevision:      toRev,
+			DurationMS:      durMS,
+			IncludeGuides:   &guidesOpt,
+			IncludeVariants: includeVariants,
+			HoldFinalMS:     holdMS,
+			LayerFilter:     layers,
+			Cursor:          cursorCfg,
+			Explode:         explodeCfg,
 		})
 		if err != nil {
 			return err
@@ -169,13 +182,15 @@ func runPaintingTimelineGenerate(args []string) error {
 			durMS = duration.Milliseconds()
 		}
 		tl, err = timeline.BuildFromHistory(proj, timeline.HistoryOptions{
-			FromRevision:  fromRev,
-			ToRevision:    toRev,
-			DurationMS:    durMS,
-			IncludeGuides: &guidesOpt,
-			HoldFinalMS:   holdMS,
-			LayerFilter:   layers,
-			Explode:       explodeCfg,
+			FromRevision:    fromRev,
+			ToRevision:      toRev,
+			DurationMS:      durMS,
+			IncludeGuides:   &guidesOpt,
+			IncludeVariants: includeVariants,
+			HoldFinalMS:     holdMS,
+			LayerFilter:     layers,
+			Cursor:          cursorCfg,
+			Explode:         explodeCfg,
 		})
 		if err != nil {
 			return err
@@ -223,10 +238,11 @@ func runPaintingTimelineGenerate(args []string) error {
 
 func runPaintingTimelineHistory(args []string) error {
 	fs := flag.NewFlagSet("painting-timeline history", flag.ContinueOnError)
-	var fromRev, toRev, layerSpec, out, explodeStyle string
+	var fromRev, toRev, layerSpec, out, explodeStyle, cursorStyle string
 	var duration, explodeDur time.Duration
 	var explodeMaxLayers int
-	var raw, guides, overwrite, explodeReassemble, explodeFrames bool
+	var cursorScale float64
+	var raw, guides, includeVariants, overwrite, explodeReassemble, explodeFrames, cursorEnabled, cursorTrail bool
 	timeout := 30 * time.Second
 
 	fs.BoolVar(&raw, "raw", false, "emit raw recorded history journal and revision summary")
@@ -234,7 +250,12 @@ func runPaintingTimelineHistory(args []string) error {
 	fs.StringVar(&toRev, "to", "", "end revision")
 	fs.DurationVar(&duration, "duration", 0, "target timeline duration (0 = auto)")
 	fs.BoolVar(&guides, "guides", true, "include construction guides")
+	fs.BoolVar(&includeVariants, "include-variants", false, "include alternate variant/pose layers in 2.5D explode")
 	fs.StringVar(&layerSpec, "layer", "", "comma-separated layer IDs filter")
+	fs.BoolVar(&cursorEnabled, "cursor", false, "render a live painting brush cursor tracking the active stroke tip")
+	fs.StringVar(&cursorStyle, "cursor-style", timeline.CursorStyleBrush, "brush, pen or ring")
+	fs.Float64Var(&cursorScale, "cursor-scale", timeline.DefaultCursorScale, "cursor size scale in [0.4, 3.0]")
+	fs.BoolVar(&cursorTrail, "cursor-trail", true, "draw a subtle fading pigment trail behind the moving cursor")
 	fs.DurationVar(&explodeDur, "explode", 0, "optional post-painting 2.5D exploded-layer outro duration")
 	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal, cascade, sweep or shelf")
 	fs.BoolVar(&explodeReassemble, "explode-reassemble", true, "reassemble exploded layers back into the finished painting")
@@ -259,6 +280,10 @@ func runPaintingTimelineHistory(args []string) error {
 	visited := visitedFlags(fs)
 	if visited["duration"] && duration < 0 {
 		return errors.New("E_SCHEMA: -duration must be non-negative")
+	}
+	cursorCfg, err := buildCursorConfig(cursorEnabled, cursorStyle, cursorScale, cursorTrail)
+	if err != nil {
+		return err
 	}
 	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames, explodeMaxLayers)
 	if err != nil {
@@ -322,12 +347,14 @@ func runPaintingTimelineHistory(args []string) error {
 
 	guidesOpt := guides
 	tl, err := timeline.BuildFromHistory(proj, timeline.HistoryOptions{
-		FromRevision:  fromRev,
-		ToRevision:    toRev,
-		DurationMS:    duration.Milliseconds(),
-		IncludeGuides: &guidesOpt,
-		LayerFilter:   splitLayerList(layerSpec),
-		Explode:       explodeCfg,
+		FromRevision:    fromRev,
+		ToRevision:      toRev,
+		DurationMS:      duration.Milliseconds(),
+		IncludeGuides:   &guidesOpt,
+		IncludeVariants: includeVariants,
+		LayerFilter:     splitLayerList(layerSpec),
+		Cursor:          cursorCfg,
+		Explode:         explodeCfg,
 	})
 	if err != nil {
 		return err
@@ -352,12 +379,12 @@ func runPaintingTimelineHistory(args []string) error {
 
 func runPaintingReplay(args []string) error {
 	fs := flag.NewFlagSet("painting-replay", flag.ContinueOnError)
-	var mode, timelineFile, revID, fromRev, toRev, layerSpec, resolution, matte, out, explodeStyle string
+	var mode, timelineFile, revID, fromRev, toRev, layerSpec, resolution, matte, out, explodeStyle, cursorStyle string
 	var duration, atTime, explodeDur time.Duration
 	var fps, scale, crf, explodeMaxLayers int
-	var progress, musicGain float64
+	var progress, musicGain, cursorScale float64
 	var music string
-	var guides, overwrite, explodeReassemble, explodeFrames bool
+	var guides, includeVariants, overwrite, explodeReassemble, explodeFrames, cursorEnabled, cursorTrail bool
 	var phaseFlags phaseFlagValues
 	timeout := 5 * time.Minute
 
@@ -368,6 +395,11 @@ func runPaintingReplay(args []string) error {
 	fs.StringVar(&toRev, "to", "", "end revision for revision or history mode")
 	fs.StringVar(&layerSpec, "layer", "", "comma-separated layer IDs filter")
 	fs.BoolVar(&guides, "guides", true, "override construction guide visibility")
+	fs.BoolVar(&includeVariants, "include-variants", false, "draw alternate variant/pose layers in a dedicated variants stage and include them in 2.5D explode")
+	fs.BoolVar(&cursorEnabled, "cursor", false, "render a live painting brush cursor tracking the active stroke tip")
+	fs.StringVar(&cursorStyle, "cursor-style", timeline.CursorStyleBrush, "brush, pen or ring")
+	fs.Float64Var(&cursorScale, "cursor-scale", timeline.DefaultCursorScale, "cursor size scale in [0.4, 3.0]")
+	fs.BoolVar(&cursorTrail, "cursor-trail", true, "draw a subtle fading pigment trail behind the moving cursor")
 	fs.DurationVar(&duration, "duration", 0, "output video duration (0 = use timeline duration)")
 	fs.DurationVar(&explodeDur, "explode", 0, "optional post-painting 2.5D exploded-layer outro duration (e.g. 10s)")
 	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal, cascade, sweep or shelf")
@@ -423,6 +455,10 @@ func runPaintingReplay(args []string) error {
 	if err != nil {
 		return err
 	}
+	cursorCfg, err := buildCursorConfig(cursorEnabled, cursorStyle, cursorScale, cursorTrail)
+	if err != nil {
+		return err
+	}
 	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames, explodeMaxLayers)
 	if err != nil {
 		return err
@@ -447,6 +483,29 @@ func runPaintingReplay(args []string) error {
 		tl, err = timeline.LoadTimeline(timelineFile)
 		if err != nil {
 			return err
+		}
+		if visited["include-variants"] {
+			tl.IncludeVariants = includeVariants
+		}
+		if visited["cursor"] {
+			if err := timeline.ApplyCursor(&tl, cursorCfg); err != nil {
+				return err
+			}
+		} else if tl.Cursor.Active() && (visited["cursor-style"] || visited["cursor-scale"] || visited["cursor-trail"]) {
+			cp := *tl.Cursor
+			if visited["cursor-style"] {
+				cp.Style = cursorStyle
+			}
+			if visited["cursor-scale"] {
+				cp.Scale = cursorScale
+			}
+			if visited["cursor-trail"] {
+				v := cursorTrail
+				cp.ShowTrail = &v
+			}
+			if err := timeline.ApplyCursor(&tl, &cp); err != nil {
+				return err
+			}
 		}
 		if visited["explode"] {
 			if err := timeline.ApplyExplode(&tl, explodeCfg); err != nil {
@@ -486,36 +545,42 @@ func runPaintingReplay(args []string) error {
 				return err
 			}
 			tl, err = timeline.Compose(rev, proj.ProjectID, timeline.ComposeOptions{
-				RevisionID:    rev.ID,
-				DurationMS:    genDurMS,
-				IncludeGuides: guidesOpt,
-				LayerFilter:   layers,
-				Explode:       explodeCfg,
-				PhaseTiming:   phaseTiming,
+				RevisionID:      rev.ID,
+				DurationMS:      genDurMS,
+				IncludeGuides:   guidesOpt,
+				IncludeVariants: includeVariants,
+				LayerFilter:     layers,
+				Cursor:          cursorCfg,
+				Explode:         explodeCfg,
+				PhaseTiming:     phaseTiming,
 			})
 			if err != nil {
 				return err
 			}
 		case timeline.ModeRevision:
 			tl, err = timeline.BuildFromRevisions(proj, timeline.HistoryOptions{
-				FromRevision:  fromRev,
-				ToRevision:    toRev,
-				DurationMS:    genDurMS,
-				IncludeGuides: guidesOpt,
-				LayerFilter:   layers,
-				Explode:       explodeCfg,
+				FromRevision:    fromRev,
+				ToRevision:      toRev,
+				DurationMS:      genDurMS,
+				IncludeGuides:   guidesOpt,
+				IncludeVariants: includeVariants,
+				LayerFilter:     layers,
+				Cursor:          cursorCfg,
+				Explode:         explodeCfg,
 			})
 			if err != nil {
 				return err
 			}
 		case timeline.ModeHistory:
 			tl, err = timeline.BuildFromHistory(proj, timeline.HistoryOptions{
-				FromRevision:  fromRev,
-				ToRevision:    toRev,
-				DurationMS:    genDurMS,
-				IncludeGuides: guidesOpt,
-				LayerFilter:   layers,
-				Explode:       explodeCfg,
+				FromRevision:    fromRev,
+				ToRevision:      toRev,
+				DurationMS:      genDurMS,
+				IncludeGuides:   guidesOpt,
+				IncludeVariants: includeVariants,
+				LayerFilter:     layers,
+				Cursor:          cursorCfg,
+				Explode:         explodeCfg,
 			})
 			if err != nil {
 				return err
@@ -721,7 +786,7 @@ type phaseFlagValues struct {
 	ratio        float64
 }
 
-const phaseFlagUsage = "step ids: guides, structure, lineart, base_fills, shadows, textures, highlights, reveal"
+const phaseFlagUsage = "step ids: guides, structure, lineart, base_fills, shadows, textures, highlights, variants, reveal"
 
 func registerPhaseFlags(fs *flag.FlagSet, v *phaseFlagValues) {
 	fs.Var(&v.durations, "phase-duration", "pin a step length, e.g. -phase-duration lineart=8s -phase-duration highlights=10% (repeatable; "+phaseFlagUsage+")")
@@ -877,6 +942,23 @@ func saveBytesFile(path string, data []byte, overwrite bool) error {
 		return err
 	}
 	return nil
+}
+
+func buildCursorConfig(enabled bool, style string, scale float64, trail bool) (*timeline.CursorConfig, error) {
+	tr := trail
+	cfg := &timeline.CursorConfig{
+		Enabled:   enabled,
+		Style:     style,
+		Scale:     scale,
+		ShowTrail: &tr,
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if !enabled {
+		return nil, nil
+	}
+	return cfg, nil
 }
 
 func buildExplodeConfig(dur time.Duration, style string, reassemble, frames bool, maxLayers int) (*timeline.ExplodeConfig, error) {
