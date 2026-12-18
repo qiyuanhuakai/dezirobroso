@@ -12,15 +12,15 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 - **`composed`（编排回放）**：面向单版成稿的演出式回放。按「构图辅助线 → 焦点优先线稿（脸/眼/发/衣/臂手/道具/背景，连笔近邻流向）→ 底色 → 阴影 → 质感与高光 → 完稿」自适应分配阶段时长，并按笔画长度控制落笔速率；最终合成顺序严格保持自底向上。
 - **`history`（真实历史）**：读取工作区 `init`/`commit`/`restore` 自动记录的 `timeline/history.jsonl`，还原真实的增删改与撤回过程（缺少日志时自动回退到版本差分）。
 - **`revision`（版本演进）**：按 `r001`→`rNNN` 逐版对比展示阶段推进。
-- **2.5D 拆层爆炸（`-explode`）**：完稿后无缝切入全画幅 2.5D 展开，支持五种风格：`isometric` 等轴、`horizontal` 水平扇展、`cascade` 斜向层叠，以及面向多图层大型工程的 **`sweep`（长卷扫视：大卡间距 + 虚拟运镜逐层巡礼，适合 20–100+ 原层）** 与 **`shelf`（多排展墙：15–54+ 层自动分 2–4 排单帧全览）**；另支持 `-explode-max-layers N` 按自底向上连续语义合并为 `≤N` 张卡、`-explode-frames` 纤细赛璐珞卡框与外投影、`-explode-reassemble` 展示后合拢复原。搭配 `-cues-out` 输出确定性阶段与拆层时间点，供 MyGo Render / 宣传片音频对齐。
-- **实时画笔光标（`-cursor`）与差分换图回放（`-include-variants`）**：`-cursor` 沿当前活跃笔尖实时渲染高清抗锯齿画笔指示（`-cursor-style brush|pen|ring`、`-cursor-scale`、`-cursor-trail`），抬笔跳转丝滑且在完稿前平滑淡出归零；`-include-variants` 在高光后插入专属 `variants`（差分绘制）阶段（按 `VariantName` 逐组绘制并自动互斥替换同组默认层），并在 2.5D 拆层中将差分图层以淡紫珍珠色边框作为独立卡展示，完稿与 `t=1.0` 仍严格保持零像素差异。
+- **2.5D 拆层爆炸（`-explode`）**：完稿后无缝切入全画幅 2.5D 展开，支持五种风格：`isometric` 等轴、`horizontal` 水平扇展、`cascade` 斜向层叠，以及面向多图层大型工程的 **`sweep`（长卷扫视：70% 平滑扫视窗口 `0.14..0.84` + 大卡间距与虚拟运镜逐层巡礼，适合 20–100+ 原层）** 与 **`shelf`（多排展墙：15–54+ 层自动分 2–4 排单帧全览）**；另支持 `-explode-max-layers N` 按自底向上连续语义合并为 `≤N` 张卡、`-explode-frames` 纤细赛璐珞卡框与外投影、`-explode-reassemble` 展示后合拢复原。搭配 `-cues-out` 输出确定性阶段与拆层时间点，供 MyGo Render / 宣传片音频对齐。
+- **4×4 超采样实时画笔光标（`-cursor`）与差分换图回放（`-include-variants`）**：`-cursor` 采用 **4×4 超采样（16× MSAA）** 解析 SDF 渲染工作室级画笔指示（`-cursor-style brush|pen|ring`、`-cursor-scale`、`-cursor-trail`），`35ms` 紧凑贴合活跃墨尖（凹多边形自动选取最宽实心区间前沿追踪），完稿前平滑淡出归零保 `t=1.0` 零像素差异；`-include-variants` 在高光后插入专属 `variants`（差分绘制）阶段（按 `VariantName` 互斥切换同组默认层），并在 2.5D 拆层中将差分图层以淡薰衣草珍珠边框作为独立卡展示、合拢时平滑淡出，完稿与 `t=1.0` 仍严格保持零像素差异。
 
 ## 端到端制作流程
 
 1. **按语义部件分层，不要把线稿与填色拆成两个图层**：每个独立部件（如 `bg-sky`、`back-hair`、`garment`、`left-arm`、`head-face`、`eyes`、`front-hair`、`lantern`、`right-arm`）内部同时包含自己的 `base`、`shade`、`lineart` 笔画。时间线引擎会按 `Stage` 解耦落笔顺序，同时在 2.5D 拆层爆炸中保持每个部件完整有质感。
 2. **共享控制点与色线**：填充轮廓与 `PressureStroke`/`Source` 描边共用同一套贝塞尔控制点，避免露白错位；用与色块同色系加深的色线替代纯黑线。
 3. **真实多版本提交与双阶段放大复核**：通过 `init` 与 `preview`/`commit` 推进多版工作区，依次完成「纯线稿门禁（`dezirobroso render -mode lineart -scale 2 PROJECT lineart.png`）→ 成稿门禁（`dezirobroso export -format png -scale 2 -out final.png PROJECT`）」及脸部、双手、道具的 3×–4× 局部放大复核。
-4. **按事件规模匹配时长并生成时间线**：例如约 400–500 条事件的作品推荐 `50s` 绘画 + `10s` 拆层 = `60s`、`overlap 0.18`、温暖纸面底色 `#f7f2e6`、`-scale 2`。可先导出 `painting-timeline.json` 微调节奏，再渲染成片。
+4. **按事件与图层规模匹配时长并生成时间线**：约 400–500 事件的精细作品推荐 `50s` 绘画 + `10s` 拆层 = `60s`（`overlap 0.18`、暖纸底 `#f7f2e6`、`-scale 2`）；**40–60+ 层 / 3,000+ 笔触大型全身工程**推荐给线稿充足时长（如 `-phase-duration structure=22s -phase-duration lineart=22s`，共 `40–44s`）、`sweep` 展演给 **`30–36s`**（70% 纯扫视窗口 `0.14..0.84`，约 `2 层/秒`），全片 **`120–144s`** 并配合 `painting-soundtrack synth` 同步配乐。可先导出 `painting-timeline.json` 微调节奏，再渲染成片。
 5. **严格验收**：抽检关键进度帧确认落笔顺序、遮挡关系与 2.5D 展开清晰度，并验证 `progress=1.0`（或拆层前完稿帧）与 `export -format png` 像素 SHA-256 完全一致。
 
 ## 常见问题与避坑要点
@@ -44,10 +44,12 @@ dezirobroso painting-timeline generate -mode composed -duration 50s -hold-final 
   -explode 10s -explode-style isometric -explode-reassemble=true `
   -out timeline.json -cues-out cues.json PROJECT
 
-# 大型多图层工程（如 40+ 层）使用长卷扫视 sweep 或多排展墙 shelf（可选 -cursor / -include-variants / -explode-max-layers）
-dezirobroso painting-timeline generate -mode composed -duration 52s -hold-final 2s -overlap 0.18 `
-  -cursor -cursor-style brush -include-variants `
-  -explode 16s -explode-style sweep -explode-reassemble=true `
+# 大型多图层工程（如 50+ 层 / 3,000+ 笔触）使用长卷扫视 sweep + 4×4 超采样画笔光标 + 差分换图层（约 120–144s）
+dezirobroso painting-timeline generate -mode composed -duration 108s -hold-final 2s -overlap 0.18 `
+  -phase-duration structure=22s -phase-duration lineart=22s -phase-duration base_fills=14s `
+  -phase-duration shadows=30s -phase-duration highlights=10s -phase-duration variants=8s `
+  -cursor -cursor-style brush -cursor-scale 1.05 -cursor-trail=true -include-variants `
+  -explode 36s -explode-style sweep -explode-reassemble=true `
   -out timeline-sweep.json -cues-out cues.json PROJECT
 dezirobroso painting-timeline generate -mode composed -duration 52s -hold-final 2s `
   -explode 12s -explode-style shelf -explode-max-layers 18 `

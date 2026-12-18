@@ -95,8 +95,9 @@ try {
     if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available) {
         throw 'MCP did not find the bundled CLI, cloth driver and Inochi2D toolkit'
     }
-    if (!$capabilities.engine.painting_timeline -or !$capabilities.engine.painting_timeline_explode) {
-        throw 'MCP did not report painting_timeline and painting_timeline_explode capabilities'
+    if (!$capabilities.engine.painting_timeline -or !$capabilities.engine.painting_timeline_explode -or
+        !$capabilities.engine.painting_timeline_cursor -or !$capabilities.engine.painting_timeline_variants) {
+        throw 'MCP did not report painting_timeline, explode, cursor, and variants capabilities'
     }
     $drawing = Invoke-Tool 'workbench_init_reference_ink' @{
         reference = 'reference.png'; guides = @{ title = '墨线安装测试'; regions = @() }
