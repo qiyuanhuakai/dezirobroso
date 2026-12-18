@@ -8,10 +8,10 @@ Dezirobroso 内置原生**可回放绘画（Replayable Painting）**引擎：无
 
 | 层级 | 模块 | 职责 |
 | --- | --- | --- |
-| 渐进渲染 | `internal/pilot/progressive.go` | 按 `[0, 1]` 进度绘制每条 `Mark` 与 `Guide`（均匀描边、笔压曲线弧长推进、排线逐条、干笔粒子、软边方向扫刷、遮罩裁剪），同时严格保持自底向上的图层合成顺序，并内置二级会话缓存。 |
+| 渐进渲染 | `internal/pilot/progressive.go` | 按 `[0, 1]` 进度绘制每条 `Mark` 与 `Guide`（均匀/虚线描边、圆形与扁头笔压曲线弧长推进、排线逐条、干笔粒子、线性/径向渐变、11 种混合模式、预裁切高斯模糊、程序化质感、多形状交集裁剪与图层离屏合成/`clip_to_below`），同时严格保持自底向上的图层合成顺序，并内置二级会话缓存。 |
 | 历史记录 | `internal/workspace/timeline_history.go` | 在 `Init`、`Commit`、`Restore` 时原子追加 `<project>/timeline/history.jsonl`，不改动 `project.json`、`revisions/` 或像素哈希；尾行损坏时自动修复，缺失时优雅回退到版本链差分。 |
 | 时间线与拆层 | `internal/timeline/` | `painting-timeline.json`（`dezirobroso-painting-timeline-v1`）编排器（焦点优先落笔、连笔近邻流向、自适应阶段配额、长短笔速率分配）、历史/版本构建器、`PlaybackEngine`、全视口 2.5D 拆层爆炸渲染器与流式 RGBA→FFmpeg MP4 导出器。 |
-| 多端入口 | `cmd/dezirobroso/painting_timeline.go`<br>`desktop/mygo/painting_replay.go`<br>`pilot/agent_workbench.py` | CLI 子命令（`painting-timeline`、`painting-replay`）、桌面工作台「绘画回放」面板与本地 MCP 工具集（`workbench_replay_*`）。 |
+| 多端入口 | `cmd/dezirobroso/painting_timeline.go`<br>`desktop/mygo/painting_replay.go`<br>`pilot/agent_workbench.py` | CLI 子命令（`painting-timeline`、`painting-replay`、`painting-soundtrack`）、桌面工作台「绘画回放」面板与本地 MCP 工具（`workbench_replay_timeline`、`workbench_replay_frame`、`workbench_replay_export`、`workbench_soundtrack`）。 |
 
 ### 三种回放模式
 
@@ -69,7 +69,7 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
 dezirobroso painting-soundtrack mux -video showcase.mp4 -audio my-track.mp3 -out showcase-music.mp4 -fade-out 2s -overwrite
 ```
 
-配乐结构：每个绘画阶段一个和弦（pad 渐强 + 起始钟音 + 稀疏琶音），`reveal` 回到主和弦，`explode_start` 上行 riser，`explode_peak` 宽和弦冲击，`explode_reassemble` 下行五声音阶；每一笔还会叠加极轻的笔触噪声（`-brush`，默认增益 0.06 并做了低通，基本不抢音乐）。默认音色偏安静：`-gain 0.55`、`-tempo 56`，实测 `mean_volume` 约 −21 dB。可用 `-style ambient|sketch`、`-key`、`-minor`、`-seed`、`-gain`、`-brush-gain`、`-tempo` 调整；同一时间线 + 同一种子必得同一条配乐。完整用法与验收清单见 [`$dezirobroso-soundtrack`](../skills/dezirobroso-soundtrack/SKILL.md)。
+配乐结构：每个绘画阶段一个和弦（pad 渐强 + 起始钟音 + 稀疏琶音），`reveal` 回到主和弦，`explode_start` 上行 riser，`explode_peak` 宽和弦冲击，`explode_reassemble` 下行五声音阶；每一笔还会叠加极轻的笔触噪声（`-brush`，默认增益 0.06 并做了低通，基本不抢音乐）。默认音色偏安静：`-gain 0.55`、`-tempo 56`，实测 `mean_volume` 约 −21 dB。可用 `-style ambient|sketch`、`-key`、`-minor`、`-seed`、`-gain`、`-brush-gain`、`-tempo` 调整；同一时间线 + 同一种子必得同一条配乐。MCP 中可直接调用 `workbench_soundtrack(action="synth"|"mux", ...)` 或 `workbench_replay_export(..., music=..., music_gain=...)`。完整用法与验收清单见 [`$dezirobroso-soundtrack`](../skills/dezirobroso-soundtrack/SKILL.md)。
 
 ## 手动配置步骤时长与压缩不显眼步骤
 
@@ -114,10 +114,10 @@ dezirobroso painting-timeline generate -mode composed -duration 50s -auto-compre
   - 右侧「阶段」（含 `差分绘制` 与 `拆层爆炸` 一键跳转）、「图层」（自由勾选过滤与重置）与「时间线」（构图辅助线、包含差分换图层、总时长、重叠比例、实时画笔光标开关/风格/拖尾、「画完后拆层爆炸」五种风格/时长/合并层数/合拢复原、载入与保存 `painting-timeline.json`）。
   - 异步独立引擎导出 MP4（支持原画 / 720p / 1080p 预设与随时取消）。
 - **MCP 工具**：
-  - `workbench_replay_timeline`：生成时间线与可选 Cue 表。
-  - `workbench_replay_history`：读取原始历史日志（`raw=True`）或编译历史时间线。
+  - `workbench_replay_timeline`：生成时间线与可选 Cue 表（支持 `mode="composed"|"revision"|"history"`、`raw_history=True` 读取原始历史日志，以及 `phase_durations`、`phase_merges`、`auto_compress`、`cursor`、`include_variants`、`explode` 等参数）。
   - `workbench_replay_frame`：按 `progress` 或 `at` 渲染单帧 PNG（支持 `resolution` 宽屏拆层检查）。
-  - `workbench_replay_export`：导出 MP4 视频。
+  - `workbench_replay_export`：导出 MP4 视频（支持 `music`、`music_gain` 导出时直接混入配乐）。
+  - `workbench_soundtrack`：按时间线合成确定性配乐 WAV（`action="synth"`）或把音频混入已有 MP4（`action="mux"`）。
 - **Agent Skill**：制作完整过程展示视频与规避常见美术/工程问题，使用 [`$dezirobroso-replay`](../skills/dezirobroso-replay/SKILL.md)。
 
 ## 开发与创作中总结的典型问题

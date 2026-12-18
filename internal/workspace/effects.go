@@ -13,12 +13,16 @@ import (
 )
 
 type editEffects struct {
-	shapes        map[string]pilot.Shape
-	layers        []pilot.Layer
-	rig           *pilot.InochiRig
-	motionParts   []pilot.MotionPart
-	fringeLength  int
-	removedLayers map[string]bool
+	shapes          map[string]pilot.Shape
+	layers          []pilot.Layer
+	palette         map[string]string
+	paletteChanged  bool
+	rig             *pilot.InochiRig
+	motionParts     []pilot.MotionPart
+	fringeLength    int
+	removedLayers   map[string]bool
+	reorderedLayers map[string]bool
+	reorderedMarks  map[string]bool
 }
 
 func requestedEffects(ctx context.Context, before pilot.Revision, request Request) (editEffects, error) {
@@ -54,6 +58,28 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 			err = e.rewritePath(op.PartID, scale.Target, before.ID, func(path string) (string, error) {
 				return pilot.ScalePath(path, origin, scale.ScaleX, scale.ScaleY)
 			})
+		case "rotate_path":
+			rot := op.Rotation
+			origin := pilot.PathPoint{X: rot.OriginX, Y: rot.OriginY}
+			err = e.rewritePath(op.PartID, rot.Target, before.ID, func(path string) (string, error) {
+				return pilot.RotatePath(path, origin, rot.Angle)
+			})
+		case "reorder_layer":
+			err = e.reorderLayer(op)
+		case "reorder_mark":
+			err = e.reorderMark(op)
+		case "set_gradient":
+			err = e.setGradient(op)
+		case "set_blend_mode":
+			err = e.setBlendMode(op)
+		case "set_blur":
+			err = e.setBlur(op)
+		case "set_texture":
+			err = e.setTexture(op)
+		case "set_layer_style":
+			err = e.setLayerStyle(op)
+		case "set_palette_color":
+			err = e.setPaletteColor(before.Brief.Palette, op)
 		case "add_shape":
 			err = e.addShape(op)
 		case "set_pressure_stroke":
@@ -84,7 +110,11 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 		}
 	}
 	if e.rig != nil && e.rig != before.Rig {
-		rev, err := before.RebuildDrawing(e.shapes, e.layers)
+		baseForRebuild := before
+		if e.paletteChanged {
+			baseForRebuild.Brief.Palette = e.palette
+		}
+		rev, err := baseForRebuild.RebuildDrawing(e.shapes, e.layers)
 		if err != nil {
 			return editEffects{}, err
 		}
@@ -122,6 +152,178 @@ func (e editEffects) setLayerVariant(op EditOperation) error {
 		}
 	}
 	return fmt.Errorf("E_ID: drawing layer %q does not exist", op.PartID)
+}
+
+func (e editEffects) setLayerStyle(op EditOperation) error {
+	for i := range e.layers {
+		layer := &e.layers[i]
+		if layer.ID == op.PartID && !layer.ReferenceOnly {
+			if layer.Locked {
+				return fmt.Errorf("E_LAYER_LOCKED: layer %q cannot change style", op.PartID)
+			}
+			st := op.LayerStyle
+			if st.BlendMode != nil {
+				layer.BlendMode = *st.BlendMode
+			}
+			if st.Opacity != nil {
+				v := *st.Opacity
+				if v == 65535 {
+					layer.Opacity = nil
+				} else {
+					layer.Opacity = &v
+				}
+			}
+			if st.BlurRadius != nil {
+				layer.BlurRadius = *st.BlurRadius
+			}
+			if st.ClipToBelow != nil {
+				layer.ClipToBelow = *st.ClipToBelow
+			}
+			if st.Texture.Set {
+				layer.Texture = st.Texture.Value.Clone()
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("E_ID: drawing layer %q does not exist", op.PartID)
+}
+
+func (e *editEffects) reorderLayer(op EditOperation) error {
+	srcIdx := slices.IndexFunc(e.layers, func(l pilot.Layer) bool { return l.ID == op.PartID && !l.ReferenceOnly })
+	if srcIdx < 0 {
+		return fmt.Errorf("E_ID: drawing layer %q does not exist", op.PartID)
+	}
+	if e.layers[srcIdx].Locked {
+		return fmt.Errorf("E_LAYER_LOCKED: layer %q cannot be reordered", op.PartID)
+	}
+	afterID := *op.AfterLayerID
+	if afterID != "" && !slices.ContainsFunc(e.layers, func(l pilot.Layer) bool { return l.ID == afterID }) {
+		return fmt.Errorf("E_ID: target layer %q does not exist", afterID)
+	}
+	moved := e.layers[srcIdx]
+	e.layers = slices.Delete(e.layers, srcIdx, srcIdx+1)
+	insertIdx := 0
+	if afterID != "" {
+		insertIdx = slices.IndexFunc(e.layers, func(l pilot.Layer) bool { return l.ID == afterID }) + 1
+	}
+	e.layers = slices.Insert(e.layers, insertIdx, moved)
+	if insertIdx != srcIdx {
+		if e.reorderedLayers == nil {
+			e.reorderedLayers = make(map[string]bool)
+		}
+		e.reorderedLayers[op.PartID] = true
+	}
+	return nil
+}
+
+func (e *editEffects) reorderMark(op EditOperation) error {
+	srcLayerIdx, srcMarkIdx := -1, -1
+	for i := range e.layers {
+		if e.layers[i].ReferenceOnly {
+			continue
+		}
+		if j := slices.IndexFunc(e.layers[i].Marks, func(m pilot.Mark) bool { return m.ID == op.PartID }); j >= 0 {
+			srcLayerIdx, srcMarkIdx = i, j
+			break
+		}
+	}
+	if srcLayerIdx < 0 {
+		return fmt.Errorf("E_ID: paint operation %q does not exist", op.PartID)
+	}
+	if e.layers[srcLayerIdx].Locked {
+		return fmt.Errorf("E_LAYER_LOCKED: layer %q protects paint %q", e.layers[srcLayerIdx].ID, op.PartID)
+	}
+	dstLayerIdx := slices.IndexFunc(e.layers, func(l pilot.Layer) bool { return l.ID == op.TargetLayerID && !l.ReferenceOnly })
+	if dstLayerIdx < 0 {
+		return fmt.Errorf("E_ID: drawing layer %q does not exist", op.TargetLayerID)
+	}
+	if e.layers[dstLayerIdx].Locked {
+		return fmt.Errorf("E_LAYER_LOCKED: layer %q cannot accept reordered paint", op.TargetLayerID)
+	}
+	afterID := *op.AfterMarkID
+	if afterID != "" && !slices.ContainsFunc(e.layers[dstLayerIdx].Marks, func(m pilot.Mark) bool { return m.ID == afterID }) {
+		return fmt.Errorf("E_ID: anchor mark %q does not exist in layer %q", afterID, op.TargetLayerID)
+	}
+	moved := e.layers[srcLayerIdx].Marks[srcMarkIdx]
+	e.layers[srcLayerIdx].Marks = slices.Delete(e.layers[srcLayerIdx].Marks, srcMarkIdx, srcMarkIdx+1)
+	insertIdx := 0
+	if afterID != "" {
+		insertIdx = slices.IndexFunc(e.layers[dstLayerIdx].Marks, func(m pilot.Mark) bool { return m.ID == afterID }) + 1
+	}
+	e.layers[dstLayerIdx].Marks = slices.Insert(e.layers[dstLayerIdx].Marks, insertIdx, moved)
+	if srcLayerIdx != dstLayerIdx || insertIdx != srcMarkIdx {
+		if e.reorderedMarks == nil {
+			e.reorderedMarks = make(map[string]bool)
+		}
+		e.reorderedMarks[op.PartID] = true
+	}
+	return nil
+}
+
+func (e editEffects) findEditablePaint(id string) (*pilot.Layer, *pilot.Mark, error) {
+	for i := range e.layers {
+		layer := &e.layers[i]
+		if layer.ReferenceOnly {
+			continue
+		}
+		for j := range layer.Marks {
+			if layer.Marks[j].ID == id {
+				if layer.Locked {
+					return nil, nil, fmt.Errorf("E_LAYER_LOCKED: layer %q protects paint %q", layer.ID, id)
+				}
+				return layer, &layer.Marks[j], nil
+			}
+		}
+	}
+	return nil, nil, fmt.Errorf("E_ID: paint operation %q does not exist", id)
+}
+
+func (e editEffects) setGradient(op EditOperation) error {
+	_, mark, err := e.findEditablePaint(op.PartID)
+	if err != nil {
+		return err
+	}
+	mark.Gradient = op.Gradient.Value.Clone()
+	return nil
+}
+
+func (e editEffects) setBlendMode(op EditOperation) error {
+	_, mark, err := e.findEditablePaint(op.PartID)
+	if err != nil {
+		return err
+	}
+	mark.BlendMode = *op.BlendMode
+	return nil
+}
+
+func (e editEffects) setBlur(op EditOperation) error {
+	_, mark, err := e.findEditablePaint(op.PartID)
+	if err != nil {
+		return err
+	}
+	mark.BlurRadius = *op.BlurRadius
+	return nil
+}
+
+func (e editEffects) setTexture(op EditOperation) error {
+	_, mark, err := e.findEditablePaint(op.PartID)
+	if err != nil {
+		return err
+	}
+	mark.Texture = op.Texture.Value.Clone()
+	return nil
+}
+
+func (e *editEffects) setPaletteColor(basePalette map[string]string, op EditOperation) error {
+	if !e.paletteChanged {
+		e.palette = maps.Clone(basePalette)
+		if e.palette == nil {
+			e.palette = make(map[string]string)
+		}
+		e.paletteChanged = true
+	}
+	e.palette[op.PartID] = op.hexColor()
+	return nil
 }
 
 func (e *editEffects) removeLayer(id string) error {
@@ -404,9 +606,16 @@ func (e *editEffects) addLayer(op EditOperation) error {
 	if err := reserveMarkIDs(used, op.Layer.Marks); err != nil {
 		return err
 	}
+	var layerOpacity *uint16
+	if op.Layer.Opacity != nil && *op.Layer.Opacity != 65535 {
+		v := *op.Layer.Opacity
+		layerOpacity = &v
+	}
 	e.layers = slices.Insert(e.layers, at+1, pilot.Layer{
 		ID: op.PartID, Name: op.Layer.Name, Locked: op.Layer.Locked,
 		Alternate: op.Layer.Alternate, VariantGroup: op.Layer.VariantGroup, VariantName: op.Layer.VariantName,
+		BlendMode: op.Layer.BlendMode, Opacity: layerOpacity, BlurRadius: op.Layer.BlurRadius,
+		ClipToBelow: op.Layer.ClipToBelow, Texture: op.Layer.Texture.Clone(),
 		Marks: slices.Clone(op.Layer.Marks),
 	})
 	return nil
@@ -483,11 +692,27 @@ func (v *WriteScopeViolation) Error() string {
 // auditCandidate checks the entire snapshot against the requested source
 // changes. It never runs a generator. Issued preview records bind the exact
 // output of the fringe generator to its versioned request.
+func layerStyleEqual(a, b pilot.Layer) bool {
+	opA, opB := uint16(65535), uint16(65535)
+	if a.Opacity != nil {
+		opA = *a.Opacity
+	}
+	if b.Opacity != nil {
+		opB = *b.Opacity
+	}
+	return a.BlendMode == b.BlendMode && opA == opB && a.BlurRadius == b.BlurRadius &&
+		a.ClipToBelow == b.ClipToBelow && a.Texture.Equal(b.Texture)
+}
+
 func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, effects editEffects) (transition, error) {
 	t := transition{writes: make([]string, 0)}
+	wantBrief := before.Brief
+	if effects.paletteChanged {
+		wantBrief.Palette = effects.palette
+	}
 	if after.ID != revisionID(req.BaseRevision+1) || after.Parent != before.ID ||
 		after.Width != before.Width || after.Height != before.Height || after.Profile != before.Profile ||
-		!reflect.DeepEqual(after.Brief, before.Brief) || len(after.Shapes) != len(effects.shapes) ||
+		!reflect.DeepEqual(after.Brief, wantBrief) || len(after.Shapes) != len(effects.shapes) ||
 		!reflect.DeepEqual(after.Rig, effects.rig) || !reflect.DeepEqual(after.Layers, effects.layers) || !reflect.DeepEqual(after.MotionParts, effects.motionParts) {
 		return t, errors.New("E_WRITE_SCOPE: candidate changes metadata or drawing structure outside the request")
 	}
@@ -531,14 +756,34 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 			t.writes = append(t.writes, id)
 		}
 	}
+	if effects.paletteChanged {
+		tokens := make(map[string]bool, len(before.Brief.Palette)+len(after.Brief.Palette))
+		for k := range before.Brief.Palette {
+			tokens[k] = true
+		}
+		for k := range after.Brief.Palette {
+			tokens[k] = true
+		}
+		for _, tok := range slices.Sorted(maps.Keys(tokens)) {
+			if before.Brief.Palette[tok] != after.Brief.Palette[tok] {
+				t.writes = append(t.writes, "palette:"+tok)
+				if summary.Request == "" {
+					summary.Request = "edit palette"
+				}
+			}
+		}
+	}
 	oldLayers := make(map[string]pilot.Layer, len(before.Layers))
+	oldLayerOrder := make([]string, 0, len(before.Layers))
 	oldOperations := make(map[string]pilot.Operation, len(before.Frozen))
 	oldPaint := make(map[string]pilot.Mark, len(before.Frozen))
 	oldOwners := make(map[string]string, len(before.Frozen))
 	newLayers := make(map[string]bool, len(after.Layers))
+	newLayerOrder := make([]string, 0, len(after.Layers))
 	retainedMarks := make(map[string]bool, len(after.Frozen))
 	for _, layer := range before.Layers {
 		oldLayers[layer.ID] = layer
+		oldLayerOrder = append(oldLayerOrder, layer.ID)
 		for _, mark := range layer.Marks {
 			oldPaint[mark.ID] = mark
 			oldOwners[mark.ID] = layer.ID
@@ -550,20 +795,31 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 	index := 0
 	for _, layer := range after.Layers {
 		newLayers[layer.ID] = true
+		newLayerOrder = append(newLayerOrder, layer.ID)
 		oldLayer, existed := oldLayers[layer.ID]
 		if !existed {
 			summary.AddedLayers = append(summary.AddedLayers, layer.ID)
 			t.writes = append(t.writes, layer.ID)
-		} else if oldLayer.Locked != layer.Locked {
-			summary.Request = "edit layer locks"
-			t.writes = append(t.writes, layer.ID)
-		} else if oldLayer.Alternate != layer.Alternate || oldLayer.VariantGroup != layer.VariantGroup || oldLayer.VariantName != layer.VariantName {
-			summary.Request = "edit layer variants"
-			t.writes = append(t.writes, layer.ID)
-		} else if effects.removedLayers[layer.ID] || !slices.EqualFunc(oldLayer.Marks, layer.Marks,
-			func(a, b pilot.Mark) bool { return a.ID == b.ID }) {
-			summary.Request = "edit drawing geometry"
-			t.writes = append(t.writes, layer.ID)
+		} else {
+			if oldLayer.Locked && !layerStyleEqual(oldLayer, layer) {
+				return t, fmt.Errorf("E_LAYER_LOCKED: layer %q cannot change style", layer.ID)
+			}
+			if oldLayer.Locked != layer.Locked {
+				summary.Request = "edit layer locks"
+				t.writes = append(t.writes, layer.ID)
+			} else if oldLayer.Alternate != layer.Alternate || oldLayer.VariantGroup != layer.VariantGroup || oldLayer.VariantName != layer.VariantName {
+				summary.Request = "edit layer variants"
+				t.writes = append(t.writes, layer.ID)
+			} else if !layerStyleEqual(oldLayer, layer) {
+				if summary.Request == "" {
+					summary.Request = "edit layer style"
+				}
+				t.writes = append(t.writes, layer.ID)
+			} else if effects.removedLayers[layer.ID] || !slices.EqualFunc(oldLayer.Marks, layer.Marks,
+				func(a, b pilot.Mark) bool { return a.ID == b.ID }) {
+				summary.Request = "edit drawing geometry"
+				t.writes = append(t.writes, layer.ID)
+			}
 		}
 		for _, mark := range layer.Marks {
 			retainedMarks[mark.ID] = true
@@ -576,7 +832,7 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 				})) {
 				return t, fmt.Errorf("E_LAYER_LOCKED: layer %q protects paint %q", layer.ID, mark.ID)
 			}
-			if (!oldOp.Equal(op) || oldOwners[mark.ID] != layer.ID) && !slices.Contains(t.writes, mark.ID) {
+			if (!oldOp.Equal(op) || oldOwners[mark.ID] != layer.ID || effects.reorderedMarks[mark.ID]) && !slices.Contains(t.writes, mark.ID) {
 				t.writes = append(t.writes, mark.ID)
 			}
 			if existed {
@@ -594,13 +850,21 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 					summary.DryIDs = append(summary.DryIDs, mark.ID)
 				}
 				if widthChanged || (stretched && mark.DependsOnFringe()) || oldOp.Path != op.Path || oldOp.ClipPath != op.ClipPath ||
-					!slices.Equal(oldOp.OcclusionPaths, op.OcclusionPaths) ||
+					!slices.Equal(oldOp.ClipPaths, op.ClipPaths) || !slices.Equal(oldOp.OcclusionPaths, op.OcclusionPaths) ||
 					oldOp.PressureBinding != op.PressureBinding || oldOp.HatchBinding != op.HatchBinding || oldOp.DryBinding != op.DryBinding {
 					summary.Recomputed = append(summary.Recomputed, mark.ID)
 				}
 			}
 			index++
 		}
+	}
+	if !slices.Equal(oldLayerOrder, newLayerOrder) {
+		for _, id := range slices.Sorted(maps.Keys(effects.reorderedLayers)) {
+			if !slices.Contains(t.writes, id) {
+				t.writes = append(t.writes, id)
+			}
+		}
+		summary.Request = "edit drawing geometry"
 	}
 	for _, layer := range before.Layers {
 		if !newLayers[layer.ID] {

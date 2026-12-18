@@ -33,6 +33,9 @@ type PSDLayerInfo struct {
 	FileID      uint32           `json:"lyid"`
 	Bounds      [4]int           `json:"document_xywh"`
 	Transparent bool             `json:"fully_transparent,omitempty"`
+	BlendMode   string           `json:"blend_mode,omitempty"`
+	Opacity     *uint8           `json:"opacity,omitempty"`
+	ClipToBelow bool             `json:"clip_to_below,omitempty"`
 	MarkIDs     []string         `json:"mark_ids,omitempty"`
 	DynamicClip *PSDMotionClip   `json:"dynamic_clip,omitempty"`
 	Alpha       *PSDAlphaSupport `json:"alpha_support,omitempty"`
@@ -129,7 +132,7 @@ func WritePSDAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 			}
 			active, firstLayer = group, len(doc.report.Layers)
 		}
-		full, err := renderDrawingAtScale(ctx, rev, "full", scale, func(item Layer, _ int) bool { return item.ID == layer.ID })
+		full, err := renderLayerIsolatedAtScale(ctx, rev, layer.ID, scale)
 		if err != nil {
 			return PSDReport{}, err
 		}
@@ -137,7 +140,20 @@ func WritePSDAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 		if name == "" {
 			name = layer.ID
 		}
-		info := PSDLayerInfo{Hidden: layer.Alternate, LayerID: layer.ID, Name: name, FileID: psdFileID("drawing-layer", layer.ID)}
+		info := PSDLayerInfo{
+			Hidden:      layer.Alternate,
+			LayerID:     layer.ID,
+			Name:        name,
+			FileID:      psdFileID("drawing-layer", layer.ID),
+			ClipToBelow: layer.ClipToBelow,
+		}
+		if !isNormalBlend(layer.BlendMode) {
+			info.BlendMode = layer.BlendMode
+		}
+		if opQ16 := layer.opacity(); opQ16 != 65535 {
+			op8 := uint8((uint32(opQ16)*255 + 32767) / 65535)
+			info.Opacity = &op8
+		}
 		if err := doc.add(ctx, layer.ID, info, full, alphaBounds(full)); err != nil {
 			return PSDReport{}, err
 		}
@@ -187,7 +203,11 @@ func (doc *psdDocument) add(ctx context.Context, id string, info PSDLayerInfo, f
 		channelSizes[channel] = 2 + dataSize
 		totalChannelSize += channelSizes[channel]
 	}
-	layer.record = psdLayerRecord(bounds, info.Name, info.FileID, channelSizes, psdPaintLayer, info.Hidden)
+	opacity := byte(255)
+	if info.Opacity != nil {
+		opacity = *info.Opacity
+	}
+	layer.record = psdLayerRecord(bounds, info.Name, info.FileID, channelSizes, psdPaintLayer, info.Hidden, info.BlendMode, opacity, info.ClipToBelow)
 	if needsRaw {
 		layer.pixels = image.NewNRGBA(bounds)
 		draw.Draw(layer.pixels, bounds, full, bounds.Min, draw.Src)
@@ -221,7 +241,7 @@ func (doc *psdDocument) addSection(objectID, name string, fileID uint32, kind ps
 	// Empty channels consist of their two-byte compression selector only.
 	const channelBytes = 2
 	empty := image.Rectangle{}
-	record := psdLayerRecord(empty, name, fileID, [4]int{channelBytes, channelBytes, channelBytes, channelBytes}, kind, false)
+	record := psdLayerRecord(empty, name, fileID, [4]int{channelBytes, channelBytes, channelBytes, channelBytes}, kind, false, "", 255, false)
 	return doc.addRecord(objectID, fileID, psdLayer{pixels: image.NewNRGBA(empty), record: record}, 4*channelBytes)
 }
 
@@ -307,7 +327,7 @@ func psdResources() []byte {
 	return append(resource, psdSRGB...) // embedded profile has even length
 }
 
-func psdLayerRecord(r image.Rectangle, name string, fileID uint32, channelSizes [4]int, section psdSectionKind, hidden bool) []byte {
+func psdLayerRecord(r image.Rectangle, name string, fileID uint32, channelSizes [4]int, section psdSectionKind, hidden bool, blendMode string, opacity byte, clipToBelow bool) []byte {
 	be := binary.BigEndian
 	var record []byte
 	for _, edge := range []int{r.Min.Y, r.Min.X, r.Max.Y, r.Max.X} {
@@ -318,7 +338,12 @@ func psdLayerRecord(r image.Rectangle, name string, fileID uint32, channelSizes 
 		record = be.AppendUint16(record, channel)
 		record = be.AppendUint32(record, uint32(channelSizes[index]))
 	}
-	record = append(record, "8BIMnorm"...)
+	blendKey := "norm"
+	if section == psdPaintLayer {
+		blendKey = psdBlendKey(blendMode)
+	}
+	record = append(record, "8BIM"...)
+	record = append(record, blendKey...)
 	flags := byte(0)
 	if hidden {
 		flags |= 2
@@ -326,7 +351,11 @@ func psdLayerRecord(r image.Rectangle, name string, fileID uint32, channelSizes 
 	if section != psdPaintLayer {
 		flags = 0x18 // Flag validity and pixel data irrelevant for a section record.
 	}
-	record = append(record, 255, 0, flags, 0) // opacity, clipping, flags, filler
+	clipping := byte(0)
+	if section == psdPaintLayer && clipToBelow {
+		clipping = 1
+	}
+	record = append(record, opacity, clipping, flags, 0) // opacity, clipping, flags, filler
 
 	extra := make([]byte, 8) // no layer mask or blend ranges
 	legacy := fmt.Sprintf("Layer %08x", fileID)

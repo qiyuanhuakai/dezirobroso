@@ -9,7 +9,7 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 
 ## 三种回放模式与 2.5D 拆层尾声
 
-- **`composed`（编排回放）**：面向单版成稿的演出式回放。按「构图辅助线 → 焦点优先线稿（脸/眼/发/衣/臂手/道具/背景，连笔近邻流向）→ 底色 → 阴影 → 质感与高光 → 完稿」自适应分配阶段时长，并按笔画长度控制落笔速率；最终合成顺序严格保持自底向上。
+- **`composed`（编排回放）**：面向单版成稿的演出式回放。按「构图辅助线 → 焦点优先线稿（脸/眼/发/衣/臂手/道具/背景，连笔近邻流向）→ 底色 → 阴影 → 质感与高光 → 完稿」自适应分配阶段时长，并按笔画长度控制落笔速率；最终合成顺序严格保持自底向上，原生支持 v0.4.0 线性/径向渐变、11 种混合模式、图层离屏合成（`opacity_q16` / `clip_to_below` / `blur_radius_px` / `texture`）、笔画预裁切高斯模糊、扁头压感笔与多裁剪，保证完稿 `t=1.0` 与 `export -format png` 逐像素一致。
 - **`history`（真实历史）**：读取工作区 `init`/`commit`/`restore` 自动记录的 `timeline/history.jsonl`，还原真实的增删改与撤回过程（缺少日志时自动回退到版本差分）。
 - **`revision`（版本演进）**：按 `r001`→`rNNN` 逐版对比展示阶段推进。
 - **2.5D 拆层爆炸（`-explode`）**：完稿后无缝切入全画幅 2.5D 展开，支持五种风格：`isometric` 等轴、`horizontal` 水平扇展、`cascade` 斜向层叠，以及面向多图层大型工程的 **`sweep`（长卷扫视：70% 平滑扫视窗口 `0.14..0.84` + 大卡间距与虚拟运镜逐层巡礼，适合 20–100+ 原层）** 与 **`shelf`（多排展墙：15–54+ 层自动分 2–4 排单帧全览）**；另支持 `-explode-max-layers N` 按自底向上连续语义合并为 `≤N` 张卡、`-explode-frames` 纤细赛璐珞卡框与外投影、`-explode-reassemble` 展示后合拢复原。搭配 `-cues-out` 输出确定性阶段与拆层时间点，供 MyGo Render / 宣传片音频对齐。
@@ -77,5 +77,5 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
   -matte '#f7f2e6' -crf 16 -music music.wav -overwrite -out showcase-music.mp4 PROJECT
 ```
 
-- **MCP 工具**：`workbench_replay_timeline`、`workbench_replay_history`、`workbench_replay_frame`、`workbench_replay_export`（均支持 `cursor`、`cursor_style`（`brush`/`pen`/`ring`）、`cursor_scale`、`cursor_trail`、`include_variants`、`explode`、`explode_style`（`isometric`/`horizontal`/`cascade`/`sweep`/`shelf`）、`explode_max_layers`、`explode_reassemble`、`explode_frames`，`workbench_replay_frame` 额外支持 `resolution`）。
+- **MCP 工具**：`workbench_replay_timeline`（支持 `mode="composed"|"revision"|"history"`、`raw_history=True` 读取原始历史日志、`phase_durations`、`phase_merges`、`auto_compress`、`include_cues`）、`workbench_replay_frame`（支持 `resolution` 单帧抽检）、`workbench_replay_export`（支持 `music`/`music_gain` 直接混入配乐），以及配乐工具 `workbench_soundtrack`（`action="synth"|"mux"`）。三项回放工具均支持 `cursor`、`cursor_style`（`brush`/`pen`/`ring`）、`cursor_scale`、`cursor_trail`、`include_variants`、`explode`、`explode_style`（`isometric`/`horizontal`/`cascade`/`sweep`/`shelf`）、`explode_max_layers`、`explode_reassemble`、`explode_frames`。
 - **桌面工作台**：打开工程后点击顶栏「绘画回放」（或启动时传入 `-replay`），可在「阶段 / 图层 / 时间线」侧栏实时拖动进度、单笔步进、开关「显示画笔光标」「包含差分换图层」「画完后拆层爆炸」（含 `长卷扫视`/`多排展墙` 与 `合并层数`）并直接导出 MP4。

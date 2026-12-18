@@ -59,6 +59,7 @@ type PlaybackEngine struct {
 	guideRev     pilot.Revision
 	revMarks     map[string]map[string]indexedMark
 	revOrder     map[string][]indexedMark
+	revLayerMeta map[string]map[string]pilot.Layer
 	layerMeta    map[string]pilot.Layer
 	variantSlots []variantSlotWindow
 	session      *pilot.ProgressiveSession
@@ -131,11 +132,14 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 	}
 	revMarks := make(map[string]map[string]indexedMark, len(proj.Revisions))
 	revOrder := make(map[string][]indexedMark, len(proj.Revisions))
+	revLayerMeta := make(map[string]map[string]pilot.Layer, len(proj.Revisions))
 	for _, rev := range proj.Revisions {
 		mMap := make(map[string]indexedMark, len(rev.Frozen))
 		order := make([]indexedMark, 0, len(rev.Frozen))
+		lMeta := make(map[string]pilot.Layer, len(rev.Layers))
 		frozenIdx := 0
 		for lIdx, layer := range rev.Layers {
+			lMeta[layer.ID] = layer
 			allowed := layerAllowedWithVariants(layer, filter, tl.IncludeVariants)
 			for mIdx, mark := range layer.Marks {
 				if frozenIdx >= len(rev.Frozen) {
@@ -159,6 +163,7 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 		}
 		revMarks[rev.ID] = mMap
 		revOrder[rev.ID] = order
+		revLayerMeta[rev.ID] = lMeta
 	}
 
 	variantSlots := buildVariantSlotWindows(tl, layerMeta)
@@ -176,6 +181,7 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 		guideRev:     guideRev,
 		revMarks:     revMarks,
 		revOrder:     revOrder,
+		revLayerMeta: revLayerMeta,
 		layerMeta:    layerMeta,
 		variantSlots: variantSlots,
 		session:      session,
@@ -545,12 +551,17 @@ func (e *PlaybackEngine) Evaluate(timeMS int64) (pilot.ProgressiveFrame, FrameIn
 		}
 	}
 
+	activeLayers := e.revLayerMeta[activeRevID]
+	if activeLayers == nil {
+		activeLayers = e.layerMeta
+	}
 	frame := pilot.ProgressiveFrame{
 		Width:   e.finalRev.Width,
 		Height:  e.finalRev.Height,
 		Scale:   e.scale,
 		Entries: entries,
 		Guides:  guides,
+		Layers:  activeLayers,
 	}
 	return frame, info, nil
 }
@@ -691,8 +702,17 @@ func applyEasing(t float64, easing string) float64 {
 func isColorOrOpacityOnlyChange(a, b pilot.Operation) bool {
 	return a.Path == b.Path &&
 		a.ClipPath == b.ClipPath &&
+		slices.Equal(a.ClipPaths, b.ClipPaths) &&
 		slices.Equal(a.OcclusionPaths, b.OcclusionPaths) &&
+		a.Gradient.Equal(b.Gradient) &&
+		a.BlendMode == b.BlendMode &&
+		a.BlurRadius == b.BlurRadius &&
+		a.Texture.Equal(b.Texture) &&
 		a.Stroke == b.Stroke &&
+		a.StrokeCap == b.StrokeCap &&
+		a.StrokeJoin == b.StrokeJoin &&
+		slices.Equal(a.StrokeDash, b.StrokeDash) &&
+		a.FillRule == b.FillRule &&
 		a.PressureBinding == b.PressureBinding &&
 		a.HatchBinding == b.HatchBinding &&
 		slices.Equal(a.HatchSlots, b.HatchSlots) &&

@@ -29,7 +29,7 @@ dezirobroso inochi-render -half -width 1280 -height 1440 -timeline take.json -co
 dezirobroso capture-check model.inp review/capture.json take.json
 ```
 
-`inochi-info` 返回参数范围和 Session 映射。`inochi-edit` 不带修改文件时列出节点，加上节点编号可读取顶点、三角形和关键形态偏移。示例中的摘要、编号和坐标要换成当前模型的值。
+`inochi-info` 返回参数范围和 Session 映射。`inochi-edit` 不带修改文件时列出节点，加上节点编号可读取顶点、三角形和关键形态偏移。在 MCP 中对应 `workbench_inspect_inochi`（传 `include_nodes=True` 或 `node=UUID` 读取节点与网格）、`workbench_edit_inochi`、`workbench_render_inochi`（传 `strip_frame` 与 `crop` 生成九格图）、`workbench_audit_inochi_rig`、`workbench_transition_audit`、`workbench_check_inochi_capture` 与 `workbench_sync_inochi_texture`。示例中的摘要、编号和坐标要换成当前模型的值。
 
 ```json
 {"model_sha256":"<原件 SHA-256>","changes":[

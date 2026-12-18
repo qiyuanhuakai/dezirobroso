@@ -334,9 +334,17 @@ func runWorkspace(args []string) error {
 			Target                        string               `json:"material_target"`
 			LengthEdit                    lengthCapability     `json:"length_edit"`
 			PressureBrush                 string               `json:"pressure_brush"`
+			PressureBrushes               []string             `json:"pressure_brushes"`
 			PressureSampling              string               `json:"pressure_sampling"`
 			PressureSamplingModes         []string             `json:"pressure_sampling_modes"`
 			PressureSampleLimit           int                  `json:"pressure_sample_limit"`
+			BlendModes                    []string             `json:"blend_modes"`
+			GradientKinds                 []string             `json:"gradient_kinds"`
+			TextureKinds                  []string             `json:"texture_kinds"`
+			MaxBlurRadius                 int                  `json:"max_blur_radius_px"`
+			FillRules                     []string             `json:"fill_rules"`
+			MaxClipShapes                 int                  `json:"max_clip_shapes"`
+			PaletteTokens                 bool                 `json:"palette_tokens"`
 			HatchGenerator                string               `json:"hatch_generator"`
 			HatchBandGenerator            string               `json:"hatch_band_generator"`
 			HatchLineLimit                int                  `json:"hatch_line_limit"`
@@ -393,15 +401,37 @@ func runWorkspace(args []string) error {
 			PaintingTimelineCursorStyles  []string             `json:"painting_timeline_cursor_styles"`
 			PaintingTimelineVariants      bool                 `json:"painting_timeline_variants"`
 		}{
-			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion", "edit_path_length", "set_path", "translate_path", "scale_path", "add_shape", "add_layer", "add_marks", "remove_mark", "remove_layer", "set_layer_lock", "set_layer_variant", "set_pressure_stroke", "set_hatch", "set_dry_brush", "reseed", "set_motion_parts", "set_inochi_rig", "clear_inochi_rig"},
+			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
+				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
+				"edit_path_length", "set_path", "translate_path", "scale_path", "rotate_path",
+				"add_shape", "add_layer", "add_marks", "remove_mark", "remove_layer",
+				"reorder_layer", "reorder_mark",
+				"set_layer_lock", "set_layer_variant", "set_layer_style",
+				"set_gradient", "set_blend_mode", "set_blur", "set_texture", "set_palette_color",
+				"set_pressure_stroke", "set_hatch", "set_dry_brush", "reseed",
+				"set_motion_parts", "set_inochi_rig", "clear_inochi_rig",
+			},
 			RequestOperationLimit: workspace.MaxRequestOperations, DeclaredWriteIDLimit: workspace.MaxDeclaredWriteIDs,
 			MaxCanvasDimension: pilot.MaxCanvasDimension, PathCoordinateLimit: pilot.PathCoordinateLimit,
 			BrushCoordinateLimit: pilot.BrushCoordinateLimit,
 			StrokeWidthMax:       pilot.MaxStrokeWidth,
 			MaterialSlot:         "base", MaterialSlots: []pilot.Stage{pilot.Base, pilot.Lineart, pilot.Shade},
-			Target:        "stable ID of a paint operation in the selected stage",
-			PressureBrush: pilot.PressureBrush, PressureSampling: pilot.PressureSampling, PressureSampleLimit: pilot.MaxPressureSamples,
+			Target:          "stable ID of a paint operation in the selected stage",
+			PressureBrush:   pilot.PressureBrush,
+			PressureBrushes: []string{pilot.PressureBrush, pilot.PressureFlatBrush},
+			PressureSampling: pilot.PressureSampling, PressureSampleLimit: pilot.MaxPressureSamples,
 			PressureSamplingModes: []string{pilot.PressureSampling, pilot.PressureCubic},
+			BlendModes: []string{
+				pilot.BlendNormal, pilot.BlendMultiply, pilot.BlendScreen, pilot.BlendOverlay,
+				pilot.BlendSoftLight, pilot.BlendHardLight, pilot.BlendAdd, pilot.BlendDarken,
+				pilot.BlendLighten, pilot.BlendColorDodge, pilot.BlendColorBurn,
+			},
+			GradientKinds: []string{pilot.GradientLinear, pilot.GradientRadial},
+			TextureKinds:  []string{pilot.TexturePaperGrain, pilot.TextureNoise, pilot.TextureHalftone},
+			MaxBlurRadius: pilot.MaxBlurRadius,
+			FillRules:     []string{pilot.FillRuleNonZero, pilot.FillRuleEvenOdd},
+			MaxClipShapes: pilot.MaxClipShapes,
+			PaletteTokens: true,
 			HatchGenerator:        pilot.HatchGenerator, HatchBandGenerator: pilot.HatchBandGenerator,
 			HatchLineLimit: pilot.MaxHatchLines,
 			DryGenerator:   pilot.DryGenerator, DryFiberGenerator: pilot.DryFiberGenerator,

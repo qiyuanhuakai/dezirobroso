@@ -12,6 +12,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"strconv"
 )
 
 type oraImage struct {
@@ -38,6 +39,7 @@ type oraItem struct {
 	Opacity     string     `xml:"opacity,attr,omitempty"`
 	Visibility  string     `xml:"visibility,attr,omitempty"`
 	CompositeOp string     `xml:"composite-op,attr,omitempty"`
+	ClipToBelow string     `xml:"clip-to-below,attr,omitempty"`
 	Isolation   string     `xml:"isolation,attr,omitempty"`
 	Items       []*oraItem `xml:",any"`
 }
@@ -89,7 +91,7 @@ func WriteORAAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 		if layer.ReferenceOnly {
 			continue
 		}
-		img, err := renderDrawingAtScale(ctx, rev, "full", scale, func(item Layer, _ int) bool { return item.ID == layer.ID })
+		img, err := renderLayerIsolatedAtScale(ctx, rev, layer.ID, scale)
 		if err != nil {
 			return err
 		}
@@ -106,9 +108,16 @@ func WriteORAAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 		if err := EncodePNG(entry, img.SubImage(bounds)); err != nil {
 			return err
 		}
+		opacityStr := "1.0"
+		if opQ16 := layer.opacity(); opQ16 != 65535 {
+			opacityStr = strconv.FormatFloat(float64(opQ16)/65535.0, 'f', -1, 64)
+		}
 		entryLayer := &oraItem{
 			XMLName: xml.Name{Local: "layer"}, Name: layer.Name, Source: source, X: bounds.Min.X, Y: bounds.Min.Y,
-			Opacity: "1.0", Visibility: "visible", CompositeOp: "svg:src-over",
+			Opacity: opacityStr, Visibility: "visible", CompositeOp: oraCompositeOp(layer.BlendMode),
+		}
+		if layer.ClipToBelow {
+			entryLayer.ClipToBelow = "true"
 		}
 		if layer.Alternate {
 			entryLayer.Visibility = "hidden"

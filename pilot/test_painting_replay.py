@@ -129,6 +129,12 @@ class PaintingReplayMCPTest(unittest.TestCase):
             tools["workbench_replay_frame"](str(root))
         with self.assertRaisesRegex(ValueError, "not both"):
             tools["workbench_replay_frame"](str(root), progress=0.5, at="1s")
+        with self.assertRaisesRegex(ValueError, "timeline"):
+            tools["workbench_soundtrack"](action="synth")
+        with self.assertRaisesRegex(ValueError, "video and audio"):
+            tools["workbench_soundtrack"](action="mux", video="missing.mp4")
+        with self.assertRaisesRegex(ValueError, "Unsupported soundtrack action"):
+            tools["workbench_soundtrack"](action="invalid")
 
     def test_capabilities_reports_painting_timeline(self):
         _, _, tools = self.make_workspace()
@@ -191,8 +197,8 @@ class PaintingReplayMCPTest(unittest.TestCase):
         filtered_doc = json.loads(Path(filtered["path"]).read_text(encoding="utf-8"))
         self.assertFalse(filtered_doc["include_guides"])
 
-        # 3. Inspect raw workspace history & compile history timeline
-        raw_hist = tools["workbench_replay_history"](str(project), raw=True)
+        # 3. Inspect raw workspace history & compile history timeline via workbench_replay_timeline
+        raw_hist = tools["workbench_replay_timeline"](str(project), raw_history=True)
         self.assertEqual(raw_hist["status"], "ok")
         self.assertTrue(raw_hist["has_journal"])
         self.assertEqual(raw_hist["revision_count"], 2)
@@ -200,9 +206,9 @@ class PaintingReplayMCPTest(unittest.TestCase):
         self.assertEqual(len(raw_hist["revisions"]), 2)
         self.assertTrue(Path(raw_hist["path"]).is_file())
 
-        compiled_hist = tools["workbench_replay_history"](
+        compiled_hist = tools["workbench_replay_timeline"](
             str(project),
-            raw=False,
+            mode="history",
             from_revision="r001",
             to_revision="r002",
             duration="3s",
@@ -286,10 +292,10 @@ class PaintingReplayMCPTest(unittest.TestCase):
         for expected in ("layer_explode", "explode_start", "explode_peak", "explode_reassemble"):
             self.assertIn(expected, cue_ids)
 
-        # 2. History timeline with explode enabled
-        hist_exploded = tools["workbench_replay_history"](
+        # 2. History timeline with explode enabled via workbench_replay_timeline
+        hist_exploded = tools["workbench_replay_timeline"](
             str(project),
-            raw=False,
+            mode="history",
             duration="2s",
             explode="2s",
             explode_style="horizontal",
@@ -385,6 +391,90 @@ class PaintingReplayMCPTest(unittest.TestCase):
         mp4 = Path(video["file"])
         self.assertTrue(mp4.is_file())
         self.assertGreater(mp4.stat().st_size, 1024)
+
+    def test_phase_timing_auto_compress_soundtrack_and_music_export(self):
+        root, ws, tools = self.make_workspace()
+        project = self.create_two_revision_project(root, ws, tools)
+
+        # 1. Phase durations + auto_compress on composed timeline
+        timed = tools["workbench_replay_timeline"](
+            str(project),
+            mode="composed",
+            duration="5s",
+            hold_final="500ms",
+            phase_durations={"lineart": "1500ms"},
+            auto_compress=True,
+        )
+        self.assertEqual(timed["status"], "ok")
+        self.assertEqual(timed["mode"], "composed")
+        stages_by_id = {st["id"]: st for st in timed["stages"]}
+        self.assertIn("lineart", stages_by_id)
+        lineart_dur = stages_by_id["lineart"]["end_ms"] - stages_by_id["lineart"]["start_ms"]
+        self.assertAlmostEqual(lineart_dur, 1500, delta=50)
+
+        # 2. Synthesize deterministic soundtrack WAVs (ambient + sketch/minor)
+        ambient = tools["workbench_soundtrack"](
+            action="synth",
+            timeline=timed["path"],
+            style="ambient",
+            key="D",
+            minor=False,
+            seed=7,
+            gain=0.8,
+            brush=True,
+            brush_gain=0.5,
+            tempo=96,
+        )
+        self.assertEqual(ambient["status"], "ok")
+        wav_path = Path(ambient["file"])
+        self.assertTrue(wav_path.is_file())
+        self.assertGreater(wav_path.stat().st_size, 1024)
+        self.assertEqual(ambient["soundtrack"]["style"], "ambient")
+
+        sketch = tools["workbench_soundtrack"](
+            action="synth",
+            timeline=timed["path"],
+            style="sketch",
+            key="A",
+            minor=True,
+            seed=11,
+            brush=False,
+        )
+        self.assertEqual(sketch["status"], "ok")
+        self.assertTrue(Path(sketch["file"]).is_file())
+        self.assertEqual(sketch["soundtrack"]["style"], "sketch")
+
+        # 3. Export replay video directly with music + mux standalone audio via workbench_soundtrack
+        if shutil.which("ffmpeg") is None:
+            self.skipTest("ffmpeg not available on PATH")
+        video_with_music = tools["workbench_replay_export"](
+            str(project),
+            timeline=timed["path"],
+            duration="1500ms",
+            fps=12,
+            resolution="native",
+            matte="#fffcf3",
+            crf=24,
+            music=str(wav_path),
+            music_gain=0.9,
+        )
+        self.assertEqual(video_with_music["status"], "ok")
+        self.assertEqual(video_with_music["music"], str(wav_path))
+        self.assertTrue(Path(video_with_music["file"]).is_file())
+        self.assertGreater(Path(video_with_music["file"]).stat().st_size, 1024)
+
+        muxed = tools["workbench_soundtrack"](
+            action="mux",
+            video=video_with_music["file"],
+            audio=sketch["file"],
+            gain=0.75,
+            fade_in="200ms",
+            fade_out="250ms",
+        )
+        self.assertEqual(muxed["status"], "ok")
+        muxed_mp4 = Path(muxed["file"])
+        self.assertTrue(muxed_mp4.is_file())
+        self.assertGreater(muxed_mp4.stat().st_size, 1024)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,54 @@ const BrushCoordinateLimit = MaxCanvasDimension
 
 // Generated paths include the brush footprint beyond its input points.
 const PathCoordinateLimit = BrushCoordinateLimit + max(maxPressureWidth/2, (maxHatchLineLength+maxHatchLineWidth)/2)
-const MaxStrokeWidth = 24
+const MaxStrokeWidth = 128
+const MaxStrokeDashEntries = 16
+
+const (
+	StrokeCapRound  = "round"
+	StrokeCapButt   = "butt"
+	StrokeCapSquare = "square"
+
+	StrokeJoinRound = "round"
+	StrokeJoinMiter = "miter"
+	StrokeJoinBevel = "bevel"
+
+	FillRuleNonZero = "nonzero"
+	FillRuleEvenOdd = "evenodd"
+)
+
+// ValidateStrokeStyle validates stroke cap, join, and dash pattern fields.
+func ValidateStrokeStyle(capStyle, joinStyle string, dash []float32) error {
+	switch capStyle {
+	case "", StrokeCapRound, StrokeCapButt, StrokeCapSquare:
+	default:
+		return fmt.Errorf("unsupported stroke_cap %q", capStyle)
+	}
+	switch joinStyle {
+	case "", StrokeJoinRound, StrokeJoinMiter, StrokeJoinBevel:
+	default:
+		return fmt.Errorf("unsupported stroke_join %q", joinStyle)
+	}
+	if len(dash) > MaxStrokeDashEntries {
+		return fmt.Errorf("stroke_dash has more than %d entries", MaxStrokeDashEntries)
+	}
+	for i, d := range dash {
+		if math.IsNaN(float64(d)) || math.IsInf(float64(d), 0) || d <= 0 || float64(d) > PathCoordinateLimit {
+			return fmt.Errorf("stroke_dash[%d] must be > 0 and finite", i)
+		}
+	}
+	return nil
+}
+
+// ValidateFillRule validates fill_rule ("", "nonzero", "evenodd").
+func ValidateFillRule(rule string) error {
+	switch rule {
+	case "", FillRuleNonZero, FillRuleEvenOdd:
+		return nil
+	default:
+		return fmt.Errorf("unsupported fill_rule %q", rule)
+	}
+}
 
 func pathPointCount(kind string) int {
 	switch kind {
@@ -106,27 +153,46 @@ func writeAlpha16(pix []byte, samples []uint32) {
 }
 
 func rasterizeCoverage(z *vector.Rasterizer, size image.Point, segments []segment, stroke float32) []uint32 {
+	return rasterizeCoverageOptions(z, size, segments, stroke, "", "", nil, "")
+}
+
+func rasterizeCoverageOptions(z *vector.Rasterizer, size image.Point, segments []segment, stroke float32, capStyle, joinStyle string, dash []float32, fillRule string) []uint32 {
 	z.Reset(size.X, size.Y)
 	if stroke > 0 {
-		strokeContours(z, segments, stroke/2)
-	} else {
-		for _, seg := range segments {
-			a, b, c := seg.points[0], seg.points[1], seg.points[2]
-			switch seg.kind {
-			case "M":
-				z.MoveTo(a.x, a.y)
-			case "L":
-				z.LineTo(a.x, a.y)
-			case "Q":
-				z.QuadTo(a.x, a.y, b.x, b.y)
-			case "C":
-				z.CubeTo(a.x, a.y, b.x, b.y, c.x, c.y)
-			case "Z":
-				z.ClosePath()
-			}
+		strokeContoursStyled(z, segments, stroke/2, capStyle, joinStyle, dash)
+		return z.Coverage16()
+	}
+	for _, seg := range segments {
+		a, b, c := seg.points[0], seg.points[1], seg.points[2]
+		switch seg.kind {
+		case "M":
+			z.MoveTo(a.x, a.y)
+		case "L":
+			z.LineTo(a.x, a.y)
+		case "Q":
+			z.QuadTo(a.x, a.y, b.x, b.y)
+		case "C":
+			z.CubeTo(a.x, a.y, b.x, b.y, c.x, c.y)
+		case "Z":
+			z.ClosePath()
 		}
 	}
+	if fillRule == FillRuleEvenOdd {
+		return z.Coverage16EvenOdd()
+	}
 	return z.Coverage16()
+}
+
+func scaleStrokeDash(dash []float32, scale int) []float32 {
+	if len(dash) == 0 || scale <= 1 {
+		return dash
+	}
+	f := float32(scale)
+	out := make([]float32, len(dash))
+	for i, d := range dash {
+		out[i] = d * f
+	}
+	return out
 }
 
 // RasterizeShapeMask returns the same fill coverage used for drawing clips.
@@ -151,6 +217,29 @@ type contourSink interface {
 	ClosePath()
 }
 
+// curveFlattenSteps computes an adaptive subdivision count (minimum 32)
+// proportional to the scaled curve control-polygon length.
+func curveFlattenSteps(seg segment, from point) int {
+	a, b, c := seg.points[0], seg.points[1], seg.points[2]
+	var ctrlLen float64
+	if seg.kind == "Q" {
+		ctrlLen = math.Hypot(float64(a.x-from.x), float64(a.y-from.y)) +
+			math.Hypot(float64(b.x-a.x), float64(b.y-a.y))
+	} else {
+		ctrlLen = math.Hypot(float64(a.x-from.x), float64(a.y-from.y)) +
+			math.Hypot(float64(b.x-a.x), float64(b.y-a.y)) +
+			math.Hypot(float64(c.x-b.x), float64(c.y-b.y))
+	}
+	steps := int(math.Ceil(ctrlLen / 4.0))
+	if steps < 32 {
+		return 32
+	}
+	if steps > 1024 {
+		return 1024
+	}
+	return steps
+}
+
 // Polygonal strips and round joins share one winding so overlaps cover once.
 func strokeContours(z contourSink, segments []segment, radius float32) {
 	var start, pen point
@@ -165,9 +254,9 @@ func strokeContours(z contourSink, segments []segment, radius float32) {
 			pen = a
 		case "Q", "C":
 			from := pen
-			const steps = 32
+			steps := curveFlattenSteps(seg, from)
 			for i := 1; i <= steps; i++ {
-				t := float32(i) / steps
+				t := float32(i) / float32(steps)
 				s := 1 - t
 				p := from.mul(s * s).add(a.mul(2 * s * t)).add(b.mul(t * t))
 				if seg.kind == "C" {
@@ -180,6 +269,298 @@ func strokeContours(z contourSink, segments []segment, radius float32) {
 			strokeEdge(z, pen, start, radius)
 		}
 	}
+}
+
+type strokeSubpath struct {
+	pts    []point
+	closed bool
+}
+
+func flattenStrokeSubpaths(segments []segment) []strokeSubpath {
+	var subpaths []strokeSubpath
+	var cur *strokeSubpath
+	var start, pen point
+
+	pushPt := func(p point) {
+		if cur == nil {
+			return
+		}
+		if len(cur.pts) == 0 || cur.pts[len(cur.pts)-1] != p {
+			cur.pts = append(cur.pts, p)
+		}
+	}
+
+	for _, seg := range segments {
+		a, b, c := seg.points[0], seg.points[1], seg.points[2]
+		switch seg.kind {
+		case "M":
+			subpaths = append(subpaths, strokeSubpath{pts: []point{a}})
+			cur = &subpaths[len(subpaths)-1]
+			start, pen = a, a
+		case "L":
+			pushPt(a)
+			pen = a
+		case "Q", "C":
+			from := pen
+			steps := curveFlattenSteps(seg, from)
+			for i := 1; i <= steps; i++ {
+				t := float32(i) / float32(steps)
+				s := 1 - t
+				p := from.mul(s * s).add(a.mul(2 * s * t)).add(b.mul(t * t))
+				if seg.kind == "C" {
+					p = from.mul(s * s * s).add(a.mul(3 * s * s * t)).add(b.mul(3 * s * t * t)).add(c.mul(t * t * t))
+				}
+				pushPt(p)
+				pen = p
+			}
+		case "Z":
+			if cur != nil {
+				cur.closed = true
+				if len(cur.pts) > 1 && cur.pts[len(cur.pts)-1] == cur.pts[0] {
+					cur.pts = cur.pts[:len(cur.pts)-1]
+				}
+			}
+			pen = start
+		}
+	}
+	return subpaths
+}
+
+func dashSubpaths(subpaths []strokeSubpath, dash []float32) []strokeSubpath {
+	pattern := dash
+	if len(pattern)%2 == 1 {
+		pattern = append(slices.Clone(dash), dash...)
+	}
+	var out []strokeSubpath
+	for _, sp := range subpaths {
+		if len(sp.pts) == 0 {
+			continue
+		}
+		if len(sp.pts) == 1 {
+			out = append(out, strokeSubpath{pts: []point{sp.pts[0]}, closed: false})
+			continue
+		}
+		pts := sp.pts
+		if sp.closed {
+			pts = append(slices.Clone(sp.pts), sp.pts[0])
+		}
+		patIdx := 0
+		patRem := float64(pattern[0])
+		drawing := true
+		var cur []point
+		if drawing {
+			cur = []point{pts[0]}
+		}
+		for i := 1; i < len(pts); i++ {
+			a, b := pts[i-1], pts[i]
+			segLen := math.Hypot(float64(b.x-a.x), float64(b.y-a.y))
+			if segLen == 0 {
+				continue
+			}
+			pos := 0.0
+			for pos < segLen {
+				step := min(patRem, segLen-pos)
+				pos += step
+				patRem -= step
+				t := float32(pos / segLen)
+				p := point{a.x + t*(b.x-a.x), a.y + t*(b.y-a.y)}
+				if drawing {
+					if len(cur) == 0 {
+						cur = append(cur, p)
+					} else if cur[len(cur)-1] != p {
+						cur = append(cur, p)
+					}
+				}
+				if patRem <= 1e-6 {
+					if drawing && len(cur) > 0 {
+						out = append(out, strokeSubpath{pts: cur, closed: false})
+						cur = nil
+					}
+					patIdx = (patIdx + 1) % len(pattern)
+					patRem = float64(pattern[patIdx])
+					drawing = !drawing
+					if drawing && pos < segLen {
+						cur = []point{p}
+					}
+				}
+			}
+		}
+		if drawing && len(cur) > 0 {
+			out = append(out, strokeSubpath{pts: cur, closed: false})
+		}
+	}
+	return out
+}
+
+func strokeContoursStyled(z contourSink, segments []segment, radius float32, capStyle, joinStyle string, dash []float32) {
+	if (capStyle == "" || capStyle == StrokeCapRound) &&
+		(joinStyle == "" || joinStyle == StrokeJoinRound) &&
+		len(dash) == 0 {
+		strokeContours(z, segments, radius)
+		return
+	}
+	if capStyle == "" {
+		capStyle = StrokeCapRound
+	}
+	if joinStyle == "" {
+		joinStyle = StrokeJoinRound
+	}
+	subpaths := flattenStrokeSubpaths(segments)
+	if len(dash) > 0 {
+		subpaths = dashSubpaths(subpaths, dash)
+	}
+	for _, sp := range subpaths {
+		strokeOneSubpath(z, sp, radius, capStyle, joinStyle)
+	}
+}
+
+func strokeOneSubpath(z contourSink, sp strokeSubpath, radius float32, capStyle, joinStyle string) {
+	n := len(sp.pts)
+	if n == 0 {
+		return
+	}
+	if n == 1 {
+		p := sp.pts[0]
+		switch capStyle {
+		case StrokeCapRound:
+			disc(z, p, radius)
+		case StrokeCapSquare:
+			positivePolygon(z,
+				point{p.x - radius, p.y - radius},
+				point{p.x + radius, p.y - radius},
+				point{p.x + radius, p.y + radius},
+				point{p.x - radius, p.y + radius},
+			)
+		}
+		return
+	}
+
+	edgeCount := n - 1
+	if sp.closed {
+		edgeCount = n
+	}
+	type edgeInfo struct {
+		from, to point
+		dir      point // unit direction from->to
+		normal   point // left normal * radius
+	}
+	edges := make([]edgeInfo, 0, edgeCount)
+	for i := range edgeCount {
+		a := sp.pts[i]
+		b := sp.pts[(i+1)%n]
+		d := b.sub(a)
+		length := float32(math.Hypot(float64(d.x), float64(d.y)))
+		if length == 0 {
+			continue
+		}
+		dir := d.mul(1 / length)
+		norm := point{dir.y, -dir.x}.mul(radius)
+		edges = append(edges, edgeInfo{from: a, to: b, dir: dir, normal: norm})
+	}
+	if len(edges) == 0 {
+		strokeOneSubpath(z, strokeSubpath{pts: []point{sp.pts[0]}}, radius, capStyle, joinStyle)
+		return
+	}
+
+	// Emit segment quads.
+	for _, e := range edges {
+		positivePolygon(z, e.from.add(e.normal), e.to.add(e.normal), e.to.sub(e.normal), e.from.sub(e.normal))
+	}
+
+	// Emit end caps for open subpaths.
+	if !sp.closed {
+		first := edges[0]
+		last := edges[len(edges)-1]
+		switch capStyle {
+		case StrokeCapRound:
+			disc(z, first.from, radius)
+			disc(z, last.to, radius)
+		case StrokeCapSquare:
+			extStart := first.dir.mul(-radius)
+			positivePolygon(z,
+				first.from.add(extStart).add(first.normal),
+				first.from.add(first.normal),
+				first.from.sub(first.normal),
+				first.from.add(extStart).sub(first.normal),
+			)
+			extEnd := last.dir.mul(radius)
+			positivePolygon(z,
+				last.to.add(last.normal),
+				last.to.add(extEnd).add(last.normal),
+				last.to.add(extEnd).sub(last.normal),
+				last.to.sub(last.normal),
+			)
+		}
+	}
+
+	// Emit joins between adjacent edges.
+	joinCount := len(edges) - 1
+	if sp.closed {
+		joinCount = len(edges)
+	}
+	const miterLimit = 4.0
+	for i := range joinCount {
+		e1 := edges[i]
+		e2 := edges[(i+1)%len(edges)]
+		v := e1.to
+		switch joinStyle {
+		case StrokeJoinRound:
+			disc(z, v, radius)
+		case StrokeJoinBevel, StrokeJoinMiter:
+			// Cross product determines which side is the outer bend.
+			cross := float64(e1.dir.x)*float64(e2.dir.y) - float64(e1.dir.y)*float64(e2.dir.x)
+			if math.Abs(cross) <= 1e-6 {
+				continue
+			}
+			var n1, n2 point
+			if cross > 0 {
+				// Outer side is the +normal side.
+				n1, n2 = e1.normal, e2.normal
+			} else {
+				// Outer side is the -normal side.
+				n1, n2 = e1.normal.mul(-1), e2.normal.mul(-1)
+			}
+			p1, p2 := v.add(n1), v.add(n2)
+			if joinStyle == StrokeJoinMiter {
+				// Compute intersection of line(p1, e1.dir) and line(p2, e2.dir).
+				denom := float64(e1.dir.x)*float64(e2.dir.y) - float64(e1.dir.y)*float64(e2.dir.x)
+				if math.Abs(denom) > 1e-6 {
+					dp := p2.sub(p1)
+					t := (float64(dp.x)*float64(e2.dir.y) - float64(dp.y)*float64(e2.dir.x)) / denom
+					miter := point{p1.x + float32(t)*e1.dir.x, p1.y + float32(t)*e1.dir.y}
+					miterDist := math.Hypot(float64(miter.x-v.x), float64(miter.y-v.y))
+					if miterDist <= miterLimit*float64(radius) {
+						positivePolygon(z, v, p1, miter, p2)
+						continue
+					}
+				}
+			}
+			positivePolygon(z, v, p1, p2)
+		}
+	}
+}
+
+func positivePolygon(z contourSink, points ...point) {
+	if len(points) < 3 {
+		return
+	}
+	var area float64
+	for i := range points {
+		j := (i + 1) % len(points)
+		area += float64(points[i].x)*float64(points[j].y) - float64(points[j].x)*float64(points[i].y)
+	}
+	if area == 0 {
+		return
+	}
+	if area < 0 {
+		z.MoveTo(points[len(points)-1].x, points[len(points)-1].y)
+		for i := len(points) - 2; i >= 0; i-- {
+			z.LineTo(points[i].x, points[i].y)
+		}
+		z.ClosePath()
+		return
+	}
+	polygon(z, points...)
 }
 
 func strokeEdge(z contourSink, from, to point, radius float32) {
@@ -234,8 +615,13 @@ func RenderAtScale(ctx context.Context, rev Revision, mode, layerID string, scal
 		}
 		return renderLayout(ctx, rev)
 	}
+	if layerID != "" {
+		return renderDrawingWithOptions(ctx, rev, mode, scale, func(layer Layer, _ int) bool {
+			return selectsLayer(layer, layerID)
+		}, layerRenderOptions{applyLayerEffects: true, applyLayerOpacity: true, applyClipToBelow: false})
+	}
 	return renderDrawingAtScale(ctx, rev, mode, scale, func(layer Layer, _ int) bool {
-		return selectsLayer(layer, layerID) && (layerID != "" || !layer.Alternate)
+		return selectsLayer(layer, layerID) && !layer.Alternate
 	})
 }
 
@@ -295,12 +681,39 @@ func (rev Revision) drawsInMode(mark Mark, mode string) bool {
 	}
 }
 
+type layerRenderOptions struct {
+	applyLayerEffects bool
+	applyLayerOpacity bool
+	applyClipToBelow  bool
+}
+
 // renderDrawing takes an already checked revision and preserves its operation order.
 func renderDrawing(ctx context.Context, rev Revision, mode string, selectMark func(Layer, int) bool) (*image.NRGBA, error) {
 	return renderDrawingAtScale(ctx, rev, mode, 1, selectMark)
 }
 
 func renderDrawingAtScale(ctx context.Context, rev Revision, mode string, scale int, selectMark func(Layer, int) bool) (*image.NRGBA, error) {
+	return renderDrawingWithOptions(ctx, rev, mode, scale, selectMark, layerRenderOptions{
+		applyLayerEffects: true,
+		applyLayerOpacity: true,
+		applyClipToBelow:  true,
+	})
+}
+
+// renderLayerIsolatedAtScale renders one layer's marks with its own blur/texture
+// but without applying layer opacity or clip_to_below, for ORA/PSD export where
+// those attributes live in layer metadata.
+func renderLayerIsolatedAtScale(ctx context.Context, rev Revision, layerID string, scale int) (*image.NRGBA, error) {
+	return renderDrawingWithOptions(ctx, rev, "full", scale, func(item Layer, _ int) bool {
+		return item.ID == layerID
+	}, layerRenderOptions{
+		applyLayerEffects: true,
+		applyLayerOpacity: false,
+		applyClipToBelow:  false,
+	})
+}
+
+func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, scale int, selectMark func(Layer, int) bool, opts layerRenderOptions) (*image.NRGBA, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -309,8 +722,63 @@ func renderDrawingAtScale(ctx context.Context, rev Revision, mode string, scale 
 	}
 	canvas := image.NewRGBA64(image.Rect(0, 0, rev.Width*scale, rev.Height*scale))
 	pass := rasterPass{scale: scale}
+
+	lastClipIdx := -1
+	if opts.applyClipToBelow {
+		for i, layer := range rev.Layers {
+			if layer.ClipToBelow {
+				lastClipIdx = i
+			}
+		}
+	}
+
+	var clipBase *image.RGBA64
 	index := 0
-	for _, layer := range rev.Layers {
+	for layerIdx, layer := range rev.Layers {
+		needClipCapture := opts.applyClipToBelow && layerIdx < lastClipIdx && !layer.ClipToBelow
+		layerNeedsOffscreen := false
+		if opts.applyLayerEffects && (layer.BlurRadius > 0 || (layer.Texture != nil && layer.Texture.Strength > 0)) {
+			layerNeedsOffscreen = true
+		}
+		if opts.applyLayerOpacity && layer.opacity() < 65535 {
+			layerNeedsOffscreen = true
+		}
+		if !isNormalBlend(layer.BlendMode) && opts.applyLayerOpacity {
+			layerNeedsOffscreen = true
+		}
+		if layer.ClipToBelow && opts.applyClipToBelow {
+			layerNeedsOffscreen = true
+		}
+		if needClipCapture {
+			layerNeedsOffscreen = true
+		}
+
+		// Fast path directly onto canvas when all layer compositing properties are default.
+		if !layerNeedsOffscreen {
+			for _, mark := range layer.Marks {
+				op := rev.Frozen[index]
+				selected := selectMark(layer, index)
+				index++
+				if !selected || !rev.drawsInMode(mark, mode) {
+					continue
+				}
+				if mode == "lineart" && mark.Stage != Lineart {
+					// Occluding shapes must still hide guide lines beneath them.
+					op.Color = "#fffcf3"
+					op.Gradient = nil
+					op.BlendMode = ""
+					op.BlurRadius = 0
+					op.Texture = nil
+				}
+				if err := pass.drawOperation(ctx, canvas, op); err != nil {
+					return nil, fmt.Errorf("operation %q: %w", op.ID, err)
+				}
+			}
+			continue
+		}
+
+		// Offscreen layer compositing path.
+		var layerBuf *image.RGBA64
 		for _, mark := range layer.Marks {
 			op := rev.Frozen[index]
 			selected := selectMark(layer, index)
@@ -319,11 +787,50 @@ func renderDrawingAtScale(ctx context.Context, rev Revision, mode string, scale 
 				continue
 			}
 			if mode == "lineart" && mark.Stage != Lineart {
-				// Occluding shapes must still hide guide lines beneath them.
 				op.Color = "#fffcf3"
+				op.Gradient = nil
+				op.BlendMode = ""
+				op.BlurRadius = 0
+				op.Texture = nil
 			}
-			if err := pass.drawOperation(ctx, canvas, op); err != nil {
+			if layerBuf == nil {
+				layerBuf = image.NewRGBA64(canvas.Bounds())
+			}
+			if err := pass.drawOperation(ctx, layerBuf, op); err != nil {
 				return nil, fmt.Errorf("operation %q: %w", op.ID, err)
+			}
+		}
+		if layerBuf == nil {
+			continue
+		}
+		if opts.applyLayerEffects && mode != "lineart" {
+			if layer.BlurRadius > 0 {
+				blurRGBA64(layerBuf, float64(layer.BlurRadius)*float64(max(1, scale)))
+			}
+			if layer.Texture != nil && layer.Texture.Strength > 0 {
+				applyTextureRGBA64(layerBuf, layer.Texture, scale)
+			}
+		}
+		if !rgba64HasPixels(layerBuf) {
+			continue
+		}
+		layerOpacity := uint16(65535)
+		layerBlend := ""
+		if opts.applyLayerOpacity && mode != "lineart" {
+			layerOpacity = layer.opacity()
+			layerBlend = layer.BlendMode
+		}
+		if layer.ClipToBelow && opts.applyClipToBelow {
+			if clipBase != nil {
+				compositeOffscreenLayer(canvas, layerBuf, layerOpacity, layerBlend, clipBase)
+			}
+		} else {
+			compositeOffscreenLayer(canvas, layerBuf, layerOpacity, layerBlend, nil)
+			if needClipCapture && layerOpacity > 0 {
+				if layerOpacity < 65535 {
+					applyLayerOpacityRGBA64(layerBuf, layerOpacity)
+				}
+				clipBase = layerBuf
 			}
 		}
 	}
@@ -483,6 +990,25 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 	if err != nil {
 		return err
 	}
+	pg, err := prepareGradient(op.Gradient, pass.scale)
+	if err != nil {
+		return err
+	}
+	if err := ValidateBlendMode(op.BlendMode); err != nil {
+		return err
+	}
+	if err := ValidateBlurRadius(op.BlurRadius); err != nil {
+		return err
+	}
+	if err := op.Texture.Validate(); err != nil {
+		return err
+	}
+	if err := ValidateStrokeStyle(op.StrokeCap, op.StrokeJoin, op.StrokeDash); err != nil {
+		return err
+	}
+	if err := ValidateFillRule(op.FillRule); err != nil {
+		return err
+	}
 	size := dst.Bounds().Size()
 	clip, err := pass.operationClip(ctx, size, op)
 	if err != nil {
@@ -493,11 +1019,67 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 	}
 	r, g, b := uint16(rgb>>16)*257, uint16(rgb>>8&255)*257, uint16(rgb&255)*257
 	if op.isDryStamp() {
+		if op.BlurRadius == 0 && pg == nil && (op.Texture == nil || op.Texture.Strength == 0) && isNormalBlend(op.BlendMode) {
+			for _, grain := range op.DryGrains {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				drawDryGrain(dst, clip, scaledDryGrain(grain, pass.scale), r, g, b)
+			}
+			return ctx.Err()
+		}
+		// Render unclipped dry grains to an offscreen alpha/color buffer, blur before clip, then shade and blend.
+		dryBuf := image.NewRGBA64(image.Rectangle{Max: size})
 		for _, grain := range op.DryGrains {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			drawDryGrain(dst, clip, scaledDryGrain(grain, pass.scale), r, g, b)
+			drawDryGrain(dryBuf, nil, scaledDryGrain(grain, pass.scale), 65535, 65535, 65535)
+		}
+		if op.BlurRadius > 0 {
+			blurRGBA64(dryBuf, float64(op.BlurRadius)*float64(max(1, pass.scale)))
+		}
+		area := image.Rectangle{Max: size}
+		if clip != nil {
+			area = area.Intersect(clip.Rect)
+		}
+		hasTex := op.Texture != nil && op.Texture.Strength > 0
+		for y := area.Min.Y; y < area.Max.Y; y++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			var clipRow []byte
+			if clip != nil {
+				clipStart := clip.PixOffset(area.Min.X, y)
+				clipRow = clip.Pix[clipStart : clipStart+2*area.Dx()]
+			}
+			for i := range area.Dx() {
+				x := area.Min.X + i
+				a := dryBuf.RGBA64At(x, y).A
+				if a == 0 {
+					continue
+				}
+				if clipRow != nil {
+					a = mul16(a, binary.BigEndian.Uint16(clipRow[2*i:2*i+2]))
+				}
+				if a == 0 {
+					continue
+				}
+				pr, pgCol, pb := r, g, b
+				if pg != nil {
+					gr, gg, gb, ga := pg.sampleAt(x, y)
+					pr, pgCol, pb = gr, gg, gb
+					if ga != 65535 {
+						a = mul16(a, ga)
+					}
+				}
+				if hasTex && a != 0 {
+					pr, pgCol, pb, a = op.Texture.modulate(x, y, pass.scale, pr, pgCol, pb, a)
+				}
+				if a != 0 {
+					blendPixelMode(dst, x, y, pr, pgCol, pb, a, op.BlendMode)
+				}
+			}
 		}
 		return ctx.Err()
 	}
@@ -505,12 +1087,19 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 	if err != nil {
 		return err
 	}
-	stroke := op.Stroke * float32(max(1, pass.scale))
-	samples := rasterizeCoverage(&pass.raster, size, segments, stroke)
+	scale := max(1, pass.scale)
+	stroke := op.Stroke * float32(scale)
+	scaledDash := scaleStrokeDash(op.StrokeDash, scale)
+	samples := rasterizeCoverageOptions(&pass.raster, size, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule)
+	if op.BlurRadius > 0 {
+		samples = blurCoverage16(samples, size.X, size.Y, float64(op.BlurRadius)*float64(scale))
+	}
 	area := image.Rectangle{Max: size}
 	if clip != nil {
 		area = area.Intersect(clip.Rect)
 	}
+	hasTex := op.Texture != nil && op.Texture.Strength > 0
+	simpleBlend := pg == nil && !hasTex && isNormalBlend(op.BlendMode)
 	for y := area.Min.Y; y < area.Max.Y; y++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -521,6 +1110,24 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 		if clip != nil {
 			clipStart := clip.PixOffset(area.Min.X, y)
 			clipRow = clip.Pix[clipStart : clipStart+2*len(row)]
+		}
+		if simpleBlend {
+			for i, sample := range row {
+				a := uint16(sample)
+				if a == 0 {
+					continue
+				}
+				if clipRow != nil {
+					a = mul16(a, binary.BigEndian.Uint16(clipRow[2*i:2*i+2]))
+				}
+				if opacity != 65535 {
+					a = mul16(a, opacity)
+				}
+				if a != 0 {
+					blendPixel(dst, area.Min.X+i, y, r, g, b, a)
+				}
+			}
+			continue
 		}
 		for i, sample := range row {
 			a := uint16(sample)
@@ -533,8 +1140,23 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 			if opacity != 65535 {
 				a = mul16(a, opacity)
 			}
+			if a == 0 {
+				continue
+			}
+			x := area.Min.X + i
+			pr, pgCol, pb := r, g, b
+			if pg != nil {
+				gr, gg, gb, ga := pg.sampleAt(x, y)
+				pr, pgCol, pb = gr, gg, gb
+				if ga != 65535 {
+					a = mul16(a, ga)
+				}
+			}
+			if hasTex && a != 0 {
+				pr, pgCol, pb, a = op.Texture.modulate(x, y, scale, pr, pgCol, pb, a)
+			}
 			if a != 0 {
-				blendPixel(dst, area.Min.X+i, y, r, g, b, a)
+				blendPixelMode(dst, x, y, pr, pgCol, pb, a, op.BlendMode)
 			}
 		}
 	}
@@ -615,6 +1237,11 @@ func drawDryGrain(dst *image.RGBA64, clip *image.Alpha16, grain DryGrain, r, g, 
 func paintRGB(op Operation) (uint64, error) {
 	if !(op.Stroke >= 0 && op.Stroke <= MaxStrokeWidth) {
 		return 0, fmt.Errorf("expected stroke width in [0, %d]", MaxStrokeWidth)
+	}
+	if op.Gradient != nil {
+		if op.Color == "" {
+			return 0, nil
+		}
 	}
 	return parseColor(op.Color)
 }

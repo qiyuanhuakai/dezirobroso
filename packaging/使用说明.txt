@@ -1,4 +1,4 @@
-Dezirobroso | Windows x64
+Dezirobroso v0.4.0 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -9,6 +9,15 @@ Dezirobroso | Windows x64
 窗口右上角的「设置」可切换主题和深色模式。「软件更新」显示版本、检查结果以及「自动下载安装」选项。
 打开自动更新后，工作台启动时检查 GitHub，下载并校验新版本。
 可以选择「安装并重新打开」，也可以正常关闭工作台后让安装器继续。
+
+绘画引擎（v0.4.0）
+支持线性/径向多段渐变、11 种混合模式、图层离屏合成（不透明度、混合模式、模糊、
+向下剪贴蒙版 clip_to_below 与质感叠加，导出 ORA/PSD/SVG 保真）、预裁切高斯模糊
+（0-128 px，腮红与柔影不溢边）、零素材程序化纸纹/噪点/网点、扁头压感画笔
+pressure-flat.v1、线端/拐角/虚线与 128 px 描边、奇偶填充、多形状交集裁剪及
+brief.palette 命名配色令牌（$token）。修订命令与 MCP 新增 rotate_path、
+reorder_layer、reorder_mark、set_gradient、set_blend_mode、set_blur、
+set_texture、set_layer_style 与 set_palette_color。
 
 绘画回放与 2.5D 拆层爆炸
 打开目录工程后，点击顶栏「绘画回放」（或启动命令行传入 -replay），可切换编排回放、
@@ -25,19 +34,20 @@ Inochi2D 模型
 Agent Skill
 按需把安装目录 skills 下的以下文件夹分别复制到 %USERPROFILE%\.codex\skills，
 保留各自的子目录。重启 Codex 后使用对应入口。
-dezirobroso          $dezirobroso          分层绘画、参考临摹、ORA
-dezirobroso-replay   $dezirobroso-replay   可回放绘画、2.5D 拆层爆炸与过程视频
-dezirobroso-pixel    $dezirobroso-pixel    像素画、Aseprite、动画分镜
-dezirobroso-inochi   $dezirobroso-inochi   Inochi2D 绑定、直播回放和验收
-dezirobroso-pet      $dezirobroso-pet      桌宠制作、动作调校与演示视频
-dezirobroso-promo    $dezirobroso-promo    宣传片制作与 MyGo 渲染
+dezirobroso            $dezirobroso            分层绘画、参考临摹、ORA
+dezirobroso-replay     $dezirobroso-replay     可回放绘画、2.5D 拆层爆炸与过程视频
+dezirobroso-soundtrack $dezirobroso-soundtrack 按时间线合成确定性配乐、混入外部音轨
+dezirobroso-pixel      $dezirobroso-pixel      像素画、Aseprite、动画分镜与动作体检
+dezirobroso-inochi     $dezirobroso-inochi     Inochi2D 绑定、直播回放和验收
+dezirobroso-pet        $dezirobroso-pet        桌宠制作、动作调校与演示视频
+dezirobroso-promo      $dezirobroso-promo      宣传片制作与 MyGo 渲染
 Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 
 可选 MCP
 在 MCP 客户端添加 stdio 服务。command 填入安装目录下
 dezirobroso-mcp\dezirobroso-mcp.exe 的完整路径。
 args 填入两个参数：--workspace 和画稿工作区的完整路径。
-MCP 会自动找到同一安装中的 CLI。运行时和 Inochi2D 验证组件随安装包分发。
+MCP 会自动找到同一安装中的 CLI，提供 44 个整合工具覆盖分层绘画、参考与差分审计、像素动画、回放配乐和 Inochi2D/桌宠验证。运行时和 Inochi2D 验证组件随安装包分发。
 从 v0.1.0 升级时，把命令和参数替换为以上配置。
 工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
 布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置

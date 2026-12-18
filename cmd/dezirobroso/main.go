@@ -40,14 +40,8 @@ const usage = `dezirobroso
   preview -request FILE [-timeout DURATION] -out CANDIDATE_DIR DIRECTORY
   commit -proposal FILE [-timeout DURATION] DIRECTORY
   restore -request FILE DIRECTORY
-  new [-plan FILE] PROJECT
   plan [-rev ID] PROJECT
-  fringe -length PX PROJECT NEW_PROJECT
-  iris -eye left|right -color '#RRGGBB' PROJECT NEW_PROJECT
-  pin PROJECT NEW_PROJECT
-  retouch -operation ID -path-file PATH PROJECT NEW_PROJECT
   render [-rev ID] [-mode full|layout|lineart|base] [-layer ID] [-scale N] PROJECT PNG
-  ora [-rev ID] PROJECT ORA
   ora-layers FILE.ora
   ora-split -layer ID (-rect L,T,R,B | -mask FILE.png | -polygon POINTS.json) [-name NAME] -out NEW.ora FILE.ora
   pixel-animation -format aseprite|spritesheet|mp4 [-action NAME | -all-frames | -frames FIRST:LAST] [-timings JSON] -out FILE INPUT
@@ -202,29 +196,13 @@ func run(args []string) error {
 	command := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	command.Usage = func() { fmt.Fprintln(command.Output(), usage) }
 	var options readOptions
-	var side, value, operationID, pathFile, planFile string
-	var length int
 	argc := 2
 	switch args[0] {
-	case "new":
-		argc = 1
-		command.StringVar(&planFile, "plan", "", "source plan (default built-in portrait)")
-	case "fringe":
-		command.IntVar(&length, "length", 0, "fringe length in pixels")
-	case "iris":
-		command.StringVar(&side, "eye", "", "left or right as seen in the image")
-		command.StringVar(&value, "color", "", "#RRGGBB")
-	case "retouch":
-		command.StringVar(&operationID, "operation", "", "masked shade operation ID")
-		command.StringVar(&pathFile, "path-file", "", "file containing an override path")
-	case "pin":
 	case "render":
 		command.StringVar(&options.revision, "rev", "", "revision (default current)")
 		command.StringVar(&options.mode, "mode", "full", "full, layout, lineart or base")
 		command.StringVar(&options.layer, "layer", "", "drawing layer (default all)")
 		command.IntVar(&options.scale, "scale", 1, "rerasterize at an integer multiple of the canvas")
-	case "ora":
-		command.StringVar(&options.revision, "rev", "", "revision (default current)")
 	case "diff":
 		command.StringVar(&options.from, "from", "", "baseline revision")
 		command.StringVar(&options.revision, "to", "", "comparison revision (default current)")
@@ -258,50 +236,18 @@ func run(args []string) error {
 	if command.Name() == "inspect" && options.from != "" && options.scope != "workflow" {
 		return errors.New("inspect -from requires -scope workflow")
 	}
-	if command.Name() == "new" {
-		p, err := initialProject(planFile)
-		if err != nil {
-			return err
-		}
-		return p.Save(in)
-	}
 	info, err := os.Stat(in)
 	if err != nil {
 		return err
 	}
 	if info.IsDir() {
-		switch command.Name() {
-		case "fringe", "iris", "pin", "retouch":
-			return errors.New("these pilot commands use JSON projects; directory edits use plan, preview and commit")
-		}
 		return runDirectoryRead(command.Name(), workspace.Store{Dir: in}, options)
 	}
 	p, err := pilot.Load(in)
 	if err != nil {
 		return err
 	}
-	switch command.Name() {
-	case "fringe":
-		err = p.SetFringe(length)
-	case "iris":
-		err = p.SetIris(side, value)
-	case "pin":
-		err = p.AddPin()
-	case "retouch":
-		path, err := os.ReadFile(pathFile)
-		if err != nil {
-			return err
-		}
-		if err := p.RetouchShade(operationID, strings.TrimSpace(string(path))); err != nil {
-			return err
-		}
-	default:
-		return runLegacyRead(command.Name(), p, options)
-	}
-	if err != nil {
-		return err
-	}
-	return p.Save(out)
+	return runLegacyRead(command.Name(), p, options)
 }
 
 func runDirectoryRead(name string, store workspace.Store, options readOptions) error {
@@ -350,12 +296,6 @@ func runReadCommand(name string, rev pilot.Revision, options readOptions, head *
 	switch name {
 	case "plan":
 		return printJSON(rev.Plan())
-	case "ora":
-		var data bytes.Buffer
-		if err := pilot.WriteORA(&data, rev); err != nil {
-			return err
-		}
-		return saveOutput(options.out, data.Bytes())
 	case "render":
 		img, err := pilot.RenderAtScale(context.Background(), rev, options.mode, options.layer, options.scale)
 		if err != nil {

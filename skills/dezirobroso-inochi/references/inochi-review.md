@@ -32,7 +32,7 @@
 dezirobroso transition-audit -timeline hand-ramp.json -width 1024 -height 1536 -zoom 1.0 -crop x,y,w,h -out audit-out model.inp
 ```
 
-或对已渲染的帧目录运行 `dezirobroso transition-audit -frames FRAMES_DIR -crop x,y,w,h -out audit-out`。报告输出 `smoothness_score` 与三项关键指标，并在 `-out` 目录生成 `transition-audit.json` 与 8 帧等距采样条 `transition-strip.png`：
+或对已渲染的帧目录运行 `dezirobroso transition-audit -frames FRAMES_DIR -crop x,y,w,h -out audit-out`，在 MCP 中则调用 `workbench_transition_audit(artifact="model.inp", timeline="hand-ramp.json", crop=(x, y, w, h))`（或传 `frames_dir`）。报告输出 `smoothness_score` 与三项关键指标，并在 `-out` 目录生成 `transition-audit.json` 与 8 帧等距采样条 `transition-strip.png`：
 
 - `pop_ratio`（`max_step_diff / median_step_diff`）：超过 `2.8×` 触发 `WARN_POP_SPIKE`，超过 `4.0×` 触发 `FAIL_POP_SPIKE`，表示过渡集中在极少数帧内产生突兀跳变。
 - `peak_edge_inflation`（过渡期峰值边缘像素 / 端点最大边缘像素）：超过 `1.13×` 触发 `WARN_DOUBLE_CONTOUR`，超过 `1.24×` 触发 `FAIL_DOUBLE_CONTOUR`，表示新旧形态轮廓未对齐而出现双影/重影。

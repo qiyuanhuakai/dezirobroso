@@ -42,6 +42,7 @@ type Brief struct {
 	Guides        []Guide           `json:"guides,omitempty"`
 	PaintStudy    *PaintStudy       `json:"paint_study,omitempty"`
 	PixelCellSize int               `json:"pixel_cell_size,omitempty"`
+	Palette       map[string]string `json:"palette,omitempty"`
 }
 
 type Guide struct {
@@ -61,12 +62,21 @@ type Mark struct {
 	Stage        Stage           `json:"stage"`
 	Source       string          `json:"source,omitempty"`
 	Clip         string          `json:"clip,omitempty"`
+	Clips        []string        `json:"clips,omitempty"`
 	OccludedBy   []string        `json:"occluded_by,omitempty"`
 	Path         string          `json:"path,omitempty"`
 	OverridePath string          `json:"override_path,omitempty"`
 	Color        string          `json:"color"`
+	Gradient     *Gradient       `json:"gradient,omitempty"`
 	Opacity      *uint16         `json:"opacity_q16,omitempty"`
+	BlendMode    string          `json:"blend_mode,omitempty"`
+	BlurRadius   float32         `json:"blur_radius_px,omitempty"`
+	Texture      *TextureOverlay `json:"texture,omitempty"`
 	Stroke       float32         `json:"stroke,omitempty"`
+	StrokeCap    string          `json:"stroke_cap,omitempty"`
+	StrokeJoin   string          `json:"stroke_join,omitempty"`
+	StrokeDash   []float32       `json:"stroke_dash,omitempty"`
+	FillRule     string          `json:"fill_rule,omitempty"`
 	Pressure     *PressureStroke `json:"pressure_stroke,omitempty"`
 	Hatch        *Hatch          `json:"hatch,omitempty"`
 	Dry          *DryBrush       `json:"dry_brush,omitempty"`
@@ -77,11 +87,15 @@ func (m Mark) DependsOnFringe() bool {
 }
 
 func (m Mark) UsesShape(id string) bool {
-	return id != "" && (m.Source == id || m.Clip == id || slices.Contains(m.OccludedBy, id))
+	return id != "" && (m.Source == id || m.Clip == id || slices.Contains(m.Clips, id) || slices.Contains(m.OccludedBy, id))
 }
 
 func (m Mark) ShapeInputs() []string {
-	return append([]string{m.Source, m.Clip}, m.OccludedBy...)
+	inputs := make([]string, 0, 2+len(m.Clips)+len(m.OccludedBy))
+	inputs = append(inputs, m.Source, m.Clip)
+	inputs = append(inputs, m.Clips...)
+	inputs = append(inputs, m.OccludedBy...)
+	return inputs
 }
 
 func (m Mark) HasUniformStroke() bool {
@@ -97,31 +111,62 @@ type Layer struct {
 	Locked        bool   `json:"locked,omitempty"`
 	// VariantGroup and VariantName declare mutually exclusive pose/sprite-swap options
 	// (e.g. variant_group="left-hand", variant_name="default" | "wave" | "heart").
-	VariantGroup  string `json:"variant_group,omitempty"`
-	VariantName   string `json:"variant_name,omitempty"`
-	Marks         []Mark `json:"marks"`
+	VariantGroup string          `json:"variant_group,omitempty"`
+	VariantName  string          `json:"variant_name,omitempty"`
+	BlendMode    string          `json:"blend_mode,omitempty"`
+	Opacity      *uint16         `json:"opacity_q16,omitempty"`
+	BlurRadius   float32         `json:"blur_radius_px,omitempty"`
+	ClipToBelow  bool            `json:"clip_to_below,omitempty"`
+	Texture      *TextureOverlay `json:"texture,omitempty"`
+	Marks        []Mark          `json:"marks"`
+}
+
+func (l Layer) opacity() uint16 {
+	if l.Opacity == nil {
+		return 65535
+	}
+	return *l.Opacity
+}
+
+func (l Layer) needsOffscreen() bool {
+	return !isNormalBlend(l.BlendMode) || l.opacity() < 65535 || l.BlurRadius > 0 || l.ClipToBelow || (l.Texture != nil && l.Texture.Strength > 0)
 }
 
 type Operation struct {
-	ID              string     `json:"id"`
-	Stage           Stage      `json:"stage"`
-	Path            string     `json:"path"`
-	ClipPath        string     `json:"clip_path,omitempty"`
-	OcclusionPaths  []string   `json:"occlusion_paths,omitempty"`
-	Color           string     `json:"color"`
-	Opacity         *uint16    `json:"opacity_q16,omitempty"`
-	Stroke          float32    `json:"stroke,omitempty"`
-	PressureBinding string     `json:"pressure_binding,omitempty"`
-	HatchBinding    string     `json:"hatch_binding,omitempty"`
-	HatchSlots      []int      `json:"hatch_slots,omitempty"`
-	DryBinding      string     `json:"dry_binding,omitempty"`
-	DryGrains       []DryGrain `json:"dry_grains,omitempty"`
+	ID              string          `json:"id"`
+	Stage           Stage           `json:"stage"`
+	Path            string          `json:"path"`
+	ClipPath        string          `json:"clip_path,omitempty"`
+	ClipPaths       []string        `json:"clip_paths,omitempty"`
+	OcclusionPaths  []string        `json:"occlusion_paths,omitempty"`
+	Color           string          `json:"color"`
+	Gradient        *Gradient       `json:"gradient,omitempty"`
+	Opacity         *uint16         `json:"opacity_q16,omitempty"`
+	BlendMode       string          `json:"blend_mode,omitempty"`
+	BlurRadius      float32         `json:"blur_radius_px,omitempty"`
+	Texture         *TextureOverlay `json:"texture,omitempty"`
+	Stroke          float32         `json:"stroke,omitempty"`
+	StrokeCap       string          `json:"stroke_cap,omitempty"`
+	StrokeJoin      string          `json:"stroke_join,omitempty"`
+	StrokeDash      []float32       `json:"stroke_dash,omitempty"`
+	FillRule        string          `json:"fill_rule,omitempty"`
+	PressureBinding string          `json:"pressure_binding,omitempty"`
+	HatchBinding    string          `json:"hatch_binding,omitempty"`
+	HatchSlots      []int           `json:"hatch_slots,omitempty"`
+	DryBinding      string          `json:"dry_binding,omitempty"`
+	DryGrains       []DryGrain      `json:"dry_grains,omitempty"`
 }
 
 func (op Operation) Equal(other Operation) bool {
 	return op.ID == other.ID && op.Stage == other.Stage && op.Path == other.Path &&
-		op.ClipPath == other.ClipPath && slices.Equal(op.OcclusionPaths, other.OcclusionPaths) &&
-		op.Color == other.Color && op.opacity() == other.opacity() && op.Stroke == other.Stroke &&
+		op.ClipPath == other.ClipPath && slices.Equal(op.ClipPaths, other.ClipPaths) &&
+		slices.Equal(op.OcclusionPaths, other.OcclusionPaths) &&
+		op.Color == other.Color && op.Gradient.Equal(other.Gradient) &&
+		op.opacity() == other.opacity() && op.BlendMode == other.BlendMode &&
+		op.BlurRadius == other.BlurRadius && op.Texture.Equal(other.Texture) &&
+		op.Stroke == other.Stroke && op.StrokeCap == other.StrokeCap &&
+		op.StrokeJoin == other.StrokeJoin && slices.Equal(op.StrokeDash, other.StrokeDash) &&
+		op.FillRule == other.FillRule &&
 		op.PressureBinding == other.PressureBinding && op.HatchBinding == other.HatchBinding &&
 		slices.Equal(op.HatchSlots, other.HatchSlots) && op.DryBinding == other.DryBinding &&
 		slices.Equal(op.DryGrains, other.DryGrains)
@@ -378,7 +423,30 @@ func compileOperation(rev Revision, mark Mark, prior Operation) (Operation, erro
 
 // bindOperation checks explicit inputs without executing a generator.
 func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error) {
-	op := Operation{ID: mark.ID, Stage: mark.Stage, Path: mark.Path, Color: mark.Color, Opacity: mark.Opacity, Stroke: mark.Stroke}
+	resolvedColor, err := resolvePaletteColor(rev.Brief.Palette, mark.Color)
+	if err != nil {
+		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
+	}
+	resolvedGrad, err := mark.Gradient.ResolvePalette(rev.Brief.Palette)
+	if err != nil {
+		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
+	}
+	op := Operation{
+		ID:         mark.ID,
+		Stage:      mark.Stage,
+		Path:       mark.Path,
+		Color:      resolvedColor,
+		Gradient:   resolvedGrad,
+		Opacity:    mark.Opacity,
+		BlendMode:  mark.BlendMode,
+		BlurRadius: mark.BlurRadius,
+		Texture:    mark.Texture.Clone(),
+		Stroke:     mark.Stroke,
+		StrokeCap:  mark.StrokeCap,
+		StrokeJoin: mark.StrokeJoin,
+		StrokeDash: slices.Clone(mark.StrokeDash),
+		FillRule:   mark.FillRule,
+	}
 	if mark.Source != "" {
 		op.Path = rev.Shapes[mark.Source].Path
 		if op.Path == "" {
@@ -448,6 +516,16 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 			return Operation{}, fmt.Errorf("operation %q has no clip %q", mark.ID, mark.Clip)
 		}
 	}
+	if len(mark.Clips) > MaxClipShapes {
+		return Operation{}, fmt.Errorf("operation %q has more than %d clip shapes", mark.ID, MaxClipShapes)
+	}
+	for i, id := range mark.Clips {
+		shape := rev.Shapes[id]
+		if id == "" || shape.Path == "" || id == mark.Clip || slices.Contains(mark.Clips[:i], id) {
+			return Operation{}, fmt.Errorf("operation %q has an invalid or repeated clip shape %q", mark.ID, id)
+		}
+		op.ClipPaths = append(op.ClipPaths, shape.Path)
+	}
 	if mark.Hatch != nil {
 		var err error
 		op.HatchBinding, err = mark.Hatch.binding(op.Path, op.HatchSlots, op.ClipPath)
@@ -460,7 +538,7 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 	}
 	for i, id := range mark.OccludedBy {
 		shape := rev.Shapes[id]
-		if id == "" || shape.Path == "" || id == mark.Clip || slices.Contains(mark.OccludedBy[:i], id) {
+		if id == "" || shape.Path == "" || id == mark.Clip || slices.Contains(mark.Clips, id) || slices.Contains(mark.OccludedBy[:i], id) {
 			return Operation{}, fmt.Errorf("operation %q has an invalid or repeated occluding shape %q", mark.ID, id)
 		}
 		op.OcclusionPaths = append(op.OcclusionPaths, shape.Path)
@@ -505,6 +583,15 @@ func (rev Revision) checkDrawingIndex() error {
 	for _, layer := range rev.Layers {
 		if layer.ID == "" || layerIDs[layer.ID] {
 			return fmt.Errorf("missing or duplicate layer ID %q", layer.ID)
+		}
+		if err := ValidateBlendMode(layer.BlendMode); err != nil {
+			return fmt.Errorf("layer %q: %w", layer.ID, err)
+		}
+		if err := ValidateBlurRadius(layer.BlurRadius); err != nil {
+			return fmt.Errorf("layer %q: %w", layer.ID, err)
+		}
+		if err := layer.Texture.Validate(); err != nil {
+			return fmt.Errorf("layer %q: %w", layer.ID, err)
 		}
 		layerIDs[layer.ID] = true
 		for _, mark := range layer.Marks {

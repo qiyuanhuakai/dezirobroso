@@ -49,12 +49,38 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 		return report, err
 	}
 
-	// Stage clip definitions before drawing and reject unsupported paint before
-	// writing any SVG bytes. Clip identifiers follow first-use order.
+	// Stage clip, mask, gradient, and blur filter definitions before drawing and
+	// reject unsupported paint before writing any SVG bytes.
 	clipIDs := make(map[string]string)
 	var clipPaths []string
+	registerClip := func(path string) {
+		if path != "" && clipIDs[path] == "" {
+			clipPaths = append(clipPaths, path)
+			clipIDs[path] = "clip-" + strconv.Itoa(len(clipPaths))
+		}
+	}
 	maskIDs := make(map[string]string)
 	var masks [][]string
+	gradIDs := make(map[string]string)
+	var grads []*Gradient
+	registerGrad := func(g *Gradient) {
+		if g == nil {
+			return
+		}
+		key := gradientCacheKey(g)
+		if gradIDs[key] == "" {
+			grads = append(grads, g)
+			gradIDs[key] = "grad-" + strconv.Itoa(len(grads))
+		}
+	}
+	blurIDs := make(map[float32]string)
+	var blurs []float32
+	registerBlur := func(radius float32) {
+		if radius > 0 && blurIDs[radius] == "" {
+			blurs = append(blurs, radius)
+			blurIDs[radius] = "blur-" + strconv.Itoa(len(blurs))
+		}
+	}
 	index := 0
 	for _, layer := range rev.Layers {
 		ops := rev.Frozen[index : index+len(layer.Marks)]
@@ -62,6 +88,7 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 		if !selectsLayer(layer, layerID) {
 			continue
 		}
+		registerBlur(layer.BlurRadius)
 		for _, op := range ops {
 			if op.isDryStamp() {
 				if profile == SVGStrictVector && len(op.DryGrains) != 0 {
@@ -69,9 +96,9 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 				}
 				continue
 			}
-			if op.ClipPath != "" && clipIDs[op.ClipPath] == "" {
-				clipPaths = append(clipPaths, op.ClipPath)
-				clipIDs[op.ClipPath] = "clip-" + strconv.Itoa(len(clipPaths))
+			registerClip(op.ClipPath)
+			for _, cp := range op.ClipPaths {
+				registerClip(cp)
 			}
 			if len(op.OcclusionPaths) != 0 {
 				key := occlusionKey("", op.OcclusionPaths)
@@ -80,6 +107,8 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 					maskIDs[key] = "occlusion-" + strconv.Itoa(len(masks))
 				}
 			}
+			registerGrad(op.Gradient)
+			registerBlur(op.BlurRadius)
 		}
 	}
 
@@ -90,7 +119,8 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 	doc.start("svg", "xmlns", "http://www.w3.org/2000/svg", "xmlns:xlink", "http://www.w3.org/1999/xlink",
 		"width", width, "height", height, "viewBox", "0 0 "+width+" "+height,
 		"version", "1.1", "color-interpolation", "sRGB")
-	if len(clipPaths)+len(masks) != 0 {
+	hasDefs := len(clipPaths)+len(masks)+len(grads)+len(blurs) != 0
+	if hasDefs {
 		doc.start("defs")
 	}
 	for _, path := range clipPaths {
@@ -127,7 +157,48 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 			return report, doc.err
 		}
 	}
-	if len(clipPaths)+len(masks) != 0 {
+	for _, g := range grads {
+		gid := gradIDs[gradientCacheKey(g)]
+		if g.Kind == GradientLinear {
+			doc.start("linearGradient", "id", gid, "gradientUnits", "userSpaceOnUse",
+				"x1", strconv.FormatFloat(g.Start[0], 'g', -1, 64),
+				"y1", strconv.FormatFloat(g.Start[1], 'g', -1, 64),
+				"x2", strconv.FormatFloat(g.End[0], 'g', -1, 64),
+				"y2", strconv.FormatFloat(g.End[1], 'g', -1, 64))
+		} else {
+			doc.start("radialGradient", "id", gid, "gradientUnits", "userSpaceOnUse",
+				"cx", strconv.FormatFloat(g.Start[0], 'g', -1, 64),
+				"cy", strconv.FormatFloat(g.Start[1], 'g', -1, 64),
+				"r", strconv.FormatFloat(g.Radius, 'g', -1, 64))
+		}
+		for _, stop := range g.Stops {
+			stopAttrs := []string{
+				"offset", strconv.FormatFloat(stop.Offset, 'g', -1, 64),
+				"stop-color", stop.Color,
+			}
+			if opQ16 := stop.opacity(); opQ16 != 65535 {
+				stopAttrs = append(stopAttrs, "stop-opacity", strconv.FormatFloat(float64(opQ16)/65535, 'f', -1, 64))
+			}
+			doc.element("stop", stopAttrs...)
+		}
+		if g.Kind == GradientLinear {
+			doc.end("linearGradient")
+		} else {
+			doc.end("radialGradient")
+		}
+		if doc.err != nil {
+			return report, doc.err
+		}
+	}
+	for _, radius := range blurs {
+		doc.start("filter", "id", blurIDs[radius])
+		doc.element("feGaussianBlur", "stdDeviation", strconv.FormatFloat(float64(radius), 'g', -1, 32))
+		doc.end("filter")
+		if doc.err != nil {
+			return report, doc.err
+		}
+	}
+	if hasDefs {
 		doc.end("defs")
 	}
 
@@ -143,8 +214,24 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 		if layer.VariantGroup != "" {
 			attrs = append(attrs, "data-variant-group", layer.VariantGroup, "data-variant-name", layer.VariantName)
 		}
+		if layer.ClipToBelow {
+			attrs = append(attrs, "data-clip-to-below", "true")
+		}
+		if opQ16 := layer.opacity(); opQ16 != 65535 {
+			attrs = append(attrs, "opacity", strconv.FormatFloat(float64(opQ16)/65535, 'f', -1, 64))
+		}
+		if layer.BlurRadius > 0 {
+			attrs = append(attrs, "filter", "url(#"+blurIDs[layer.BlurRadius]+")")
+		}
+		var styles []string
 		if layer.Alternate && layerID == "" {
-			attrs = append(attrs, "style", "display:none")
+			styles = append(styles, "display:none")
+		}
+		if cssBlend := svgMixBlendMode(layer.BlendMode); cssBlend != "" {
+			styles = append(styles, "mix-blend-mode:"+cssBlend)
+		}
+		if len(styles) > 0 {
+			attrs = append(attrs, "style", strings.Join(styles, ";"))
 		}
 		doc.start("g", attrs...)
 		for _, op := range ops {
@@ -164,30 +251,86 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 				if err != nil {
 					return report, err
 				}
-				var attrs []string
+				paint := op.Color
+				if op.Gradient != nil {
+					paint = "url(#" + gradIDs[gradientCacheKey(op.Gradient)] + ")"
+				}
+				var pathAttrs []string
 				if isNativeStroke {
-					attrs = []string{
+					capAttr := op.StrokeCap
+					if capAttr == "" {
+						capAttr = StrokeCapRound
+					}
+					joinAttr := op.StrokeJoin
+					if joinAttr == "" {
+						joinAttr = StrokeJoinRound
+					}
+					pathAttrs = []string{
 						"data-mark-id", op.ID, "d", d, "fill", "none",
-						"stroke", op.Color,
+						"stroke", paint,
 						"stroke-width", strconv.FormatFloat(float64(op.Stroke), 'g', -1, 32),
-						"stroke-linecap", "round", "stroke-linejoin", "round",
+						"stroke-linecap", capAttr, "stroke-linejoin", joinAttr,
+					}
+					if len(op.StrokeDash) > 0 {
+						parts := make([]string, len(op.StrokeDash))
+						for i, v := range op.StrokeDash {
+							parts[i] = strconv.FormatFloat(float64(v), 'g', -1, 32)
+						}
+						pathAttrs = append(pathAttrs, "stroke-dasharray", strings.Join(parts, " "))
 					}
 					if opacity := op.opacity(); opacity != 65535 {
-						attrs = append(attrs, "stroke-opacity", strconv.FormatFloat(float64(opacity)/65535, 'f', -1, 64))
+						pathAttrs = append(pathAttrs, "stroke-opacity", strconv.FormatFloat(float64(opacity)/65535, 'f', -1, 64))
 					}
 				} else {
-					attrs = []string{"data-mark-id", op.ID, "d", d, "fill", op.Color, "fill-rule", "nonzero"}
+					fillRule := op.FillRule
+					if fillRule == "" {
+						fillRule = FillRuleNonZero
+					}
+					pathAttrs = []string{"data-mark-id", op.ID, "d", d, "fill", paint, "fill-rule", fillRule}
 					if opacity := op.opacity(); opacity != 65535 {
-						attrs = append(attrs, "fill-opacity", strconv.FormatFloat(float64(opacity)/65535, 'f', -1, 64))
+						pathAttrs = append(pathAttrs, "fill-opacity", strconv.FormatFloat(float64(opacity)/65535, 'f', -1, 64))
 					}
 				}
-				if id := clipIDs[op.ClipPath]; id != "" {
-					attrs = append(attrs, "clip-path", "url(#"+id+")")
+				if cssBlend := svgMixBlendMode(op.BlendMode); cssBlend != "" {
+					pathAttrs = append(pathAttrs, "style", "mix-blend-mode:"+cssBlend)
 				}
-				if len(op.OcclusionPaths) != 0 {
-					attrs = append(attrs, "mask", "url(#"+maskIDs[occlusionKey("", op.OcclusionPaths)]+")")
+				if op.BlurRadius > 0 {
+					pathAttrs = append(pathAttrs, "filter", "url(#"+blurIDs[op.BlurRadius]+")")
 				}
-				doc.element("path", attrs...)
+
+				var allClips []string
+				if op.ClipPath != "" {
+					allClips = append(allClips, clipIDs[op.ClipPath])
+				}
+				for _, cp := range op.ClipPaths {
+					allClips = append(allClips, clipIDs[cp])
+				}
+
+				// Preserve exact flat <path> output when there is at most one clip and no blur.
+				if len(allClips) <= 1 && op.BlurRadius == 0 {
+					if len(allClips) == 1 {
+						pathAttrs = append(pathAttrs, "clip-path", "url(#"+allClips[0]+")")
+					}
+					if len(op.OcclusionPaths) != 0 {
+						pathAttrs = append(pathAttrs, "mask", "url(#"+maskIDs[occlusionKey("", op.OcclusionPaths)]+")")
+					}
+					doc.element("path", pathAttrs...)
+				} else {
+					// Nest clip/occlusion groups outside the blurred/multi-clipped path so blur stays crisply inside clips.
+					wrappers := 0
+					if len(op.OcclusionPaths) != 0 {
+						doc.start("g", "mask", "url(#"+maskIDs[occlusionKey("", op.OcclusionPaths)]+")")
+						wrappers++
+					}
+					for _, cid := range allClips {
+						doc.start("g", "clip-path", "url(#"+cid+")")
+						wrappers++
+					}
+					doc.element("path", pathAttrs...)
+					for range wrappers {
+						doc.end("g")
+					}
+				}
 				report.VectorCount++
 			}
 			if doc.err != nil {

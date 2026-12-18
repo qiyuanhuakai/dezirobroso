@@ -9,11 +9,11 @@ description: 为 Dezirobroso 拆层绘制视频配乐——用内置确定性合
 
 ## 三个入口
 
-| 命令 | 用途 |
-| --- | --- |
-| `painting-soundtrack synth -timeline timeline.json -out music.wav` | 读时间线，合成与阶段、拆层节点对齐的确定性配乐（16-bit PCM 立体声 WAV）。 |
-| `painting-soundtrack mux -video in.mp4 -audio music.wav -out out.mp4` | 把任意音频混入已导出的 MP4：视频流原样复制，音频自动裁剪/补齐到视频长度。 |
-| `painting-replay ... -music music.wav` | 导出视频时一键混流，省掉单独 mux。 |
+| 命令 | MCP 工具 | 用途 |
+| --- | --- | --- |
+| `painting-soundtrack synth -timeline timeline.json -out music.wav` | `workbench_soundtrack(action="synth", timeline=...)` | 读时间线，合成与阶段、拆层节点对齐的确定性配乐（16-bit PCM 立体声 WAV）。 |
+| `painting-soundtrack mux -video in.mp4 -audio music.wav -out out.mp4` | `workbench_soundtrack(action="mux", video=..., audio=...)` | 把任意音频混入已导出的 MP4：视频流原样复制，音频自动裁剪/补齐到视频长度。 |
+| `painting-replay ... -music music.wav` | `workbench_replay_export(..., music=..., music_gain=...)` | 导出视频时一键混流，省掉单独 mux。 |
 
 前置条件：PATH 中有 `ffmpeg` 与 `ffprobe`（与导出 MP4 的要求一致）。
 

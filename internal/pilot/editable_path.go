@@ -2,6 +2,7 @@ package pilot
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -28,6 +29,22 @@ func ScalePath(value string, origin PathPoint, sx, sy float32) (string, error) {
 	}
 	return mapPathPoints(value, "scaled", func(p PathPoint) (float64, float64) {
 		return ox + (float64(p.X)-ox)*float64(sx), oy + (float64(p.Y)-oy)*float64(sy)
+	})
+}
+
+// RotatePath rotates anchors and Bézier controls around an origin by angleDeg degrees clockwise in document pixels.
+func RotatePath(value string, origin PathPoint, angleDeg float64) (string, error) {
+	if math.IsNaN(angleDeg) || math.IsInf(angleDeg, 0) {
+		return "", fmt.Errorf("path rotation angle must be finite")
+	}
+	ox, oy := float64(origin.X), float64(origin.Y)
+	if !validPathPoint(ox, oy) {
+		return "", fmt.Errorf("path rotation origin exceeds ±%d px", PathCoordinateLimit)
+	}
+	sin, cos := math.Sincos(angleDeg * math.Pi / 180)
+	return mapPathPoints(value, "rotated", func(p PathPoint) (float64, float64) {
+		dx, dy := float64(p.X)-ox, float64(p.Y)-oy
+		return ox + dx*cos - dy*sin, oy + dx*sin + dy*cos
 	})
 }
 

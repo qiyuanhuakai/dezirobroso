@@ -50,6 +50,16 @@ dezirobroso export -format ora -out drawing.ora drawing
 dezirobroso pixel-animation -format mp4 -all-frames -out animation.mp4 animation.aseprite
 ```
 
+### 声明式绘画引擎（v0.4.0）
+
+矢量绘画引擎全程采用 100% 确定性 CPU 渲染，支持以下原语与图层合成能力（导出 ORA、PSD、SVG 与绘画回放 `t=1.0` 保持一致）：
+
+- **渐变与配色令牌**：笔画支持线性（`linear`）与径向（`radial`）多段渐变（2–32 个停靠点，支持独立透明度）；`brief.palette` 支持命名配色令牌，在笔画与渐变中用 `"$token"` 引用并通过 `set_palette_color` 联动更新。
+- **11 种混合模式与离屏图层合成**：笔画和图层均支持 `normal`、`multiply`、`screen`、`overlay`、`soft-light`、`hard-light`、`add`、`darken`、`lighten`、`color-dodge`、`color-burn`。图层支持不透明度（`opacity_q16`）、高斯模糊（`blur_radius_px`）、向下剪贴蒙版（`clip_to_below`）与程序化质感叠加，并保真写入 ORA、PSD 和 SVG。
+- **确定性高斯模糊与程序化质感**：笔画与图层支持 `0–128 px` 高斯模糊；笔画模糊在裁剪和遮挡掩码之前执行，使腮红、柔影与辉光严密贴合在轮廓边缘之内。内置零外部素材的程序化质感 `paper-grain`（纸纹）、`noise`（噪点）和 `halftone`（网点）。
+- **笔触、画笔与裁剪增强**：描边支持 `stroke_cap`（`round`/`butt`/`square`）、`stroke_join`（`round`/`miter`/`bevel`）、虚线 `stroke_dash` 与最高 `128 px` 线宽；压感画笔新增扁头书法笔 `pressure-flat.v1`（`tip_aspect` / `tip_angle`）；填充支持 `evenodd` 奇偶规则与最多 8 个形状的交集裁剪（`clips`）。
+- **修订编辑操作**：`plan` / `preview` / `commit` 与 MCP 同步新增 `rotate_path`、`reorder_layer`、`reorder_mark`、`set_gradient`、`set_blend_mode`、`set_blur`、`set_texture`、`set_layer_style` 和 `set_palette_color`。
+
 ### 带场景的像素短片
 
 在「打开像素动画」中选择分镜时间表（`*.scene.json`）。动作列表默认播放整部，也能选择单场。场景、角色和粒子可各占独立图层。多个姿势可以引用同一张裁切过的 PNG，并分别设置从画布左上角量起的整数坐标 `at`。背景只需保存一份，可用相同的落脚原点对齐不同角色动作。越出画布的部分在预览和导出时自动裁切。
@@ -88,7 +98,7 @@ CLI 可重复使用同一份规则。下面的例子使用原稿第 1 帧、左�
 dezirobroso pixel-review -rule shoulder.json animation.aseprite
 ```
 
-连接规则示例为 `{"mode":"contact","part":"左手","joint":"左袖","min_visible":10}`。发现异常时，CLI 输出带原稿帧号的 JSON 报告并以非零状态退出。
+连接规则示例为 `{"mode":"contact","part":"左手","joint":"左袖","min_visible":10}`（MCP 对应 `workbench_pixel_review`）。发现异常时，CLI 输出带原稿帧号的 JSON 报告并以非零状态退出。
 
 「分镜连续性」默认按分镜分别检查。勾选「检查分镜交界」可核对镜头之间的衔接。下例检查从原稿第 447 帧开始到第 563 帧，种子相对起始落点的漂移，允许 0 格。CLI 和工作台使用同一检查逻辑。
 
@@ -114,7 +124,7 @@ dezirobroso transition-audit -timeline hand-wave.json -crop 175,690,137,175 -out
 dezirobroso capture-check model.inp capture.json timeline.json
 ```
 
-网格报告会列出风险所在的部件、参数、三角形和归一化轴位置。过渡审计 `transition-audit` 对 SDK 渲染的换图/动作过渡帧序列逐帧检测帧间跳变峰 `pop_ratio`、双影边缘膨胀 `peak_edge_inflation` 与透明度跌落 `min_alpha_ratio`，并生成 8 帧过渡审计条 `transition-strip.png`。回放报告会指出模型或输入摘要不符、样本缺失和跳帧。时间线可选，桌面入口仅检查模型和记录。通过后仍需在 Inochi Session 对照真人回放检查脸型、头发遮挡和肩颈连接。详见[制作与验收指南](skills/dezirobroso-inochi/references/inochi-review.md)。
+网格报告会列出风险所在的部件、参数、三角形和归一化轴位置。过渡审计 `transition-audit`（MCP 对应 `workbench_transition_audit`）对 SDK 渲染的换图/动作过渡帧序列逐帧检测帧间跳变峰 `pop_ratio`、双影边缘膨胀 `peak_edge_inflation` 与透明度跌落 `min_alpha_ratio`，并生成 8 帧过渡审计条 `transition-strip.png`。回放报告会指出模型或输入摘要不符、样本缺失和跳帧。时间线可选，桌面入口仅检查模型和记录。通过后仍需在 Inochi Session 对照真人回放检查脸型、头发遮挡和肩颈连接。详见[制作与验收指南](skills/dezirobroso-inochi/references/inochi-review.md)。
 
 ## 绘画回放与 2.5D 拆层爆炸
 
@@ -144,7 +154,7 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.10 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（44 个整合工具，覆盖分层绘画、参考与差分审计、像素动画与体检、绘画回放与配乐，以及 Inochi2D 与桌宠绑定验收）。v0.4.0 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -156,7 +166,7 @@ args = ['--workspace', 'D:\Art']
 
 MCP 会自动找到同一安装中的 CLI。升级时，把原有 MCP 服务项更新为上述配置。生成的文件默认写入画稿工作区下的 `out\agent-workbench`。
 
-参考图和画稿已对齐时，`workbench_review_likeness` 可按面部、发束等自定义区域核对。它分别报告外轮廓、笔线方向与位置、共同可见区域的色差，并输出初稿与修订稿对照。填写 `previous` 可同时核对上一版。命令行还提供 `dezirobroso ref-audit -ref REFERENCE.png [-out DIRECTORY] [-propose REQUEST.json] PROJECT`，基于图层遮挡归因统计各层可见像素 ΔE p50/p95 与轮廓 IoU，自动检测被遮挡色块泄露、色带分层、锯齿轮廓与内部镂空缺陷，生成四联诊断图并可输出遮挡安全的 `plan -request` 调色提案。针对需要多手势/表情/配件换图差分的工程，原生支持 `set_layer_variant`、`export -variant GROUP=NAME` 以及 `dezirobroso variant (list|sheet|audit)`（核对接口 IoU、宽/面积比例、纯底色与明度一致性、凸包团块实心度、内部结构线密度与轮廓位移并生成四联对照板）。
+参考图和画稿已对齐时，`workbench_review_likeness` 可按面部、发束等自定义区域核对。它分别报告外轮廓、笔线方向与位置、共同可见区域的色差，并输出初稿与修订稿对照。填写 `previous` 可同时核对上一版。命令行和 MCP 还提供 `dezirobroso ref-audit -ref REFERENCE.png [-out DIRECTORY] [-propose REQUEST.json] PROJECT`（`workbench_ref_audit`），基于图层遮挡归因统计各层可见像素 ΔE p50/p95 与轮廓 IoU，自动检测被遮挡色块泄露、色带分层、锯齿轮廓与内部镂空缺陷，生成四联诊断图并可输出遮挡安全的 `plan -request` 调色提案。针对需要多手势/表情/配件换图差分的工程，原生支持 `set_layer_variant`、`export -variant GROUP=NAME`（`workbench_export_drawing`）以及 `dezirobroso variant (list|sheet|audit)`（`workbench_variant`：核对接口 IoU、宽/面积比例、纯底色与明度一致性、凸包团块实心度、内部结构线密度与轮廓位移并生成四联对照板）。
 
 ### 查看桌宠动作
 
@@ -192,7 +202,7 @@ python pilot/check_ora.py out/replay-034
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.3.10
+./packaging/build-windows.ps1 -Version 0.4.0
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.10`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.4.0`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

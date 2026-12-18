@@ -118,6 +118,9 @@ func (rev Revision) validateBrief() error {
 			return fmt.Errorf("invalid composition anchor %q", id)
 		}
 	}
+	if err := validatePalette(rev.Brief.Palette); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -125,11 +128,34 @@ func validatePaint(op Operation) error {
 	if _, err := paintRGB(op); err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
 	}
+	if err := op.Gradient.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := ValidateBlendMode(op.BlendMode); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := ValidateBlurRadius(op.BlurRadius); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.Texture.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := ValidateStrokeStyle(op.StrokeCap, op.StrokeJoin, op.StrokeDash); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := ValidateFillRule(op.FillRule); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
 	if _, err := parseContours(op.Path, op.Stroke > 0); err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
 	}
 	if op.ClipPath != "" {
 		if _, err := parsePath(op.ClipPath); err != nil {
+			return fmt.Errorf("operation %q clip: %w", op.ID, err)
+		}
+	}
+	for _, path := range op.ClipPaths {
+		if _, err := parsePath(path); err != nil {
 			return fmt.Errorf("operation %q clip: %w", op.ID, err)
 		}
 	}

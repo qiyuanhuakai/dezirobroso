@@ -55,6 +55,42 @@ type ProgressiveFrame struct {
 	Scale   int // 1..MaxRasterExportScale
 	Entries []ProgressiveEntry
 	Guides  []GuideProgress
+	// Layers optionally provides layer-level compositing properties (opacity,
+	// blend_mode, blur_radius_px, clip_to_below, texture) keyed by Layer.ID.
+	Layers map[string]Layer
+}
+
+// ProgressiveFrameFromRevision builds a ProgressiveFrame for all visible non-reference,
+// non-alternate layers of rev at uniform progress in [0, 1], preserving layer compositing settings.
+func ProgressiveFrameFromRevision(rev Revision, scale int, progress float64) ProgressiveFrame {
+	if scale == 0 {
+		scale = 1
+	}
+	frame := ProgressiveFrame{
+		Width:  rev.Width,
+		Height: rev.Height,
+		Scale:  scale,
+		Layers: make(map[string]Layer, len(rev.Layers)),
+	}
+	index := 0
+	for _, layer := range rev.Layers {
+		ops := rev.Frozen[index : index+len(layer.Marks)]
+		index += len(layer.Marks)
+		if layer.ReferenceOnly || layer.Alternate {
+			continue
+		}
+		frame.Layers[layer.ID] = layer
+		for j, mark := range layer.Marks {
+			frame.Entries = append(frame.Entries, ProgressiveEntry{
+				Key:      rev.ID + ":" + mark.ID,
+				LayerID:  layer.ID,
+				Mark:     mark,
+				Op:       ops[j],
+				Progress: progress,
+			})
+		}
+	}
+	return frame
 }
 
 // MarkMetrics summarizes document-space geometry for timeline choreography and pacing.
@@ -95,10 +131,21 @@ type cachedMarkMask struct {
 	mask           *image.Alpha16
 	r, g, b        uint16
 	color          string
+	gradient       *Gradient
+	pg             *preparedGradient
 	opacity        uint16
+	blendMode      string
+	blurRadius     float32
+	texture        *TextureOverlay
 	stroke         float32
+	strokeCap      string
+	strokeJoin     string
+	strokeDash     []float32
+	fillRule       string
+	scale          int
 	path           string
 	clipPath       string
+	clipPaths      []string
 	occlusionPaths []string
 	cx, cy         float64
 	maxR           float64
@@ -108,9 +155,17 @@ type cachedMarkMask struct {
 }
 
 func (m *cachedMarkMask) matches(op Operation) bool {
-	return m != nil && m.color == op.Color && m.opacity == op.opacity() &&
-		m.stroke == op.Stroke && m.path == op.Path && m.clipPath == op.ClipPath &&
-		slices.Equal(m.occlusionPaths, op.OcclusionPaths)
+	return m != nil && m.color == op.Color && m.gradient.Equal(op.Gradient) &&
+		m.opacity == op.opacity() && m.blendMode == op.BlendMode &&
+		m.blurRadius == op.BlurRadius && m.texture.Equal(op.Texture) &&
+		m.stroke == op.Stroke && m.strokeCap == op.StrokeCap &&
+		m.strokeJoin == op.StrokeJoin && slices.Equal(m.strokeDash, op.StrokeDash) &&
+		m.fillRule == op.FillRule && m.path == op.Path && m.clipPath == op.ClipPath &&
+		slices.Equal(m.clipPaths, op.ClipPaths) && slices.Equal(m.occlusionPaths, op.OcclusionPaths)
+}
+
+func (m *cachedMarkMask) isSimpleBlend() bool {
+	return m.pg == nil && (m.texture == nil || m.texture.Strength == 0) && isNormalBlend(m.blendMode)
 }
 
 type cachedMarkGeom struct {
@@ -127,21 +182,30 @@ type cachedMarkGeom struct {
 }
 
 type entrySig struct {
-	key          string
-	progress     float64
-	fadeOut      float64
-	style        RevealStyle
-	wipeAngleDeg float64
-	autoAngle    bool
-	reverse      bool
-	color        string
-	opacity      uint16
-	stroke       float32
-	path         string
-	clipPath     string
-	occlusionKey string
-	dryBinding   string
-	dryCount     int
+	key           string
+	progress      float64
+	fadeOut       float64
+	style         RevealStyle
+	wipeAngleDeg  float64
+	autoAngle     bool
+	reverse       bool
+	color         string
+	gradientKey   string
+	opacity       uint16
+	blendMode     string
+	blurRadius    float32
+	textureKey    string
+	stroke        float32
+	strokeCap     string
+	strokeJoin    string
+	strokeDashKey string
+	fillRule      string
+	path          string
+	clipPath      string
+	clipPathsKey  string
+	occlusionKey  string
+	dryBinding    string
+	dryCount      int
 }
 
 type prefixCheckpoint struct {
@@ -228,6 +292,31 @@ func (s *ProgressiveSession) RenderFrame(ctx context.Context, frame ProgressiveF
 			frame.Width, frame.Height, scale, s.width, s.height, s.scale)
 	}
 
+	hasOffscreenLayers := false
+	for _, layer := range frame.Layers {
+		if layer.needsOffscreen() {
+			hasOffscreenLayers = true
+			break
+		}
+	}
+
+	canvas := s.workCanvas
+	if hasOffscreenLayers {
+		clear(canvas.Pix)
+		if err := s.renderEntriesWithLayers(ctx, canvas, frame); err != nil {
+			return nil, err
+		}
+		for _, g := range frame.Guides {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err := s.drawGuide(ctx, canvas, g); err != nil {
+				return nil, err
+			}
+		}
+		return toStraightAlpha(ctx, canvas)
+	}
+
 	sigs := make([]entrySig, len(frame.Entries))
 	firstActive := -1
 	for i, entry := range frame.Entries {
@@ -240,7 +329,6 @@ func (s *ProgressiveSession) RenderFrame(ctx context.Context, frame ProgressiveF
 		}
 	}
 
-	canvas := s.workCanvas
 	startIdx := 0
 	if cp := s.matchCheckpoint(sigs); cp != nil {
 		copy(canvas.Pix, cp.canvas.Pix)
@@ -288,43 +376,131 @@ func (s *ProgressiveSession) RenderFrame(ctx context.Context, frame ProgressiveF
 	return toStraightAlpha(ctx, canvas)
 }
 
+func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas *image.RGBA64, frame ProgressiveFrame) error {
+	type layerRun struct {
+		layerID string
+		start   int
+		end     int
+	}
+	var runs []layerRun
+	for i, entry := range frame.Entries {
+		if len(runs) > 0 && runs[len(runs)-1].layerID == entry.LayerID {
+			runs[len(runs)-1].end = i + 1
+		} else {
+			runs = append(runs, layerRun{layerID: entry.LayerID, start: i, end: i + 1})
+		}
+	}
+	lastClipRun := -1
+	for i, run := range runs {
+		if layer, ok := frame.Layers[run.layerID]; ok && layer.ClipToBelow {
+			lastClipRun = i
+		}
+	}
+	var clipBase *image.RGBA64
+	for ri, run := range runs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		layer := frame.Layers[run.layerID]
+		needClipCapture := ri < lastClipRun && !layer.ClipToBelow
+		if !layer.needsOffscreen() && !needClipCapture {
+			for i := run.start; i < run.end; i++ {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := s.drawEntry(ctx, canvas, frame.Entries[i]); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		layerBuf := image.NewRGBA64(canvas.Bounds())
+		for i := run.start; i < run.end; i++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := s.drawEntry(ctx, layerBuf, frame.Entries[i]); err != nil {
+				return err
+			}
+		}
+		if layer.BlurRadius > 0 {
+			blurRGBA64(layerBuf, float64(layer.BlurRadius)*float64(max(1, s.scale)))
+		}
+		if layer.Texture != nil && layer.Texture.Strength > 0 {
+			applyTextureRGBA64(layerBuf, layer.Texture, s.scale)
+		}
+		if !rgba64HasPixels(layerBuf) {
+			continue
+		}
+		layerOpacity := layer.opacity()
+		if layer.ClipToBelow {
+			if clipBase != nil {
+				compositeOffscreenLayer(canvas, layerBuf, layerOpacity, layer.BlendMode, clipBase)
+			}
+		} else {
+			compositeOffscreenLayer(canvas, layerBuf, layerOpacity, layer.BlendMode, nil)
+			if needClipCapture && layerOpacity > 0 {
+				if layerOpacity < 65535 {
+					applyLayerOpacityRGBA64(layerBuf, layerOpacity)
+				}
+				clipBase = layerBuf
+			}
+		}
+	}
+	return ctx.Err()
+}
+
+func strokeDashCacheKey(dash []float32) string {
+	if len(dash) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, v := range dash {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatFloat(float64(v), 'g', -1, 32))
+	}
+	return b.String()
+}
+
 func makeEntrySig(entry ProgressiveEntry) entrySig {
 	p := clamp01(entry.Progress)
 	fade := clamp01(entry.FadeOut)
 	if p <= 0 || fade >= 1 || entry.Op.opacity() == 0 {
 		return entrySig{key: entry.Key, progress: 0}
 	}
+	sig := entrySig{
+		key:           entry.Key,
+		progress:      p,
+		color:         entry.Op.Color,
+		gradientKey:   gradientCacheKey(entry.Op.Gradient),
+		opacity:       entry.Op.opacity(),
+		blendMode:     entry.Op.BlendMode,
+		blurRadius:    entry.Op.BlurRadius,
+		textureKey:    textureCacheKey(entry.Op.Texture),
+		stroke:        entry.Op.Stroke,
+		strokeCap:     entry.Op.StrokeCap,
+		strokeJoin:    entry.Op.StrokeJoin,
+		strokeDashKey: strokeDashCacheKey(entry.Op.StrokeDash),
+		fillRule:      entry.Op.FillRule,
+		path:          entry.Op.Path,
+		clipPath:      entry.Op.ClipPath,
+		clipPathsKey:  strings.Join(entry.Op.ClipPaths, "\x00"),
+		occlusionKey:  strings.Join(entry.Op.OcclusionPaths, "\x00"),
+		dryBinding:    entry.Op.DryBinding,
+		dryCount:      len(entry.Op.DryGrains),
+	}
 	if p >= 1 && fade == 0 {
-		return entrySig{
-			key:          entry.Key,
-			progress:     1,
-			color:        entry.Op.Color,
-			opacity:      entry.Op.opacity(),
-			stroke:       entry.Op.Stroke,
-			path:         entry.Op.Path,
-			clipPath:     entry.Op.ClipPath,
-			occlusionKey: strings.Join(entry.Op.OcclusionPaths, "\x00"),
-			dryBinding:   entry.Op.DryBinding,
-			dryCount:     len(entry.Op.DryGrains),
-		}
+		sig.progress = 1
+		return sig
 	}
-	return entrySig{
-		key:          entry.Key,
-		progress:     p,
-		fadeOut:      fade,
-		style:        entry.Style,
-		wipeAngleDeg: sanitizeFloat(entry.WipeAngleDeg),
-		autoAngle:    entry.AutoAngle,
-		reverse:      entry.Reverse,
-		color:        entry.Op.Color,
-		opacity:      entry.Op.opacity(),
-		stroke:       entry.Op.Stroke,
-		path:         entry.Op.Path,
-		clipPath:     entry.Op.ClipPath,
-		occlusionKey: strings.Join(entry.Op.OcclusionPaths, "\x00"),
-		dryBinding:   entry.Op.DryBinding,
-		dryCount:     len(entry.Op.DryGrains),
-	}
+	sig.fadeOut = fade
+	sig.style = entry.Style
+	sig.wipeAngleDeg = sanitizeFloat(entry.WipeAngleDeg)
+	sig.autoAngle = entry.AutoAngle
+	sig.reverse = entry.Reverse
+	return sig
 }
 
 func canCheckpoint(sigs []entrySig) bool {
@@ -479,6 +655,95 @@ func (s *ProgressiveSession) drawEntry(ctx context.Context, dst *image.RGBA64, e
 }
 
 func (s *ProgressiveSession) drawDryEntry(ctx context.Context, dst *image.RGBA64, entry ProgressiveEntry, p, alphaScale float64) error {
+	grains := entry.Op.DryGrains
+	n := len(grains)
+	if n == 0 {
+		return nil
+	}
+
+	// Exact unmodified path at full progress (or RevealPop) with no fade.
+	if (p >= 1 || entry.Style == RevealPop) && alphaScale >= 1 {
+		if err := s.pass.drawOperation(ctx, dst, entry.Op); err != nil {
+			return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+		}
+		return ctx.Err()
+	}
+
+	needsStyledDry := entry.Op.BlurRadius > 0 || entry.Op.Gradient != nil ||
+		(entry.Op.Texture != nil && entry.Op.Texture.Strength > 0) || !isNormalBlend(entry.Op.BlendMode)
+	if needsStyledDry {
+		var partialGrains []DryGrain
+		alphaQ16 := scaleQ16(alphaScale)
+		if p >= 1 || entry.Style == RevealPop {
+			for _, grain := range grains {
+				grain.Opacity = mul16(grain.Opacity, alphaQ16)
+				if grain.Opacity != 0 {
+					partialGrains = append(partialGrains, grain)
+				}
+			}
+		} else if entry.Style == RevealFade {
+			mod := scaleQ16(p * alphaScale)
+			for _, grain := range grains {
+				grain.Opacity = mul16(grain.Opacity, mod)
+				if grain.Opacity != 0 {
+					partialGrains = append(partialGrains, grain)
+				}
+			}
+		} else {
+			f := p * float64(n)
+			full := min(n, int(math.Floor(f)))
+			frac := f - float64(full)
+			if full == n {
+				frac = 0
+			}
+			if !entry.Reverse {
+				for i := range full {
+					g := grains[i]
+					if alphaQ16 != 65535 {
+						g.Opacity = mul16(g.Opacity, alphaQ16)
+					}
+					if g.Opacity != 0 {
+						partialGrains = append(partialGrains, g)
+					}
+				}
+				if frac > 0 && full < n {
+					g := grains[full]
+					g.Opacity = mul16(g.Opacity, scaleQ16(frac*alphaScale))
+					if g.Opacity != 0 {
+						partialGrains = append(partialGrains, g)
+					}
+				}
+			} else {
+				start := n - full
+				for i := start; i < n; i++ {
+					g := grains[i]
+					if alphaQ16 != 65535 {
+						g.Opacity = mul16(g.Opacity, alphaQ16)
+					}
+					if g.Opacity != 0 {
+						partialGrains = append(partialGrains, g)
+					}
+				}
+				if frac > 0 && start > 0 {
+					g := grains[start-1]
+					g.Opacity = mul16(g.Opacity, scaleQ16(frac*alphaScale))
+					if g.Opacity != 0 {
+						partialGrains = append(partialGrains, g)
+					}
+				}
+			}
+		}
+		if len(partialGrains) == 0 {
+			return nil
+		}
+		partialOp := entry.Op
+		partialOp.DryGrains = partialGrains
+		if err := s.pass.drawOperation(ctx, dst, partialOp); err != nil {
+			return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+		}
+		return ctx.Err()
+	}
+
 	rgb, err := paintRGB(entry.Op)
 	if err != nil {
 		return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
@@ -489,22 +754,6 @@ func (s *ProgressiveSession) drawDryEntry(ctx context.Context, dst *image.RGBA64
 		return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
 	}
 	r, g, b := rgbTo16(rgb)
-	grains := entry.Op.DryGrains
-	n := len(grains)
-	if n == 0 {
-		return nil
-	}
-
-	// Exact unmodified path at full progress (or RevealPop) with no fade.
-	if (p >= 1 || entry.Style == RevealPop) && alphaScale >= 1 {
-		for _, grain := range grains {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			drawDryGrain(dst, clip, scaledDryGrain(grain, s.pass.scale), r, g, b)
-		}
-		return ctx.Err()
-	}
 
 	alphaQ16 := scaleQ16(alphaScale)
 	if p >= 1 || entry.Style == RevealPop {
@@ -729,7 +978,12 @@ func (s *ProgressiveSession) drawPartialPressure(ctx context.Context, dst *image
 		if radius <= 0 {
 			return nil
 		}
-		appendPressureCircle(&path, pts[0], radius)
+		if entry.Mark.Pressure.Brush == PressureFlatBrush {
+			sin, cos := math.Sincos(entry.Mark.Pressure.TipAngle * math.Pi / 180)
+			appendFlatNib(&path, pts[0], radius, entry.Mark.Pressure.TipAspect, cos, sin)
+		} else {
+			appendPressureCircle(&path, pts[0], radius)
+		}
 	} else {
 		lo, hi := 0.0, p*geom.pressureTotal
 		if entry.Reverse {
@@ -739,16 +993,7 @@ func (s *ProgressiveSession) drawPartialPressure(ctx context.Context, dst *image
 		if len(sliced) == 0 {
 			return nil
 		}
-		radii := make([]float64, len(sliced))
-		for i, sp := range sliced {
-			radii[i] = sp[2] * maxWidth / 2
-			if radii[i] > 0 {
-				appendPressureCircle(&path, sp, radii[i])
-			}
-		}
-		for i := 1; i < len(sliced); i++ {
-			appendPressureSweep(&path, sliced[i-1], sliced[i], radii[i-1], radii[i])
-		}
+		entry.Mark.Pressure.appendPolylineOutline(&path, sliced)
 	}
 	if path.Len() == 0 {
 		return nil
@@ -801,8 +1046,7 @@ func lerpPressure(a, b PressureSample, t float64) PressureSample {
 }
 
 func (s *ProgressiveSession) drawPartialStroke(ctx context.Context, dst *image.RGBA64, key string, op Operation, p, alphaScale float64, reverse bool) error {
-	rgb, err := paintRGB(op)
-	if err != nil {
+	if _, err := paintRGB(op); err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
 	}
 	geom, err := s.getGeom(key, Mark{}, op)
@@ -814,84 +1058,168 @@ func (s *ProgressiveSession) drawPartialStroke(ctx context.Context, dst *image.R
 	if err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
 	}
-	scaleF := float32(max(1, s.pass.scale))
+	scale := max(1, s.pass.scale)
+	scaleF := float32(scale)
 	radius := op.Stroke * scaleF / 2
 	if radius <= 0 {
 		return nil
 	}
 
+	styledStroke := (op.StrokeCap != "" && op.StrokeCap != StrokeCapRound) ||
+		(op.StrokeJoin != "" && op.StrokeJoin != StrokeJoinRound) ||
+		len(op.StrokeDash) > 0
+
 	s.pass.raster.Reset(size.X, size.Y)
-	if geom.totalLen == 0 {
-		dotR := radius * float32(p)
-		if dotR > 0 {
+	if !styledStroke {
+		if geom.totalLen == 0 {
+			dotR := radius * float32(p)
+			if dotR > 0 {
+				for _, c := range geom.contours {
+					if len(c.points) > 0 {
+						disc(&s.pass.raster, c.points[0].mul(scaleF), dotR)
+					}
+				}
+			}
+		} else {
+			lo, hi := 0.0, p*geom.totalLen
+			if reverse {
+				lo, hi = (1-p)*geom.totalLen, geom.totalLen
+			}
 			for _, c := range geom.contours {
-				if len(c.points) > 0 {
-					disc(&s.pass.raster, c.points[0].mul(scaleF), dotR)
+				if len(c.points) == 0 {
+					continue
+				}
+				if len(c.points) == 1 {
+					if c.offset >= lo && c.offset <= hi {
+						disc(&s.pass.raster, c.points[0].mul(scaleF), radius)
+					}
+					continue
+				}
+				if c.offset+c.length < lo || c.offset > hi {
+					continue
+				}
+				started := false
+				for i := 1; i < len(c.points); i++ {
+					segStart := c.offset + c.cumLen[i-1]
+					segEnd := c.offset + c.cumLen[i]
+					if segEnd < lo {
+						continue
+					}
+					if segStart > hi {
+						break
+					}
+					segLen := segEnd - segStart
+					u, v := c.points[i-1], c.points[i]
+					if segLen == 0 {
+						if !started {
+							disc(&s.pass.raster, u.mul(scaleF), radius)
+							started = true
+						}
+						continue
+					}
+					a := max(lo, segStart)
+					b := min(hi, segEnd)
+					if b < a {
+						continue
+					}
+					t0 := float32((a - segStart) / segLen)
+					t1 := float32((b - segStart) / segLen)
+					p0 := lerpPoint(u, v, t0).mul(scaleF)
+					p1 := lerpPoint(u, v, t1).mul(scaleF)
+					if !started {
+						disc(&s.pass.raster, p0, radius)
+						started = true
+					}
+					strokeEdge(&s.pass.raster, p0, p1, radius)
 				}
 			}
 		}
 	} else {
-		lo, hi := 0.0, p*geom.totalLen
-		if reverse {
-			lo, hi = (1-p)*geom.totalLen, geom.totalLen
-		}
-		for _, c := range geom.contours {
-			if len(c.points) == 0 {
-				continue
-			}
-			if len(c.points) == 1 {
-				if c.offset >= lo && c.offset <= hi {
-					disc(&s.pass.raster, c.points[0].mul(scaleF), radius)
+		var subpaths []strokeSubpath
+		if geom.totalLen == 0 {
+			for _, c := range geom.contours {
+				if len(c.points) > 0 {
+					subpaths = append(subpaths, strokeSubpath{pts: []point{c.points[0].mul(scaleF)}})
 				}
-				continue
 			}
-			if c.offset+c.length < lo || c.offset > hi {
-				continue
+		} else {
+			lo, hi := 0.0, p*geom.totalLen
+			if reverse {
+				lo, hi = (1-p)*geom.totalLen, geom.totalLen
 			}
-			started := false
-			for i := 1; i < len(c.points); i++ {
-				segStart := c.offset + c.cumLen[i-1]
-				segEnd := c.offset + c.cumLen[i]
-				if segEnd < lo {
+			for _, c := range geom.contours {
+				if len(c.points) == 0 {
 					continue
 				}
-				if segStart > hi {
-					break
-				}
-				segLen := segEnd - segStart
-				u, v := c.points[i-1], c.points[i]
-				if segLen == 0 {
-					if !started {
-						disc(&s.pass.raster, u.mul(scaleF), radius)
-						started = true
+				if len(c.points) == 1 {
+					if c.offset >= lo && c.offset <= hi {
+						subpaths = append(subpaths, strokeSubpath{pts: []point{c.points[0].mul(scaleF)}})
 					}
 					continue
 				}
-				a := max(lo, segStart)
-				b := min(hi, segEnd)
-				if b < a {
+				if c.offset+c.length < lo || c.offset > hi {
 					continue
 				}
-				t0 := float32((a - segStart) / segLen)
-				t1 := float32((b - segStart) / segLen)
-				p0 := lerpPoint(u, v, t0).mul(scaleF)
-				p1 := lerpPoint(u, v, t1).mul(scaleF)
-				if !started {
-					disc(&s.pass.raster, p0, radius)
-					started = true
+				var pts []point
+				for i := 1; i < len(c.points); i++ {
+					segStart := c.offset + c.cumLen[i-1]
+					segEnd := c.offset + c.cumLen[i]
+					if segEnd < lo {
+						continue
+					}
+					if segStart > hi {
+						break
+					}
+					segLen := segEnd - segStart
+					u, v := c.points[i-1], c.points[i]
+					if segLen == 0 {
+						if len(pts) == 0 {
+							pts = append(pts, u.mul(scaleF))
+						}
+						continue
+					}
+					a := max(lo, segStart)
+					b := min(hi, segEnd)
+					if b < a {
+						continue
+					}
+					t0 := float32((a - segStart) / segLen)
+					t1 := float32((b - segStart) / segLen)
+					p0 := lerpPoint(u, v, t0).mul(scaleF)
+					p1 := lerpPoint(u, v, t1).mul(scaleF)
+					if len(pts) == 0 || pts[len(pts)-1] != p0 {
+						pts = append(pts, p0)
+					}
+					if pts[len(pts)-1] != p1 {
+						pts = append(pts, p1)
+					}
 				}
-				strokeEdge(&s.pass.raster, p0, p1, radius)
+				if len(pts) > 0 {
+					subpaths = append(subpaths, strokeSubpath{pts: pts})
+				}
 			}
+		}
+		if len(op.StrokeDash) > 0 {
+			subpaths = dashSubpaths(subpaths, scaleStrokeDash(op.StrokeDash, scale))
+		}
+		capStyle := op.StrokeCap
+		if capStyle == "" {
+			capStyle = StrokeCapRound
+		}
+		joinStyle := op.StrokeJoin
+		if joinStyle == "" {
+			joinStyle = StrokeJoinRound
+		}
+		for _, sp := range subpaths {
+			strokeOneSubpath(&s.pass.raster, sp, radius, capStyle, joinStyle)
 		}
 	}
 
 	samples := s.pass.raster.Coverage16()
-	r, g, b := rgbTo16(rgb)
-	opacity := op.opacity()
-	if alphaScale < 1 {
-		opacity = mul16(opacity, scaleQ16(alphaScale))
+	if op.BlurRadius > 0 {
+		samples = blurCoverage16(samples, size.X, size.Y, float64(op.BlurRadius)*float64(scale))
 	}
-	return blendCoverageSamples(ctx, dst, samples, clip, r, g, b, opacity)
+	return blendCoverageOp(ctx, dst, samples, clip, op, alphaScale, scale)
 }
 
 func (s *ProgressiveSession) drawGuide(ctx context.Context, dst *image.RGBA64, g GuideProgress) error {
@@ -940,8 +1268,7 @@ func (s *ProgressiveSession) drawGuide(ctx context.Context, dst *image.RGBA64, g
 }
 
 func (s *ProgressiveSession) rasterizeAndBlendOp(ctx context.Context, dst *image.RGBA64, op Operation, alphaScale float64) error {
-	rgb, err := paintRGB(op)
-	if err != nil {
+	if _, err := paintRGB(op); err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
 	}
 	size := dst.Bounds().Size()
@@ -953,14 +1280,85 @@ func (s *ProgressiveSession) rasterizeAndBlendOp(ctx context.Context, dst *image
 	if err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
 	}
-	stroke := op.Stroke * float32(max(1, s.pass.scale))
-	samples := rasterizeCoverage(&s.pass.raster, size, segments, stroke)
+	scale := max(1, s.pass.scale)
+	stroke := op.Stroke * float32(scale)
+	scaledDash := scaleStrokeDash(op.StrokeDash, scale)
+	samples := rasterizeCoverageOptions(&s.pass.raster, size, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule)
+	if op.BlurRadius > 0 {
+		samples = blurCoverage16(samples, size.X, size.Y, float64(op.BlurRadius)*float64(scale))
+	}
+	return blendCoverageOp(ctx, dst, samples, clip, op, alphaScale, scale)
+}
+
+func blendCoverageOp(ctx context.Context, dst *image.RGBA64, samples []uint32, clip *image.Alpha16, op Operation, alphaScale float64, scale int) error {
+	rgb, err := paintRGB(op)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	pg, err := prepareGradient(op.Gradient, scale)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
 	r, g, b := rgbTo16(rgb)
 	opacity := op.opacity()
 	if alphaScale < 1 {
 		opacity = mul16(opacity, scaleQ16(alphaScale))
 	}
-	return blendCoverageSamples(ctx, dst, samples, clip, r, g, b, opacity)
+	if opacity == 0 {
+		return nil
+	}
+	hasTex := op.Texture != nil && op.Texture.Strength > 0
+	if pg == nil && !hasTex && isNormalBlend(op.BlendMode) {
+		return blendCoverageSamples(ctx, dst, samples, clip, r, g, b, opacity)
+	}
+	size := dst.Bounds().Size()
+	area := image.Rectangle{Max: size}
+	if clip != nil {
+		area = area.Intersect(clip.Rect)
+	}
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		start := y * size.X
+		row := samples[start+area.Min.X : start+area.Max.X]
+		var clipRow []byte
+		if clip != nil {
+			clipStart := clip.PixOffset(area.Min.X, y)
+			clipRow = clip.Pix[clipStart : clipStart+2*len(row)]
+		}
+		for i, sample := range row {
+			a := uint16(sample)
+			if a == 0 {
+				continue
+			}
+			if clipRow != nil {
+				a = mul16(a, binary.BigEndian.Uint16(clipRow[2*i:2*i+2]))
+			}
+			if opacity != 65535 {
+				a = mul16(a, opacity)
+			}
+			if a == 0 {
+				continue
+			}
+			x := area.Min.X + i
+			pr, pgCol, pb := r, g, b
+			if pg != nil {
+				gr, gg, gb, ga := pg.sampleAt(x, y)
+				pr, pgCol, pb = gr, gg, gb
+				if ga != 65535 {
+					a = mul16(a, ga)
+				}
+			}
+			if hasTex && a != 0 {
+				pr, pgCol, pb, a = op.Texture.modulate(x, y, scale, pr, pgCol, pb, a)
+			}
+			if a != 0 {
+				blendPixelMode(dst, x, y, pr, pgCol, pb, a, op.BlendMode)
+			}
+		}
+	}
+	return ctx.Err()
 }
 
 func blendCoverageSamples(ctx context.Context, dst *image.RGBA64, samples []uint32, clip *image.Alpha16, r, g, b, opacity uint16) error {
@@ -1012,6 +1410,26 @@ func (s *ProgressiveSession) markMask(ctx context.Context, key string, op Operat
 	if err != nil {
 		return nil, err
 	}
+	scale := max(1, s.pass.scale)
+	pg, err := prepareGradient(op.Gradient, scale)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateBlendMode(op.BlendMode); err != nil {
+		return nil, err
+	}
+	if err := ValidateBlurRadius(op.BlurRadius); err != nil {
+		return nil, err
+	}
+	if err := op.Texture.Validate(); err != nil {
+		return nil, err
+	}
+	if err := ValidateStrokeStyle(op.StrokeCap, op.StrokeJoin, op.StrokeDash); err != nil {
+		return nil, err
+	}
+	if err := ValidateFillRule(op.FillRule); err != nil {
+		return nil, err
+	}
 	size := s.workCanvas.Bounds().Size()
 	clip, err := s.pass.operationClip(ctx, size, op)
 	if err != nil {
@@ -1021,8 +1439,12 @@ func (s *ProgressiveSession) markMask(ctx context.Context, key string, op Operat
 	if err != nil {
 		return nil, err
 	}
-	stroke := op.Stroke * float32(max(1, s.pass.scale))
-	samples := rasterizeCoverage(&s.pass.raster, size, segments, stroke)
+	stroke := op.Stroke * float32(scale)
+	scaledDash := scaleStrokeDash(op.StrokeDash, scale)
+	samples := rasterizeCoverageOptions(&s.pass.raster, size, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule)
+	if op.BlurRadius > 0 {
+		samples = blurCoverage16(samples, size.X, size.Y, float64(op.BlurRadius)*float64(scale))
+	}
 	opacity := op.opacity()
 	r, g, b := rgbTo16(rgb)
 
@@ -1100,10 +1522,21 @@ func (s *ProgressiveSession) markMask(ctx context.Context, key string, op Operat
 		g:              g,
 		b:              b,
 		color:          op.Color,
+		gradient:       op.Gradient.Clone(),
+		pg:             pg,
 		opacity:        opacity,
+		blendMode:      op.BlendMode,
+		blurRadius:     op.BlurRadius,
+		texture:        op.Texture.Clone(),
 		stroke:         op.Stroke,
+		strokeCap:      op.StrokeCap,
+		strokeJoin:     op.StrokeJoin,
+		strokeDash:     slices.Clone(op.StrokeDash),
+		fillRule:       op.FillRule,
+		scale:          scale,
 		path:           op.Path,
 		clipPath:       op.ClipPath,
+		clipPaths:      slices.Clone(op.ClipPaths),
 		occlusionPaths: slices.Clone(op.OcclusionPaths),
 	}
 	computeMaskGeometry(m)
@@ -1201,19 +1634,46 @@ func computeMaskGeometry(m *cachedMarkMask) {
 	}
 }
 
+func blendMaskPixel(dst *image.RGBA64, x, y int, m *cachedMarkMask, a uint16) {
+	pr, pgCol, pb := m.r, m.g, m.b
+	if m.pg != nil {
+		gr, gg, gb, ga := m.pg.sampleAt(x, y)
+		pr, pgCol, pb = gr, gg, gb
+		if ga != 65535 {
+			a = mul16(a, ga)
+		}
+	}
+	if m.texture != nil && m.texture.Strength > 0 && a != 0 {
+		pr, pgCol, pb, a = m.texture.modulate(x, y, m.scale, pr, pgCol, pb, a)
+	}
+	if a != 0 {
+		blendPixelMode(dst, x, y, pr, pgCol, pb, a, m.blendMode)
+	}
+}
+
 func blendMaskFull(dst *image.RGBA64, m *cachedMarkMask) {
 	rect := m.mask.Rect
 	if rect.Empty() {
 		return
 	}
 	w := rect.Dx()
+	simple := m.isSimpleBlend()
 	for y := rect.Min.Y; y < rect.Max.Y; y++ {
 		rowStart := m.mask.PixOffset(rect.Min.X, y)
 		row := m.mask.Pix[rowStart : rowStart+w*2]
+		if simple {
+			for i := range w {
+				a := binary.BigEndian.Uint16(row[2*i : 2*i+2])
+				if a != 0 {
+					blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, a)
+				}
+			}
+			continue
+		}
 		for i := range w {
 			a := binary.BigEndian.Uint16(row[2*i : 2*i+2])
 			if a != 0 {
-				blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, a)
+				blendMaskPixel(dst, rect.Min.X+i, y, m, a)
 			}
 		}
 	}
@@ -1229,6 +1689,7 @@ func blendMaskScaled(dst *image.RGBA64, m *cachedMarkMask, scale uint16) {
 		return
 	}
 	w := rect.Dx()
+	simple := m.isSimpleBlend()
 	for y := rect.Min.Y; y < rect.Max.Y; y++ {
 		rowStart := m.mask.PixOffset(rect.Min.X, y)
 		row := m.mask.Pix[rowStart : rowStart+w*2]
@@ -1236,7 +1697,11 @@ func blendMaskScaled(dst *image.RGBA64, m *cachedMarkMask, scale uint16) {
 			a := binary.BigEndian.Uint16(row[2*i : 2*i+2])
 			if a != 0 {
 				if sa := mul16(a, scale); sa != 0 {
-					blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, sa)
+					if simple {
+						blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, sa)
+					} else {
+						blendMaskPixel(dst, rect.Min.X+i, y, m, sa)
+					}
 				}
 			}
 		}
@@ -1282,7 +1747,11 @@ func blendMaskModulated(ctx context.Context, dst *image.RGBA64, m *cachedMarkMas
 				}
 				if mod := scaleQ16(factor * alphaScale); mod != 0 {
 					if sa := mul16(a, mod); sa != 0 {
-						blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, sa)
+						if m.isSimpleBlend() {
+							blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, sa)
+						} else {
+							blendMaskPixel(dst, rect.Min.X+i, y, m, sa)
+						}
 					}
 				}
 			}
@@ -1345,7 +1814,11 @@ func blendMaskModulated(ctx context.Context, dst *image.RGBA64, m *cachedMarkMas
 			}
 			if mod := scaleQ16(factor * alphaScale); mod != 0 {
 				if sa := mul16(a, mod); sa != 0 {
-					blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, sa)
+					if m.isSimpleBlend() {
+						blendPixel(dst, rect.Min.X+i, y, m.r, m.g, m.b, sa)
+					} else {
+						blendMaskPixel(dst, rect.Min.X+i, y, m, sa)
+					}
 				}
 			}
 		}
@@ -1467,9 +1940,9 @@ func flattenContours(segments []segment) ([]flatContour, float64) {
 			pen = a
 		case "Q", "C":
 			from := pen
-			const steps = 32
+			steps := curveFlattenSteps(seg, from)
 			for i := 1; i <= steps; i++ {
-				t := float32(i) / steps
+				t := float32(i) / float32(steps)
 				s := 1 - t
 				p := from.mul(s * s).add(a.mul(2 * s * t)).add(b.mul(t * t))
 				if seg.kind == "C" {

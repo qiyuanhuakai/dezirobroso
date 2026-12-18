@@ -12,10 +12,13 @@ import (
 
 const (
 	PressureBrush      = "pressure-round.v1"
+	PressureFlatBrush  = "pressure-flat.v1"
 	PressureSampling   = "polyline-linear.v1"
 	PressureCubic      = "cubic-adaptive.v1"
 	MaxPressureSamples = 256
 	maxPressureWidth   = 64
+	MinFlatTipAspect   = 0.15
+	MaxFlatTipAspect   = 1.0
 )
 
 // PressureSample records document x, document y and explicit normalized pressure.
@@ -53,6 +56,8 @@ type PressureStroke struct {
 	PressureMode    string           `json:"pressure_mode"`
 	Sampling        string           `json:"sampling"`
 	MaxWidth        float64          `json:"max_width_px"`
+	TipAspect       float64          `json:"tip_aspect,omitempty"`
+	TipAngle        float64          `json:"tip_angle,omitempty"`
 	Samples         []PressureSample `json:"samples"`
 }
 
@@ -60,6 +65,16 @@ func (s PressureStroke) validate() error {
 	if s.Brush == "" || s.Sampling == "" || s.CoordinateSpace != "document" || s.PressureMode != "explicit" ||
 		!(s.MaxWidth >= 0.25 && s.MaxWidth <= maxPressureWidth) {
 		return fmt.Errorf("pressure recipe needs a brush, a sampling version, explicit document pressure and width in [0.25, %d]", maxPressureWidth)
+	}
+	if s.Brush == PressureFlatBrush {
+		if !(s.TipAspect >= MinFlatTipAspect && s.TipAspect <= MaxFlatTipAspect) {
+			return fmt.Errorf("flat pressure brush requires tip_aspect in [%g, %g]", MinFlatTipAspect, MaxFlatTipAspect)
+		}
+		if !(s.TipAngle >= -180 && s.TipAngle <= 180) {
+			return errors.New("flat pressure brush requires tip_angle in [-180, 180]")
+		}
+	} else if s.TipAspect != 0 || s.TipAngle != 0 {
+		return errors.New("tip_aspect and tip_angle are only supported with pressure-flat.v1")
 	}
 	if len(s.Samples) == 0 || len(s.Samples) > MaxPressureSamples {
 		return fmt.Errorf("E_RESOURCE_LIMIT: pressure recipe requires 1–%d samples", MaxPressureSamples)
@@ -76,7 +91,8 @@ func (s PressureStroke) validate() error {
 }
 
 func (s PressureStroke) Available() bool {
-	return s.Brush == PressureBrush && (s.Sampling == PressureSampling || s.Sampling == PressureCubic)
+	return (s.Brush == PressureBrush || s.Brush == PressureFlatBrush) &&
+		(s.Sampling == PressureSampling || s.Sampling == PressureCubic)
 }
 
 func (s PressureStroke) ValidateForEditing() error {
@@ -104,21 +120,39 @@ func (s PressureStroke) outline() (string, error) {
 		}
 	}
 	points := simplifyPressure(samples)
-	radii := make([]float64, len(points))
 	var path strings.Builder
-	for i, p := range points {
-		radii[i] = p[2] * s.MaxWidth / 2
-		if radii[i] > 0 {
-			appendPressureCircle(&path, p, radii[i])
-		}
-	}
-	for i := 1; i < len(points); i++ {
-		appendPressureSweep(&path, points[i-1], points[i], radii[i-1], radii[i])
-	}
+	s.appendPolylineOutline(&path, points)
 	if path.Len() == 0 {
 		return "M 0 0 Z", nil // An explicit all-zero trajectory deposits no paint.
 	}
 	return path.String(), nil
+}
+
+func (s PressureStroke) appendPolylineOutline(path *strings.Builder, points []PressureSample) {
+	radii := make([]float64, len(points))
+	if s.Brush == PressureFlatBrush {
+		sin, cos := math.Sincos(s.TipAngle * math.Pi / 180)
+		aspect := s.TipAspect
+		for i, p := range points {
+			radii[i] = p[2] * s.MaxWidth / 2
+			if radii[i] > 0 {
+				appendFlatNib(path, p, radii[i], aspect, cos, sin)
+			}
+		}
+		for i := 1; i < len(points); i++ {
+			appendFlatSweep(path, points[i-1], points[i], radii[i-1], radii[i], aspect, cos, sin)
+		}
+		return
+	}
+	for i, p := range points {
+		radii[i] = p[2] * s.MaxWidth / 2
+		if radii[i] > 0 {
+			appendPressureCircle(path, p, radii[i])
+		}
+	}
+	for i := 1; i < len(points); i++ {
+		appendPressureSweep(path, points[i-1], points[i], radii[i-1], radii[i])
+	}
 }
 
 // Each cubic uses three handles after the initial (x, y, pressure) point.
@@ -214,6 +248,59 @@ func appendPressureSweep(path *strings.Builder, a, b PressureSample, ar, br floa
 	appendPressureVertex(path, false, b[0]+br*tx, b[1]+br*ty)
 	appendPressureVertex(path, false, b[0]+br*bx, b[1]+br*by)
 	appendPressureVertex(path, false, a[0]+ar*bx, a[1]+ar*by)
+	path.WriteString(" Z")
+}
+
+func appendFlatNib(path *strings.Builder, p PressureSample, radius, aspect, cos, sin float64) {
+	const steps = 24
+	ry := radius * aspect
+	for i := range steps {
+		angle := 2 * math.Pi * float64(i) / steps
+		lx := radius * math.Cos(angle)
+		ly := ry * math.Sin(angle)
+		wx := p[0] + lx*cos - ly*sin
+		wy := p[1] + lx*sin + ly*cos
+		appendPressureVertex(path, i == 0, wx, wy)
+	}
+	path.WriteString(" Z")
+}
+
+// appendFlatSweep computes the exact convex tangent sweep between two rotated
+// elliptical nibs by transforming into nib-normalized isotropic coordinates where
+// each ellipse is an exact circle of radius r, then mapping the tangent quad back.
+func appendFlatSweep(path *strings.Builder, a, b PressureSample, ar, br, aspect, cos, sin float64) {
+	if ar == 0 && br == 0 {
+		return
+	}
+	dx, dy := b[0]-a[0], b[1]-a[1]
+	// Forward affine transform into nib-isotropic space: rotate by -angle, divide y by aspect.
+	du := dx*cos + dy*sin
+	dv := (-dx*sin + dy*cos) / aspect
+	length := math.Hypot(du, dv)
+	change := br - ar
+	if length <= math.Abs(change) {
+		return
+	}
+	ux, uy := du/length, dv/length
+	parallel := -change / length
+	perp := math.Sqrt(max(0, 1-parallel*parallel))
+	// Tangent unit offsets in nib-isotropic space.
+	tu, tv := parallel*ux+perp*uy, parallel*uy-perp*ux
+	bu, bv := parallel*ux-perp*uy, parallel*uy+perp*ux
+	// Inverse affine transform back to world space: scale y by aspect, rotate by +angle.
+	toWorld := func(origin PressureSample, r, u, v float64) (float64, float64) {
+		lx := r * u
+		ly := r * v * aspect
+		return origin[0] + lx*cos - ly*sin, origin[1] + lx*sin + ly*cos
+	}
+	x0, y0 := toWorld(a, ar, tu, tv)
+	x1, y1 := toWorld(b, br, tu, tv)
+	x2, y2 := toWorld(b, br, bu, bv)
+	x3, y3 := toWorld(a, ar, bu, bv)
+	appendPressureVertex(path, true, x0, y0)
+	appendPressureVertex(path, false, x1, y1)
+	appendPressureVertex(path, false, x2, y2)
+	appendPressureVertex(path, false, x3, y3)
 	path.WriteString(" Z")
 }
 

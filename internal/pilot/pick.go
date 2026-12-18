@@ -153,10 +153,10 @@ func (s *pixelSampler) operationAlpha(op Operation, alphas []uint16) error {
 	}
 	dry := op.isDryStamp()
 	if !dry {
-		if err := s.pathAlpha(op.Path, op.Stroke, alphas); err != nil {
+		if err := s.pathAlphaStyled(op, alphas); err != nil {
 			return err
 		}
-		if op.ClipPath == "" && len(op.OcclusionPaths) == 0 {
+		if op.ClipPath == "" && len(op.ClipPaths) == 0 && len(op.OcclusionPaths) == 0 {
 			if opacity != math.MaxUint16 {
 				for i, alpha := range alphas {
 					alphas[i] = mul16(alpha, opacity)
@@ -171,6 +171,14 @@ func (s *pixelSampler) operationAlpha(op Operation, alphas []uint16) error {
 	clipped, err := s.clipSamples(op.ClipPath)
 	if err != nil {
 		return err
+	}
+	var extraClips [][]uint16
+	for _, path := range op.ClipPaths {
+		samples, err := s.clipSamples(path)
+		if err != nil {
+			return err
+		}
+		extraClips = append(extraClips, samples)
 	}
 	var hidden [][]uint16
 	for _, path := range op.OcclusionPaths {
@@ -187,6 +195,9 @@ func (s *pixelSampler) operationAlpha(op Operation, alphas []uint16) error {
 		clipAlpha := uint16(math.MaxUint16)
 		if clipped != nil {
 			clipAlpha = clipped[i]
+		}
+		for _, samples := range extraClips {
+			clipAlpha = mul16(clipAlpha, samples[i])
 		}
 		for _, samples := range hidden {
 			clipAlpha = mul16(clipAlpha, math.MaxUint16-samples[i])
@@ -230,6 +241,42 @@ func sampleDryAlpha(grains []DryGrain, at image.Point, clipAlpha uint16, scale i
 		drawDryGrain(pixel, clip, scaledDryGrain(grain, scale), 0, 0, 0)
 	}
 	return pixel.RGBA64At(at.X, at.Y).A
+}
+
+func (s *pixelSampler) pathAlphaStyled(op Operation, alphas []uint16) error {
+	segments, err := s.pass.parsePath(op.Path, op.Stroke > 0)
+	if err != nil {
+		return err
+	}
+	low, high := segments[0].points[0], segments[0].points[0]
+	for _, seg := range segments {
+		for _, p := range seg.points[:pathPointCount(seg.kind)] {
+			low.x, low.y = min(low.x, p.x), min(low.y, p.y)
+			high.x, high.y = max(high.x, p.x), max(high.y, p.y)
+		}
+	}
+	scale := max(1, s.pass.scale)
+	stroke := op.Stroke * float32(scale)
+	pad := stroke/2 + 1
+	if op.BlurRadius > 0 {
+		pad += op.BlurRadius * float32(scale) * 3
+	}
+	scaledDash := scaleStrokeDash(op.StrokeDash, scale)
+	var mask []uint32
+	for i, at := range s.points {
+		x, y := float32(at.X), float32(at.Y)
+		if s.done[i] || x < low.x-pad || x > high.x+pad || y < low.y-pad || y > high.y+pad {
+			continue
+		}
+		if mask == nil {
+			mask = rasterizeCoverageOptions(&s.pass.raster, s.canvas, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule)
+			if op.BlurRadius > 0 {
+				mask = blurCoverage16(mask, s.canvas.X, s.canvas.Y, float64(op.BlurRadius)*float64(scale))
+			}
+		}
+		alphas[i] = uint16(mask[at.Y*s.canvas.X+at.X])
+	}
+	return nil
 }
 
 func (s *pixelSampler) pathAlpha(path string, stroke float32, alphas []uint16) error {

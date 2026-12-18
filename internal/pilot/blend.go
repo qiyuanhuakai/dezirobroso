@@ -1,0 +1,301 @@
+package pilot
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"math"
+)
+
+const (
+	BlendNormal     = "normal"
+	BlendMultiply   = "multiply"
+	BlendScreen     = "screen"
+	BlendOverlay    = "overlay"
+	BlendSoftLight  = "soft-light"
+	BlendHardLight  = "hard-light"
+	BlendAdd        = "add"
+	BlendDarken     = "darken"
+	BlendLighten    = "lighten"
+	BlendColorDodge = "color-dodge"
+	BlendColorBurn  = "color-burn"
+)
+
+// ValidateBlendMode checks whether mode is empty or one of the supported v0.4.0 blend modes.
+func ValidateBlendMode(mode string) error {
+	switch mode {
+	case "", BlendNormal, BlendMultiply, BlendScreen, BlendOverlay,
+		BlendSoftLight, BlendHardLight, BlendAdd, BlendDarken, BlendLighten,
+		BlendColorDodge, BlendColorBurn:
+		return nil
+	default:
+		return fmt.Errorf("unsupported blend mode %q", mode)
+	}
+}
+
+func isNormalBlend(mode string) bool {
+	return mode == "" || mode == BlendNormal
+}
+
+// oraCompositeOp maps a Dezirobroso blend mode to an OpenRaster SVG 1.2 composite-op.
+func oraCompositeOp(mode string) string {
+	switch mode {
+	case "", BlendNormal:
+		return "svg:src-over"
+	case BlendMultiply:
+		return "svg:multiply"
+	case BlendScreen:
+		return "svg:screen"
+	case BlendOverlay:
+		return "svg:overlay"
+	case BlendSoftLight:
+		return "svg:soft-light"
+	case BlendHardLight:
+		return "svg:hard-light"
+	case BlendAdd:
+		return "svg:plus"
+	case BlendDarken:
+		return "svg:darken"
+	case BlendLighten:
+		return "svg:lighten"
+	case BlendColorDodge:
+		return "svg:color-dodge"
+	case BlendColorBurn:
+		return "svg:color-burn"
+	default:
+		return "svg:src-over"
+	}
+}
+
+// psdBlendKey maps a Dezirobroso blend mode to the 4-byte Adobe PSD blend key.
+func psdBlendKey(mode string) string {
+	switch mode {
+	case "", BlendNormal:
+		return "norm"
+	case BlendMultiply:
+		return "mul "
+	case BlendScreen:
+		return "scrn"
+	case BlendOverlay:
+		return "over"
+	case BlendSoftLight:
+		return "sLit"
+	case BlendHardLight:
+		return "hLit"
+	case BlendAdd:
+		return "lddg"
+	case BlendDarken:
+		return "dark"
+	case BlendLighten:
+		return "lite"
+	case BlendColorDodge:
+		return "div "
+	case BlendColorBurn:
+		return "idiv"
+	default:
+		return "norm"
+	}
+}
+
+// svgMixBlendMode maps a Dezirobroso blend mode to CSS mix-blend-mode.
+func svgMixBlendMode(mode string) string {
+	switch mode {
+	case "", BlendNormal:
+		return ""
+	case BlendAdd:
+		return "plus-lighter"
+	default:
+		return mode
+	}
+}
+
+// blendPixelMode composites straight 16-bit source (r, g, b) with alpha a onto premultiplied dst.
+// When mode is "" or "normal", it uses the exact legacy blendPixel arithmetic.
+func blendPixelMode(dst *image.RGBA64, x, y int, r, g, b, a uint16, mode string) {
+	if a == 0 {
+		return
+	}
+	if isNormalBlend(mode) {
+		blendPixel(dst, x, y, r, g, b, a)
+		return
+	}
+	p := dst.RGBA64At(x, y)
+	if p.A == 0 {
+		dst.SetRGBA64(x, y, color.RGBA64{
+			R: mul16(r, a),
+			G: mul16(g, a),
+			B: mul16(b, a),
+			A: a,
+		})
+		return
+	}
+
+	const inv65535 = 1.0 / 65535.0
+	as := float64(a) * inv65535
+	ab := float64(p.A) * inv65535
+	ao := as + ab*(1.0-as)
+
+	invPA := 1.0 / float64(p.A)
+	br := min(1.0, float64(p.R)*invPA)
+	bg := min(1.0, float64(p.G)*invPA)
+	bb := min(1.0, float64(p.B)*invPA)
+
+	sr := float64(r) * inv65535
+	sg := float64(g) * inv65535
+	sb := float64(b) * inv65535
+
+	mr := blendChannel(br, sr, mode)
+	mg := blendChannel(bg, sg, mode)
+	mb := blendChannel(bb, sb, mode)
+
+	// W3C Compositing and Blending Level 1 (premultiplied):
+	// co = as*(1-ab)*Cs + as*ab*B(Cb, Cs) + (1-as)*ab*Cb
+	oneMinusAb := 1.0 - ab
+	oneMinusAs := 1.0 - as
+	asAb := as * ab
+	asOneMinusAb := as * oneMinusAb
+
+	outR := asOneMinusAb*sr + asAb*mr + oneMinusAs*(float64(p.R)*inv65535)
+	outG := asOneMinusAb*sg + asAb*mg + oneMinusAs*(float64(p.G)*inv65535)
+	outB := asOneMinusAb*sb + asAb*mb + oneMinusAs*(float64(p.B)*inv65535)
+
+	aOut := clampU16Float(ao * 65535.0)
+	rOut := min(aOut, clampU16Float(outR*65535.0))
+	gOut := min(aOut, clampU16Float(outG*65535.0))
+	bOut := min(aOut, clampU16Float(outB*65535.0))
+
+	dst.SetRGBA64(x, y, color.RGBA64{R: rOut, G: gOut, B: bOut, A: aOut})
+}
+
+func blendChannel(cb, cs float64, mode string) float64 {
+	switch mode {
+	case BlendMultiply:
+		return cb * cs
+	case BlendScreen:
+		return cb + cs - cb*cs
+	case BlendOverlay:
+		if cb <= 0.5 {
+			return 2 * cb * cs
+		}
+		return 1 - 2*(1-cb)*(1-cs)
+	case BlendHardLight:
+		if cs <= 0.5 {
+			return 2 * cb * cs
+		}
+		return 1 - 2*(1-cb)*(1-cs)
+	case BlendSoftLight:
+		if cs <= 0.5 {
+			return cb - (1-2*cs)*cb*(1-cb)
+		}
+		var d float64
+		if cb <= 0.25 {
+			d = ((16*cb-12)*cb + 4) * cb
+		} else {
+			d = math.Sqrt(cb)
+		}
+		return cb + (2*cs-1)*(d-cb)
+	case BlendAdd:
+		return min(1.0, cb+cs)
+	case BlendDarken:
+		return min(cb, cs)
+	case BlendLighten:
+		return max(cb, cs)
+	case BlendColorDodge:
+		if cb <= 0 {
+			return 0
+		}
+		if cs >= 1 {
+			return 1
+		}
+		return min(1.0, cb/(1-cs))
+	case BlendColorBurn:
+		if cb >= 1 {
+			return 1
+		}
+		if cs <= 0 {
+			return 0
+		}
+		return 1 - min(1.0, (1-cb)/cs)
+	default:
+		return cs
+	}
+}
+
+// compositeOffscreenLayer composites a premultiplied offscreen layer buffer onto dst,
+// applying layer opacity, blend mode, and optional clip-to-below alpha mask.
+func compositeOffscreenLayer(dst, src *image.RGBA64, opacity uint16, mode string, clipBelow *image.RGBA64) {
+	if opacity == 0 || src == nil {
+		return
+	}
+	bounds := dst.Bounds().Intersect(src.Bounds())
+	if clipBelow != nil {
+		bounds = bounds.Intersect(clipBelow.Bounds())
+	}
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			sp := src.RGBA64At(x, y)
+			if sp.A == 0 {
+				continue
+			}
+			sa := sp.A
+			if opacity != 65535 {
+				sa = mul16(sa, opacity)
+			}
+			if clipBelow != nil {
+				ba := clipBelow.RGBA64At(x, y).A
+				if ba == 0 {
+					continue
+				}
+				sa = mul16(sa, ba)
+			}
+			if sa == 0 {
+				continue
+			}
+			// Unpremultiply src to straight 16-bit RGB.
+			a32 := uint32(sp.A)
+			sr := uint16(min(65535, (uint32(sp.R)*65535+a32/2)/a32))
+			sg := uint16(min(65535, (uint32(sp.G)*65535+a32/2)/a32))
+			sb := uint16(min(65535, (uint32(sp.B)*65535+a32/2)/a32))
+			blendPixelMode(dst, x, y, sr, sg, sb, sa, mode)
+		}
+	}
+}
+
+// rgba64HasPixels reports whether img has any pixel with non-zero alpha.
+func rgba64HasPixels(img *image.RGBA64) bool {
+	if img == nil {
+		return false
+	}
+	pix := img.Pix
+	for i := 6; i < len(pix); i += 8 {
+		if pix[i] != 0 || pix[i+1] != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// applyLayerOpacityRGBA64 scales all premultiplied channels of img by opacity in place.
+func applyLayerOpacityRGBA64(img *image.RGBA64, opacity uint16) {
+	if opacity == 65535 || img == nil {
+		return
+	}
+	if opacity == 0 {
+		clear(img.Pix)
+		return
+	}
+	bounds := img.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			p := img.RGBA64At(x, y)
+			if p.A == 0 {
+				continue
+			}
+			a := mul16(p.A, opacity)
+			r := min(a, mul16(p.R, opacity))
+			g := min(a, mul16(p.G, opacity))
+			b := min(a, mul16(p.B, opacity))
+			img.SetRGBA64(x, y, color.RGBA64{R: r, G: g, B: b, A: a})
+		}
+	}
+}

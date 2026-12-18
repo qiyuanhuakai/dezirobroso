@@ -27,7 +27,7 @@ dezirobroso-pet -demo demo.json shell-notes.dzpet
 dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json -out frames shell-notes.dzpet
 ```
 
-工作台打开工程，在导出面板选择「Inochi2D 模型」后点「预览本版绑定」，可以调整参数和载入姿态序列。选择「桌宠运行包」会使用当前版本保存的绑定。CLI 和 MCP 使用同一编译器和 Inochi2D 渲染进程。MCP 的 `workbench_preview_inochi` 接受提案及 `pose` 或 `timeline`，返回 `render.first_frame` 和回放记录。只需 INP 时可设 `render=false`。`workbench_export_pet` 导出已保存版本。
+工作台打开工程，在导出面板选择「Inochi2D 模型」后点「预览本版绑定」，可以调整参数和载入姿态序列。选择「桌宠运行包」会使用当前版本保存的绑定。CLI 和 MCP 使用同一编译器和 Inochi2D 渲染进程。MCP 的 `workbench_export_inochi` 接受已保存版本或待提交提案 `proposal`，并通过 `target="bundle"|"inp"|"dzpet"` 选择目标格式；传入 `render=True` 及 `pose` 或 `timeline` 时返回 `render.first_frame` 和回放记录，只需导出文件时保持 `render=False`。
 
 八个姿态覆盖默认、斜向注视、转头半眨眼、转头闭眼、单眼招呼、休息、反向摆腕和张口。它们用于检查组合效果，不代表连续动画或所有姿态的覆盖率。
 
@@ -45,7 +45,7 @@ dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json 
 
 - `meshes[part_id].topology` 保存平铺的 `xy`、`uv` 和 `indices`。前两者是相对裁切矩形的 0 到 1 坐标对。每三个索引组成一个三角形，XY 的有向面积为负。网格和规则行列只能选择一种。分组的 `parent_id` 可指向其他分组，枢轴仍用画布绝对像素。
 - `keys_y` 和可选 `default_y` 增加第二轴。通道值与顶点偏移按 X 外层、Y 内层展开，索引为 `x * len(keys_y) + y`。每个格点均需赋值。双轴参数使用显式通道或形变，不接受一维追踪绑定。
-- MCP 的 `workbench_preview_pet_mesh` 对选定三角形做重心细分，并同步插值每个形变键。可镜像网格及形变场或通过 `free_vertices` 指定可动点。保留至少一个固定点。提交前检查提案和真实帧。已有布料控制点时，先移除对应的 `ClothVertex` 参数再改拓扑。
+- MCP 的 `workbench_edit_pet_rig(action="mesh", ...)` 对选定三角形做重心细分，并同步插值每个形变键。可镜像网格及形变场或通过 `free_vertices` 指定可动点。保留至少一个固定点。提交前检查提案和真实帧。已有布料控制点时，先移除对应的 `ClothVertex` 参数再改拓扑。
 - 实时求解支持工作台导出的平面变换与完整线性关键形状。固定点跟随当前动作和父链，求解步长 1/120 秒。停顿超过 120 毫秒时按当前动画目标重置。独立的 SimplePhysics 节点由 SDK 执行，求解器不反读 SDK 内部物理结果。
 - 用 `rig-audit` 检查独立形变。一维检查区间极值，二维按每单元 5 × 5 有限采样，稀疏键不推断。MCP 的 `workbench_sweep_inochi` 另渲染二维单元中心及指定的 `combinations`。仍需查看实际叠加和遮挡。
 - 导出报告的 `inochi.compatibility` 按对象列出直接表达和不支持的内容。标准 INP 保留网格、关键形状、摆锤和布料控制点，不执行桌宠动作调度与实时布料求解。含布料时导出 INP 或直播包需显式指定 `-allow-controller-loss`。工作台可勾选「允许仅导出布料控制点」。MCP 使用 `allow_controller_loss=true`。提案预览仅演示控制点和 SDK 物理。
@@ -136,9 +136,9 @@ dezirobroso pet-import -roles roles.json -out wrapped.dzpet original.inp
 ```
 
 - `workbench_render_inochi(pet_demo=True, ...)` 返回透明帧和可重放的动作日志。MCP 的网格和形状提案会编译临时桌宠包，审核后再提交。
-- `workbench_preview_pet_mesh` 可接收裁切矩形内的归一化轮廓点 `contour`。支持单条简单凹多边形，按旧网格插值新顶点 UV 和所有形状键。轮廓以外的贴图会被裁掉。已有布料控制点须先解除。
-- `workbench_preview_pet_shape` 在不同拓扑间复制一个参数的全部形状，可选镜像、目标顶点、局部中心、半径和权重。也可用 `anchor={"0":0.5,"1":0.5}` 把源边中点的位移写到接缝顶点。支持一个三角形上的一至三个顶点。操作写入局部形状键，要求两者共用坐标系。
-- 需要实时跟随时用 `workbench_preview_pet_attachment`。给出源部件、饰品和归一化 `point`。工具将坐标转换成点、边或三角形重心权重，创建 `attachments` 及专用双轴平移参数。桌宠在形变和父子变换后，按依赖顺序把源点位移换算到饰品父级，保留初始偏移。每轴位移受 `travel` 限制。变更源网格拓扑前需解除并重建附着。拾贝的胸牌跟随衣领，蝴蝶结跟随前发，之后再解算布料。此步骤不读取 SDK 内部摆锤的最终输出。
+- `workbench_edit_pet_rig(action="mesh", ...)` 可接收裁切矩形内的归一化轮廓点 `contour`。支持单条简单凹多边形，按旧网格插值新顶点 UV 和所有形状键。轮廓以外的贴图会被裁掉。已有布料控制点须先解除。
+- `workbench_edit_pet_rig(action="shape", ...)` 在不同拓扑间复制一个参数的全部形状，可选镜像、目标顶点、局部中心、半径和权重。也可用 `anchor={"0":0.5,"1":0.5}` 把源边中点的位移写到接缝顶点。支持一个三角形上的一至三个顶点。操作写入局部形状键，要求两者共用坐标系。
+- 需要实时跟随时用 `workbench_edit_pet_rig(action="attachment", ...)`。给出源部件、饰品和归一化 `point`。工具将坐标转换成点、边或三角形重心权重，创建 `attachments` 及专用双轴平移参数。桌宠在形变和父子变换后，按依赖顺序把源点位移换算到饰品父级，保留初始偏移。每轴位移受 `travel` 限制。变更源网格拓扑前需解除并重建附着。拾贝的胸牌跟随衣领，蝴蝶结跟随前发，之后再解算布料。此步骤不读取 SDK 内部摆锤的最终输出。
 - `-osc` 默认关闭。打开后只监听 127.0.0.1 的指定 UDP 端口。兼容 VMC 的 Head 骨骼、Blend/Val 和 OSC bundle，按模型的 Session 输入绑定映射。外部摄像头跟踪器可向该端口发送 VMC。单独的口型输入为 OSC 地址 `/dezirobroso/lip` 和一个 0 到 1 的 float，映射到 `jawOpen`。停发 250 毫秒后，各通道用 300 毫秒交还控制。程序不会自行启动摄像头。
 - `pet-import` 或 `workbench_import_pet` 只用于可信的 INP。可选的角色映射示例为 `{"My Eyes":"Blink","My Mouth":"MouthOpen"}`。导入会保留原 INP 字节并用 SDK 检查七个离散姿势是否可见。静态模型可以得到七个相同画面。不会从纹理重建分层矢量原画，也不会自动推断追踪或布料。当前对照版本为 Inochi2D SDK 0.8.7、Creator 0.8.6 和 Session 0.8.7。导入检查只调用 SDK。
 
@@ -168,8 +168,8 @@ dezirobroso pet-import -roles roles.json -out wrapped.dzpet original.inp
 
 ## 模板、检查与导出报告
 
-- `workbench_preview_pet_accessory` 接收支撑件和挂件的语义映射、归一化锚点、强度和镜像选项，返回可编辑绑定提案及动作帧。
-- `workbench_preview_pet_repair` 针对单个形状键的网格折叠优先局部修正，必要时减小整组位移。先看左侧原始帧、右侧候选帧以及剩余风险。工具不直接提交，也不改布料控制点。`workbench_restore_revision` 可从指定版本恢复。
+- `workbench_edit_pet_rig(action="accessory", ...)` 接收支撑件和挂件的语义映射、归一化锚点、强度和镜像选项，返回可编辑绑定提案及动作帧。
+- `workbench_edit_pet_rig(action="repair", ...)` 针对单个形状键的网格折叠优先局部修正，必要时减小整组位移。先看左侧原始帧、右侧候选帧以及剩余风险。工具不直接提交，也不改布料控制点。`workbench_restore_revision` 可从指定版本恢复。
 - `rig-audit` 审核参数区间。`-timeline` 检查实际采样帧中叠加变形后的局部三角形，包含组合修正和已记录的布料位移。报告不涵盖帧间、父级变换、遮挡和 SDK 内部物理。检查画面时仍需看真实渲染帧。
 - `capture-check` 对桌宠包同时核验模型、控制清单和指定输入的摘要。旧记录没有控制摘要时，可使用对应的 INP 检查模型和输入。
 
@@ -231,4 +231,4 @@ Windows 和 Linux 都可选用 `-osf 11573` 接收 [OpenSeeFace](https://github.
 dezirobroso inochi-render -timeline demo.json -width 432 -height 480 -zoom 0.94 -strip 30 -crop "[60,125,155,210]" -out sleeve.png shell-notes.dzpet
 ```
 
-MCP 使用 `workbench_inochi_strip`，传入 artifact、timeline、frame 和可选的 crop、width、height、zoom、half、physics。结果含 sheet 文件路径、帧编号和摘要。导出从起点重算物理，较长的回放可能耗时。图集上限为 32 兆像素。完整回放仍用 inochi-render 导出序列和 capture.json，再运行 capture-check。
+MCP 使用 `workbench_render_inochi`，传入 `artifact`、`timeline`、`strip_frame` 和可选的 `crop`、`width`、`height`、`zoom`、`half`、`physics`。结果含 sheet 文件路径、帧编号和摘要。导出从起点重算物理，较长的回放可能耗时。图集上限为 32 兆像素。完整回放仍用 `inochi-render`（或省略 `strip_frame`）导出序列和 `capture.json`，再运行 `capture-check`。
