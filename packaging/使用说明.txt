@@ -1,4 +1,4 @@
-Dezirobroso v0.4.1 | Windows x64
+Dezirobroso v0.4.2 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -24,6 +24,10 @@ polygon/star）、预裁切高斯模糊（0-128 px，腮红与柔影不溢边）
 flip_path、offset_path、duplicate_mark、duplicate_layer、rename_layer、
 set_layer_hidden、reorder_layer、reorder_mark、set_gradient、set_blend_mode、
 set_blur、set_texture、set_layer_style 与 set_palette_color。
+渲染与导出管线支持多核并行图层合成与 ORA/PSD/INP 并发导出、回放完成层缓存，以及 Windows 零 CGO
+Direct3D 11 GPU 高斯模糊加速（export / painting-replay 支持 -gpu auto|on|off 或环境变量 DEZIROBROSO_GPU）
+与流水线硬件 H.264 编码（painting-replay 支持 -hw-encode auto|on|off，自动探测 h264_nvenc/h264_qsv/h264_amf
+并无缝回退 libx264）。
 
 绘画回放与 2.5D 拆层爆炸
 打开目录工程后，点击顶栏「绘画回放」（或启动命令行传入 -replay），可切换编排回放、

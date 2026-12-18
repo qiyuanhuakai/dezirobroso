@@ -8,7 +8,7 @@ Dezirobroso 内置原生**可回放绘画（Replayable Painting）**引擎：无
 
 | 层级 | 模块 | 职责 |
 | --- | --- | --- |
-| 渐进渲染 | `internal/pilot/progressive.go` | 按 `[0, 1]` 进度绘制每条 `Mark` 与 `Guide`（均匀/虚线描边、圆形与扁头笔压曲线弧长推进、排线逐条、干笔粒子、线性/径向渐变、11 种混合模式、预裁切高斯模糊、程序化质感、多形状交集裁剪与图层离屏合成/`clip_to_below`），同时严格保持自底向上的图层合成顺序，并内置二级会话缓存。 |
+| 渐进渲染 | `internal/pilot/progressive.go` | 按 `[0, 1]` 进度绘制每条 `Mark` 与 `Guide`（均匀/虚线描边、圆形与扁头笔压曲线弧长推进、排线逐条、干笔粒子、线性/径向渐变、12 种混合模式、预裁切高斯模糊、程序化质感、多形状交集裁剪与图层离屏合成/`clip_to_below`），同时严格保持自底向上的图层合成顺序，并内置多核并行合成、完成层效果缓存与 Windows 零 CGO D3D11 GPU 高斯模糊加速（`-gpu auto|on|off`）。 |
 | 历史记录 | `internal/workspace/timeline_history.go` | 在 `Init`、`Commit`、`Restore` 时原子追加 `<project>/timeline/history.jsonl`，不改动 `project.json`、`revisions/` 或像素哈希；尾行损坏时自动修复，缺失时优雅回退到版本链差分。 |
 | 时间线与拆层 | `internal/timeline/` | `painting-timeline.json`（`dezirobroso-painting-timeline-v1`）编排器（焦点优先落笔、连笔近邻流向、自适应阶段配额、长短笔速率分配）、历史/版本构建器、`PlaybackEngine`、全视口 2.5D 拆层爆炸渲染器与流式 RGBA→FFmpeg MP4 导出器。 |
 | 多端入口 | `cmd/dezirobroso/painting_timeline.go`<br>`desktop/mygo/painting_replay.go`<br>`pilot/agent_workbench.py` | CLI 子命令（`painting-timeline`、`painting-replay`、`painting-soundtrack`）、桌面工作台「绘画回放」面板与本地 MCP 工具（`workbench_replay_timeline`、`workbench_replay_frame`、`workbench_replay_export`、`workbench_soundtrack`）。 |
@@ -51,9 +51,9 @@ dezirobroso painting-timeline history -from r001 -to r008 -duration 24s -out his
 dezirobroso painting-replay -timeline timeline.json -progress 1.0 -scale 2 -out verify-final.png PROJECT
 dezirobroso painting-replay -timeline timeline.json -at 45s -resolution 1080p -matte '#f7f2e6' -out explode-peak.png PROJECT
 
-# 4. 导出 1080p 30fps H.264 MP4
+# 4. 导出 1080p 30fps H.264 MP4（默认 -gpu auto / -hw-encode auto 自动启用 D3D11 GPU 模糊与 NVENC/QSV/AMF 硬件编码并无缝回退）
 dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 `
-  -matte '#f7f2e6' -crf 16 -out replay.mp4 PROJECT
+  -gpu auto -hw-encode auto -matte '#f7f2e6' -crf 16 -out replay.mp4 PROJECT
 ```
 
 ## 配乐（`painting-soundtrack`）

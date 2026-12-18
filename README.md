@@ -143,7 +143,7 @@ dezirobroso painting-replay -timeline timeline.json -progress 1.0 -scale 2 -out 
 dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 -matte '#f7f2e6' -out replay.mp4 drawing
 ```
 
-支持三种模式：`composed`（焦点优先落笔、连笔流向与自适应节奏）、`history`（还原真实操作历史）和 `revision`（版本演进）。可选 `-cursor` 开启 4×4 超采样（16× MSAA）实时画笔指示光标（`brush`、`pen`、`ring`，完稿前平滑淡出），可选 `-include-variants` 在专属 `variants` 阶段互斥展示差分换图层并在 2.5D 拆层中作为淡薰衣草边框独立卡展出。开启 `-explode` 后，完稿无缝展开为全视口 2.5D 悬浮图层栈（`isometric`、`horizontal`、`cascade`、`sweep`、`shelf`，支持 `-explode-max-layers` 控制大型工程分组上限），支持细框外投影与合拢复原，且完稿帧与 `export -format png` 逐像素一致。
+支持三种模式：`composed`（焦点优先落笔、连笔流向与自适应节奏）、`history`（还原真实操作历史）和 `revision`（版本演进）。可选 `-cursor` 开启 4×4 超采样（16× MSAA）实时画笔指示光标（`brush`、`pen`、`ring`，完稿前平滑淡出），可选 `-include-variants` 在专属 `variants` 阶段互斥展示差分换图层并在 2.5D 拆层中作为淡薰衣草边框独立卡展出。开启 `-explode` 后，完稿无缝展开为全视口 2.5D 悬浮图层栈（`isometric`、`horizontal`、`cascade`、`sweep`、`shelf`，支持 `-explode-max-layers` 控制大型工程分组上限），支持细框外投影与合拢复原，且完稿帧与 `export -format png` 逐像素一致。引擎采用多核并行渲染/导出（紧致非透明包围盒剔除、缓冲池复用与回放完成层缓存），在 Windows 上通过零 CGO Direct3D 11 计算着色器自动加速大半径高斯模糊（`export` / `painting-replay` 支持 `-gpu auto|on|off` 或 `DEZIROBROSO_GPU`），并支持流水线硬件 H.264 编码（`-hw-encode auto|on|off`，自动探测 `h264_nvenc`/`h264_qsv`/`h264_amf` 并无缝回退 `libx264`）。
 
 生成时间线时可用 `-phase-duration id=8s`、`-phase-merge a+b`、`-auto-compress` 手动钉住步骤时长，或把观众看不出来的步骤压缩在一起。成片可以带配乐：`painting-soundtrack synth` 按时间线合成确定性配乐（纯 Go 合成、无外部素材，默认音色安静），`painting-soundtrack mux` 混入任意外部音轨，`painting-replay -music FILE` 则在导出后直接混流出带配乐的成片。详见[绘画回放与拆层指南](docs/painting-replay.md)。
 
@@ -161,7 +161,7 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（44 个整合工具，覆盖分层绘画、参考与差分审计、像素动画与体检、绘画回放与配乐，以及 Inochi2D 与桌宠绑定验收）。v0.4.1 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（44 个整合工具，覆盖分层绘画、参考与差分审计、像素动画与体检、绘画回放与配乐，以及 Inochi2D 与桌宠绑定验收）。v0.4.2 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -209,7 +209,7 @@ python pilot/check_ora.py out/replay-034
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.4.1
+./packaging/build-windows.ps1 -Version 0.4.2
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.4.1`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.4.2`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

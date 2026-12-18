@@ -68,9 +68,9 @@ dezirobroso painting-timeline history -duration 24s -explode 8s -out history-tim
 dezirobroso painting-replay -timeline timeline.json -progress 1.0 -scale 2 -out verify-final.png PROJECT
 dezirobroso painting-replay -timeline timeline.json -at 54s -resolution 1080p -matte '#f7f2e6' -out explode-peak.png PROJECT
 
-# 导出 1080p 30fps H.264 MP4（需 PATH 中有 FFmpeg）
+# 导出 1080p 30fps H.264 MP4（需 PATH 中有 FFmpeg；支持 -gpu auto|on|off 启用 Windows D3D11 GPU 模糊与 -hw-encode auto|on|off 自动探测 NVENC/QSV/AMF 硬件编码）
 dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 `
-  -matte '#f7f2e6' -crf 16 -out showcase.mp4 PROJECT
+  -gpu auto -hw-encode auto -matte '#f7f2e6' -crf 16 -out showcase.mp4 PROJECT
 
 # 导出后直接混入配乐（-music-gain 可再调音量；不能与 -at / -progress 同用）
 dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 `
