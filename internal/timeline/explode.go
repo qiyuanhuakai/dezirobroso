@@ -211,32 +211,74 @@ func (e *PlaybackEngine) ensureExplodeCache(ctx context.Context) error {
 		return err
 	}
 
-	layers := make([]explodedLayer, 0, len(e.finalRev.Layers))
+	var allowedLayers []pilot.Layer
 	for _, layer := range e.finalRev.Layers {
-		if err := ctx.Err(); err != nil {
-			return err
+		if layerAllowedWithVariants(layer, e.layerFilter, e.tl.IncludeVariants) {
+			allowedLayers = append(allowedLayers, layer)
 		}
-		if !layerAllowedWithVariants(layer, e.layerFilter, e.tl.IncludeVariants) {
-			continue
+	}
+	type explodePrepared struct {
+		layer explodedLayer
+		valid bool
+		err   error
+	}
+	prepared := make([]explodePrepared, len(allowedLayers))
+	if len(allowedLayers) > 0 {
+		workers := min(runtime.GOMAXPROCS(0), len(allowedLayers), 8)
+		pctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		jobs := make(chan int, len(allowedLayers))
+		for i := range allowedLayers {
+			jobs <- i
 		}
-		img, err := pilot.RenderAtScale(ctx, e.finalRev, "full", layer.ID, e.scale)
-		if err != nil {
-			return fmt.Errorf("explode layer %q: %w", layer.ID, err)
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					if pctx.Err() != nil {
+						prepared[i].err = pctx.Err()
+						continue
+					}
+					layer := allowedLayers[i]
+					img, rerr := pilot.RenderAtScale(pctx, e.finalRev, "full", layer.ID, e.scale)
+					if rerr != nil {
+						prepared[i].err = fmt.Errorf("explode layer %q: %w", layer.ID, rerr)
+						cancel()
+						continue
+					}
+					pix, bounds, nz := nrgbaToPremul(img)
+					if bounds.Empty() {
+						continue
+					}
+					prepared[i] = explodePrepared{
+						valid: true,
+						layer: explodedLayer{
+							ID:          layer.ID,
+							Name:        layer.Name,
+							Width:       img.Bounds().Dx(),
+							Height:      img.Bounds().Dy(),
+							Pix:         pix,
+							Bounds:      bounds,
+							NZPixels:    nz,
+							IsAlternate: layer.Alternate,
+						},
+					}
+				}
+			}()
 		}
-		pix, bounds, nz := nrgbaToPremul(img)
-		if bounds.Empty() {
-			continue
+		wg.Wait()
+	}
+	layers := make([]explodedLayer, 0, len(allowedLayers))
+	for _, p := range prepared {
+		if p.err != nil {
+			return p.err
 		}
-		layers = append(layers, explodedLayer{
-			ID:          layer.ID,
-			Name:        layer.Name,
-			Width:       img.Bounds().Dx(),
-			Height:      img.Bounds().Dy(),
-			Pix:         pix,
-			Bounds:      bounds,
-			NZPixels:    nz,
-			IsAlternate: layer.Alternate,
-		})
+		if p.valid {
+			layers = append(layers, p.layer)
+		}
 	}
 
 	if e.tl.Explode != nil && e.tl.Explode.MaxLayers > 0 && len(layers) > e.tl.Explode.MaxLayers {

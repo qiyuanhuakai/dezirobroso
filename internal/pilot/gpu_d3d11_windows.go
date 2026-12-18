@@ -190,14 +190,14 @@ cbuffer Params : register(b0) {
     int offX; int offY; int radius; int rowBase;
 };
 StructuredBuffer<float> Wts : register(t1);
-groupshared float wsh[257];
+groupshared float wsh[769];
 `
 
 // Horizontal pass: source rows (big-endian RGBA64 words) -> float4 scratch.
 const gpuHLSLHorizontal = gpuHLSLCommon + `
 StructuredBuffer<uint2> Src : register(t0);
 RWStructuredBuffer<float4> Tmp : register(u0);
-groupshared float4 tile[256 + 2 * 128];
+groupshared float4 tile[256 + 2 * 384];
 
 float4 decodePix(uint2 v) {
     float r = (float)(((v.x & 0xFFu) << 8) | ((v.x >> 8) & 0xFFu));
@@ -315,7 +315,7 @@ type d3d11Blur struct {
 	readback   gpuBuffer
 	name       string
 	lost       error
-	weightsF32 [2*MaxBlurRadius + 1]float32
+	weightsF32 [2*maxGPUBlurRadius + 1]float32
 }
 
 var (

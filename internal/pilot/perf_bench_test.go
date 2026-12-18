@@ -1,10 +1,12 @@
 package pilot
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -189,6 +191,10 @@ func perfGoldenFrames(t *testing.T) map[string]string {
 }
 
 func TestPerfGoldenBitExact(t *testing.T) {
+	prev := GPUMode()
+	_ = SetGPUMode("off")
+	defer func() { _ = SetGPUMode(prev) }()
+
 	got := perfGoldenFrames(t)
 	if os.Getenv("DEZIROBROSO_PRINT_GOLDEN") != "" || len(perfGoldenDigests) == 0 {
 		for k, v := range got {
@@ -205,32 +211,93 @@ func TestPerfGoldenBitExact(t *testing.T) {
 	}
 }
 
-func BenchmarkRenderHeavy2048(b *testing.B) {
-	rev := buildHeavyRev(b, 2048, 2048, 24)
+// TestPerfGoldenGPUParity verifies that with GPU acceleration enabled ("auto"
+// and "on"), RenderAtScale and ProgressiveSession at t=1.0 remain 0-pixel
+// identical to each other, and match the bit-exact CPU reference within <= 1
+// LSB per 8-bit channel.
+func TestPerfGoldenGPUParity(t *testing.T) {
+	prev := GPUMode()
+	defer func() { _ = SetGPUMode(prev) }()
+
 	ctx := context.Background()
-	b.ResetTimer()
-	for b.Loop() {
-		if _, err := RenderAtScale(ctx, rev, "full", "", 1); err != nil {
-			b.Fatal(err)
+	rev := buildHeavyRev(t, 512, 512, 12)
+
+	_ = SetGPUMode("off")
+	cpuRef, err := RenderAtScale(ctx, rev, "full", "", 1)
+	if err != nil {
+		t.Fatalf("CPU RenderAtScale: %v", err)
+	}
+
+	for _, mode := range []string{"auto", "on"} {
+		if err := SetGPUMode(mode); err != nil {
+			t.Fatalf("SetGPUMode(%q): %v", mode, err)
+		}
+		got, err := RenderAtScale(ctx, rev, "full", "", 1)
+		if err != nil {
+			t.Fatalf("GPU(%s) RenderAtScale: %v", mode, err)
+		}
+		var maxDiff int
+		for i := range cpuRef.Pix {
+			d := int(got.Pix[i]) - int(cpuRef.Pix[i])
+			if d < 0 {
+				d = -d
+			}
+			if d > maxDiff {
+				maxDiff = d
+			}
+		}
+		if maxDiff > 1 {
+			t.Fatalf("GPU(%s) vs CPU max 8-bit channel diff = %d (> 1)", mode, maxDiff)
+		}
+		sess, err := NewProgressiveSession(rev.Width, rev.Height, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []float64{0.35, 0.7, 1.0} {
+			frame, err := sess.RenderFrame(ctx, ProgressiveFrameFromRevision(rev, 1, p))
+			if err != nil {
+				t.Fatalf("GPU(%s) RenderFrame(%g): %v", mode, p, err)
+			}
+			if p == 1.0 && !bytes.Equal(got.Pix, frame.Pix) {
+				t.Fatalf("GPU(%s) Progressive t=1.0 differed from RenderAtScale", mode)
+			}
 		}
 	}
 }
 
-func BenchmarkProgressiveHeavy2048Sweep60(b *testing.B) {
-	rev := buildHeavyRev(b, 2048, 2048, 24)
-	ctx := context.Background()
-	b.ResetTimer()
-	for b.Loop() {
-		sess, err := NewProgressiveSession(rev.Width, rev.Height, 1)
-		if err != nil {
-			b.Fatal(err)
+// progressiveSequentialFrame simulates a realistic painting replay at frame f
+// out of totalFrames: layers complete one by one (with 1-2 active layers per
+// frame), exercising ProgressiveSession's finished-layer cache & checkpoints.
+func progressiveSequentialFrame(rev Revision, scale, f, totalFrames int) ProgressiveFrame {
+	frame := ProgressiveFrame{
+		Width:  rev.Width,
+		Height: rev.Height,
+		Scale:  scale,
+		Layers: make(map[string]Layer, len(rev.Layers)),
+	}
+	tNorm := float64(f) / float64(max(1, totalFrames-1))
+	nLayers := float64(len(rev.Layers))
+	pos := tNorm * nLayers
+	index := 0
+	for li, layer := range rev.Layers {
+		ops := rev.Frozen[index : index+len(layer.Marks)]
+		index += len(layer.Marks)
+		if layer.ReferenceOnly || layer.Alternate || layer.Hidden {
+			continue
 		}
-		for i := range 60 {
-			if _, err := sess.RenderFrame(ctx, ProgressiveFrameFromRevision(rev, 1, float64(i)/59)); err != nil {
-				b.Fatal(err)
-			}
+		frame.Layers[layer.ID] = layer
+		lp := clamp01(pos - float64(li))
+		for j, mark := range layer.Marks {
+			frame.Entries = append(frame.Entries, ProgressiveEntry{
+				Key:      rev.ID + ":" + mark.ID,
+				LayerID:  layer.ID,
+				Mark:     mark,
+				Op:       ops[j],
+				Progress: lp,
+			})
 		}
 	}
+	return frame
 }
 
 // TestPerfReport prints wall-clock timings for the heavy scene when
@@ -239,23 +306,61 @@ func TestPerfReport(t *testing.T) {
 	if os.Getenv("DEZIROBROSO_PERF") == "" {
 		t.Skip("set DEZIROBROSO_PERF=1")
 	}
+	prev := GPUMode()
+	defer func() { _ = SetGPUMode(prev) }()
+
 	ctx := context.Background()
 	rev := buildHeavyRev(t, 2048, 2048, 24)
-	start := time.Now()
-	if _, err := RenderAtScale(ctx, rev, "full", "", 1); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("RenderAtScale 2048x2048 24 layers: %v", time.Since(start))
-	sess, err := NewProgressiveSession(rev.Width, rev.Height, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	start = time.Now()
-	for i := range 60 {
-		if _, err := sess.RenderFrame(ctx, ProgressiveFrameFromRevision(rev, 1, float64(i)/59)); err != nil {
+	t.Logf("GPUStatus: %s", GPUStatus())
+
+	for _, mode := range []string{"off", "auto", "on"} {
+		_ = SetGPUMode(mode)
+		// Warm up once for GPU init outside timed call when mode != off.
+		if mode != "off" {
+			_, _ = RenderAtScale(ctx, rev, "full", "", 1)
+		}
+		start := time.Now()
+		if _, err := RenderAtScale(ctx, rev, "full", "", 1); err != nil {
 			t.Fatal(err)
 		}
+		t.Logf("[gpu=%s] RenderAtScale 2048x2048 24 layers: %v", mode, time.Since(start))
+
+		start = time.Now()
+		if err := WriteORAContext(ctx, io.Discard, rev); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("[gpu=%s] WriteORA 2048x2048 24 layers: %v", mode, time.Since(start))
+
+		start = time.Now()
+		if _, err := WritePSD(ctx, io.Discard, rev); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("[gpu=%s] WritePSD 2048x2048 24 layers: %v", mode, time.Since(start))
+
+		sess, err := NewProgressiveSession(rev.Width, rev.Height, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start = time.Now()
+		for i := range 60 {
+			if _, err := sess.RenderFrame(ctx, progressiveSequentialFrame(rev, 1, i, 60)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		el := time.Since(start)
+		t.Logf("[gpu=%s] ProgressiveSession 60-frame sequential replay (cached): %v (%.1f ms/frame)", mode, el, float64(el.Milliseconds())/60)
+
+		sess2, err := NewProgressiveSession(rev.Width, rev.Height, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start = time.Now()
+		for i := range 60 {
+			if _, err := sess2.RenderFrame(ctx, ProgressiveFrameFromRevision(rev, 1, float64(i)/59)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		el2 := time.Since(start)
+		t.Logf("[gpu=%s] ProgressiveSession 60-frame uniform sweep (all 24 layers active): %v (%.1f ms/frame)", mode, el2, float64(el2.Milliseconds())/60)
 	}
-	el := time.Since(start)
-	t.Logf("ProgressiveSession 60-frame sweep: %v (%.1f ms/frame)", el, float64(el.Milliseconds())/60)
 }

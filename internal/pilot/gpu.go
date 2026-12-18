@@ -32,6 +32,11 @@ const (
 	gpuModeOff
 )
 
+// maxGPUBlurRadius is the largest 1D kernel half-width (in taps) supported by
+// the D3D11 groupshared tile (covers the full MaxBlurRadius = 128 sigma at
+// scale=1, where ceil(3*sigma) = 384). Larger radii fall back to 24-core CPU.
+const maxGPUBlurRadius = 3 * MaxBlurRadius
+
 // gpuAutoMinWork is the break-even threshold for "auto" mode, expressed as
 // (expanded output area in pixels) * (blur radius). Below it the CPU path is
 // preferred to avoid GPU init/PCIe overhead on small layers; at or above 4 Mi
@@ -104,7 +109,7 @@ func gpuBlurRGBA64(img *image.RGBA64, active image.Rectangle, weights []float64,
 	if mode == gpuModeOff {
 		return false
 	}
-	if img == nil || radius < 1 || radius > MaxBlurRadius || len(weights) != 2*radius+1 {
+	if img == nil || radius < 1 || radius > maxGPUBlurRadius || len(weights) != 2*radius+1 {
 		return false
 	}
 	b := img.Bounds()
@@ -118,5 +123,8 @@ func gpuBlurRGBA64(img *image.RGBA64, active image.Rectangle, weights []float64,
 	if mode == gpuModeAuto && int64(out.Dx())*int64(out.Dy())*int64(radius) < gpuAutoMinWork {
 		return false
 	}
-	return gpuBackendBlur(img, active, out, weights, radius, mode == gpuModeOn)
+	// Always serialize deterministically on the GPU lock so RenderAtScale
+	// (concurrent layers) and ProgressiveSession (sequential layer runs) pick
+	// the exact same backend for every layer, guaranteeing 0-diff t=1.0 parity.
+	return gpuBackendBlur(img, active, out, weights, radius, true)
 }

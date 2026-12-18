@@ -57,6 +57,7 @@ func runWorkspace(args []string) error {
 	cmd.Usage = func() { fmt.Fprintln(cmd.Output(), usage) }
 	var plan, requestFile, proposalFile, out, scope, revID, from, frameProject string
 	var export workspace.ExportOptions
+	var gpuMode string
 	var margin int
 	var pickAt string
 	var pickPoints string
@@ -109,6 +110,7 @@ func runWorkspace(args []string) error {
 		cmd.StringVar(&export.Variants, "variant", "", "comma-separated swap variants as GROUP=NAME,...")
 		cmd.StringVar(&export.MotionPart, "motion-part", "", "export one enabled motion part texture as a full-canvas PNG")
 		cmd.IntVar(&export.RasterScale, "scale", 1, "raster scale for PNG, ORA, drawing PSD or Inochi2D")
+		cmd.StringVar(&gpuMode, "gpu", "", "GPU layer-effect acceleration: auto, on or off (default honors "+gpuRenderModeEnv+")")
 		cmd.StringVar(&export.Out, "out", "", "new output file")
 		cmd.DurationVar(&timeout, "timeout", timeout, "time limit for this export")
 	case "plan", "preview":
@@ -427,9 +429,9 @@ func runWorkspace(args []string) error {
 			BrushCoordinateLimit: pilot.BrushCoordinateLimit,
 			StrokeWidthMax:       pilot.MaxStrokeWidth,
 			MaterialSlot:         "base", MaterialSlots: []pilot.Stage{pilot.Base, pilot.Lineart, pilot.Shade},
-			Target:          "stable ID of a paint operation in the selected stage",
-			PressureBrush:   pilot.PressureBrush,
-			PressureBrushes: []string{pilot.PressureBrush, pilot.PressureFlatBrush},
+			Target:           "stable ID of a paint operation in the selected stage",
+			PressureBrush:    pilot.PressureBrush,
+			PressureBrushes:  []string{pilot.PressureBrush, pilot.PressureFlatBrush},
 			PressureSampling: pilot.PressureSampling, PressureSampleLimit: pilot.MaxPressureSamples,
 			PressureSamplingModes: []string{pilot.PressureSampling, pilot.PressureCubic},
 			PressureOpacity:       true,
@@ -443,13 +445,13 @@ func runWorkspace(args []string) error {
 				pilot.PrimitivePolygon, pilot.PrimitiveStar,
 			},
 			PathArcCommand: true,
-			GradientKinds: []string{pilot.GradientLinear, pilot.GradientRadial},
-			TextureKinds:  []string{pilot.TexturePaperGrain, pilot.TextureNoise, pilot.TextureHalftone},
-			MaxBlurRadius: pilot.MaxBlurRadius,
-			FillRules:     []string{pilot.FillRuleNonZero, pilot.FillRuleEvenOdd},
-			MaxClipShapes: pilot.MaxClipShapes,
-			PaletteTokens: true,
-			HatchGenerator:        pilot.HatchGenerator, HatchBandGenerator: pilot.HatchBandGenerator,
+			GradientKinds:  []string{pilot.GradientLinear, pilot.GradientRadial},
+			TextureKinds:   []string{pilot.TexturePaperGrain, pilot.TextureNoise, pilot.TextureHalftone},
+			MaxBlurRadius:  pilot.MaxBlurRadius,
+			FillRules:      []string{pilot.FillRuleNonZero, pilot.FillRuleEvenOdd},
+			MaxClipShapes:  pilot.MaxClipShapes,
+			PaletteTokens:  true,
+			HatchGenerator: pilot.HatchGenerator, HatchBandGenerator: pilot.HatchBandGenerator,
 			HatchLineLimit: pilot.MaxHatchLines,
 			DryGenerator:   pilot.DryGenerator, DryFiberGenerator: pilot.DryFiberGenerator,
 			DryRandom: pilot.DryRandom, DryGrainLimit: pilot.MaxDryGrains,
@@ -473,13 +475,13 @@ func runWorkspace(args []string) error {
 			DrawingRasterScaleMax:   pilot.MaxRasterExportScale,
 			MotionPSDMeshCoverage:   true,
 			ExportFormats:           []string{"png", "ora", "svg", "psd", "inp", "zip", "aseprite", "dzpet"}, SVGProfiles: []string{pilot.SVGStrictVector, pilot.SVGHybrid},
-			SVGNativeStrokes:        true,
-			SVGOutputLimit:          pilot.MaxSVGBytes,
-			RefAudit:                true,
-			LayerVariants:           true,
-			VariantAudit:            true,
-			TransitionAudit:         true,
-			PSDProfiles:    []string{pilot.PSDDrawingProfile, pilot.PSDCubismProfile}, PSDOutputLimit: pilot.MaxPSDBytes,
+			SVGNativeStrokes: true,
+			SVGOutputLimit:   pilot.MaxSVGBytes,
+			RefAudit:         true,
+			LayerVariants:    true,
+			VariantAudit:     true,
+			TransitionAudit:  true,
+			PSDProfiles:      []string{pilot.PSDDrawingProfile, pilot.PSDCubismProfile}, PSDOutputLimit: pilot.MaxPSDBytes,
 			InochiProfiles: []string{pilot.InochiProfile}, InochiOutputLimit: pilot.MaxInochiBytes,
 			InochiRigTranslations:         true,
 			InochiRigChannels:             []string{"translate_x", "translate_y", "scale_x", "scale_y", "rotate_z", "opacity"},
@@ -510,6 +512,11 @@ func runWorkspace(args []string) error {
 	case "pick":
 		return pickPixels(ctx, store, revID, proposalFile, pickAt, pickPoints, pickOptions)
 	case "export":
+		if strings.TrimSpace(gpuMode) != "" {
+			if err := setGPURenderMode(gpuMode); err != nil {
+				return err
+			}
+		}
 		if export.RasterScale == 0 {
 			return errors.New("E_SCHEMA: -scale must be at least 1")
 		}

@@ -195,6 +195,9 @@ func blurRGBA64In(img *image.RGBA64, active image.Rectangle, sigma float64) imag
 	outMinY := max(b.Min.Y, minY-radius)
 	outMaxY := min(b.Max.Y, maxY+radius)
 	outRect := image.Rect(outMinX, outMinY, outMaxX, outMaxY)
+	if gpuBlurRGBA64(img, active, weights, radius) {
+		return outRect
+	}
 	outW := outMaxX - outMinX
 	srcW := maxX - minX
 	srcH := maxY - minY
