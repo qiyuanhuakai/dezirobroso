@@ -10,6 +10,16 @@ Use `init -plan source-plan.json PROJECT` to initialize a directory project. Ins
 
 In MCP the corresponding tools include `workbench_inspect`, `workbench_pick`, `workbench_plan_edit`, `workbench_preview_edit` and `workbench_commit`. For reference studies, use `workbench_align_reference` when registration is needed, then choose from `workbench_diagnose_reference`, `workbench_diagnose_line_region` and `workbench_diagnose_style_region`. Review the tool schema to supply the intended image, alignment and patch bounds.
 
+## Layer variants & variant audit
+
+Assign `variant_group` and `variant_name` on swap layers (e.g., `left-hand`: `default`, `wave`, `fist`) via `add_layer` or `set_layer_variant`. Export specific variant combinations with `export -format png|svg|ora -variant GROUP=NAME,... -out FILE PROJECT` (SVG exports include `data-variant-group` and `data-variant-name` attributes).
+
+Inspect and audit variants before rigging:
+
+- `dezirobroso variant list [-rev ID] PROJECT` — list all variant groups and member layers.
+- `dezirobroso variant sheet [-rev ID] [-group GROUP] [-scale N] -out sheet.png PROJECT` — render a side-by-side variant contact sheet.
+- `dezirobroso variant audit [-rev ID] [-group GROUP] [-out DIR] PROJECT` — audit every non-default variant against `default` for socket IoU/shift, width/area ratio, lineart-excluded base RGB & luminance delta, convex-hull `solidity` (blob detector), `interior_detail`, and `contour_dist_p90_px`, writing `variant-audit.json` and 4-column `variant-audit-board.png`.
+
 ## OpenRaster
 
 Inspect with `ora-layers input.ora`. Use the returned layer ID with `ora-split -layer ID -rect L,T,R,B -out separated.ora input.ora`, or supply `-mask` or `-polygon` for an irregular selection. Read back the layer stack and check the composed pixels. The desktop workbench can open the new ORA directly.

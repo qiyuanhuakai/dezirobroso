@@ -12,8 +12,16 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 1. 检查工程版本、图层顺序、可见性和边界。用拾取工具确认该位置实际由哪些笔画或形状构成。
 2. 对齐原图与画布，按构图、结构、线稿、底色、细节依次推进。临摹时把参考图留在对照视图中，可用 `dezirobroso ref-audit -ref REFERENCE.png -out DIR [-propose req.json] PROJECT` 按图层可见区域审计 ΔE / IoU、排查遮挡泄露与锯齿/镂空缺陷并生成遮挡安全的调色提案，检查交付合成图是否混入参考像素。
 3. 上色前按目标输出尺寸检查线稿。分别诊断缺失的结构、笔触疏密与粗细、配色和阴影。复杂区域先局部复查，再回到全图确认风格一致。
-4. 按独立编辑或运动需求分层。要活动的部件需补画遮挡区，保留连接处的重叠；需要手势/表情等换图差分时，使用 `set_layer_variant` 归组并用 `dezirobroso variant (list|sheet|audit)` 核对接口贴合、色调质感、凸包团块实心度与内部结构线一致性，再用 `export -variant GROUP=NAME` 导出目标差分。核对当前版本和候选预览，检查修改区域及周围接缝，再提交已通过检查的改动。
+4. 按独立编辑或运动需求分层。要活动的部件需补画遮挡区，保留连接处的重叠。核对当前版本和候选预览，检查修改区域及周围接缝，再提交已通过检查的改动。
 5. 保留原稿和旧版本。导出到新路径，读回图层顺序、画布尺寸、透明度，并比较合成结果。
+
+## 原生换图差分与一致性审计
+
+1. 需要多手势、多表情或配件替换时，在同一工程内用 `add_layer` 或 `set_layer_variant` 为备选层标记 `variant_group` 与 `variant_name`（默认形态为 `default`），不要另建副本工程。导出 SVG 时自动写入 `data-variant-group` / `data-variant-name`，可用 `dezirobroso export -format png|svg|ora -variant GROUP=NAME,... -out FILE PROJECT` 导出任意差分组合。
+2. 新绘差分后先用 `dezirobroso variant list PROJECT` 与 `dezirobroso variant sheet -out sheet.png PROJECT` 总览，再用 `dezirobroso variant audit -out DIR PROJECT` 做量化审计：
+   - **接口与比例**：核对腕口/颈口等衔接区的 `socket_iou`、`socket_edge_shift_px` 与活跃区宽/面积比，避免换图后粗细突变或脱节。
+   - **质感与肤色**：核对剔除线稿后的纯底色差 `base_color_delta_rgb`、明度中位数与阴影面积比，确保与原画底色、赛璐珞明暗层次一致。
+   - **形态真实度与过渡友好度**：检查凸包实心度 `solidity`（防范握拳等紧缩手型画成无凹凸的团块/馒头）、内部结构线密度 `interior_detail`（防范缺少指缝与折痕）以及 `contour_dist_p90_px`（控制轮廓位移幅度以便后续无缝过渡），并复核四列诊断图 `variant-audit-board.png`。
 
 ## 绘画回放
 
