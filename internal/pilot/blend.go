@@ -19,14 +19,15 @@ const (
 	BlendLighten    = "lighten"
 	BlendColorDodge = "color-dodge"
 	BlendColorBurn  = "color-burn"
+	BlendErase      = "erase"
 )
 
-// ValidateBlendMode checks whether mode is empty or one of the supported v0.4.0 blend modes.
+// ValidateBlendMode checks whether mode is empty or one of the supported blend modes.
 func ValidateBlendMode(mode string) error {
 	switch mode {
 	case "", BlendNormal, BlendMultiply, BlendScreen, BlendOverlay,
 		BlendSoftLight, BlendHardLight, BlendAdd, BlendDarken, BlendLighten,
-		BlendColorDodge, BlendColorBurn:
+		BlendColorDodge, BlendColorBurn, BlendErase:
 		return nil
 	default:
 		return fmt.Errorf("unsupported blend mode %q", mode)
@@ -62,6 +63,8 @@ func oraCompositeOp(mode string) string {
 		return "svg:color-dodge"
 	case BlendColorBurn:
 		return "svg:color-burn"
+	case BlendErase:
+		return "svg:dst-out"
 	default:
 		return "svg:src-over"
 	}
@@ -100,7 +103,7 @@ func psdBlendKey(mode string) string {
 // svgMixBlendMode maps a Dezirobroso blend mode to CSS mix-blend-mode.
 func svgMixBlendMode(mode string) string {
 	switch mode {
-	case "", BlendNormal:
+	case "", BlendNormal, BlendErase:
 		return ""
 	case BlendAdd:
 		return "plus-lighter"
@@ -117,6 +120,20 @@ func blendPixelMode(dst *image.RGBA64, x, y int, r, g, b, a uint16, mode string)
 	}
 	if isNormalBlend(mode) {
 		blendPixel(dst, x, y, r, g, b, a)
+		return
+	}
+	if mode == BlendErase {
+		p := dst.RGBA64At(x, y)
+		if p.A == 0 {
+			return
+		}
+		inv := 65535 - a
+		dst.SetRGBA64(x, y, color.RGBA64{
+			R: mul16(p.R, inv),
+			G: mul16(p.G, inv),
+			B: mul16(p.B, inv),
+			A: mul16(p.A, inv),
+		})
 		return
 	}
 	p := dst.RGBA64At(x, y)

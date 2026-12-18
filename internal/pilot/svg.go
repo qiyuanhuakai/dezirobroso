@@ -88,10 +88,16 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 		if !selectsLayer(layer, layerID) {
 			continue
 		}
+		if layer.BlendMode == BlendErase || layer.hasEraseMark() {
+			if profile == SVGStrictVector {
+				return report, fmt.Errorf("E_SVG_RASTER_REQUIRED: layer %q uses erase blend mode and requires the hybrid profile", layer.ID)
+			}
+			continue
+		}
 		registerBlur(layer.BlurRadius)
 		for _, op := range ops {
-			if op.isDryStamp() {
-				if profile == SVGStrictVector && len(op.DryGrains) != 0 {
+			if op.isDryStamp() || len(op.PressureSpans) > 0 {
+				if profile == SVGStrictVector && (len(op.DryGrains) != 0 || len(op.PressureSpans) != 0) {
 					return report, fmt.Errorf("E_SVG_RASTER_REQUIRED: drawing %q in layer %q requires the hybrid profile", op.ID, layer.ID)
 				}
 				continue
@@ -210,6 +216,7 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 		if !selectsLayer(layer, layerID) {
 			continue
 		}
+		rasterizeLayer := layer.BlendMode == BlendErase || layer.hasEraseMark()
 		attrs := []string{"data-layer-id", layer.ID, "aria-label", layer.Name}
 		if layer.VariantGroup != "" {
 			attrs = append(attrs, "data-variant-group", layer.VariantGroup, "data-variant-name", layer.VariantName)
@@ -217,14 +224,17 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 		if layer.ClipToBelow {
 			attrs = append(attrs, "data-clip-to-below", "true")
 		}
+		if layer.BlendMode == BlendErase {
+			attrs = append(attrs, "data-blend-mode", BlendErase)
+		}
 		if opQ16 := layer.opacity(); opQ16 != 65535 {
 			attrs = append(attrs, "opacity", strconv.FormatFloat(float64(opQ16)/65535, 'f', -1, 64))
 		}
-		if layer.BlurRadius > 0 {
+		if layer.BlurRadius > 0 && !rasterizeLayer {
 			attrs = append(attrs, "filter", "url(#"+blurIDs[layer.BlurRadius]+")")
 		}
 		var styles []string
-		if layer.Alternate && layerID == "" {
+		if (layer.Alternate || layer.Hidden) && layerID == "" {
 			styles = append(styles, "display:none")
 		}
 		if cssBlend := svgMixBlendMode(layer.BlendMode); cssBlend != "" {
@@ -234,12 +244,26 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 			attrs = append(attrs, "style", strings.Join(styles, ";"))
 		}
 		doc.start("g", attrs...)
+		if rasterizeLayer {
+			part, err := svgRasterizedLayer(ctx, doc.Encoder, rev, layer)
+			if err != nil {
+				return report, err
+			}
+			if part.Embedded {
+				report.RasterizedParts = append(report.RasterizedParts, part)
+			}
+			doc.end("g")
+			if doc.err != nil {
+				return report, doc.err
+			}
+			continue
+		}
 		for _, op := range ops {
 			if err := ctx.Err(); err != nil {
 				return report, err
 			}
-			if op.isDryStamp() {
-				if len(op.DryGrains) != 0 {
+			if op.isDryStamp() || len(op.PressureSpans) > 0 {
+				if len(op.DryGrains) != 0 || len(op.PressureSpans) != 0 {
 					part, err := svgStamp(ctx, doc.Encoder, &pass, op, layer.ID, rev.Width, rev.Height)
 					if err != nil {
 						return report, err
@@ -359,6 +383,40 @@ func (rev Revision) CheckExportLayer(id string) error {
 		return fmt.Errorf("E_EXPORT_SCOPE: layer %q is reference-only", id)
 	}
 	return nil
+}
+
+func svgRasterizedLayer(ctx context.Context, enc *xml.Encoder, rev Revision, layer Layer) (SVGRasterizedPart, error) {
+	markID := layer.ID
+	for _, m := range layer.Marks {
+		if m.BlendMode == BlendErase {
+			markID = m.ID
+			break
+		}
+	}
+	part := SVGRasterizedPart{LayerID: layer.ID, MarkID: markID}
+	isolated, err := renderLayerIsolatedAtScale(ctx, rev, layer.ID, 1)
+	if err != nil {
+		return part, err
+	}
+	bounds := alphaBounds(isolated)
+	if bounds.Empty() {
+		return part, nil
+	}
+	part.Bounds = [4]int{bounds.Min.X, bounds.Min.Y, bounds.Dx(), bounds.Dy()}
+	var pngBuf bytes.Buffer
+	if err := EncodePNG(&pngBuf, isolated.SubImage(bounds)); err != nil {
+		return part, err
+	}
+	doc := svgXML{Encoder: enc}
+	doc.element("image", "data-layer-raster", layer.ID, "x", strconv.Itoa(bounds.Min.X), "y", strconv.Itoa(bounds.Min.Y),
+		"width", strconv.Itoa(bounds.Dx()), "height", strconv.Itoa(bounds.Dy()), "preserveAspectRatio", "none",
+		"xlink:href", "data:image/png;base64,"+base64.StdEncoding.EncodeToString(pngBuf.Bytes()))
+	if doc.err != nil {
+		return part, doc.err
+	}
+	part.PNGDigest = fmt.Sprintf("%x", sha256.Sum256(pngBuf.Bytes()))
+	part.Embedded = true
+	return part, nil
 }
 
 func svgStamp(ctx context.Context, enc *xml.Encoder, pass *rasterPass, op Operation, layerID string, width, height int) (SVGRasterizedPart, error) {

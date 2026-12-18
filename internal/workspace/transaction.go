@@ -34,11 +34,18 @@ type EditOperation struct {
 	Generator     string                `json:"generator,omitempty"`
 	Mode          string                `json:"mode,omitempty"`
 	Factor        *float64              `json:"factor,omitempty"`
-	Path          *PathEdit             `json:"path,omitempty"`
-	Translation   *PathTranslation      `json:"translation,omitempty"`
-	Scaling       *PathScaling          `json:"scaling,omitempty"`
-	Rotation      *PathRotation         `json:"rotation,omitempty"`
-	AfterLayerID  *string               `json:"after_layer_id,omitempty"`
+	Path           *PathEdit             `json:"path,omitempty"`
+	Primitive      *pilot.PrimitiveShape `json:"primitive,omitempty"`
+	Translation    *PathTranslation      `json:"translation,omitempty"`
+	Scaling        *PathScaling          `json:"scaling,omitempty"`
+	Rotation       *PathRotation         `json:"rotation,omitempty"`
+	Flip           *PathFlip             `json:"flip,omitempty"`
+	Offset         *PathOffset           `json:"offset,omitempty"`
+	Duplicate      *DuplicateMark        `json:"duplicate,omitempty"`
+	DuplicateLayer *DuplicateLayer       `json:"duplicate_layer,omitempty"`
+	Name           *string               `json:"name,omitempty"`
+	Hidden         *bool                 `json:"hidden,omitempty"`
+	AfterLayerID   *string               `json:"after_layer_id,omitempty"`
 	TargetLayerID string                `json:"target_layer_id,omitempty"`
 	AfterMarkID   *string               `json:"after_mark_id,omitempty"`
 	Gradient      OptionalGradient      `json:"gradient,omitzero"`
@@ -84,6 +91,42 @@ type PathRotation struct {
 	OriginX float32 `json:"origin_x_px"`
 	OriginY float32 `json:"origin_y_px"`
 	Angle   float64 `json:"angle_degrees"`
+}
+
+type PathFlip struct {
+	Target  string  `json:"target"`
+	Axis    string  `json:"axis"`
+	OriginX float32 `json:"origin_x_px"`
+	OriginY float32 `json:"origin_y_px"`
+}
+
+type PathOffset struct {
+	Target string  `json:"target"`
+	Delta  float64 `json:"delta_px"`
+	Join   string  `json:"join,omitempty"`
+}
+
+type DuplicateMark struct {
+	NewID         string   `json:"new_id"`
+	TargetLayerID string   `json:"target_layer_id,omitempty"`
+	AfterMarkID   *string  `json:"after_mark_id,omitempty"`
+	DX            float32  `json:"dx_px,omitempty"`
+	DY            float32  `json:"dy_px,omitempty"`
+	FlipAxis      string   `json:"flip_axis,omitempty"`
+	OriginX       *float32 `json:"origin_x_px,omitempty"`
+	OriginY       *float32 `json:"origin_y_px,omitempty"`
+}
+
+type DuplicateLayer struct {
+	NewID        string   `json:"new_id"`
+	Name         string   `json:"name"`
+	AfterLayerID *string  `json:"after_layer_id,omitempty"`
+	IDPrefix     string   `json:"id_prefix,omitempty"`
+	DX           float32  `json:"dx_px,omitempty"`
+	DY           float32  `json:"dy_px,omitempty"`
+	FlipAxis     string   `json:"flip_axis,omitempty"`
+	OriginX      *float32 `json:"origin_x_px,omitempty"`
+	OriginY      *float32 `json:"origin_y_px,omitempty"`
 }
 
 // OptionalGradient preserves explicit JSON null (to clear a gradient) vs omission
@@ -158,6 +201,7 @@ type LayerAddition struct {
 	Name         string                `json:"name"`
 	AfterLayerID string                `json:"after_layer_id"`
 	Locked       bool                  `json:"locked,omitempty"`
+	Hidden       bool                  `json:"hidden,omitempty"`
 	Alternate    bool                  `json:"alternate,omitempty"`
 	VariantGroup string                `json:"variant_group,omitempty"`
 	VariantName  string                `json:"variant_name,omitempty"`
@@ -329,6 +373,66 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 				if string(rot[key]) == "null" {
 					return fmt.Errorf("%s must be numeric", key)
 				}
+			}
+			continue
+		case "flip_path":
+			fields, err := objectFields(raw, "op", "part_id", "flip")
+			if err != nil {
+				return err
+			}
+			fl, err := objectFields(fields["flip"], "target", "axis", "origin_x_px", "origin_y_px")
+			if err != nil {
+				return err
+			}
+			for _, key := range []string{"target", "axis", "origin_x_px", "origin_y_px"} {
+				if string(fl[key]) == "null" {
+					return fmt.Errorf("flip %s cannot be null", key)
+				}
+			}
+			continue
+		case "offset_path":
+			fields, err := objectFields(raw, "op", "part_id", "offset")
+			if err != nil {
+				return err
+			}
+			if err := offsetFields(fields["offset"]); err != nil {
+				return err
+			}
+			continue
+		case "duplicate_mark":
+			fields, err := objectFields(raw, "op", "part_id", "duplicate")
+			if err != nil {
+				return err
+			}
+			if err := duplicateMarkFields(fields["duplicate"]); err != nil {
+				return err
+			}
+			continue
+		case "duplicate_layer":
+			fields, err := objectFields(raw, "op", "part_id", "duplicate_layer")
+			if err != nil {
+				return err
+			}
+			if err := duplicateLayerFields(fields["duplicate_layer"]); err != nil {
+				return err
+			}
+			continue
+		case "rename_layer":
+			fields, err := objectFields(raw, "op", "part_id", "name")
+			if err != nil {
+				return err
+			}
+			if string(fields["name"]) == "null" {
+				return errors.New("name must be a string")
+			}
+			continue
+		case "set_layer_hidden":
+			fields, err := objectFields(raw, "op", "part_id", "hidden")
+			if err != nil {
+				return err
+			}
+			if string(fields["hidden"]) != "true" && string(fields["hidden"]) != "false" {
+				return errors.New("hidden must be a boolean")
 			}
 			continue
 		case "reorder_layer":
@@ -525,12 +629,29 @@ func geometryOperationFields(raw []byte, op string) error {
 		}
 		return pressureFields(fields["pressure_stroke"])
 	}
-	if op == "set_path" || op == "add_shape" {
+	if op == "set_path" {
 		fields, err := objectFields(raw, "op", "part_id", "path")
 		if err != nil {
 			return err
 		}
 		_, err = objectFields(fields["path"], "target", "value")
+		return err
+	}
+	if op == "add_shape" {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return err
+		}
+		if _, hasPrim := fields["primitive"]; hasPrim {
+			if err := requireObjectFields(fields, "op", "part_id", "primitive"); err != nil {
+				return err
+			}
+			return primitiveFields(fields["primitive"])
+		}
+		if err := requireObjectFields(fields, "op", "part_id", "path"); err != nil {
+			return err
+		}
+		_, err := objectFields(fields["path"], "target", "value")
 		return err
 	}
 	if op == "add_marks" {
@@ -554,6 +675,12 @@ func geometryOperationFields(raw []byte, op string) error {
 			return errors.New("layer locked must be a boolean")
 		}
 		keys = append(keys, "locked")
+	}
+	if hidden, present := layer["hidden"]; present {
+		if string(hidden) != "true" && string(hidden) != "false" {
+			return errors.New("layer hidden must be a boolean")
+		}
+		keys = append(keys, "hidden")
 	}
 	if alt, present := layer["alternate"]; present {
 		if string(alt) != "true" && string(alt) != "false" {
@@ -868,19 +995,110 @@ func hatchFields(data []byte) error {
 	return nil
 }
 
+func offsetFields(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	keys := []string{"target", "delta_px"}
+	if raw, present := fields["join"]; present {
+		if string(raw) == "null" {
+			return errors.New("offset join must be a string")
+		}
+		keys = append(keys, "join")
+	}
+	if err := requireObjectFields(fields, keys...); err != nil {
+		return err
+	}
+	if string(fields["target"]) == "null" || string(fields["delta_px"]) == "null" {
+		return errors.New("offset target and delta_px cannot be null")
+	}
+	return nil
+}
+
+func duplicateMarkFields(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields == nil || fields["new_id"] == nil || string(fields["new_id"]) == "null" {
+		return errors.New("duplicate requires new_id")
+	}
+	for key, val := range fields {
+		switch key {
+		case "new_id", "target_layer_id", "after_mark_id", "dx_px", "dy_px", "flip_axis", "origin_x_px", "origin_y_px":
+			if string(val) == "null" {
+				return fmt.Errorf("duplicate %s cannot be null", key)
+			}
+		default:
+			return fmt.Errorf("unexpected duplicate field %q", key)
+		}
+	}
+	return nil
+}
+
+func duplicateLayerFields(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields == nil || fields["new_id"] == nil || string(fields["new_id"]) == "null" ||
+		fields["name"] == nil || string(fields["name"]) == "null" {
+		return errors.New("duplicate_layer requires new_id and name")
+	}
+	for key, val := range fields {
+		switch key {
+		case "new_id", "name", "after_layer_id", "id_prefix", "dx_px", "dy_px", "flip_axis", "origin_x_px", "origin_y_px":
+			if string(val) == "null" {
+				return fmt.Errorf("duplicate_layer %s cannot be null", key)
+			}
+		default:
+			return fmt.Errorf("unexpected duplicate_layer field %q", key)
+		}
+	}
+	return nil
+}
+
+func primitiveFields(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields == nil || fields["kind"] == nil || string(fields["kind"]) == "null" {
+		return errors.New("primitive requires kind")
+	}
+	for key, val := range fields {
+		switch key {
+		case "kind", "x", "y", "width", "height", "radius", "rx", "ry", "inner_radius", "sides", "angle_degrees":
+			if string(val) == "null" {
+				return fmt.Errorf("primitive %s cannot be null", key)
+			}
+		default:
+			return fmt.Errorf("unexpected primitive field %q", key)
+		}
+	}
+	return nil
+}
+
 func pressureFields(data []byte) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
 	keys := []string{"brush", "coordinate_space", "pressure_mode", "sampling", "max_width_px", "samples"}
-	for _, opt := range []string{"tip_aspect", "tip_angle"} {
+	for _, opt := range []string{"tip_aspect", "tip_angle", "opacity_min", "opacity_curve"} {
 		if raw, present := fields[opt]; present {
 			if string(raw) == "null" {
 				return fmt.Errorf("%s must be numeric", opt)
 			}
 			keys = append(keys, opt)
 		}
+	}
+	if raw, present := fields["opacity_pressure"]; present {
+		if string(raw) != "true" && string(raw) != "false" {
+			return errors.New("opacity_pressure must be a boolean")
+		}
+		keys = append(keys, "opacity_pressure")
 	}
 	return requireObjectFields(fields, keys...)
 }
@@ -970,6 +1188,14 @@ func (r Request) validate() error {
 			if !allowed[op.PartID] && !allowed["palette:"+op.PartID] {
 				return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", "palette:"+op.PartID)
 			}
+		} else if op.Op == "duplicate_mark" {
+			if !allowed[op.Duplicate.NewID] {
+				return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", op.Duplicate.NewID)
+			}
+		} else if op.Op == "duplicate_layer" {
+			if !allowed[op.DuplicateLayer.NewID] {
+				return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", op.DuplicateLayer.NewID)
+			}
 		} else if !allowed[op.PartID] {
 			return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", op.PartID)
 		}
@@ -1002,6 +1228,27 @@ func (op EditOperation) validate() error {
 	}
 	if op.Rotation != nil && op.Op != "rotate_path" {
 		return errors.New("E_SCHEMA: rotation requires rotate_path")
+	}
+	if op.Primitive != nil && op.Op != "add_shape" {
+		return errors.New("E_SCHEMA: primitive requires add_shape")
+	}
+	if op.Flip != nil && op.Op != "flip_path" {
+		return errors.New("E_SCHEMA: flip requires flip_path")
+	}
+	if op.Offset != nil && op.Op != "offset_path" {
+		return errors.New("E_SCHEMA: offset requires offset_path")
+	}
+	if op.Duplicate != nil && op.Op != "duplicate_mark" {
+		return errors.New("E_SCHEMA: duplicate requires duplicate_mark")
+	}
+	if op.DuplicateLayer != nil && op.Op != "duplicate_layer" {
+		return errors.New("E_SCHEMA: duplicate_layer requires duplicate_layer")
+	}
+	if op.Name != nil && op.Op != "rename_layer" {
+		return errors.New("E_SCHEMA: name requires rename_layer")
+	}
+	if op.Hidden != nil && op.Op != "set_layer_hidden" {
+		return errors.New("E_SCHEMA: hidden requires set_layer_hidden")
 	}
 	if op.AfterLayerID != nil && op.Op != "reorder_layer" {
 		return errors.New("E_SCHEMA: after_layer_id requires reorder_layer")
@@ -1107,9 +1354,9 @@ func (op EditOperation) validate() error {
 			op.Path != nil || op.Layer != nil {
 			return errors.New("E_SCHEMA: set_occlusion requires an occluded_by array")
 		}
-	case "set_path", "add_shape":
+	case "set_path":
 		if material || length || pressure || hatch || op.Path == nil || op.Layer != nil ||
-			(op.Path.Target != "shape" && (op.Op == "add_shape" || op.Path.Target != "paint")) {
+			(op.Path.Target != "shape" && op.Path.Target != "paint") {
 			return errors.New("E_SCHEMA: path operation needs a valid target and one path")
 		}
 		validate := pilot.ValidatePath
@@ -1118,6 +1365,23 @@ func (op EditOperation) validate() error {
 		}
 		if err := validate(op.Path.Value); err != nil {
 			return fmt.Errorf("E_GEOMETRY: %w", err)
+		}
+	case "add_shape":
+		if material || length || pressure || hatch || op.Layer != nil ||
+			(op.Path == nil) == (op.Primitive == nil) {
+			return errors.New("E_SCHEMA: add_shape requires either path or primitive")
+		}
+		if op.Primitive != nil {
+			if _, err := op.Primitive.CompilePath(); err != nil {
+				return fmt.Errorf("E_GEOMETRY: %w", err)
+			}
+		} else {
+			if op.Path.Target != "shape" {
+				return errors.New("E_SCHEMA: add_shape path target must be shape")
+			}
+			if err := pilot.ValidatePath(op.Path.Value); err != nil {
+				return fmt.Errorf("E_GEOMETRY: %w", err)
+			}
 		}
 	case "translate_path":
 		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil ||
@@ -1136,6 +1400,70 @@ func (op EditOperation) validate() error {
 		}
 		if math.IsNaN(op.Rotation.Angle) || math.IsInf(op.Rotation.Angle, 0) {
 			return errors.New("E_SCHEMA: rotate_path angle_degrees must be finite")
+		}
+	case "flip_path":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil ||
+			op.Flip == nil || (op.Flip.Target != "shape" && op.Flip.Target != "paint") {
+			return errors.New("E_SCHEMA: flip_path requires flip targeting shape or paint")
+		}
+		switch op.Flip.Axis {
+		case "horizontal", "vertical", "x", "y":
+		default:
+			return fmt.Errorf("E_SCHEMA: flip_path unsupported axis %q", op.Flip.Axis)
+		}
+	case "offset_path":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil ||
+			op.Offset == nil || (op.Offset.Target != "shape" && op.Offset.Target != "paint") {
+			return errors.New("E_SCHEMA: offset_path requires offset targeting shape or paint")
+		}
+		if math.IsNaN(op.Offset.Delta) || math.IsInf(op.Offset.Delta, 0) || math.Abs(op.Offset.Delta) > pilot.MaxPathOffset {
+			return fmt.Errorf("E_SCHEMA: offset_path delta_px must be in [-%d, %d]", pilot.MaxPathOffset, pilot.MaxPathOffset)
+		}
+		switch op.Offset.Join {
+		case "", pilot.StrokeJoinRound, pilot.StrokeJoinMiter, pilot.StrokeJoinBevel:
+		default:
+			return fmt.Errorf("E_SCHEMA: offset_path unsupported join %q", op.Offset.Join)
+		}
+	case "duplicate_mark":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil ||
+			op.Duplicate == nil || !validID(op.Duplicate.NewID, 128) {
+			return errors.New("E_SCHEMA: duplicate_mark requires duplicate with a valid new_id")
+		}
+		if op.Duplicate.TargetLayerID != "" && !validID(op.Duplicate.TargetLayerID, 128) {
+			return errors.New("E_SCHEMA: invalid duplicate_mark target_layer_id")
+		}
+		if op.Duplicate.AfterMarkID != nil && *op.Duplicate.AfterMarkID != "" && !validID(*op.Duplicate.AfterMarkID, 128) {
+			return errors.New("E_SCHEMA: invalid duplicate_mark after_mark_id")
+		}
+		switch op.Duplicate.FlipAxis {
+		case "", "horizontal", "vertical", "x", "y":
+		default:
+			return fmt.Errorf("E_SCHEMA: duplicate_mark unsupported flip_axis %q", op.Duplicate.FlipAxis)
+		}
+	case "duplicate_layer":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil ||
+			op.DuplicateLayer == nil || !validID(op.DuplicateLayer.NewID, 128) || !validID(op.DuplicateLayer.Name, 128) {
+			return errors.New("E_SCHEMA: duplicate_layer requires new_id and name")
+		}
+		if op.DuplicateLayer.AfterLayerID != nil && *op.DuplicateLayer.AfterLayerID != "" && !validID(*op.DuplicateLayer.AfterLayerID, 128) {
+			return errors.New("E_SCHEMA: invalid duplicate_layer after_layer_id")
+		}
+		if utf8.RuneCountInString(op.DuplicateLayer.IDPrefix) > 64 {
+			return errors.New("E_SCHEMA: duplicate_layer id_prefix is too long")
+		}
+		switch op.DuplicateLayer.FlipAxis {
+		case "", "horizontal", "vertical", "x", "y":
+		default:
+			return fmt.Errorf("E_SCHEMA: duplicate_layer unsupported flip_axis %q", op.DuplicateLayer.FlipAxis)
+		}
+	case "rename_layer":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil ||
+			op.Name == nil || !validID(*op.Name, 128) {
+			return errors.New("E_SCHEMA: rename_layer requires a non-empty name")
+		}
+	case "set_layer_hidden":
+		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil || op.Hidden == nil {
+			return errors.New("E_SCHEMA: set_layer_hidden requires a boolean hidden field")
 		}
 	case "reorder_layer":
 		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil || op.AfterLayerID == nil {

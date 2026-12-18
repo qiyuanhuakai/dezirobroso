@@ -64,6 +64,25 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 			err = e.rewritePath(op.PartID, rot.Target, before.ID, func(path string) (string, error) {
 				return pilot.RotatePath(path, origin, rot.Angle)
 			})
+		case "flip_path":
+			fl := op.Flip
+			origin := pilot.PathPoint{X: fl.OriginX, Y: fl.OriginY}
+			err = e.rewritePath(op.PartID, fl.Target, before.ID, func(path string) (string, error) {
+				return pilot.FlipPath(path, fl.Axis, origin)
+			})
+		case "offset_path":
+			off := op.Offset
+			err = e.rewritePath(op.PartID, off.Target, before.ID, func(path string) (string, error) {
+				return pilot.OffsetPath(path, off.Delta, off.Join)
+			})
+		case "duplicate_mark":
+			err = e.duplicateMark(op, before.Width, before.Height)
+		case "duplicate_layer":
+			err = e.duplicateLayer(op, before.Width, before.Height)
+		case "rename_layer":
+			err = e.renameLayer(op)
+		case "set_layer_hidden":
+			err = e.setLayerHidden(op)
 		case "reorder_layer":
 			err = e.reorderLayer(op)
 		case "reorder_mark":
@@ -136,6 +155,333 @@ func (e editEffects) setLayerLock(op EditOperation) error {
 		}
 	}
 	return fmt.Errorf("E_ID: drawing layer %q does not exist", op.PartID)
+}
+
+func (e editEffects) renameLayer(op EditOperation) error {
+	for i := range e.layers {
+		layer := &e.layers[i]
+		if layer.ID == op.PartID && !layer.ReferenceOnly {
+			if layer.Locked {
+				return fmt.Errorf("E_LAYER_LOCKED: layer %q cannot be renamed", op.PartID)
+			}
+			layer.Name = *op.Name
+			return nil
+		}
+	}
+	return fmt.Errorf("E_ID: drawing layer %q does not exist", op.PartID)
+}
+
+func (e editEffects) setLayerHidden(op EditOperation) error {
+	for i := range e.layers {
+		layer := &e.layers[i]
+		if layer.ID == op.PartID && !layer.ReferenceOnly {
+			if layer.Locked {
+				return fmt.Errorf("E_LAYER_LOCKED: layer %q cannot change visibility", op.PartID)
+			}
+			layer.Hidden = *op.Hidden
+			return nil
+		}
+	}
+	return fmt.Errorf("E_ID: drawing layer %q does not exist", op.PartID)
+}
+
+func cloneMark(src pilot.Mark) pilot.Mark {
+	dst := src
+	dst.Clips = slices.Clone(src.Clips)
+	dst.OccludedBy = slices.Clone(src.OccludedBy)
+	dst.StrokeDash = slices.Clone(src.StrokeDash)
+	if src.Opacity != nil {
+		v := *src.Opacity
+		dst.Opacity = &v
+	}
+	dst.Gradient = src.Gradient.Clone()
+	dst.Texture = src.Texture.Clone()
+	if src.Pressure != nil {
+		p := *src.Pressure
+		p.Samples = slices.Clone(src.Pressure.Samples)
+		dst.Pressure = &p
+	}
+	if src.Hatch != nil {
+		h := *src.Hatch
+		h.Guide = slices.Clone(src.Hatch.Guide)
+		if src.Hatch.Band != nil {
+			b := *src.Hatch.Band
+			b.Stations = slices.Clone(src.Hatch.Band.Stations)
+			h.Band = &b
+		}
+		dst.Hatch = &h
+	}
+	if src.Dry != nil {
+		d := *src.Dry
+		d.Centers = slices.Clone(src.Dry.Centers)
+		if src.Dry.FiberAngle != nil {
+			a := *src.Dry.FiberAngle
+			d.FiberAngle = &a
+		}
+		dst.Dry = &d
+	}
+	return dst
+}
+
+func normalizeAngle180(deg float64) float64 {
+	for deg > 180 {
+		deg -= 360
+	}
+	for deg < -180 {
+		deg += 360
+	}
+	return deg
+}
+
+func flipAngle(deg float64, axis string) float64 {
+	switch axis {
+	case "horizontal", "x":
+		return normalizeAngle180(180 - deg)
+	case "vertical", "y":
+		return normalizeAngle180(-deg)
+	default:
+		return deg
+	}
+}
+
+func transformPoint2D(x, y float64, dx, dy float32, flipAxis string, ox, oy float32) (float64, float64) {
+	switch flipAxis {
+	case "horizontal", "x":
+		x = 2*float64(ox) - x
+	case "vertical", "y":
+		y = 2*float64(oy) - y
+	}
+	return x + float64(dx), y + float64(dy)
+}
+
+func transformPath(value string, dx, dy float32, flipAxis string, ox, oy float32) (string, error) {
+	var err error
+	if flipAxis != "" {
+		value, err = pilot.FlipPath(value, flipAxis, pilot.PathPoint{X: ox, Y: oy})
+		if err != nil {
+			return "", err
+		}
+	}
+	if dx != 0 || dy != 0 {
+		value, err = pilot.TranslatePath(value, dx, dy)
+		if err != nil {
+			return "", err
+		}
+	}
+	return value, nil
+}
+
+func transformMarkGeometry(m *pilot.Mark, shapes map[string]pilot.Shape, dx, dy float32, flipAxis string, ox, oy float32) error {
+	if flipAxis == "" && dx == 0 && dy == 0 {
+		return nil
+	}
+	if m.Source != "" {
+		base, ok := shapes[m.Source]
+		if !ok || base.Path == "" {
+			return fmt.Errorf("E_GEOMETRY: mark %q references missing source shape %q", m.ID, m.Source)
+		}
+		transformed, err := transformPath(base.Path, dx, dy, flipAxis, ox, oy)
+		if err != nil {
+			return fmt.Errorf("E_GEOMETRY: mark %q: %w", m.ID, err)
+		}
+		m.Path = transformed
+		m.Source = ""
+	} else if m.Path != "" {
+		transformed, err := transformPath(m.Path, dx, dy, flipAxis, ox, oy)
+		if err != nil {
+			return fmt.Errorf("E_GEOMETRY: mark %q: %w", m.ID, err)
+		}
+		m.Path = transformed
+	}
+	if m.OverridePath != "" {
+		transformed, err := transformPath(m.OverridePath, dx, dy, flipAxis, ox, oy)
+		if err != nil {
+			return fmt.Errorf("E_GEOMETRY: mark %q override: %w", m.ID, err)
+		}
+		m.OverridePath = transformed
+	}
+	if m.Pressure != nil {
+		for i, s := range m.Pressure.Samples {
+			nx, ny := transformPoint2D(s[0], s[1], dx, dy, flipAxis, ox, oy)
+			m.Pressure.Samples[i] = pilot.PressureSample{nx, ny, s[2]}
+		}
+		if m.Pressure.Brush == pilot.PressureFlatBrush && flipAxis != "" {
+			m.Pressure.TipAngle = flipAngle(m.Pressure.TipAngle, flipAxis)
+		}
+		if err := m.Pressure.ValidateForEditing(); err != nil {
+			return fmt.Errorf("E_GEOMETRY: mark %q: %w", m.ID, err)
+		}
+	}
+	if m.Hatch != nil {
+		for i, pt := range m.Hatch.Guide {
+			nx, ny := transformPoint2D(pt[0], pt[1], dx, dy, flipAxis, ox, oy)
+			m.Hatch.Guide[i] = [2]float64{nx, ny}
+		}
+		if flipAxis != "" && len(m.Hatch.Guide) > 0 {
+			m.Hatch.Angle = flipAngle(m.Hatch.Angle, flipAxis)
+		}
+		if err := m.Hatch.ValidateForEditing(); err != nil {
+			return fmt.Errorf("E_GEOMETRY: mark %q: %w", m.ID, err)
+		}
+	}
+	if m.Dry != nil {
+		for i, c := range m.Dry.Centers {
+			nx, ny := transformPoint2D(c.X, c.Y, dx, dy, flipAxis, ox, oy)
+			m.Dry.Centers[i].X, m.Dry.Centers[i].Y = nx, ny
+		}
+		if m.Dry.FiberAngle != nil && flipAxis != "" {
+			a := flipAngle(*m.Dry.FiberAngle, flipAxis)
+			m.Dry.FiberAngle = &a
+		}
+		if err := m.Dry.ValidateForEditing(); err != nil {
+			return fmt.Errorf("E_GEOMETRY: mark %q: %w", m.ID, err)
+		}
+	}
+	if m.Gradient != nil {
+		sx, sy := transformPoint2D(m.Gradient.Start[0], m.Gradient.Start[1], dx, dy, flipAxis, ox, oy)
+		m.Gradient.Start = [2]float64{sx, sy}
+		if m.Gradient.Kind == pilot.GradientLinear {
+			ex, ey := transformPoint2D(m.Gradient.End[0], m.Gradient.End[1], dx, dy, flipAxis, ox, oy)
+			m.Gradient.End = [2]float64{ex, ey}
+		}
+	}
+	return nil
+}
+
+func (e *editEffects) duplicateMark(op EditOperation, canvasW, canvasH int) error {
+	srcLayerIdx, srcMarkIdx := -1, -1
+	for i := range e.layers {
+		if e.layers[i].ReferenceOnly {
+			continue
+		}
+		if j := slices.IndexFunc(e.layers[i].Marks, func(m pilot.Mark) bool { return m.ID == op.PartID }); j >= 0 {
+			srcLayerIdx, srcMarkIdx = i, j
+			break
+		}
+	}
+	if srcLayerIdx < 0 {
+		return fmt.Errorf("E_ID: paint operation %q does not exist", op.PartID)
+	}
+	dup := op.Duplicate
+	used := e.usedDrawingIDs()
+	if used[dup.NewID] {
+		return fmt.Errorf("E_ID: paint ID %q is already used", dup.NewID)
+	}
+	dstLayerIdx := srcLayerIdx
+	if dup.TargetLayerID != "" {
+		dstLayerIdx = slices.IndexFunc(e.layers, func(l pilot.Layer) bool { return l.ID == dup.TargetLayerID && !l.ReferenceOnly })
+		if dstLayerIdx < 0 {
+			return fmt.Errorf("E_ID: drawing layer %q does not exist", dup.TargetLayerID)
+		}
+	}
+	if e.layers[dstLayerIdx].Locked {
+		return fmt.Errorf("E_LAYER_LOCKED: layer %q cannot accept duplicated paint", e.layers[dstLayerIdx].ID)
+	}
+	ox, oy := float32(canvasW)/2, float32(canvasH)/2
+	if dup.OriginX != nil {
+		ox = *dup.OriginX
+	}
+	if dup.OriginY != nil {
+		oy = *dup.OriginY
+	}
+	cloned := cloneMark(e.layers[srcLayerIdx].Marks[srcMarkIdx])
+	cloned.ID = dup.NewID
+	if err := transformMarkGeometry(&cloned, e.shapes, dup.DX, dup.DY, dup.FlipAxis, ox, oy); err != nil {
+		return err
+	}
+	var insertIdx int
+	if dup.AfterMarkID != nil {
+		afterID := *dup.AfterMarkID
+		if afterID == "" {
+			insertIdx = 0
+		} else {
+			at := slices.IndexFunc(e.layers[dstLayerIdx].Marks, func(m pilot.Mark) bool { return m.ID == afterID })
+			if at < 0 {
+				return fmt.Errorf("E_ID: anchor mark %q does not exist in layer %q", afterID, e.layers[dstLayerIdx].ID)
+			}
+			insertIdx = at + 1
+		}
+	} else if dstLayerIdx == srcLayerIdx {
+		insertIdx = srcMarkIdx + 1
+	} else {
+		insertIdx = len(e.layers[dstLayerIdx].Marks)
+	}
+	e.layers[dstLayerIdx].Marks = slices.Insert(e.layers[dstLayerIdx].Marks, insertIdx, cloned)
+	return nil
+}
+
+func (e *editEffects) duplicateLayer(op EditOperation, canvasW, canvasH int) error {
+	srcIdx := slices.IndexFunc(e.layers, func(l pilot.Layer) bool { return l.ID == op.PartID && !l.ReferenceOnly })
+	if srcIdx < 0 {
+		return fmt.Errorf("E_ID: drawing layer %q does not exist", op.PartID)
+	}
+	dup := op.DuplicateLayer
+	used := e.usedDrawingIDs()
+	if used[dup.NewID] {
+		return fmt.Errorf("E_ID: layer ID %q is already used", dup.NewID)
+	}
+	used[dup.NewID] = true
+	prefix := dup.IDPrefix
+	if prefix == "" {
+		prefix = dup.NewID + "-"
+	}
+	ox, oy := float32(canvasW)/2, float32(canvasH)/2
+	if dup.OriginX != nil {
+		ox = *dup.OriginX
+	}
+	if dup.OriginY != nil {
+		oy = *dup.OriginY
+	}
+	src := e.layers[srcIdx]
+	clonedMarks := make([]pilot.Mark, len(src.Marks))
+	for i, m := range src.Marks {
+		cm := cloneMark(m)
+		newMarkID := prefix + m.ID
+		if !validID(newMarkID, 128) {
+			return fmt.Errorf("E_SCHEMA: duplicated mark ID %q is invalid or too long", newMarkID)
+		}
+		if used[newMarkID] {
+			return fmt.Errorf("E_ID: paint ID %q is already used", newMarkID)
+		}
+		used[newMarkID] = true
+		cm.ID = newMarkID
+		if err := transformMarkGeometry(&cm, e.shapes, dup.DX, dup.DY, dup.FlipAxis, ox, oy); err != nil {
+			return err
+		}
+		clonedMarks[i] = cm
+	}
+	var layerOpacity *uint16
+	if src.Opacity != nil {
+		v := *src.Opacity
+		layerOpacity = &v
+	}
+	newLayer := pilot.Layer{
+		ID:          dup.NewID,
+		Name:        dup.Name,
+		Hidden:      src.Hidden,
+		Alternate:   src.Alternate,
+		BlendMode:   src.BlendMode,
+		Opacity:     layerOpacity,
+		BlurRadius:  src.BlurRadius,
+		ClipToBelow: src.ClipToBelow,
+		Texture:     src.Texture.Clone(),
+		Marks:       clonedMarks,
+	}
+	insertIdx := srcIdx + 1
+	if dup.AfterLayerID != nil {
+		afterID := *dup.AfterLayerID
+		if afterID == "" {
+			insertIdx = 0
+		} else {
+			at := slices.IndexFunc(e.layers, func(l pilot.Layer) bool { return l.ID == afterID })
+			if at < 0 {
+				return fmt.Errorf("E_ID: preceding layer %q does not exist", afterID)
+			}
+			insertIdx = at + 1
+		}
+	}
+	e.layers = slices.Insert(e.layers, insertIdx, newLayer)
+	return nil
 }
 
 func (e editEffects) setLayerVariant(op EditOperation) error {
@@ -479,6 +825,7 @@ func (e editEffects) rewritePath(id, target, base string, change func(string) (s
 		}); err != nil {
 			return err
 		}
+		old.Primitive = nil
 	}
 	old.Path = path
 	e.shapes[id] = old
@@ -525,6 +872,14 @@ func (e *editEffects) addShape(op EditOperation) error {
 	}
 	if e.shapes == nil {
 		e.shapes = make(map[string]pilot.Shape)
+	}
+	if op.Primitive != nil {
+		compiled, err := op.Primitive.CompilePath()
+		if err != nil {
+			return fmt.Errorf("E_GEOMETRY: %w", err)
+		}
+		e.shapes[op.PartID] = pilot.Shape{Path: compiled, Primitive: op.Primitive.Clone()}
+		return nil
 	}
 	e.shapes[op.PartID] = pilot.Shape{Path: op.Path.Value}
 	return nil
@@ -612,7 +967,7 @@ func (e *editEffects) addLayer(op EditOperation) error {
 		layerOpacity = &v
 	}
 	e.layers = slices.Insert(e.layers, at+1, pilot.Layer{
-		ID: op.PartID, Name: op.Layer.Name, Locked: op.Layer.Locked,
+		ID: op.PartID, Name: op.Layer.Name, Locked: op.Layer.Locked, Hidden: op.Layer.Hidden,
 		Alternate: op.Layer.Alternate, VariantGroup: op.Layer.VariantGroup, VariantName: op.Layer.VariantName,
 		BlendMode: op.Layer.BlendMode, Opacity: layerOpacity, BlurRadius: op.Layer.BlurRadius,
 		ClipToBelow: op.Layer.ClipToBelow, Texture: op.Layer.Texture.Clone(),
@@ -745,14 +1100,14 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 				return t, fmt.Errorf("E_PROPOSAL_INVALID: inconsistent stretch result for %q", id)
 			}
 		} else {
-			if item != want {
+			if !item.Equal(want) {
 				return t, fmt.Errorf("E_WRITE_SCOPE: candidate shape %q differs from the request", id)
 			}
-			if want != before.Shapes[id] {
+			if !want.Equal(before.Shapes[id]) {
 				summary.PathIDs = append(summary.PathIDs, id)
 			}
 		}
-		if item != before.Shapes[id] {
+		if !item.Equal(before.Shapes[id]) {
 			t.writes = append(t.writes, id)
 		}
 	}
@@ -801,14 +1156,24 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 			summary.AddedLayers = append(summary.AddedLayers, layer.ID)
 			t.writes = append(t.writes, layer.ID)
 		} else {
-			if oldLayer.Locked && !layerStyleEqual(oldLayer, layer) {
-				return t, fmt.Errorf("E_LAYER_LOCKED: layer %q cannot change style", layer.ID)
+			if oldLayer.Locked && (!layerStyleEqual(oldLayer, layer) || oldLayer.Name != layer.Name || oldLayer.Hidden != layer.Hidden) {
+				return t, fmt.Errorf("E_LAYER_LOCKED: layer %q cannot change style or metadata", layer.ID)
 			}
 			if oldLayer.Locked != layer.Locked {
 				summary.Request = "edit layer locks"
 				t.writes = append(t.writes, layer.ID)
 			} else if oldLayer.Alternate != layer.Alternate || oldLayer.VariantGroup != layer.VariantGroup || oldLayer.VariantName != layer.VariantName {
 				summary.Request = "edit layer variants"
+				t.writes = append(t.writes, layer.ID)
+			} else if oldLayer.Hidden != layer.Hidden {
+				if summary.Request == "" {
+					summary.Request = "edit layer visibility"
+				}
+				t.writes = append(t.writes, layer.ID)
+			} else if oldLayer.Name != layer.Name {
+				if summary.Request == "" {
+					summary.Request = "rename layer"
+				}
 				t.writes = append(t.writes, layer.ID)
 			} else if !layerStyleEqual(oldLayer, layer) {
 				if summary.Request == "" {
@@ -828,7 +1193,7 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 			oldMark := oldPaint[mark.ID]
 			if oldLayer.Locked && (!oldOp.Equal(op) || !reflect.DeepEqual(oldMark, mark) ||
 				slices.ContainsFunc(oldMark.ShapeInputs(), func(id string) bool {
-					return before.Shapes[id] != after.Shapes[id]
+					return !before.Shapes[id].Equal(after.Shapes[id])
 				})) {
 				return t, fmt.Errorf("E_LAYER_LOCKED: layer %q protects paint %q", layer.ID, mark.ID)
 			}

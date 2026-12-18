@@ -51,9 +51,14 @@ type Guide struct {
 }
 
 type Shape struct {
-	Path   string `json:"path"`
-	Rule   string `json:"rule,omitempty"`
-	Length int    `json:"length,omitempty"`
+	Path      string          `json:"path"`
+	Primitive *PrimitiveShape `json:"primitive,omitempty"`
+	Rule      string          `json:"rule,omitempty"`
+	Length    int             `json:"length,omitempty"`
+}
+
+func (s Shape) Equal(other Shape) bool {
+	return s.Path == other.Path && s.Rule == other.Rule && s.Length == other.Length && s.Primitive.Equal(other.Primitive)
 }
 
 // Mark records the source used to freeze one independently identifiable operation.
@@ -105,6 +110,7 @@ func (m Mark) HasUniformStroke() bool {
 type Layer struct {
 	// Alternate art is editable and riggable, but hidden in the default composite.
 	Alternate     bool   `json:"alternate,omitempty"`
+	Hidden        bool   `json:"hidden,omitempty"`
 	ID            string `json:"id"`
 	Name          string `json:"name"`
 	ReferenceOnly bool   `json:"reference_only,omitempty"`
@@ -128,8 +134,17 @@ func (l Layer) opacity() uint16 {
 	return *l.Opacity
 }
 
+func (l Layer) hasEraseMark() bool {
+	for _, m := range l.Marks {
+		if m.BlendMode == BlendErase {
+			return true
+		}
+	}
+	return false
+}
+
 func (l Layer) needsOffscreen() bool {
-	return !isNormalBlend(l.BlendMode) || l.opacity() < 65535 || l.BlurRadius > 0 || l.ClipToBelow || (l.Texture != nil && l.Texture.Strength > 0)
+	return !isNormalBlend(l.BlendMode) || l.opacity() < 65535 || l.BlurRadius > 0 || l.ClipToBelow || (l.Texture != nil && l.Texture.Strength > 0) || l.hasEraseMark()
 }
 
 type Operation struct {
@@ -151,6 +166,7 @@ type Operation struct {
 	StrokeDash      []float32       `json:"stroke_dash,omitempty"`
 	FillRule        string          `json:"fill_rule,omitempty"`
 	PressureBinding string          `json:"pressure_binding,omitempty"`
+	PressureSpans   []PressureSpan  `json:"pressure_spans,omitempty"`
 	HatchBinding    string          `json:"hatch_binding,omitempty"`
 	HatchSlots      []int           `json:"hatch_slots,omitempty"`
 	DryBinding      string          `json:"dry_binding,omitempty"`
@@ -167,7 +183,8 @@ func (op Operation) Equal(other Operation) bool {
 		op.Stroke == other.Stroke && op.StrokeCap == other.StrokeCap &&
 		op.StrokeJoin == other.StrokeJoin && slices.Equal(op.StrokeDash, other.StrokeDash) &&
 		op.FillRule == other.FillRule &&
-		op.PressureBinding == other.PressureBinding && op.HatchBinding == other.HatchBinding &&
+		op.PressureBinding == other.PressureBinding && slices.Equal(op.PressureSpans, other.PressureSpans) &&
+		op.HatchBinding == other.HatchBinding &&
 		slices.Equal(op.HatchSlots, other.HatchSlots) && op.DryBinding == other.DryBinding &&
 		slices.Equal(op.DryGrains, other.DryGrains)
 }
@@ -309,7 +326,7 @@ func (p *Project) SetFringe(length int) error {
 func (rev Revision) HasFringeBinding() bool {
 	shape := rev.Shapes[FringeShape]
 	return shape.Length >= FringeMinLength && shape.Length <= FringeMaxLength &&
-		shape == makeFringe(shape.Length) && rev.Shapes[FringeShadeShape] == makeFringeShade(shape.Length)
+		shape.Equal(makeFringe(shape.Length)) && rev.Shapes[FringeShadeShape].Equal(makeFringeShade(shape.Length))
 }
 
 func (rev Revision) StretchFringeGeometry(length int) (Shape, Shape, error) {
@@ -414,11 +431,11 @@ func compileOperation(rev Revision, mark Mark, prior Operation) (Operation, erro
 		}
 		return bindOperation(rev, mark, Operation{DryGrains: grains})
 	}
-	path, err := mark.Pressure.outline()
+	path, spans, err := mark.Pressure.outlineWithSpans()
 	if err != nil {
 		return Operation{}, fmt.Errorf("pressure operation %q: %w", mark.ID, err)
 	}
-	return bindOperation(rev, mark, Operation{Path: path})
+	return bindOperation(rev, mark, Operation{Path: path, PressureSpans: spans})
 }
 
 // bindOperation checks explicit inputs without executing a generator.
@@ -461,6 +478,9 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 			return Operation{}, fmt.Errorf("pressure operation %q: %w", mark.ID, err)
 		}
 		op.Path = frozen.Path
+		if mark.OverridePath == "" && mark.Pressure.OpacityPressure {
+			op.PressureSpans = slices.Clone(frozen.PressureSpans)
+		}
 	}
 	if mark.Hatch != nil {
 		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Clip == "" || mark.Dry != nil {
@@ -498,7 +518,7 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 	}
 	if mark.Pressure != nil {
 		var err error
-		op.PressureBinding, err = mark.Pressure.binding(op.Path)
+		op.PressureBinding, err = mark.Pressure.bindingWithSpans(op.Path, op.PressureSpans)
 		if err != nil {
 			return Operation{}, err
 		}

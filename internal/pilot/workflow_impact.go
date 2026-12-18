@@ -77,7 +77,7 @@ func InspectWorkflowImpact(before, after Revision) (WorkflowImpact, error) {
 	for _, id := range slices.Sorted(maps.Keys(shapes)) {
 		old, existed := before.Shapes[id]
 		next, present := after.Shapes[id]
-		if existed && present && old == next {
+		if existed && present && old.Equal(next) {
 			continue
 		}
 		impact.Shapes = append(impact.Shapes, WorkflowShapeImpact{id, workflowChange(existed, present), old.Path != next.Path})

@@ -92,6 +92,8 @@ func runWorkspace(args []string) error {
 		cmd.BoolVar(&pickOptions.IncludeOccluded, "include-occluded", false, "continue behind opaque marks")
 		cmd.StringVar(&pickOptions.Mode, "mode", "full", "full, lineart or base")
 		cmd.IntVar(&pickOptions.Scale, "scale", 1, "sample the drawing at an integer multiple of the canvas")
+		cmd.BoolVar(&pickOptions.SampleColor, "sample-color", false, "sample rendered pixel color at each picked point")
+		cmd.IntVar(&pickOptions.SampleRadius, "sample-radius", 0, "square neighborhood radius in pixels for mean color sampling (0-16)")
 	case "export":
 		cmd.StringVar(&export.Format, "format", "", "png, ora, svg, psd, inp, dzpet, zip (Inochi2D bundle) or aseprite")
 		cmd.StringVar(&export.Profile, "profile", "", "SVG, PSD or INP profile")
@@ -338,7 +340,10 @@ func runWorkspace(args []string) error {
 			PressureSampling              string               `json:"pressure_sampling"`
 			PressureSamplingModes         []string             `json:"pressure_sampling_modes"`
 			PressureSampleLimit           int                  `json:"pressure_sample_limit"`
+			PressureOpacity               bool                 `json:"pressure_opacity"`
 			BlendModes                    []string             `json:"blend_modes"`
+			PrimitiveShapes               []string             `json:"primitive_shapes"`
+			PathArcCommand                bool                 `json:"path_arc_command"`
 			GradientKinds                 []string             `json:"gradient_kinds"`
 			TextureKinds                  []string             `json:"texture_kinds"`
 			MaxBlurRadius                 int                  `json:"max_blur_radius_px"`
@@ -358,6 +363,8 @@ func runWorkspace(args []string) error {
 			PixelPickMaxPoints            int                  `json:"pixel_pick_max_points"`
 			PixelPickVisibleSummary       bool                 `json:"pixel_pick_visible_summary"`
 			PixelPickProposal             bool                 `json:"pixel_pick_proposal"`
+			PickColorSampling             bool                 `json:"pick_color_sampling"`
+			PickSampleRadiusMax           int                  `json:"pick_sample_radius_max_px"`
 			PixelGuard                    pixelGuardCapability `json:"pixel_guard"`
 			InspectionScopes              []string             `json:"inspection_scopes"`
 			WorkflowComparison            bool                 `json:"workflow_comparison"`
@@ -403,8 +410,9 @@ func runWorkspace(args []string) error {
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
-				"edit_path_length", "set_path", "translate_path", "scale_path", "rotate_path",
+				"edit_path_length", "set_path", "translate_path", "scale_path", "rotate_path", "flip_path", "offset_path",
 				"add_shape", "add_layer", "add_marks", "remove_mark", "remove_layer",
+				"duplicate_mark", "duplicate_layer", "rename_layer", "set_layer_hidden",
 				"reorder_layer", "reorder_mark",
 				"set_layer_lock", "set_layer_variant", "set_layer_style",
 				"set_gradient", "set_blend_mode", "set_blur", "set_texture", "set_palette_color",
@@ -421,11 +429,17 @@ func runWorkspace(args []string) error {
 			PressureBrushes: []string{pilot.PressureBrush, pilot.PressureFlatBrush},
 			PressureSampling: pilot.PressureSampling, PressureSampleLimit: pilot.MaxPressureSamples,
 			PressureSamplingModes: []string{pilot.PressureSampling, pilot.PressureCubic},
+			PressureOpacity:       true,
 			BlendModes: []string{
 				pilot.BlendNormal, pilot.BlendMultiply, pilot.BlendScreen, pilot.BlendOverlay,
 				pilot.BlendSoftLight, pilot.BlendHardLight, pilot.BlendAdd, pilot.BlendDarken,
-				pilot.BlendLighten, pilot.BlendColorDodge, pilot.BlendColorBurn,
+				pilot.BlendLighten, pilot.BlendColorDodge, pilot.BlendColorBurn, pilot.BlendErase,
 			},
+			PrimitiveShapes: []string{
+				pilot.PrimitiveRect, pilot.PrimitiveCircle, pilot.PrimitiveEllipse,
+				pilot.PrimitivePolygon, pilot.PrimitiveStar,
+			},
+			PathArcCommand: true,
 			GradientKinds: []string{pilot.GradientLinear, pilot.GradientRadial},
 			TextureKinds:  []string{pilot.TexturePaperGrain, pilot.TextureNoise, pilot.TextureHalftone},
 			MaxBlurRadius: pilot.MaxBlurRadius,
@@ -441,6 +455,8 @@ func runWorkspace(args []string) error {
 			PixelPickMaxPoints:      pilot.MaxPixelPickPoints,
 			PixelPickVisibleSummary: true,
 			PixelPickProposal:       true,
+			PickColorSampling:       true,
+			PickSampleRadiusMax:     pilot.MaxPixelSampleRadius,
 			PixelGuard:              pixelGuardCapability{[]string{"allowed_rect_xywh", "allowed_mask_shape_id"}, pilot.RenderProfile},
 			InspectionScopes:        []string{"workflow", "motion", "motion-coverage"},
 			StagedPaintStudy:        true,

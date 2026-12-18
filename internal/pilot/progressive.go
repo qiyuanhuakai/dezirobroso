@@ -76,7 +76,7 @@ func ProgressiveFrameFromRevision(rev Revision, scale int, progress float64) Pro
 	for _, layer := range rev.Layers {
 		ops := rev.Frozen[index : index+len(layer.Marks)]
 		index += len(layer.Marks)
-		if layer.ReferenceOnly || layer.Alternate {
+		if layer.ReferenceOnly || layer.Alternate || layer.Hidden {
 			continue
 		}
 		frame.Layers[layer.ID] = layer
@@ -144,6 +144,7 @@ type cachedMarkMask struct {
 	fillRule       string
 	scale          int
 	path           string
+	pressureSpans  []PressureSpan
 	clipPath       string
 	clipPaths      []string
 	occlusionPaths []string
@@ -160,7 +161,8 @@ func (m *cachedMarkMask) matches(op Operation) bool {
 		m.blurRadius == op.BlurRadius && m.texture.Equal(op.Texture) &&
 		m.stroke == op.Stroke && m.strokeCap == op.StrokeCap &&
 		m.strokeJoin == op.StrokeJoin && slices.Equal(m.strokeDash, op.StrokeDash) &&
-		m.fillRule == op.FillRule && m.path == op.Path && m.clipPath == op.ClipPath &&
+		m.fillRule == op.FillRule && m.path == op.Path &&
+		slices.Equal(m.pressureSpans, op.PressureSpans) && m.clipPath == op.ClipPath &&
 		slices.Equal(m.clipPaths, op.ClipPaths) && slices.Equal(m.occlusionPaths, op.OcclusionPaths)
 }
 
@@ -203,9 +205,11 @@ type entrySig struct {
 	path          string
 	clipPath      string
 	clipPathsKey  string
-	occlusionKey  string
-	dryBinding    string
-	dryCount      int
+	occlusionKey    string
+	pressureBinding string
+	pressureSpans   int
+	dryBinding      string
+	dryCount        int
 }
 
 type prefixCheckpoint struct {
@@ -297,6 +301,14 @@ func (s *ProgressiveSession) RenderFrame(ctx context.Context, frame ProgressiveF
 		if layer.needsOffscreen() {
 			hasOffscreenLayers = true
 			break
+		}
+	}
+	if !hasOffscreenLayers {
+		for _, entry := range frame.Entries {
+			if entry.Op.BlendMode == BlendErase {
+				hasOffscreenLayers = true
+				break
+			}
 		}
 	}
 
@@ -402,8 +414,15 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 			return err
 		}
 		layer := frame.Layers[run.layerID]
+		runHasErase := false
+		for i := run.start; i < run.end; i++ {
+			if frame.Entries[i].Op.BlendMode == BlendErase {
+				runHasErase = true
+				break
+			}
+		}
 		needClipCapture := ri < lastClipRun && !layer.ClipToBelow
-		if !layer.needsOffscreen() && !needClipCapture {
+		if !layer.needsOffscreen() && !runHasErase && !needClipCapture {
 			for i := run.start; i < run.end; i++ {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -487,9 +506,11 @@ func makeEntrySig(entry ProgressiveEntry) entrySig {
 		path:          entry.Op.Path,
 		clipPath:      entry.Op.ClipPath,
 		clipPathsKey:  strings.Join(entry.Op.ClipPaths, "\x00"),
-		occlusionKey:  strings.Join(entry.Op.OcclusionPaths, "\x00"),
-		dryBinding:    entry.Op.DryBinding,
-		dryCount:      len(entry.Op.DryGrains),
+		occlusionKey:    strings.Join(entry.Op.OcclusionPaths, "\x00"),
+		pressureBinding: entry.Op.PressureBinding,
+		pressureSpans:   len(entry.Op.PressureSpans),
+		dryBinding:      entry.Op.DryBinding,
+		dryCount:        len(entry.Op.DryGrains),
 	}
 	if p >= 1 && fade == 0 {
 		sig.progress = 1
@@ -973,6 +994,7 @@ func (s *ProgressiveSession) drawPartialPressure(ctx context.Context, dst *image
 	}
 	maxWidth := entry.Mark.Pressure.MaxWidth
 	var path strings.Builder
+	var partialSpans []PressureSpan
 	if len(pts) == 1 || geom.pressureTotal == 0 {
 		radius := pts[0][2] * maxWidth / 2 * p
 		if radius <= 0 {
@@ -984,6 +1006,13 @@ func (s *ProgressiveSession) drawPartialPressure(ctx context.Context, dst *image
 		} else {
 			appendPressureCircle(&path, pts[0], radius)
 		}
+		if entry.Mark.Pressure.OpacityPressure {
+			scaled := PressureSample{pts[0][0], pts[0][1], pts[0][2] * p}
+			partialSpans = entry.Mark.Pressure.buildSpans([]PressureSample{scaled})
+			if len(partialSpans) == 0 {
+				return nil
+			}
+		}
 	} else {
 		lo, hi := 0.0, p*geom.pressureTotal
 		if entry.Reverse {
@@ -994,6 +1023,12 @@ func (s *ProgressiveSession) drawPartialPressure(ctx context.Context, dst *image
 			return nil
 		}
 		entry.Mark.Pressure.appendPolylineOutline(&path, sliced)
+		if entry.Mark.Pressure.OpacityPressure {
+			partialSpans = entry.Mark.Pressure.buildSpans(sliced)
+			if len(partialSpans) == 0 {
+				return nil
+			}
+		}
 	}
 	if path.Len() == 0 {
 		return nil
@@ -1001,6 +1036,7 @@ func (s *ProgressiveSession) drawPartialPressure(ctx context.Context, dst *image
 	partialOp := entry.Op
 	partialOp.Path = path.String()
 	partialOp.Stroke = 0
+	partialOp.PressureSpans = partialSpans
 	return s.rasterizeAndBlendOp(ctx, dst, partialOp, alphaScale)
 }
 
@@ -1276,14 +1312,11 @@ func (s *ProgressiveSession) rasterizeAndBlendOp(ctx context.Context, dst *image
 	if err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
 	}
-	segments, err := s.pass.parsePath(op.Path, op.Stroke > 0)
+	scale := max(1, s.pass.scale)
+	samples, err := s.pass.rasterizeOperationCoverage(size, op)
 	if err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
 	}
-	scale := max(1, s.pass.scale)
-	stroke := op.Stroke * float32(scale)
-	scaledDash := scaleStrokeDash(op.StrokeDash, scale)
-	samples := rasterizeCoverageOptions(&s.pass.raster, size, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule)
 	if op.BlurRadius > 0 {
 		samples = blurCoverage16(samples, size.X, size.Y, float64(op.BlurRadius)*float64(scale))
 	}
@@ -1435,13 +1468,10 @@ func (s *ProgressiveSession) markMask(ctx context.Context, key string, op Operat
 	if err != nil {
 		return nil, err
 	}
-	segments, err := s.pass.parsePath(op.Path, op.Stroke > 0)
+	samples, err := s.pass.rasterizeOperationCoverage(size, op)
 	if err != nil {
 		return nil, err
 	}
-	stroke := op.Stroke * float32(scale)
-	scaledDash := scaleStrokeDash(op.StrokeDash, scale)
-	samples := rasterizeCoverageOptions(&s.pass.raster, size, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule)
 	if op.BlurRadius > 0 {
 		samples = blurCoverage16(samples, size.X, size.Y, float64(op.BlurRadius)*float64(scale))
 	}
@@ -1535,6 +1565,7 @@ func (s *ProgressiveSession) markMask(ctx context.Context, key string, op Operat
 		fillRule:       op.FillRule,
 		scale:          scale,
 		path:           op.Path,
+		pressureSpans:  slices.Clone(op.PressureSpans),
 		clipPath:       op.ClipPath,
 		clipPaths:      slices.Clone(op.ClipPaths),
 		occlusionPaths: slices.Clone(op.OcclusionPaths),

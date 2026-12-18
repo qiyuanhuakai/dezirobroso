@@ -50,6 +50,11 @@ func (p *PressureSample) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type PressureSpan struct {
+	Path    string `json:"path"`
+	Opacity uint16 `json:"opacity_q16"`
+}
+
 type PressureStroke struct {
 	Brush           string           `json:"brush"`
 	CoordinateSpace string           `json:"coordinate_space"`
@@ -58,6 +63,9 @@ type PressureStroke struct {
 	MaxWidth        float64          `json:"max_width_px"`
 	TipAspect       float64          `json:"tip_aspect,omitempty"`
 	TipAngle        float64          `json:"tip_angle,omitempty"`
+	OpacityPressure bool             `json:"opacity_pressure,omitempty"`
+	OpacityMin      float64          `json:"opacity_min,omitempty"`
+	OpacityCurve    float64          `json:"opacity_curve,omitempty"`
 	Samples         []PressureSample `json:"samples"`
 }
 
@@ -75,6 +83,16 @@ func (s PressureStroke) validate() error {
 		}
 	} else if s.TipAspect != 0 || s.TipAngle != 0 {
 		return errors.New("tip_aspect and tip_angle are only supported with pressure-flat.v1")
+	}
+	if s.OpacityPressure {
+		if math.IsNaN(s.OpacityMin) || math.IsInf(s.OpacityMin, 0) || s.OpacityMin < 0 || s.OpacityMin > 1 {
+			return errors.New("pressure opacity_min must be in [0, 1]")
+		}
+		if s.OpacityCurve != 0 && (math.IsNaN(s.OpacityCurve) || math.IsInf(s.OpacityCurve, 0) || s.OpacityCurve < 0.25 || s.OpacityCurve > 4.0) {
+			return errors.New("pressure opacity_curve must be 0 or in [0.25, 4.0]")
+		}
+	} else if s.OpacityMin != 0 || s.OpacityCurve != 0 {
+		return errors.New("opacity_min and opacity_curve require opacity_pressure")
 	}
 	if len(s.Samples) == 0 || len(s.Samples) > MaxPressureSamples {
 		return fmt.Errorf("E_RESOURCE_LIMIT: pressure recipe requires 1–%d samples", MaxPressureSamples)
@@ -108,24 +126,131 @@ func (s PressureStroke) ValidateForEditing() error {
 // outline emits one frozen nonzero-winding fill. Each segment is the linear
 // sweep between two circular nibs. A contained nib needs no connecting strip.
 func (s PressureStroke) outline() (string, error) {
+	path, _, err := s.outlineWithSpans()
+	return path, err
+}
+
+func (s PressureStroke) opacityFactor(pressure float64) float64 {
+	curve := s.OpacityCurve
+	if curve == 0 {
+		curve = 1.0
+	}
+	p := clamp01(pressure)
+	t := math.Pow(p, curve)
+	return clamp01(s.OpacityMin + (1.0-s.OpacityMin)*t)
+}
+
+func (s PressureStroke) outlineWithSpans() (string, []PressureSpan, error) {
 	if err := s.ValidateForEditing(); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	samples := s.Samples
 	if s.Sampling == PressureCubic {
 		var err error
 		samples, err = s.sampleCubics()
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
 	points := simplifyPressure(samples)
 	var path strings.Builder
 	s.appendPolylineOutline(&path, points)
 	if path.Len() == 0 {
-		return "M 0 0 Z", nil // An explicit all-zero trajectory deposits no paint.
+		return "M 0 0 Z", nil, nil // An explicit all-zero trajectory deposits no paint.
 	}
-	return path.String(), nil
+	if !s.OpacityPressure {
+		return path.String(), nil, nil
+	}
+	spans := s.buildSpans(points)
+	if len(spans) == 0 {
+		return "M 0 0 Z", nil, nil
+	}
+	return path.String(), spans, nil
+}
+
+// buildSpans subdivides polyline segments where pressure-opacity varies and
+// groups nib/sweep sub-contours by quantized opacity level for max-coverage compositing.
+func (s PressureStroke) buildSpans(points []PressureSample) []PressureSpan {
+	if len(points) == 0 {
+		return nil
+	}
+	const levels = 64
+	subdivided := make([]PressureSample, 0, len(points)*2)
+	subdivided = append(subdivided, points[0])
+	for i := 1; i < len(points); i++ {
+		a, b := points[i-1], points[i]
+		opA := s.opacityFactor(a[2])
+		opB := s.opacityFactor(b[2])
+		steps := max(1, min(levels, int(math.Ceil(math.Abs(opB-opA)*float64(levels)))))
+		for step := 1; step <= steps; step++ {
+			t := float64(step) / float64(steps)
+			subdivided = append(subdivided, PressureSample{
+				a[0] + t*(b[0]-a[0]),
+				a[1] + t*(b[1]-a[1]),
+				a[2] + t*(b[2]-a[2]),
+			})
+		}
+	}
+
+	var buckets [levels + 1]strings.Builder
+	radii := make([]float64, len(subdivided))
+	isFlat := s.Brush == PressureFlatBrush
+	var sin, cos float64
+	if isFlat {
+		sin, cos = math.Sincos(s.TipAngle * math.Pi / 180)
+	}
+	for i, p := range subdivided {
+		radii[i] = p[2] * s.MaxWidth / 2
+		if radii[i] <= 0 {
+			continue
+		}
+		lvl := int(math.Round(s.opacityFactor(p[2]) * float64(levels)))
+		if lvl <= 0 {
+			continue
+		}
+		if lvl > levels {
+			lvl = levels
+		}
+		if isFlat {
+			appendFlatNib(&buckets[lvl], p, radii[i], s.TipAspect, cos, sin)
+		} else {
+			appendPressureCircle(&buckets[lvl], p, radii[i])
+		}
+	}
+	for i := 1; i < len(subdivided); i++ {
+		if radii[i-1] <= 0 && radii[i] <= 0 {
+			continue
+		}
+		midP := 0.5 * (subdivided[i-1][2] + subdivided[i][2])
+		lvl := int(math.Round(s.opacityFactor(midP) * float64(levels)))
+		if lvl <= 0 {
+			continue
+		}
+		if lvl > levels {
+			lvl = levels
+		}
+		if isFlat {
+			appendFlatSweep(&buckets[lvl], subdivided[i-1], subdivided[i], radii[i-1], radii[i], s.TipAspect, cos, sin)
+		} else {
+			appendPressureSweep(&buckets[lvl], subdivided[i-1], subdivided[i], radii[i-1], radii[i])
+		}
+	}
+
+	var spans []PressureSpan
+	for lvl := 1; lvl <= levels; lvl++ {
+		if buckets[lvl].Len() == 0 {
+			continue
+		}
+		opQ16 := uint16(math.Round(float64(lvl) / float64(levels) * 65535.0))
+		if opQ16 == 0 {
+			continue
+		}
+		spans = append(spans, PressureSpan{
+			Path:    buckets[lvl].String(),
+			Opacity: opQ16,
+		})
+	}
+	return spans
 }
 
 func (s PressureStroke) appendPolylineOutline(path *strings.Builder, points []PressureSample) {
@@ -328,10 +453,24 @@ func pressureCoordinate(value float64) string {
 }
 
 func (s PressureStroke) binding(path string) (string, error) {
-	data, err := json.Marshal(struct {
-		Recipe PressureStroke `json:"recipe"`
-		Path   string         `json:"path"`
-	}{s, path})
+	return s.bindingWithSpans(path, nil)
+}
+
+func (s PressureStroke) bindingWithSpans(path string, spans []PressureSpan) (string, error) {
+	var data []byte
+	var err error
+	if len(spans) == 0 {
+		data, err = json.Marshal(struct {
+			Recipe PressureStroke `json:"recipe"`
+			Path   string         `json:"path"`
+		}{s, path})
+	} else {
+		data, err = json.Marshal(struct {
+			Recipe PressureStroke `json:"recipe"`
+			Path   string         `json:"path"`
+			Spans  []PressureSpan `json:"spans"`
+		}{s, path, spans})
+	}
 	if err != nil {
 		return "", err
 	}

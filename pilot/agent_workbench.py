@@ -378,16 +378,25 @@ def make_server(workspace):
         scale: int = 1,
         limit: int = 8,
         include_occluded: bool = False,
+        sample_color: bool = False,
+        sample_radius: int = 0,
     ) -> dict[str, Any]:
-        """Find the drawing marks visible (or occluded) at output pixels in a saved revision or frozen proposal."""
+        """Find drawing marks visible (or occluded) at output pixels, and optionally act as an eyedropper to sample exact/neighborhood RGBA and hex colors."""
         if revision and proposal:
             raise ValueError("Choose either a saved revision or a proposal")
+        if isinstance(sample_radius, bool) or not isinstance(sample_radius, int) or not (0 <= sample_radius <= 16):
+            raise ValueError("sample_radius must be an integer between 0 and 16")
+        if sample_radius > 0 and not sample_color:
+            raise ValueError("sample_color must be True when sample_radius > 0")
         source = ("-proposal", workspace.path(proposal)) if proposal else with_revision(revision)
         query = workspace.output("pick") / "points.json"
         write_json(query, points)
         flags: list[Any] = [*source, "-points", query, "-mode", mode, "-scale", scale, "-limit", limit]
         if include_occluded:
             flags.append("-include-occluded")
+        if sample_color:
+            flags.append("-sample-color")
+            flags.extend(("-sample-radius", sample_radius))
         return workspace.run("pick", *flags, workspace.path(project))
 
     @mcp.tool()

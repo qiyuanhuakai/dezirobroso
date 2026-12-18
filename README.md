@@ -32,7 +32,14 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 
 工作台使用 deziro-ui v0.6.3 和 MyGo v1.0.0-beta.11。液态玻璃会模糊设置面板背后的内容。在 Windows 11 22H2 及以上版本，液态玻璃与亚克力使用系统亚克力背景，云母从桌面壁纸取色。系统材质不可用时，工作台使用不透明底色。开启高对比度或减少透明效果时，设置面板也会关闭模糊。
 
-Windows 安装器提供简体中文和英文。在「设置」的「软件更新」中可以查看版本和检查更新。开启「自动下载安装」后，工作台在启动时检查正式发布版，通过 GitHub 提供的 SHA-256 校验下载结果，在正常关闭且没有进行中的编辑或导出时安装。也可选择「安装并重新打开」。
+Windows 安装器提供简体中文和英文。在「设置」的「软件更新」中可以查看版本、检查更新或打开 Release 页面。自动更新检查直接通过 GitHub Releases 重定向与 `SHA256SUMS.txt` 获取正式版及校验和（避免匿名 GitHub API 403 限流）。开启「自动下载安装」后，工作台在启动时自动检查、下载并通过 SHA-256 校验安装包，在正常关闭且没有进行中的编辑或导出时安装；也可点击「安装并重新打开」立即安装。
+
+工作台与命令行均支持直接从 GitHub Releases 下载并更新：在「软件更新」中输入框留空（获取最新正式版）或填写版本号 / 官方 Release 链接（如 `v0.4.0`），点击「从 Release 下载」即可下载并校验；命令行支持 `dezirobroso update [-check] [-release vX.Y.Z|URL] [-apply] [-restart]`，例如：
+
+```powershell
+dezirobroso update -check
+dezirobroso update -release v0.4.0 -apply -restart
+```
 
 ## 快速开始
 
@@ -50,15 +57,15 @@ dezirobroso export -format ora -out drawing.ora drawing
 dezirobroso pixel-animation -format mp4 -all-frames -out animation.mp4 animation.aseprite
 ```
 
-### 声明式绘画引擎（v0.4.0）
+### 声明式绘画引擎
 
 矢量绘画引擎全程采用 100% 确定性 CPU 渲染，支持以下原语与图层合成能力（导出 ORA、PSD、SVG 与绘画回放 `t=1.0` 保持一致）：
 
 - **渐变与配色令牌**：笔画支持线性（`linear`）与径向（`radial`）多段渐变（2–32 个停靠点，支持独立透明度）；`brief.palette` 支持命名配色令牌，在笔画与渐变中用 `"$token"` 引用并通过 `set_palette_color` 联动更新。
-- **11 种混合模式与离屏图层合成**：笔画和图层均支持 `normal`、`multiply`、`screen`、`overlay`、`soft-light`、`hard-light`、`add`、`darken`、`lighten`、`color-dodge`、`color-burn`。图层支持不透明度（`opacity_q16`）、高斯模糊（`blur_radius_px`）、向下剪贴蒙版（`clip_to_below`）与程序化质感叠加，并保真写入 ORA、PSD 和 SVG。
-- **确定性高斯模糊与程序化质感**：笔画与图层支持 `0–128 px` 高斯模糊；笔画模糊在裁剪和遮挡掩码之前执行，使腮红、柔影与辉光严密贴合在轮廓边缘之内。内置零外部素材的程序化质感 `paper-grain`（纸纹）、`noise`（噪点）和 `halftone`（网点）。
-- **笔触、画笔与裁剪增强**：描边支持 `stroke_cap`（`round`/`butt`/`square`）、`stroke_join`（`round`/`miter`/`bevel`）、虚线 `stroke_dash` 与最高 `128 px` 线宽；压感画笔新增扁头书法笔 `pressure-flat.v1`（`tip_aspect` / `tip_angle`）；填充支持 `evenodd` 奇偶规则与最多 8 个形状的交集裁剪（`clips`）。
-- **修订编辑操作**：`plan` / `preview` / `commit` 与 MCP 同步新增 `rotate_path`、`reorder_layer`、`reorder_mark`、`set_gradient`、`set_blend_mode`、`set_blur`、`set_texture`、`set_layer_style` 和 `set_palette_color`。
+- **12 种混合模式、橡皮擦与离屏图层合成**：笔画和图层均支持 `normal`、`multiply`、`screen`、`overlay`、`soft-light`、`hard-light`、`add`、`darken`、`lighten`、`color-dodge`、`color-burn` 及 `erase`（橡皮擦：笔画级自动离屏仅擦除本层内容，图层级以 `destination-out` 镂空下层）。图层支持独立隐藏开关（`hidden`）、不透明度（`opacity_q16`）、高斯模糊（`blur_radius_px`）、向下剪贴蒙版（`clip_to_below`）与程序化质感叠加，并保真写入 ORA、PSD 和 SVG（SVG 的 `erase` 在 `hybrid` 配置下栅格化输出）。
+- **基础图形、圆弧与确定性滤镜**：路径支持 SVG 椭圆弧命令 `A`，形状支持声明式 `Shape.primitive`（`rect`/`circle`/`ellipse`/`polygon`/`star`）自动编译闭合路径；笔画与图层支持 `0–128 px` 高斯模糊（笔画模糊在裁剪和遮挡掩码之前执行，使腮红、柔影与辉光严密贴合轮廓）以及零外部素材的程序化质感 `paper-grain`（纸纹）、`noise`（噪点）和 `halftone`（网点）。
+- **笔触、压感透明度、裁剪与吸管取色**：描边支持 `stroke_cap`（`round`/`butt`/`square`）、`stroke_join`（`round`/`miter`/`bevel`）、虚线 `stroke_dash` 与最高 `128 px` 线宽；压感画笔支持扁头书法笔 `pressure-flat.v1`（`tip_aspect` / `tip_angle`）与压感透明度映射（`opacity_pressure` / `opacity_min` / `opacity_curve`，单次最大覆盖率无珠串渲染）；填充支持 `evenodd` 奇偶规则与最多 8 个形状的交集裁剪（`clips`）；`dezirobroso pick -sample-color [-sample-radius 0..16]` 与 MCP `workbench_pick(sample_color=True, sample_radius=...)` 支持吸管采样精确像素与邻域均色。
+- **修订编辑操作**：`plan` / `preview` / `commit` 与 MCP 支持 `rotate_path`、`flip_path`、`offset_path`、`duplicate_mark`、`duplicate_layer`、`rename_layer`、`set_layer_hidden`、`reorder_layer`、`reorder_mark`、`set_gradient`、`set_blend_mode`、`set_blur`、`set_texture`、`set_layer_style` 和 `set_palette_color`（`add_shape` 同时支持 `primitive` 基础图形）。
 
 ### 带场景的像素短片
 
@@ -154,7 +161,7 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（44 个整合工具，覆盖分层绘画、参考与差分审计、像素动画与体检、绘画回放与配乐，以及 Inochi2D 与桌宠绑定验收）。v0.4.0 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（44 个整合工具，覆盖分层绘画、参考与差分审计、像素动画与体检、绘画回放与配乐，以及 Inochi2D 与桌宠绑定验收）。v0.4.1 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -202,7 +209,7 @@ python pilot/check_ora.py out/replay-034
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.4.0
+./packaging/build-windows.ps1 -Version 0.4.1
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.4.0`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.4.1`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

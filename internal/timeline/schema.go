@@ -738,7 +738,7 @@ func layerAllowedWithVariants(layer pilot.Layer, filter map[string]bool, include
 	if len(filter) > 0 {
 		return filter[layer.ID]
 	}
-	if layer.ReferenceOnly {
+	if layer.ReferenceOnly || layer.Hidden {
 		return false
 	}
 	if layer.Alternate {

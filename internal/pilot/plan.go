@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 )
 
 const PlanFormat = "dezirobroso-plan-p0b-v1"
@@ -43,8 +44,12 @@ func projectFromPlan(plan Plan) (Project, error) {
 	if plan.Format != PlanFormat || !supportedCanvas(plan.Canvas[0], plan.Canvas[1]) {
 		return Project{}, errors.New("unsupported plan format or canvas")
 	}
+	shapes, err := normalizePrimitiveShapes(plan.Shapes)
+	if err != nil {
+		return Project{}, err
+	}
 	rev := Revision{ID: "r001", Width: plan.Canvas[0], Height: plan.Canvas[1], Profile: RenderProfile,
-		Brief: plan.Brief, Shapes: plan.Shapes, Layers: plan.Layers, Rig: plan.Rig, MotionParts: plan.MotionParts}
+		Brief: plan.Brief, Shapes: shapes, Layers: plan.Layers, Rig: plan.Rig, MotionParts: plan.MotionParts}
 	if plan.Brief.PaintStudy != nil && rev.studyStage() != Lineart {
 		return Project{}, errors.New("E_PAINT_STUDY: start with a lineart-only plan and add color to a saved revision")
 	}
@@ -74,6 +79,11 @@ func (rev Revision) Validate() error {
 	for id, shape := range rev.Shapes {
 		if id == "" {
 			return errors.New("shape ID is required")
+		}
+		if shape.Primitive != nil {
+			if err := shape.Primitive.Validate(); err != nil {
+				return fmt.Errorf("shape %q: %w", id, err)
+			}
 		}
 		if _, err := parsePath(shape.Path); err != nil {
 			return fmt.Errorf("shape %q: %w", id, err)
@@ -149,6 +159,11 @@ func validatePaint(op Operation) error {
 	if _, err := parseContours(op.Path, op.Stroke > 0); err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
 	}
+	for i, span := range op.PressureSpans {
+		if _, err := parsePath(span.Path); err != nil {
+			return fmt.Errorf("operation %q pressure span %d: %w", op.ID, i, err)
+		}
+	}
 	if op.ClipPath != "" {
 		if _, err := parsePath(op.ClipPath); err != nil {
 			return fmt.Errorf("operation %q clip: %w", op.ID, err)
@@ -167,14 +182,48 @@ func validatePaint(op Operation) error {
 	return nil
 }
 
+func normalizePrimitiveShapes(shapes map[string]Shape) (map[string]Shape, error) {
+	if len(shapes) == 0 {
+		return shapes, nil
+	}
+	var out map[string]Shape
+	for id, shape := range shapes {
+		if shape.Primitive == nil {
+			continue
+		}
+		if err := shape.Primitive.Validate(); err != nil {
+			return nil, fmt.Errorf("shape %q: %w", id, err)
+		}
+		if shape.Path == "" {
+			compiled, err := shape.Primitive.CompilePath()
+			if err != nil {
+				return nil, fmt.Errorf("shape %q: %w", id, err)
+			}
+			if out == nil {
+				out = maps.Clone(shapes)
+			}
+			shape.Path = compiled
+			out[id] = shape
+		}
+	}
+	if out != nil {
+		return out, nil
+	}
+	return shapes, nil
+}
+
 // RebuildDrawing resolves the explicit source and mask references of a draft.
 // It does not run a shape generator or modify the accepted revision.
 func (rev Revision) RebuildDrawing(shapes map[string]Shape, layers []Layer) (Revision, error) {
+	normalized, err := normalizePrimitiveShapes(shapes)
+	if err != nil {
+		return Revision{}, err
+	}
 	previous := make(map[string]Operation, len(rev.Frozen))
 	for _, op := range rev.Frozen {
 		previous[op.ID] = op
 	}
-	rev.Shapes, rev.Layers, rev.Frozen = shapes, layers, nil
+	rev.Shapes, rev.Layers, rev.Frozen = normalized, layers, nil
 	if err := rev.freezeFrom(previous); err != nil {
 		return Revision{}, err
 	}

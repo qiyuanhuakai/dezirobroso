@@ -45,7 +45,7 @@ New-Item -ItemType Directory -Path $notices -Force | Out-Null
 
 Push-Location $repo
 try {
-    & $Go build -trimpath -ldflags '-s -w' -o (Join-Path $payload 'dezirobroso.exe') ./cmd/dezirobroso
+    & $Go build -trimpath -ldflags "-s -w -X main.appVersion=$Version" -o (Join-Path $payload 'dezirobroso.exe') ./cmd/dezirobroso
     & $Go build -trimpath -ldflags '-s -w' -o (Join-Path $payload 'dezirobroso-cloth.exe') ./pilot/development/cloth/live
     & $Go build -trimpath -ldflags '-s -w -H windowsgui' -o (Join-Path $payload 'dezirobroso-pet.exe') ./cmd/dezirobroso-pet
     & "$PSScriptRoot/build-inochi.ps1" -Destination $payload

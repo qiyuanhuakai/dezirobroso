@@ -141,7 +141,7 @@ func WritePSDAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 			name = layer.ID
 		}
 		info := PSDLayerInfo{
-			Hidden:      layer.Alternate,
+			Hidden:      layer.Alternate || layer.Hidden,
 			LayerID:     layer.ID,
 			Name:        name,
 			FileID:      psdFileID("drawing-layer", layer.ID),

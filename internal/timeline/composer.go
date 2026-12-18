@@ -311,7 +311,7 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 	for layerIdx, layer := range rev.Layers {
 		allowed := layerAllowed(layer, filter)
 		isVariantLayer := false
-		if !allowed && opts.IncludeVariants && layer.Alternate && !layer.ReferenceOnly && (len(filter) == 0 || filter[layer.ID]) {
+		if !allowed && opts.IncludeVariants && layer.Alternate && !layer.ReferenceOnly && !layer.Hidden && (len(filter) == 0 || filter[layer.ID]) {
 			isVariantLayer = true
 		}
 		var slotKey string

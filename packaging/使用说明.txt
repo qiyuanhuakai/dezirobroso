@@ -1,4 +1,4 @@
-Dezirobroso v0.4.0 | Windows x64
+Dezirobroso v0.4.1 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -6,18 +6,24 @@ Dezirobroso v0.4.0 | Windows x64
 
 从开始菜单打开 Dezirobroso CLI，再运行 dezirobroso capabilities。
 默认安装目录为 %LOCALAPPDATA%\Programs\Dezirobroso。
-窗口右上角的「设置」可切换主题和深色模式。「软件更新」显示版本、检查结果以及「自动下载安装」选项。
-打开自动更新后，工作台启动时检查 GitHub，下载并校验新版本。
-可以选择「安装并重新打开」，也可以正常关闭工作台后让安装器继续。
+窗口右上角的「设置」可切换主题和深色模式。「软件更新」显示版本、检查结果、「自动下载安装」选项与「从 Release 下载」。
+更新检查直接通过 GitHub Releases 重定向与 SHA256SUMS.txt 校验安装包（避免匿名 GitHub API 403 限流）。
+打开自动更新后，工作台启动时检查正式发布版，下载并校验新版本；也可以在输入框留空获取最新正式版，
+或填写版本号 / 官方 Release 链接后点击「从 Release 下载」。下载完成后可点击「安装并重新打开」，
+也可以正常关闭工作台后让安装器继续。命令行同样支持直接检查、下载并安装更新：
+dezirobroso update [-check] [-release vX.Y.Z|URL] [-apply] [-restart]
 
-绘画引擎（v0.4.0）
-支持线性/径向多段渐变、11 种混合模式、图层离屏合成（不透明度、混合模式、模糊、
-向下剪贴蒙版 clip_to_below 与质感叠加，导出 ORA/PSD/SVG 保真）、预裁切高斯模糊
-（0-128 px，腮红与柔影不溢边）、零素材程序化纸纹/噪点/网点、扁头压感画笔
-pressure-flat.v1、线端/拐角/虚线与 128 px 描边、奇偶填充、多形状交集裁剪及
-brief.palette 命名配色令牌（$token）。修订命令与 MCP 新增 rotate_path、
-reorder_layer、reorder_mark、set_gradient、set_blend_mode、set_blur、
-set_texture、set_layer_style 与 set_palette_color。
+绘画引擎
+支持线性/径向多段渐变、12 种混合模式（含 erase 橡皮擦）、图层独立隐藏开关（hidden）与
+离屏合成（不透明度、混合模式、模糊、向下剪贴蒙版 clip_to_below 与质感叠加，导出
+ORA/PSD/SVG 保真）、SVG 圆弧 A 与声明式基础图形 Shape.primitive（rect/circle/ellipse/
+polygon/star）、预裁切高斯模糊（0-128 px，腮红与柔影不溢边）、零素材程序化纸纹/噪点/
+网点、扁头压感画笔 pressure-flat.v1、压感透明度映射（opacity_pressure）、线端/拐角/
+虚线与 128 px 描边、奇偶填充、多形状交集裁剪、brief.palette 命名配色令牌（$token）
+及 pick -sample-color / workbench_pick 吸管取色。修订命令与 MCP 支持 rotate_path、
+flip_path、offset_path、duplicate_mark、duplicate_layer、rename_layer、
+set_layer_hidden、reorder_layer、reorder_mark、set_gradient、set_blend_mode、
+set_blur、set_texture、set_layer_style 与 set_palette_color。
 
 绘画回放与 2.5D 拆层爆炸
 打开目录工程后，点击顶栏「绘画回放」（或启动命令行传入 -replay），可切换编排回放、
@@ -55,6 +61,7 @@ MCP 会自动找到同一安装中的 CLI，提供 44 个整合工具覆盖分�
 
 仓库与版本更新
 https://github.com/qiyuanhuakai/dezirobroso
+https://github.com/qiyuanhuakai/dezirobroso/releases
 
 像素动画动作体检
 打开 Aseprite 或像素时间表，选择「动作体检」。手腕用「图层连接」选择手掌、袖口和最少可见格数。肩颈用「固定轮廓」在站姿上依次点选区两角和肤色。需要整体平移时选择躯干对齐层。「仅比较面积」适合允许换形的色块。点击异常帧检查衣料折叠、遮挡或脱节。

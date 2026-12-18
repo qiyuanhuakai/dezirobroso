@@ -11,11 +11,20 @@ import (
 
 const MaxPixelPickHits = 64
 const MaxPixelPickPoints = 128
+const MaxPixelSampleRadius = 16
+
+type PixelColorSample struct {
+	Hex      string   `json:"hex"`
+	RGBA     [4]uint8 `json:"rgba"`
+	MeanHex  string   `json:"mean_hex"`
+	MeanRGBA [4]uint8 `json:"mean_rgba"`
+}
 
 type PixelPick struct {
-	XY        [2]int     `json:"xy"`
-	Hits      []PixelHit `json:"hits"`
-	Truncated bool       `json:"truncated"`
+	XY        [2]int            `json:"xy"`
+	Hits      []PixelHit        `json:"hits"`
+	Truncated bool              `json:"truncated"`
+	Color     *PixelColorSample `json:"color,omitempty"`
 }
 
 type PixelHit struct {
@@ -47,6 +56,8 @@ type PixelPickOptions struct {
 	Scale           int
 	Limit           int
 	IncludeOccluded bool
+	SampleColor     bool
+	SampleRadius    int
 }
 
 // PickDrawingPixels samples the same stage and raster grid as RenderAtScale.
@@ -64,6 +75,9 @@ func PickDrawingPixels(ctx context.Context, rev Revision, points []image.Point, 
 	if len(points) < 1 || len(points) > MaxPixelPickPoints {
 		return nil, fmt.Errorf("E_SCHEMA: pick requires between 1 and %d points", MaxPixelPickPoints)
 	}
+	if options.SampleRadius < 0 || options.SampleRadius > MaxPixelSampleRadius {
+		return nil, fmt.Errorf("E_SCHEMA: pick sample_radius must be in [0, %d]", MaxPixelSampleRadius)
+	}
 	canvas := image.Pt(rev.Width*options.Scale, rev.Height*options.Scale)
 	results := make([]PixelPick, len(points))
 	for i, at := range points {
@@ -78,6 +92,16 @@ func PickDrawingPixels(ctx context.Context, rev Revision, points []image.Point, 
 	if err := rev.CheckRender(options.Mode, ""); err != nil {
 		return nil, err
 	}
+	if options.SampleColor {
+		rendered, err := RenderAtScale(ctx, rev, options.Mode, "", options.Scale)
+		if err != nil {
+			return nil, fmt.Errorf("E_RENDER: %w", err)
+		}
+		for i, at := range points {
+			sample := sampleRenderedColor(rendered, at, options.SampleRadius)
+			results[i].Color = &sample
+		}
+	}
 
 	sampler := pixelSampler{canvas: canvas, pass: rasterPass{scale: options.Scale},
 		points: points, done: make([]bool, len(points)), clips: make(map[string][]uint16)}
@@ -88,7 +112,7 @@ func PickDrawingPixels(ctx context.Context, rev Revision, points []image.Point, 
 	for i := len(rev.Layers) - 1; i >= 0; i-- {
 		layer := rev.Layers[i]
 		offset -= len(layer.Marks)
-		if layer.ReferenceOnly || layer.Alternate {
+		if layer.ReferenceOnly || layer.Alternate || layer.Hidden {
 			continue
 		}
 		for j := len(layer.Marks) - 1; j >= 0; j-- {
@@ -269,7 +293,15 @@ func (s *pixelSampler) pathAlphaStyled(op Operation, alphas []uint16) error {
 			continue
 		}
 		if mask == nil {
-			mask = rasterizeCoverageOptions(&s.pass.raster, s.canvas, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule)
+			var err error
+			if len(op.PressureSpans) > 0 {
+				mask, err = s.pass.rasterizeOperationCoverage(s.canvas, op)
+				if err != nil {
+					return err
+				}
+			} else {
+				mask = rasterizeCoverageOptions(&s.pass.raster, s.canvas, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule)
+			}
 			if op.BlurRadius > 0 {
 				mask = blurCoverage16(mask, s.canvas.X, s.canvas.Y, float64(op.BlurRadius)*float64(scale))
 			}
@@ -306,4 +338,50 @@ func (s *pixelSampler) pathAlpha(path string, stroke float32, alphas []uint16) e
 		alphas[i] = uint16(mask[at.Y*s.canvas.X+at.X])
 	}
 	return nil
+}
+
+func sampleRenderedColor(img *image.NRGBA, at image.Point, radius int) PixelColorSample {
+	c := img.NRGBAAt(at.X, at.Y)
+	exact := [4]uint8{c.R, c.G, c.B, c.A}
+	hex := fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+	if radius <= 0 {
+		return PixelColorSample{
+			Hex:      hex,
+			RGBA:     exact,
+			MeanHex:  hex,
+			MeanRGBA: exact,
+		}
+	}
+	bounds := img.Bounds()
+	x0 := max(bounds.Min.X, at.X-radius)
+	y0 := max(bounds.Min.Y, at.Y-radius)
+	x1 := min(bounds.Max.X-1, at.X+radius)
+	y1 := min(bounds.Max.Y-1, at.Y+radius)
+	var sumR, sumG, sumB, sumA, count uint64
+	for y := y0; y <= y1; y++ {
+		for x := x0; x <= x1; x++ {
+			p := img.NRGBAAt(x, y)
+			a := uint64(p.A)
+			sumR += uint64(p.R) * a
+			sumG += uint64(p.G) * a
+			sumB += uint64(p.B) * a
+			sumA += a
+			count++
+		}
+	}
+	var mr, mg, mb, ma uint8
+	if count > 0 {
+		ma = uint8((sumA + count/2) / count)
+	}
+	if sumA > 0 {
+		mr = uint8((sumR + sumA/2) / sumA)
+		mg = uint8((sumG + sumA/2) / sumA)
+		mb = uint8((sumB + sumA/2) / sumA)
+	}
+	return PixelColorSample{
+		Hex:      hex,
+		RGBA:     exact,
+		MeanHex:  fmt.Sprintf("#%02x%02x%02x", mr, mg, mb),
+		MeanRGBA: [4]uint8{mr, mg, mb, ma},
+	}
 }

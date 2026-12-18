@@ -119,7 +119,7 @@ func WriteORAAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 		if layer.ClipToBelow {
 			entryLayer.ClipToBelow = "true"
 		}
-		if layer.Alternate {
+		if layer.Alternate || layer.Hidden {
 			entryLayer.Visibility = "hidden"
 		}
 		group := groups[layer.ID]

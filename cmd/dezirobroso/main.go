@@ -57,7 +57,8 @@ const usage = `dezirobroso
   painting-soundtrack mux -video FILE -audio FILE -out FILE.mp4 [-gain F] [-fade-in DURATION] [-fade-out DURATION] [-overwrite]
   diff -from ID [-to ID] PROJECT PNG
   inspect [-rev ID] [-scope workflow|motion|motion-coverage] [-from ID] PROJECT
-  fork [-rev ID] SOURCE DESTINATION`
+  fork [-rev ID] SOURCE DESTINATION
+  update [-check] [-release LATEST|vX.Y.Z|URL] [-dir INSTALL_DIR] [-out DIR] [-apply] [-restart]`
 
 type readOptions struct {
 	revision, from, mode, layer, out, scope string
@@ -84,6 +85,8 @@ func run(args []string) error {
 		return nil
 	}
 	switch args[0] {
+	case "update":
+		return runUpdate(args[1:])
 	case "pet-import":
 		return runPetImport(args[1:])
 	case "inochi-edit":

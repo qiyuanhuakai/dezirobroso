@@ -268,8 +268,11 @@ func (e *PlaybackEngine) layerVisibleAtSlot(layerID string, slot *variantSlotWin
 	}
 	if slot == nil {
 		// Outside the variants stage (including reveal, PaintEndMS, and t=1.0),
-		// hide all alternate pose layers and restore default base layers for exact 0-diff identity.
-		return !meta.Alternate
+		// hide all alternate and hidden layers and restore default base layers for exact 0-diff identity.
+		return !meta.Alternate && !meta.Hidden
+	}
+	if meta.Hidden {
+		return false
 	}
 	if meta.Alternate {
 		return slot.activeLayers[layerID]

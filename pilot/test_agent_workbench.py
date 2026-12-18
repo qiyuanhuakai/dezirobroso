@@ -306,6 +306,51 @@ class AgentWorkbenchMCPTest(unittest.TestCase):
                 str(project), points=[(10, 10)], revision="r001", proposal=preview["proposal_path"],
             )
 
+        # Eyedropper color sampling (exact pixel + neighborhood mean)
+        self.assertNotIn("color", picked["points"][0])
+        sampled = tools["workbench_pick"](
+            str(project), points=[(400, 400)], sample_color=True, sample_radius=1,
+        )
+        self.assertEqual(sampled["status"], "ok")
+        self.assertEqual(len(sampled["points"]), 1)
+        color = sampled["points"][0]["color"]
+        self.assertRegex(color["hex"], r"^#[0-9a-fA-F]{6}$")
+        self.assertRegex(color["mean_hex"], r"^#[0-9a-fA-F]{6}$")
+        self.assertEqual(len(color["rgba"]), 4)
+        self.assertEqual(len(color["mean_rgba"]), 4)
+        self.assertTrue(all(isinstance(ch, int) and 0 <= ch <= 255 for ch in color["rgba"]))
+
+        # Eyedropper validation errors
+        with self.assertRaisesRegex(ValueError, "sample_radius"):
+            tools["workbench_pick"](str(project), points=[(10, 10)], sample_color=True, sample_radius=-1)
+        with self.assertRaisesRegex(ValueError, "sample_radius"):
+            tools["workbench_pick"](str(project), points=[(10, 10)], sample_color=True, sample_radius=17)
+        with self.assertRaisesRegex(ValueError, "sample_radius"):
+            tools["workbench_pick"](str(project), points=[(10, 10)], sample_color=True, sample_radius=True)
+        with self.assertRaisesRegex(ValueError, "sample_color must be True"):
+            tools["workbench_pick"](str(project), points=[(10, 10)], sample_color=False, sample_radius=1)
+
+    def test_workbench_capabilities_basic_painting_features(self):
+        _, _, tools = self.make_workspace()
+        caps = tools["workbench_capabilities"]()
+        engine = caps["engine"]
+        self.assertIn("erase", engine["blend_modes"])
+        self.assertEqual(engine["primitive_shapes"], ["rect", "circle", "ellipse", "polygon", "star"])
+        self.assertTrue(engine["path_arc_command"])
+        self.assertTrue(engine["pressure_opacity"])
+        self.assertTrue(engine["pick_color_sampling"])
+        self.assertEqual(engine["pick_sample_radius_max_px"], 16)
+        ops = set(engine["operations"])
+        for op in (
+            "flip_path",
+            "offset_path",
+            "duplicate_mark",
+            "duplicate_layer",
+            "rename_layer",
+            "set_layer_hidden",
+        ):
+            self.assertIn(op, ops)
+
     def test_workbench_export_drawing_modes_formats_variants_and_errors(self):
         root, _, tools = self.make_workspace()
         project = self.make_variant_project(root, tools)

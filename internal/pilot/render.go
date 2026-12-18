@@ -102,8 +102,39 @@ func parseContours(path string, allowOpen bool) ([]segment, error) {
 	tokens := strings.Fields(path)
 	var segments []segment
 	open := false
+	var start, pen point
 	for len(tokens) > 0 {
 		kind := tokens[0]
+		if kind == "A" {
+			if !open || len(tokens) < 8 {
+				return nil, fmt.Errorf("unexpected path command %q", kind)
+			}
+			var vals [7]float64
+			for i := range 7 {
+				v, err := strconv.ParseFloat(tokens[1+i], 64)
+				if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+					return nil, fmt.Errorf("invalid arc parameter near %q", tokens[1+i])
+				}
+				vals[i] = v
+			}
+			rx, ry, rot, largeFlag, sweepFlag, x2, y2 := vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6]
+			if math.Abs(rx) > PathCoordinateLimit || math.Abs(ry) > PathCoordinateLimit ||
+				!validPathPoint(x2, y2) {
+				return nil, fmt.Errorf("invalid arc coordinates near %q", tokens[1])
+			}
+			if (largeFlag != 0 && largeFlag != 1) || (sweepFlag != 0 && sweepFlag != 1) {
+				return nil, fmt.Errorf("arc flags must be 0 or 1")
+			}
+			arcSegs, err := arcToCubicSegments(float64(pen.x), float64(pen.y), rx, ry, rot, largeFlag == 1, sweepFlag == 1, x2, y2)
+			if err != nil {
+				return nil, err
+			}
+			segments = append(segments, arcSegs...)
+			pen = point{float32(x2), float32(y2)}
+			open = true
+			tokens = tokens[8:]
+			continue
+		}
 		size := pathPointCount(kind)
 		if size < 0 {
 			return nil, fmt.Errorf("unsupported path command %q", kind)
@@ -119,6 +150,18 @@ func parseContours(path string, allowOpen bool) ([]segment, error) {
 				return nil, fmt.Errorf("invalid path coordinates near %q", tokens[1+2*i])
 			}
 			seg.points[i] = point{float32(x), float32(y)}
+		}
+		switch kind {
+		case "M":
+			start, pen = seg.points[0], seg.points[0]
+		case "L":
+			pen = seg.points[0]
+		case "Q":
+			pen = seg.points[1]
+		case "C":
+			pen = seg.points[2]
+		case "Z":
+			pen = start
 		}
 		segments = append(segments, seg)
 		open = kind != "Z"
@@ -621,7 +664,7 @@ func RenderAtScale(ctx context.Context, rev Revision, mode, layerID string, scal
 		}, layerRenderOptions{applyLayerEffects: true, applyLayerOpacity: true, applyClipToBelow: false})
 	}
 	return renderDrawingAtScale(ctx, rev, mode, scale, func(layer Layer, _ int) bool {
-		return selectsLayer(layer, layerID) && !layer.Alternate
+		return selectsLayer(layer, layerID) && !layer.Alternate && !layer.Hidden
 	})
 }
 
@@ -750,6 +793,9 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 			layerNeedsOffscreen = true
 		}
 		if needClipCapture {
+			layerNeedsOffscreen = true
+		}
+		if layer.hasEraseMark() && mode != "lineart" {
 			layerNeedsOffscreen = true
 		}
 
@@ -1083,14 +1129,11 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 		}
 		return ctx.Err()
 	}
-	segments, err := pass.parsePath(op.Path, op.Stroke > 0)
+	scale := max(1, pass.scale)
+	samples, err := pass.rasterizeOperationCoverage(size, op)
 	if err != nil {
 		return err
 	}
-	scale := max(1, pass.scale)
-	stroke := op.Stroke * float32(scale)
-	scaledDash := scaleStrokeDash(op.StrokeDash, scale)
-	samples := rasterizeCoverageOptions(&pass.raster, size, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule)
 	if op.BlurRadius > 0 {
 		samples = blurCoverage16(samples, size.X, size.Y, float64(op.BlurRadius)*float64(scale))
 	}
@@ -1234,14 +1277,45 @@ func drawDryGrain(dst *image.RGBA64, clip *image.Alpha16, grain DryGrain, r, g, 
 	}
 }
 
+func (pass *rasterPass) rasterizeOperationCoverage(size image.Point, op Operation) ([]uint32, error) {
+	if len(op.PressureSpans) > 0 {
+		combined := make([]uint32, size.X*size.Y)
+		for _, span := range op.PressureSpans {
+			if span.Opacity == 0 {
+				continue
+			}
+			segs, err := pass.parsePath(span.Path, false)
+			if err != nil {
+				return nil, err
+			}
+			cov := rasterizeCoverageOptions(&pass.raster, size, segs, 0, "", "", nil, op.FillRule)
+			for i, c := range cov {
+				if c != 0 {
+					v := uint32(mul16(uint16(c), span.Opacity))
+					if v > combined[i] {
+						combined[i] = v
+					}
+				}
+			}
+		}
+		return combined, nil
+	}
+	segments, err := pass.parsePath(op.Path, op.Stroke > 0)
+	if err != nil {
+		return nil, err
+	}
+	scale := max(1, pass.scale)
+	stroke := op.Stroke * float32(scale)
+	scaledDash := scaleStrokeDash(op.StrokeDash, scale)
+	return rasterizeCoverageOptions(&pass.raster, size, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule), nil
+}
+
 func paintRGB(op Operation) (uint64, error) {
 	if !(op.Stroke >= 0 && op.Stroke <= MaxStrokeWidth) {
 		return 0, fmt.Errorf("expected stroke width in [0, %d]", MaxStrokeWidth)
 	}
-	if op.Gradient != nil {
-		if op.Color == "" {
-			return 0, nil
-		}
+	if (op.Gradient != nil || op.BlendMode == BlendErase) && op.Color == "" {
+		return 0, nil
 	}
 	return parseColor(op.Color)
 }

@@ -37,6 +37,7 @@ type ScopedObject struct {
 	LayerID       string         `json:"layer_id,omitempty"`
 	ReferenceOnly bool           `json:"reference_only,omitempty"`
 	Locked        bool           `json:"locked,omitempty"`
+	Hidden        bool           `json:"hidden,omitempty"`
 	Stage         Stage          `json:"stage,omitempty"`
 	Color         string         `json:"color,omitempty"`
 	Opacity       *uint16        `json:"opacity_q16,omitempty"`
@@ -98,7 +99,7 @@ func (rev Revision) ScopeObject(scope Scope) (ScopedObject, error) {
 	for _, layer := range rev.Layers {
 		if scope.Kind == "layer" && layer.ID == scope.ID {
 			object.Name, object.ReferenceOnly = layer.Name, layer.ReferenceOnly
-			object.Locked = layer.Locked
+			object.Locked, object.Hidden = layer.Locked, layer.Hidden
 			if !layer.ReferenceOnly {
 				object.EditOps = []string{"set_layer_lock"}
 				object.WriteIDs = []string{layer.ID}

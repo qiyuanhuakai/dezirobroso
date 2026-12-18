@@ -9,19 +9,20 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 
 ## 从参考到可编辑原稿
 
-1. 检查工程版本、图层顺序、可见性和边界。用拾取工具确认该位置实际由哪些笔画或形状构成。
+1. 检查工程版本、图层顺序、可见性和边界。用拾取工具（`dezirobroso pick -sample-color [-sample-radius 0..16]` 或 MCP 的 `workbench_pick(..., sample_color=True, sample_radius=...)`）同时确认该位置由哪些笔画/形状构成，并作为吸管采样精确像素及邻域均色。
 2. 对齐原图与画布，按构图、结构、线稿、底色、细节依次推进。临摹时把参考图留在对照视图中，可用 `dezirobroso ref-audit -ref REFERENCE.png -out DIR [-propose req.json] PROJECT`（或 MCP 的 `workbench_ref_audit`）按图层可见区域审计 ΔE / IoU、排查遮挡泄露与锯齿/镂空缺陷并生成遮挡安全的调色提案，检查交付合成图是否混入参考像素。
 3. 上色前按目标输出尺寸检查线稿。分别诊断缺失的结构、笔触疏密与粗细、配色和阴影。复杂区域先局部复查，再回到全图确认风格一致。
 4. 按独立编辑或运动需求分层。要活动的部件需补画遮挡区，保留连接处的重叠。核对当前版本和候选预览，检查修改区域及周围接缝，再提交已通过检查的改动。
 5. 保留原稿和旧版本。导出到新路径，读回图层顺序、画布尺寸、透明度，并比较合成结果。
 
-## 绘画原语与图层合成（v0.4.0）
+## 绘画原语与图层合成
 
 - **渐变与调色板令牌**：用 `Mark.gradient`（`linear`/`radial`，2–32 停靠点）绘制顺滑明暗与辉光，替代手工多层色带；在 `brief.palette` 定义主色令牌并在笔画/渐变中引用 `"$token"`，全局换色时通过 `set_palette_color` 一次同步全部关联笔画。
-- **混合模式与图层样式**：笔画与图层均支持 11 种混合模式（`normal`/`multiply`/`screen`/`overlay`/`soft-light`/`hard-light`/`add`/`darken`/`lighten`/`color-dodge`/`color-burn`）；阴影层优先用 `multiply`，高光/氛围层用 `screen`/`add`/`overlay`。需要整组统一透明度、模糊或剪贴到下层轮廓时，在图层设置 `opacity_q16`、`blur_radius_px`、`clip_to_below`、`texture`（或用 `set_layer_style` 调整），导出 ORA/PSD/SVG 自动保留。
+- **混合模式、橡皮擦与图层样式**：笔画与图层均支持 12 种混合模式（`normal`/`multiply`/`screen`/`overlay`/`soft-light`/`hard-light`/`add`/`darken`/`lighten`/`color-dodge`/`color-burn`/`erase`）；阴影层优先用 `multiply`，高光/氛围层用 `screen`/`add`/`overlay`。笔画级 `blend_mode: "erase"` 自动触发离屏图层合成，仅擦除本层内容不穿透下层（允许 `color: ""`），图层级 `blend_mode: "erase"` 通过 `destination-out` 反向镂空下层。图层支持 `hidden` 独立隐藏开关（默认合成、拾取与回放跳过，显式 `-layer ID` 仍可单独渲染），以及 `opacity_q16`、`blur_radius_px`、`clip_to_below`、`texture`（或用 `set_layer_style` / `set_layer_hidden` 调整），导出 ORA/PSD/SVG 自动保留（SVG 的 `erase` 需使用 `hybrid` 配置）。
+- **基础图形与圆弧路径**：路径语法原生支持 SVG 椭圆弧命令 `A rx ry rot large-arc sweep x y`（确定性转为三次贝塞尔，通用填充、描边、裁剪、几何变换、SVG 导出与回放）；形状支持声明式 `Shape.primitive`（`rect`/`circle`/`ellipse`/`polygon`/`star`，`sides` 3–64），自动编译为闭合路径，`add_shape` 支持 `path` 或 `primitive` 二选一。
 - **预裁切柔边与程序化质感**：腮红、环境反射与柔影用 `Mark.blur_radius_px`（0–128 px），模糊在裁剪与遮挡掩码之前生效，边缘紧贴轮廓不溢色；需要画纸肌理或网点阴影时用确定性 `texture`（`paper-grain`/`noise`/`halftone`）。
-- **笔触、镂空与多裁剪**：描边支持 `stroke_cap`、`stroke_join`、`stroke_dash` 与最高 `128 px` 线宽；书法与丝带笔触可用扁头压感画笔 `pressure-flat.v1`（`tip_aspect`、`tip_angle`）；带孔洞轮廓用 `fill_rule: "evenodd"`，复杂交集区域用 `clips`（最多 8 个形状求交）。
-- **结构与样式修订**：直接通过声明式编辑操作调整已有元素，包括 `rotate_path`、`reorder_layer`、`reorder_mark`、`set_gradient`、`set_blend_mode`、`set_blur`、`set_texture`、`set_layer_style` 和 `set_palette_color`（详细字段见[操作示例](references/workflows.md)）。
+- **笔触、压感透明度、镂空与多裁剪**：描边支持 `stroke_cap`、`stroke_join`、`stroke_dash` 与最高 `128 px` 线宽；书法与丝带笔触可用扁头压感画笔 `pressure-flat.v1`（`tip_aspect`、`tip_angle`）；`pressure_stroke` 支持压感透明度映射（`opacity_pressure`、`opacity_min` `[0,1]`、`opacity_curve` `[0.25,4.0]`），以单次最大覆盖率缓冲绘制出无珠串平滑过渡；带孔洞轮廓用 `fill_rule: "evenodd"`，复杂交集区域用 `clips`（最多 8 个形状求交）。
+- **结构与样式修订**：直接通过声明式编辑操作调整已有元素，包括 `rotate_path`、`flip_path`、`offset_path`、`duplicate_mark`、`duplicate_layer`、`rename_layer`、`set_layer_hidden`、`reorder_layer`、`reorder_mark`、`set_gradient`、`set_blend_mode`、`set_blur`、`set_texture`、`set_layer_style` 和 `set_palette_color`（详细字段见[操作示例](references/workflows.md)）。
 
 ## 原生换图差分与一致性审计
 
