@@ -104,6 +104,7 @@ func runWorkspace(args []string) error {
 		cmd.StringVar(&export.InochiRig, "inochi-rig", "", "JSON with Inochi2D pose keys and Session tracking")
 		cmd.IntVar(&export.InochiStageZoom, "inochi-stage-zoom", 1, "Inochi Session stage zoom, 1 or 2")
 		cmd.StringVar(&export.Layer, "layer", "", "drawing layer for PNG or SVG")
+		cmd.StringVar(&export.Variants, "variant", "", "comma-separated swap variants as GROUP=NAME,...")
 		cmd.StringVar(&export.MotionPart, "motion-part", "", "export one enabled motion part texture as a full-canvas PNG")
 		cmd.IntVar(&export.RasterScale, "scale", 1, "raster scale for PNG, ORA, drawing PSD or Inochi2D")
 		cmd.StringVar(&export.Out, "out", "", "new output file")
@@ -366,6 +367,9 @@ func runWorkspace(args []string) error {
 			SVGNativeStrokes              bool                 `json:"svg_native_strokes"`
 			SVGOutputLimit                int                  `json:"svg_output_limit_bytes"`
 			RefAudit                      bool                 `json:"ref_audit"`
+			LayerVariants                 bool                 `json:"layer_variants"`
+			VariantAudit                  bool                 `json:"variant_audit"`
+			TransitionAudit               bool                 `json:"transition_audit"`
 			PSDProfiles                   []string             `json:"psd_profiles"`
 			PSDOutputLimit                int                  `json:"psd_output_limit_bytes"`
 			InochiProfiles                []string             `json:"inp_profiles"`
@@ -386,7 +390,7 @@ func runWorkspace(args []string) error {
 			PaintingTimelineExplode       bool                 `json:"painting_timeline_explode"`
 			PaintingTimelineExplodeStyles []string             `json:"painting_timeline_explode_styles"`
 		}{
-			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion", "edit_path_length", "set_path", "translate_path", "scale_path", "add_shape", "add_layer", "add_marks", "remove_mark", "remove_layer", "set_layer_lock", "set_pressure_stroke", "set_hatch", "set_dry_brush", "reseed", "set_motion_parts", "set_inochi_rig", "clear_inochi_rig"},
+			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion", "edit_path_length", "set_path", "translate_path", "scale_path", "add_shape", "add_layer", "add_marks", "remove_mark", "remove_layer", "set_layer_lock", "set_layer_variant", "set_pressure_stroke", "set_hatch", "set_dry_brush", "reseed", "set_motion_parts", "set_inochi_rig", "clear_inochi_rig"},
 			RequestOperationLimit: workspace.MaxRequestOperations, DeclaredWriteIDLimit: workspace.MaxDeclaredWriteIDs,
 			MaxCanvasDimension: pilot.MaxCanvasDimension, PathCoordinateLimit: pilot.PathCoordinateLimit,
 			BrushCoordinateLimit: pilot.BrushCoordinateLimit,
@@ -420,6 +424,9 @@ func runWorkspace(args []string) error {
 			SVGNativeStrokes:        true,
 			SVGOutputLimit:          pilot.MaxSVGBytes,
 			RefAudit:                true,
+			LayerVariants:           true,
+			VariantAudit:            true,
+			TransitionAudit:         true,
 			PSDProfiles:    []string{pilot.PSDDrawingProfile, pilot.PSDCubismProfile}, PSDOutputLimit: pilot.MaxPSDBytes,
 			InochiProfiles: []string{pilot.InochiProfile}, InochiOutputLimit: pilot.MaxInochiBytes,
 			InochiRigTranslations:         true,

@@ -18,6 +18,7 @@ import (
 type ExportOptions struct {
 	AllowControllerLoss                            bool
 	Format, Profile, Revision, Compare, Layer, Out string
+	Variants                                       string
 	MotionPart                                     string
 	CubismMeshDump, CubismMeshMap                  string
 	InochiRig                                      string
@@ -43,6 +44,7 @@ type ExportReport struct {
 	OutputPixels       *[2]int                  `json:"output_px,omitempty"`
 	ComparisonRevision *RevisionRef             `json:"comparison_revision,omitempty"`
 	LayerID            string                   `json:"layer_id,omitempty"`
+	Variants           pilot.VariantSelection   `json:"variants,omitempty"`
 	RenderProfile      string                   `json:"render_profile"`
 	MotionPart         *pilot.MotionTextureInfo `json:"motion_part,omitempty"`
 	Inochi             *pilot.InochiReport      `json:"inochi,omitempty"`
@@ -211,6 +213,20 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 		}
 	}
 	result.RevisionID, result.RenderProfile = rev.ID, rev.Profile
+	if options.Variants != "" {
+		sel, err := pilot.ParseVariantSelection(options.Variants)
+		if err != nil {
+			return ExportReport{}, err
+		}
+		if options.Layer != "" {
+			return ExportReport{}, errors.New("E_SCHEMA: -variant cannot be combined with -layer")
+		}
+		rev, err = rev.ApplyVariants(sel)
+		if err != nil {
+			return ExportReport{}, err
+		}
+		result.Variants = sel
+	}
 	if scale != 1 {
 		result.RasterScale = scale
 		result.OutputPixels = &[2]int{rev.Width * scale, rev.Height * scale}

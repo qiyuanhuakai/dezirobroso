@@ -82,6 +82,9 @@ func (rev Revision) Validate() error {
 	if err := rev.validatePaintStudy(); err != nil {
 		return err
 	}
+	if err := rev.ValidateVariants(); err != nil {
+		return err
+	}
 	if rev.Rig != nil {
 		return rev.validateRig()
 	}

@@ -95,6 +95,10 @@ type Layer struct {
 	Name          string `json:"name"`
 	ReferenceOnly bool   `json:"reference_only,omitempty"`
 	Locked        bool   `json:"locked,omitempty"`
+	// VariantGroup and VariantName declare mutually exclusive pose/sprite-swap options
+	// (e.g. variant_group="left-hand", variant_name="default" | "wave" | "heart").
+	VariantGroup  string `json:"variant_group,omitempty"`
+	VariantName   string `json:"variant_name,omitempty"`
 	Marks         []Mark `json:"marks"`
 }
 

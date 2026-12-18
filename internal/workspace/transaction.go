@@ -38,6 +38,7 @@ type EditOperation struct {
 	Layer         *LayerAddition        `json:"layer,omitempty"`
 	Marks         []pilot.Mark          `json:"marks,omitempty"`
 	Locked        *bool                 `json:"locked,omitempty"`
+	Variant       *LayerVariant         `json:"variant,omitempty"`
 	Pressure      *pilot.PressureStroke `json:"pressure_stroke,omitempty"`
 	Hatch         *pilot.Hatch          `json:"hatch,omitempty"`
 	OccludedBy    *[]string             `json:"occluded_by,omitempty"`
@@ -71,7 +72,16 @@ type LayerAddition struct {
 	Name         string       `json:"name"`
 	AfterLayerID string       `json:"after_layer_id"`
 	Locked       bool         `json:"locked,omitempty"`
+	Alternate    bool         `json:"alternate,omitempty"`
+	VariantGroup string       `json:"variant_group,omitempty"`
+	VariantName  string       `json:"variant_name,omitempty"`
 	Marks        []pilot.Mark `json:"marks"`
+}
+
+type LayerVariant struct {
+	Alternate    bool   `json:"alternate,omitempty"`
+	VariantGroup string `json:"variant_group,omitempty"`
+	VariantName  string `json:"variant_name,omitempty"`
 }
 
 type Request struct {
@@ -168,6 +178,15 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 			continue
 		case "set_layer_lock":
 			if _, err := objectFields(raw, "op", "part_id", "locked"); err != nil {
+				return err
+			}
+			continue
+		case "set_layer_variant":
+			fields, err := objectFields(raw, "op", "part_id", "variant")
+			if err != nil {
+				return err
+			}
+			if err := variantFields(fields["variant"]); err != nil {
 				return err
 			}
 			continue
@@ -347,6 +366,20 @@ func geometryOperationFields(raw []byte, op string) error {
 		}
 		keys = append(keys, "locked")
 	}
+	if alt, present := layer["alternate"]; present {
+		if string(alt) != "true" && string(alt) != "false" {
+			return errors.New("layer alternate must be a boolean")
+		}
+		keys = append(keys, "alternate")
+	}
+	for _, vk := range []string{"variant_group", "variant_name"} {
+		if v, present := layer[vk]; present {
+			if string(v) == "null" {
+				return fmt.Errorf("%s must be a string", vk)
+			}
+			keys = append(keys, vk)
+		}
+	}
 	if err := requireObjectFields(layer, keys...); err != nil {
 		return err
 	}
@@ -354,6 +387,31 @@ func geometryOperationFields(raw []byte, op string) error {
 		return errors.New("after_layer_id must be a string")
 	}
 	return markFields(layer["marks"])
+}
+
+func variantFields(data []byte) error {
+	var v map[string]json.RawMessage
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	if v == nil {
+		return errors.New("variant must be an object")
+	}
+	for key, val := range v {
+		switch key {
+		case "alternate":
+			if string(val) != "true" && string(val) != "false" {
+				return errors.New("variant alternate must be a boolean")
+			}
+		case "variant_group", "variant_name":
+			if string(val) == "null" {
+				return fmt.Errorf("variant %s must be a string", key)
+			}
+		default:
+			return fmt.Errorf("unexpected variant field %q", key)
+		}
+	}
+	return nil
 }
 
 func markFields(data []byte) error {
@@ -606,6 +664,9 @@ func (op EditOperation) validate() error {
 	if op.Locked != nil && op.Op != "set_layer_lock" {
 		return errors.New("E_SCHEMA: locked requires set_layer_lock")
 	}
+	if op.Variant != nil && op.Op != "set_layer_variant" {
+		return errors.New("E_SCHEMA: variant requires set_layer_variant")
+	}
 	if op.Marks != nil && op.Op != "add_marks" {
 		return errors.New("E_SCHEMA: marks requires add_marks")
 	}
@@ -613,6 +674,16 @@ func (op EditOperation) validate() error {
 	case "set_layer_lock":
 		if op.Locked == nil || material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
 			return errors.New("E_SCHEMA: set_layer_lock requires a boolean locked field")
+		}
+	case "set_layer_variant":
+		if op.Variant == nil || material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
+			return errors.New("E_SCHEMA: set_layer_variant requires a variant object")
+		}
+		if (op.Variant.VariantGroup == "") != (op.Variant.VariantName == "") {
+			return errors.New("E_SCHEMA: variant_group and variant_name must both be set or both empty")
+		}
+		if op.Variant.VariantGroup != "" && (!validID(op.Variant.VariantGroup, 128) || !validID(op.Variant.VariantName, 128)) {
+			return errors.New("E_SCHEMA: invalid variant_group or variant_name")
 		}
 	case "remove_layer", "remove_mark":
 		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
@@ -687,6 +758,12 @@ func (op EditOperation) validate() error {
 			!validID(op.Layer.Name, 128) || (op.Layer.AfterLayerID != "" && !validID(op.Layer.AfterLayerID, 128)) ||
 			len(op.Layer.Marks) == 0 || len(op.Layer.Marks) > 255 {
 			return errors.New("E_SCHEMA: add_layer needs a name, a valid layer position and paint operations")
+		}
+		if (op.Layer.VariantGroup == "") != (op.Layer.VariantName == "") {
+			return errors.New("E_SCHEMA: add_layer variant_group and variant_name must both be set or both empty")
+		}
+		if op.Layer.VariantGroup != "" && (!validID(op.Layer.VariantGroup, 128) || !validID(op.Layer.VariantName, 128)) {
+			return errors.New("E_SCHEMA: invalid add_layer variant_group or variant_name")
 		}
 		return validateAddedMarks(op.Layer.Marks)
 	case "add_marks":

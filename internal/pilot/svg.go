@@ -140,6 +140,9 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 			continue
 		}
 		attrs := []string{"data-layer-id", layer.ID, "aria-label", layer.Name}
+		if layer.VariantGroup != "" {
+			attrs = append(attrs, "data-variant-group", layer.VariantGroup, "data-variant-name", layer.VariantName)
+		}
 		if layer.Alternate && layerID == "" {
 			attrs = append(attrs, "style", "display:none")
 		}

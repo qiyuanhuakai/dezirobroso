@@ -31,7 +31,7 @@ description: 用 Dezirobroso 制作或修复 Inochi2D 虚拟主播（L2D）直�
 
 ## 验收与排查
 
-检查网格、处理异常或验收交付时读[修复方法和回放记录格式](references/inochi-review.md)。用 `workbench_audit_inochi_rig` 检查 INP。有回放记录时用 `workbench_check_inochi_capture` 核对文件与跳帧。
+检查网格、处理异常或验收交付时读[修复方法和回放记录格式](references/inochi-review.md)。用 `workbench_audit_inochi_rig` 检查 INP；有换图/手势差分过渡时用 `dezirobroso transition-audit -timeline FILE -crop x,y,w,h -out DIR MODEL.inp` 审计帧间跳变峰 `pop_ratio`、双影边缘膨胀 `peak_edge_inflation` 与 8 帧过渡条。有回放记录时用 `workbench_check_inochi_capture` 核对文件与跳帧。
 
 - 固定输入、取景和分辨率，从实际播放器获取透明帧。用同一段动作对照旧版和新版。检查静止、左右转头、眨眼、说话、衣物运动和回正，覆盖中间帧与组合动作。
 - 原尺寸对照眼唇边缘，叠加转头、半闭眼与闭眼检查虹膜和睫毛残线。站姿还要用全身镜头核对领口、胸衣、腿脚和裙摆，关闭独立风力后检查急停回摆与腰部连接。

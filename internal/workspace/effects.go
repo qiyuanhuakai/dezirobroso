@@ -72,6 +72,8 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 			err = e.removeLayer(op.PartID)
 		case "set_layer_lock":
 			err = e.setLayerLock(op)
+		case "set_layer_variant":
+			err = e.setLayerVariant(op)
 		case "set_inochi_rig", "clear_inochi_rig":
 			e.rig = op.Rig
 		case "set_motion_parts":
@@ -100,6 +102,22 @@ func (e editEffects) setLayerLock(op EditOperation) error {
 		layer := &e.layers[i]
 		if layer.ID == op.PartID && !layer.ReferenceOnly {
 			layer.Locked = *op.Locked
+			return nil
+		}
+	}
+	return fmt.Errorf("E_ID: drawing layer %q does not exist", op.PartID)
+}
+
+func (e editEffects) setLayerVariant(op EditOperation) error {
+	for i := range e.layers {
+		layer := &e.layers[i]
+		if layer.ID == op.PartID && !layer.ReferenceOnly {
+			if layer.Locked {
+				return fmt.Errorf("E_LAYER_LOCKED: layer %q cannot change variant metadata", op.PartID)
+			}
+			layer.Alternate = op.Variant.Alternate
+			layer.VariantGroup = op.Variant.VariantGroup
+			layer.VariantName = op.Variant.VariantName
 			return nil
 		}
 	}
@@ -387,7 +405,9 @@ func (e *editEffects) addLayer(op EditOperation) error {
 		return err
 	}
 	e.layers = slices.Insert(e.layers, at+1, pilot.Layer{
-		ID: op.PartID, Name: op.Layer.Name, Locked: op.Layer.Locked, Marks: slices.Clone(op.Layer.Marks),
+		ID: op.PartID, Name: op.Layer.Name, Locked: op.Layer.Locked,
+		Alternate: op.Layer.Alternate, VariantGroup: op.Layer.VariantGroup, VariantName: op.Layer.VariantName,
+		Marks: slices.Clone(op.Layer.Marks),
 	})
 	return nil
 }
@@ -536,6 +556,9 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 			t.writes = append(t.writes, layer.ID)
 		} else if oldLayer.Locked != layer.Locked {
 			summary.Request = "edit layer locks"
+			t.writes = append(t.writes, layer.ID)
+		} else if oldLayer.Alternate != layer.Alternate || oldLayer.VariantGroup != layer.VariantGroup || oldLayer.VariantName != layer.VariantName {
+			summary.Request = "edit layer variants"
 			t.writes = append(t.writes, layer.ID)
 		} else if effects.removedLayers[layer.ID] || !slices.EqualFunc(oldLayer.Marks, layer.Marks,
 			func(a, b pilot.Mark) bool { return a.ID == b.ID }) {

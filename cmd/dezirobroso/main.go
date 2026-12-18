@@ -29,11 +29,13 @@ const usage = `dezirobroso
   inochi-render [-zoom N] [-half] [-width N] [-height N] [-no-physics] [-pose JSON | -timeline FILE | -pet-demo NEW.json | -pet-idle NEW.json] [-compare FILE] -out NEW_DIR MODEL.inp|PET.dzpet
   inochi-render -strip FRAME [-crop "[x,y,width,height]"] -timeline FILE -out NEW.png MODEL.inp|PET.dzpet
   rig-audit [-sdk] [-timeline FILE] MODEL.inp|MODEL.inx|PET.dzpet
+  transition-audit (-timeline FILE MODEL.inp | -frames DIR) [-crop x,y,w,h] [-out DIR]
   capture-check MODEL.inp|PET.dzpet RECEIPT.json [TIMELINE.json]
   observe [-rev ID] [-from ID] -scope layer:ID|shape:ID|mark:ID [-context PX] -out DIRECTORY PROJECT
   ref-audit -ref REFERENCE.png [-rev ID] [-layers ID,...] [-out DIRECTORY] [-propose REQUEST.json] [-max-delta F] PROJECT
+  variant (list|sheet|audit) [-rev ID] [-group GROUP] [-scale N] [-out PATH] PROJECT
   pick (-at X,Y | -points FILE) [-rev ID | -proposal FILE] [-mode full|lineart|base] [-scale N] [-limit N] [-include-occluded] DIRECTORY
-  export -format png|ora|svg|psd|inp|dzpet|zip|aseprite [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-allow-controller-loss] [-inochi-stage-zoom N] [-layer ID | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE PROJECT
+  export -format png|ora|svg|psd|inp|dzpet|zip|aseprite [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-allow-controller-loss] [-inochi-stage-zoom N] [-layer ID | -variant GROUP=NAME,... | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE PROJECT
   plan -request FILE [-timeout DURATION] DIRECTORY
   preview -request FILE [-timeout DURATION] -out CANDIDATE_DIR DIRECTORY
   commit -proposal FILE [-timeout DURATION] DIRECTORY
@@ -176,6 +178,10 @@ func run(args []string) error {
 			return err
 		}
 		return printJSON(report)
+	case "transition-audit":
+		return runTransitionAudit(args[1:])
+	case "variant":
+		return runVariant(args[1:])
 	case "capture-check":
 		if len(args) != 3 && len(args) != 4 {
 			return errors.New("usage: capture-check MODEL.inp RECEIPT.json [TIMELINE.json]")

@@ -110,10 +110,11 @@ Windows 安装版包含官方 Inochi2D SDK 0.8.7 渲染组件，需 OpenGL 3.2�
 
 ```powershell
 dezirobroso rig-audit model.inp
+dezirobroso transition-audit -timeline hand-wave.json -crop 175,690,137,175 -out audit-out model.inp
 dezirobroso capture-check model.inp capture.json timeline.json
 ```
 
-网格报告会列出风险所在的部件、参数、三角形和归一化轴位置。回放报告会指出模型或输入摘要不符、样本缺失和跳帧。时间线可选，桌面入口仅检查模型和记录。通过后仍需在 Inochi Session 对照真人回放检查脸型、头发遮挡和肩颈连接。详见[制作与验收指南](skills/dezirobroso-inochi/references/inochi-review.md)。
+网格报告会列出风险所在的部件、参数、三角形和归一化轴位置。过渡审计 `transition-audit` 对 SDK 渲染的换图/动作过渡帧序列逐帧检测帧间跳变峰 `pop_ratio`、双影边缘膨胀 `peak_edge_inflation` 与透明度跌落 `min_alpha_ratio`，并生成 8 帧过渡审计条 `transition-strip.png`。回放报告会指出模型或输入摘要不符、样本缺失和跳帧。时间线可选，桌面入口仅检查模型和记录。通过后仍需在 Inochi Session 对照真人回放检查脸型、头发遮挡和肩颈连接。详见[制作与验收指南](skills/dezirobroso-inochi/references/inochi-review.md)。
 
 ## 绘画回放与 2.5D 拆层爆炸
 
@@ -125,7 +126,7 @@ dezirobroso painting-replay -timeline timeline.json -progress 1.0 -scale 2 -out 
 dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 -matte '#f7f2e6' -out replay.mp4 drawing
 ```
 
-支持三种模式：`composed`（焦点优先落笔、连笔流向与自适应节奏）、`history`（还原真实操作历史）和 `revision`（版本演进）。开启 `-explode` 后，完稿无缝展开为全视口 2.5D 悬浮图层栈（`isometric`、`horizontal`、`cascade`），支持细框外投影与合拢复原，且完稿帧与 `export -format png` 逐像素一致。
+支持三种模式：`composed`（焦点优先落笔、连笔流向与自适应节奏）、`history`（还原真实操作历史）和 `revision`（版本演进）。开启 `-explode` 后，完稿无缝展开为全视口 2.5D 悬浮图层栈（`isometric`、`horizontal`、`cascade`、`sweep`、`shelf`，支持 `-explode-max-layers` 控制大型工程分组上限），支持细框外投影与合拢复原，且完稿帧与 `export -format png` 逐像素一致。
 
 生成时间线时可用 `-phase-duration id=8s`、`-phase-merge a+b`、`-auto-compress` 手动钉住步骤时长，或把观众看不出来的步骤压缩在一起。成片可以带配乐：`painting-soundtrack synth` 按时间线合成确定性配乐（纯 Go 合成、无外部素材，默认音色安静），`painting-soundtrack mux` 混入任意外部音轨，`painting-replay -music FILE` 则在导出后直接混流出带配乐的成片。详见[绘画回放与拆层指南](docs/painting-replay.md)。
 
@@ -143,7 +144,7 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.8 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务。v0.3.9 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带 MCP 的运行时和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -155,7 +156,7 @@ args = ['--workspace', 'D:\Art']
 
 MCP 会自动找到同一安装中的 CLI。升级时，把原有 MCP 服务项更新为上述配置。生成的文件默认写入画稿工作区下的 `out\agent-workbench`。
 
-参考图和画稿已对齐时，`workbench_review_likeness` 可按面部、发束等自定义区域核对。它分别报告外轮廓、笔线方向与位置、共同可见区域的色差，并输出初稿与修订稿对照。填写 `previous` 可同时核对上一版。命令行还提供 `dezirobroso ref-audit -ref REFERENCE.png [-out DIRECTORY] [-propose REQUEST.json] PROJECT`，基于图层遮挡归因统计各层可见像素 ΔE p50/p95 与轮廓 IoU，自动检测被遮挡色块泄露、色带分层、锯齿轮廓与内部镂空缺陷，生成四联诊断图并可输出遮挡安全的 `plan -request` 调色提案。
+参考图和画稿已对齐时，`workbench_review_likeness` 可按面部、发束等自定义区域核对。它分别报告外轮廓、笔线方向与位置、共同可见区域的色差，并输出初稿与修订稿对照。填写 `previous` 可同时核对上一版。命令行还提供 `dezirobroso ref-audit -ref REFERENCE.png [-out DIRECTORY] [-propose REQUEST.json] PROJECT`，基于图层遮挡归因统计各层可见像素 ΔE p50/p95 与轮廓 IoU，自动检测被遮挡色块泄露、色带分层、锯齿轮廓与内部镂空缺陷，生成四联诊断图并可输出遮挡安全的 `plan -request` 调色提案。针对需要多手势/表情/配件换图差分的工程，原生支持 `set_layer_variant`、`export -variant GROUP=NAME` 以及 `dezirobroso variant (list|sheet|audit)`（核对接口 IoU、宽/面积比例、纯底色与明度一致性、凸包团块实心度、内部结构线密度与轮廓位移并生成四联对照板）。
 
 ### 查看桌宠动作
 
@@ -191,7 +192,7 @@ python pilot/check_ora.py out/replay-034
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.3.8
+./packaging/build-windows.ps1 -Version 0.3.9
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.8`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.3.9`。构建脚本在独立的虚拟环境中封装 MCP。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
