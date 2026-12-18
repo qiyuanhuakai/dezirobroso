@@ -100,6 +100,21 @@ def explode_flags(explode="", explode_style="", explode_reassemble=None, explode
     return tuple(flags)
 
 
+def cursor_variant_flags(cursor=None, cursor_style="", cursor_scale=None, cursor_trail=None, include_variants=None):
+    flags = []
+    if cursor is not None:
+        flags.append(bool_flag("cursor", cursor))
+    if cursor_style:
+        flags.extend(("-cursor-style", cursor_style))
+    if cursor_scale is not None:
+        flags.extend(("-cursor-scale", str(cursor_scale)))
+    if cursor_trail is not None:
+        flags.append(bool_flag("cursor-trail", cursor_trail))
+    if include_variants is not None:
+        flags.append(bool_flag("include-variants", include_variants))
+    return tuple(flags)
+
+
 def layer_filter_flag(layers):
     if layers is None:
         return ()
@@ -1468,11 +1483,19 @@ def make_server(workspace):
         explode_reassemble: bool | None = None,
         explode_frames: bool | None = None,
         explode_max_layers: int = 0,
+        cursor: bool | None = None,
+        cursor_style: str = "",
+        cursor_scale: float | None = None,
+        cursor_trail: bool | None = None,
+        include_variants: bool | None = None,
     ) -> dict[str, Any]:
         """Generate a painting replay timeline JSON (and optional stage cue sheet) for a project.
 
         Modes: composed (choreographed guides -> lineart -> base -> shade reveal of one revision),
         revision (diff across saved revisions), or history (real recorded workspace operations).
+        Set cursor=True (cursor_style: 'brush', 'pen', or 'ring'; cursor_scale in [0.4, 3.0];
+        cursor_trail) to render a live brush cursor tracking active strokes. Set include_variants=True
+        to add a dedicated variants stage and extra variant cel cards in 2.5D explode.
         Set explode (e.g. '8s') to append a post-painting 2.5D exploded-layer breakdown outro
         (explode_style: 'isometric', 'horizontal', 'cascade', 'sweep', or 'shelf'; optional
         explode_max_layers > 0 coalesces contiguous layers into <= N sheets).
@@ -1495,6 +1518,7 @@ def make_server(workspace):
         flags.append(bool_flag("guides", guides))
         flags.extend(layer_filter_flag(layers))
         flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames, explode_max_layers))
+        flags.extend(cursor_variant_flags(cursor, cursor_style, cursor_scale, cursor_trail, include_variants))
         if include_cues:
             flags.extend(("-cues-out", out / "painting-cues.json"))
         flags.extend(("-out", timeline_path))
@@ -1516,12 +1540,17 @@ def make_server(workspace):
         explode_reassemble: bool | None = None,
         explode_frames: bool | None = None,
         explode_max_layers: int = 0,
+        cursor: bool | None = None,
+        cursor_style: str = "",
+        cursor_scale: float | None = None,
+        cursor_trail: bool | None = None,
+        include_variants: bool | None = None,
     ) -> dict[str, Any]:
         """Inspect raw workspace painting history or compile it into a replay timeline.
 
         Set raw=True to return the recorded history journal and revision summary.
         Set raw=False (default) to compile a history-mode painting-timeline.json.
-        Optional explode (e.g. '8s') appends a post-painting 2.5D exploded-layer outro when raw=False.
+        Optional cursor, include_variants, and explode (e.g. '8s') apply when raw=False.
         """
         project_path = workspace.path(project)
         out = workspace.output("painting-history")
@@ -1541,6 +1570,7 @@ def make_server(workspace):
         flags.append(bool_flag("guides", guides))
         flags.extend(layer_filter_flag(layers))
         flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames, explode_max_layers))
+        flags.extend(cursor_variant_flags(cursor, cursor_style, cursor_scale, cursor_trail, include_variants))
         flags.extend(("-out", out_file))
         result = workspace.run("painting-timeline", "history", *flags, project_path)
         saved = read_json(out_file)
@@ -1566,11 +1596,17 @@ def make_server(workspace):
         explode_reassemble: bool | None = None,
         explode_frames: bool | None = None,
         explode_max_layers: int = 0,
+        cursor: bool | None = None,
+        cursor_style: str = "",
+        cursor_scale: float | None = None,
+        cursor_trail: bool | None = None,
+        include_variants: bool | None = None,
     ) -> dict[str, Any]:
         """Render a single painting replay scrub PNG frame at normalized progress [0, 1] or timestamp (e.g. '3s').
 
         Supply either progress or at, not both. Omit matte for a transparent PNG or pass '#RRGGBB'.
-        Pass resolution (e.g. '720p', '1080p', 'WxH') to inspect full-viewport 2.5D exploded frames.
+        Pass resolution (e.g. '720p', '1080p', 'WxH') to inspect full-viewport 2.5D exploded frames
+        or hi-DPI live brush cursor overlays.
         """
         if (progress is None) == (at is None):
             raise ValueError("Specify either progress (0..1) or at (e.g. '3s', '1500ms'), not both")
@@ -1590,6 +1626,7 @@ def make_server(workspace):
         if guides is not None:
             flags.append(bool_flag("guides", guides))
         flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames, explode_max_layers))
+        flags.extend(cursor_variant_flags(cursor, cursor_style, cursor_scale, cursor_trail, include_variants))
         if resolution:
             flags.extend(("-resolution", resolution))
         flags.extend(("-scale", scale))
@@ -1623,11 +1660,18 @@ def make_server(workspace):
         explode_reassemble: bool | None = None,
         explode_frames: bool | None = None,
         explode_max_layers: int = 0,
+        cursor: bool | None = None,
+        cursor_style: str = "",
+        cursor_scale: float | None = None,
+        cursor_trail: bool | None = None,
+        include_variants: bool | None = None,
     ) -> dict[str, Any]:
         """Export a painting replay MP4 video (requires FFmpeg on PATH).
 
         Use mode ('composed', 'revision', 'history') for automatic generation, or pass a saved/edited
         timeline JSON. Resolution accepts 'native', '720p', '1080p', '4k', or 'WxH'.
+        Optional cursor / cursor_style ('brush', 'pen', 'ring') renders a live brush indicator;
+        include_variants=True adds alternate variant poses to painting and 2.5D explode.
         Optional explode (e.g. '8s') appends a post-painting 2.5D exploded-layer breakdown outro
         (explode_style: 'isometric', 'horizontal', 'cascade', 'sweep', or 'shelf'; optional
         explode_max_layers > 0 coalesces contiguous layers into <= N sheets).
@@ -1648,6 +1692,7 @@ def make_server(workspace):
         if guides is not None:
             flags.append(bool_flag("guides", guides))
         flags.extend(explode_flags(explode, explode_style, explode_reassemble, explode_frames, explode_max_layers))
+        flags.extend(cursor_variant_flags(cursor, cursor_style, cursor_scale, cursor_trail, include_variants))
         if duration is not None:
             flags.extend(("-duration", duration))
         flags.extend(("-fps", fps, "-resolution", resolution))

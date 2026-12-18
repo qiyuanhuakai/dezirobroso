@@ -79,6 +79,12 @@ type studioReplay struct {
 	explodeMaxLayers  int
 	explodeMaxDraft   string
 
+	cursorEnabled    bool
+	cursorStyle      string
+	cursorStyleLabel string
+	cursorTrail      bool
+	includeVariants  bool
+
 	ctx       context.Context
 	cancel    context.CancelFunc
 	jobs      chan replayRenderJob
@@ -121,6 +127,41 @@ var replayExplodeStyleChoices = []struct {
 	{"斜向层叠", timeline.ExplodeStyleCascade},
 	{"长卷扫视", timeline.ExplodeStyleSweep},
 	{"多排展墙", timeline.ExplodeStyleShelf},
+}
+
+var replayCursorStyleChoices = []struct {
+	label string
+	style string
+}{
+	{"画笔", timeline.CursorStyleBrush},
+	{"钢笔", timeline.CursorStylePen},
+	{"笔刷环", timeline.CursorStyleRing},
+}
+
+func replayCursorStyleLabels() []string {
+	out := make([]string, len(replayCursorStyleChoices))
+	for i, c := range replayCursorStyleChoices {
+		out[i] = c.label
+	}
+	return out
+}
+
+func replayCursorLabelFor(styleName string) string {
+	for _, c := range replayCursorStyleChoices {
+		if c.style == styleName {
+			return c.label
+		}
+	}
+	return replayCursorStyleChoices[0].label
+}
+
+func replayCursorStyleForLabel(label string) string {
+	for _, c := range replayCursorStyleChoices {
+		if c.label == label {
+			return c.style
+		}
+	}
+	return timeline.CursorStyleBrush
 }
 
 func replayExplodeStyleLabels() []string {
@@ -296,6 +337,9 @@ func newStudioReplay(projectPath, revID, title string, proj *timeline.ProjectDat
 		explodeStyleLabel: replayExplodeStyleChoices[0].label,
 		explodeReassemble: true,
 		explodeMaxDraft:   "0",
+		cursorStyle:       timeline.CursorStyleBrush,
+		cursorStyleLabel:  replayCursorStyleChoices[0].label,
+		cursorTrail:       true,
 		ctx:               ctx,
 		cancel:            cancel,
 		jobs:              make(chan replayRenderJob, 1),
@@ -359,6 +403,18 @@ func (r *studioReplay) playbackOptions() timeline.PlaybackOptions {
 	}
 }
 
+func (r *studioReplay) cursorConfig() *timeline.CursorConfig {
+	if !r.cursorEnabled {
+		return nil
+	}
+	trail := r.cursorTrail
+	return &timeline.CursorConfig{
+		Enabled:   true,
+		Style:     r.cursorStyle,
+		ShowTrail: &trail,
+	}
+}
+
 func (r *studioReplay) explodeConfig() *timeline.ExplodeConfig {
 	if !r.explodeEnabled || r.explodeDurationMS <= 0 {
 		return nil
@@ -377,6 +433,7 @@ func (r *studioReplay) rebuildEngine(keepCustom bool) error {
 	var err error
 	guides := r.showGuides
 	filter := r.selectedLayerFilter()
+	cursorCfg := r.cursorConfig()
 	explodeCfg := r.explodeConfig()
 
 	if keepCustom && r.customTL {
@@ -386,19 +443,23 @@ func (r *studioReplay) rebuildEngine(keepCustom bool) error {
 		switch r.mode {
 		case timeline.ModeHistory:
 			tl, err = timeline.BuildFromHistory(r.proj, timeline.HistoryOptions{
-				ToRevision:    r.revisionID,
-				DurationMS:    r.durationMS,
-				IncludeGuides: &guides,
-				LayerFilter:   filter,
-				Explode:       explodeCfg,
+				ToRevision:      r.revisionID,
+				DurationMS:      r.durationMS,
+				IncludeGuides:   &guides,
+				IncludeVariants: r.includeVariants,
+				LayerFilter:     filter,
+				Cursor:          cursorCfg,
+				Explode:         explodeCfg,
 			})
 		case timeline.ModeRevision:
 			tl, err = timeline.BuildFromRevisions(r.proj, timeline.HistoryOptions{
-				ToRevision:    r.revisionID,
-				DurationMS:    r.durationMS,
-				IncludeGuides: &guides,
-				LayerFilter:   filter,
-				Explode:       explodeCfg,
+				ToRevision:      r.revisionID,
+				DurationMS:      r.durationMS,
+				IncludeGuides:   &guides,
+				IncludeVariants: r.includeVariants,
+				LayerFilter:     filter,
+				Cursor:          cursorCfg,
+				Explode:         explodeCfg,
 			})
 		default:
 			rev, findErr := r.proj.FindRevision(r.revisionID)
@@ -410,12 +471,14 @@ func (r *studioReplay) rebuildEngine(keepCustom bool) error {
 				ov = -1 // explicit strict sequential (0 overlap)
 			}
 			tl, err = timeline.Compose(rev, r.proj.ProjectID, timeline.ComposeOptions{
-				RevisionID:    r.revisionID,
-				DurationMS:    r.durationMS,
-				IncludeGuides: &guides,
-				Overlap:       ov,
-				LayerFilter:   filter,
-				Explode:       explodeCfg,
+				RevisionID:      r.revisionID,
+				DurationMS:      r.durationMS,
+				IncludeGuides:   &guides,
+				IncludeVariants: r.includeVariants,
+				Overlap:         ov,
+				LayerFilter:     filter,
+				Cursor:          cursorCfg,
+				Explode:         explodeCfg,
 			})
 		}
 		if err != nil {
@@ -762,6 +825,44 @@ func (s *studio) applyReplayExplodeStyle(r *studioReplay) {
 	s.applyReplayExplode(r)
 }
 
+func (s *studio) applyReplayCursorStyle(r *studioReplay) {
+	r.cursorStyle = replayCursorStyleForLabel(r.cursorStyleLabel)
+	s.applyReplayCursor(r)
+}
+
+func (s *studio) applyReplayCursor(r *studioReplay) {
+	r.pause()
+	r.message = ""
+	if r.customTL {
+		cp := r.tl
+		if err := timeline.ApplyCursor(&cp, r.cursorConfig()); err != nil {
+			r.message = err.Error()
+			return
+		}
+		r.tl = cp
+		if err := r.rebuildEngine(true); err != nil {
+			r.message = err.Error()
+			return
+		}
+	} else {
+		if err := r.rebuildEngine(false); err != nil {
+			r.message = err.Error()
+			return
+		}
+	}
+	s.submitReplayRender(r)
+}
+
+func (s *studio) applyReplayVariants(r *studioReplay) {
+	r.pause()
+	r.message = ""
+	if err := r.rebuildEngine(false); err != nil {
+		r.message = err.Error()
+		return
+	}
+	s.submitReplayRender(r)
+}
+
 func (s *studio) applyReplayExplode(r *studioReplay) {
 	r.pause()
 	if r.explodeEnabled {
@@ -813,6 +914,15 @@ func (s *studio) loadReplayTimelineFile(r *studioReplay, path string) {
 	r.engine = engine
 	r.mode = tl.Mode
 	r.showGuides = tl.IncludeGuides
+	r.includeVariants = tl.IncludeVariants
+	if tl.Cursor.Active() {
+		r.cursorEnabled = true
+		r.cursorStyle = tl.Cursor.ResolvedStyle()
+		r.cursorStyleLabel = replayCursorLabelFor(r.cursorStyle)
+		r.cursorTrail = tl.Cursor.ShouldShowTrail()
+	} else {
+		r.cursorEnabled = false
+	}
 	paintDur := tl.PaintEndMS()
 	if paintDur <= 0 {
 		paintDur = tl.TotalDurationMS
@@ -1265,6 +1375,9 @@ func (s *studio) replayView() {
 							s.checkbox("replay-guides", &r.showGuides, "显示构图辅助线", func() {
 								s.applyReplayGuides(r)
 							}).Disabled(disabled || !r.hasGuides)
+							s.checkbox("replay-variants", &r.includeVariants, "包含差分换图层", func() {
+								s.applyReplayVariants(r)
+							}).Disabled(disabled)
 
 							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 								caption("时长(秒)")
@@ -1281,6 +1394,22 @@ func (s *studio) replayView() {
 								defer s.refresh()
 								s.applyReplayTiming(r)
 							})
+
+							ui.Box().Style(style.Height(1), style.Width(style.Percent(100)), style.Background(style.Palette.Border))
+							s.checkbox("replay-cursor", &r.cursorEnabled, "显示画笔光标", func() {
+								s.applyReplayCursor(r)
+							}).Disabled(disabled)
+							if r.cursorEnabled {
+								ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+									caption("光标")
+									s.selectControl(&r.cursorStyleLabel, replayCursorStyleLabels(), "光标风格", disabled, func() {
+										s.applyReplayCursorStyle(r)
+									}).Style(style.Grow(1))
+								})
+								s.checkbox("replay-cursor-trail", &r.cursorTrail, "画笔拖尾", func() {
+									s.applyReplayCursor(r)
+								}).Disabled(disabled)
+							}
 
 							ui.Box().Style(style.Height(1), style.Width(style.Percent(100)), style.Background(style.Palette.Border))
 							s.checkbox("replay-explode", &r.explodeEnabled, "画完后拆层爆炸", func() {

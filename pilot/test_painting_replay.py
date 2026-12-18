@@ -117,6 +117,12 @@ class PaintingReplayMCPTest(unittest.TestCase):
             self.aw.explode_flags(explode="8s", explode_style="sweep", explode_max_layers=16),
             ("-explode", "8s", "-explode-style", "sweep", "-explode-max-layers", 16),
         )
+        self.assertEqual(
+            self.aw.cursor_variant_flags(
+                cursor=True, cursor_style="pen", cursor_scale=1.2, cursor_trail=False, include_variants=True,
+            ),
+            ("-cursor=true", "-cursor-style", "pen", "-cursor-scale", "1.2", "-cursor-trail=false", "-include-variants=true"),
+        )
 
         root, _, tools = self.make_workspace()
         with self.assertRaisesRegex(ValueError, "either progress .* or at"):
@@ -136,6 +142,9 @@ class PaintingReplayMCPTest(unittest.TestCase):
             engine["painting_timeline_explode_styles"],
             ["isometric", "horizontal", "cascade", "sweep", "shelf"],
         )
+        self.assertTrue(engine["painting_timeline_cursor"])
+        self.assertEqual(engine["painting_timeline_cursor_styles"], ["brush", "pen", "ring"])
+        self.assertTrue(engine["painting_timeline_variants"])
 
     def test_timeline_history_frame_and_export_end_to_end(self):
         root, ws, tools = self.make_workspace()
@@ -329,6 +338,34 @@ class PaintingReplayMCPTest(unittest.TestCase):
         self.assertEqual(shelf_frame["status"], "ok")
         self.assertEqual(shelf_frame["size"], [1280, 720])
         self.assertTrue(Path(shelf_frame["file"]).is_file())
+
+        # 4b. Verify live brush cursor + include_variants timeline and frame rendering
+        cursor_tl = tools["workbench_replay_timeline"](
+            str(project),
+            mode="composed",
+            duration="2s",
+            cursor=True,
+            cursor_style="pen",
+            cursor_scale=1.2,
+            cursor_trail=False,
+            include_variants=True,
+        )
+        cursor_doc = json.loads(Path(cursor_tl["path"]).read_text(encoding="utf-8"))
+        self.assertTrue(cursor_doc["cursor"]["enabled"])
+        self.assertEqual(cursor_doc["cursor"]["style"], "pen")
+        self.assertFalse(cursor_doc["cursor"]["show_trail"])
+        self.assertTrue(cursor_doc["include_variants"])
+
+        cursor_frame = tools["workbench_replay_frame"](
+            str(project),
+            progress=0.35,
+            timeline=cursor_tl["path"],
+            resolution="720p",
+            matte="#fffcf3",
+        )
+        self.assertEqual(cursor_frame["status"], "ok")
+        self.assertEqual(cursor_frame["size"], [1280, 720])
+        self.assertTrue(Path(cursor_frame["file"]).is_file())
 
         # 5. Export explode MP4 video
         if shutil.which("ffmpeg") is None:

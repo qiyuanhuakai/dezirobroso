@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -429,5 +430,121 @@ func TestStudioPaintingReplayExplodeControls(t *testing.T) {
 		if !r.tl.Explode.Enabled() || r.tl.Stages[len(r.tl.Stages)-1].ID != timeline.StageLayerExplode {
 			t.Fatalf("mode %q did not preserve explode outro: explode=%+v stages=%+v", mode, r.tl.Explode, r.tl.Stages)
 		}
+	}
+}
+
+func TestStudioPaintingReplayCursorAndVariantsControls(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "replay-variants-project")
+	plan := pilot.Plan{
+		Format: pilot.PlanFormat,
+		Canvas: [2]int{160, 160},
+		Brief:  pilot.Brief{Title: "差分测试", Prompt: "Test cursor and variants UI controls"},
+		Shapes: map[string]pilot.Shape{
+			"body":     {Path: "M 40 40 L 120 40 L 120 120 L 40 120 Z"},
+			"hand-def": {Path: "M 18 66 L 38 66 L 38 96 L 18 96 Z"},
+			"hand-alt": {Path: "M 14 52 L 38 52 L 38 82 L 14 82 Z"},
+		},
+		Layers: []pilot.Layer{
+			{
+				ID: "body", Name: "身体",
+				Marks: []pilot.Mark{
+					{ID: "body-fill", Stage: pilot.Base, Source: "body", Color: "#f7d9c4"},
+					{ID: "body-line", Stage: pilot.Lineart, Source: "body", Color: "#5a3c48", Stroke: 2.0},
+				},
+			},
+			{
+				ID: "hand-default", Name: "默认手",
+				VariantGroup: "hand", VariantName: "default",
+				Marks: []pilot.Mark{
+					{ID: "hand-def-fill", Stage: pilot.Base, Source: "hand-def", Color: "#fce0d0"},
+					{ID: "hand-def-line", Stage: pilot.Lineart, Source: "hand-def", Color: "#5a3c48", Stroke: 2.0},
+				},
+			},
+			{
+				ID: "hand-wave", Name: "挥手差分",
+				Alternate: true, VariantGroup: "hand", VariantName: "wave",
+				Marks: []pilot.Mark{
+					{ID: "hand-alt-fill", Stage: pilot.Base, Source: "hand-alt", Color: "#9ad6ff"},
+					{ID: "hand-alt-line", Stage: pilot.Lineart, Source: "hand-alt", Color: "#2b5278", Stroke: 2.0},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := pilot.ReadPlan(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := workspace.Store{Dir: dir}
+	if _, err := store.Init(proj); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newStudio()
+	s.initialReplay = true
+	s.open(dir, "")
+	t.Cleanup(func() {
+		s.closeReplay()
+		s.cancel()
+	})
+	runStudioJob(t, s)
+
+	r := s.replay
+	if r == nil || s.frame == nil {
+		t.Fatalf("expected replay and frame to be initialized: replay=%v frame=%v", r, s.frame)
+	}
+	fullPix := s.frame.image.Pix
+
+	tester := ui.NewTester(s.view, 1160, 760)
+	click := func(label string) {
+		t.Helper()
+		if err := tester.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+	}
+
+	// Open Timeline tab, enable live cursor, switch styles, toggle trail, and enable variants.
+	click("时间线")
+	click("显示画笔光标")
+	if !r.cursorEnabled || !r.tl.Cursor.Active() || r.tl.Cursor.ResolvedStyle() != timeline.CursorStyleBrush {
+		t.Fatalf("enabling cursor did not activate brush cursor: enabled=%v tl=%+v", r.cursorEnabled, r.tl.Cursor)
+	}
+	click("光标风格")
+	click("钢笔")
+	if r.cursorStyle != timeline.CursorStylePen || r.tl.Cursor.ResolvedStyle() != timeline.CursorStylePen {
+		t.Fatalf("switching cursor style to pen failed: state=%q tl=%q", r.cursorStyle, r.tl.Cursor.ResolvedStyle())
+	}
+	click("光标风格")
+	click("笔刷环")
+	if r.cursorStyle != timeline.CursorStyleRing || r.tl.Cursor.ResolvedStyle() != timeline.CursorStyleRing {
+		t.Fatalf("switching cursor style to ring failed: state=%q tl=%q", r.cursorStyle, r.tl.Cursor.ResolvedStyle())
+	}
+	click("画笔拖尾")
+	if r.cursorTrail || r.tl.Cursor.ShouldShowTrail() {
+		t.Fatalf("unchecking cursor trail did not disable ShowTrail: state=%v tl=%v", r.cursorTrail, r.tl.Cursor.ShouldShowTrail())
+	}
+
+	click("包含差分换图层")
+	if !r.includeVariants || !r.tl.IncludeVariants {
+		t.Fatalf("enabling IncludeVariants did not update timeline: state=%v tl=%v", r.includeVariants, r.tl.IncludeVariants)
+	}
+	hasVariantsStage := false
+	for _, st := range r.tl.Stages {
+		if st.ID == timeline.StageVariants {
+			hasVariantsStage = true
+			break
+		}
+	}
+	if !hasVariantsStage {
+		t.Fatalf("expected StageVariants in timeline stages when IncludeVariants=true, got %+v", r.tl.Stages)
+	}
+
+	// Verify t=1.0 maintains exact 0-diff pixel identity with both cursor and variants enabled.
+	s.seekReplayMS(r, r.tl.TotalDurationMS)
+	if !bytes.Equal(r.image.Pix, fullPix) {
+		t.Fatal("t=1.0 with cursor and IncludeVariants enabled did not match exact finished artwork")
 	}
 }

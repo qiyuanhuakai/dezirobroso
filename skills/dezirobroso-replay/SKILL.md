@@ -13,6 +13,7 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 - **`history`（真实历史）**：读取工作区 `init`/`commit`/`restore` 自动记录的 `timeline/history.jsonl`，还原真实的增删改与撤回过程（缺少日志时自动回退到版本差分）。
 - **`revision`（版本演进）**：按 `r001`→`rNNN` 逐版对比展示阶段推进。
 - **2.5D 拆层爆炸（`-explode`）**：完稿后无缝切入全画幅 2.5D 展开，支持五种风格：`isometric` 等轴、`horizontal` 水平扇展、`cascade` 斜向层叠，以及面向多图层大型工程的 **`sweep`（长卷扫视：大卡间距 + 虚拟运镜逐层巡礼，适合 20–100+ 原层）** 与 **`shelf`（多排展墙：15–54+ 层自动分 2–4 排单帧全览）**；另支持 `-explode-max-layers N` 按自底向上连续语义合并为 `≤N` 张卡、`-explode-frames` 纤细赛璐珞卡框与外投影、`-explode-reassemble` 展示后合拢复原。搭配 `-cues-out` 输出确定性阶段与拆层时间点，供 MyGo Render / 宣传片音频对齐。
+- **实时画笔光标（`-cursor`）与差分换图回放（`-include-variants`）**：`-cursor` 沿当前活跃笔尖实时渲染高清抗锯齿画笔指示（`-cursor-style brush|pen|ring`、`-cursor-scale`、`-cursor-trail`），抬笔跳转丝滑且在完稿前平滑淡出归零；`-include-variants` 在高光后插入专属 `variants`（差分绘制）阶段（按 `VariantName` 逐组绘制并自动互斥替换同组默认层），并在 2.5D 拆层中将差分图层以淡紫珍珠色边框作为独立卡展示，完稿与 `t=1.0` 仍严格保持零像素差异。
 
 ## 端到端制作流程
 
@@ -43,8 +44,9 @@ dezirobroso painting-timeline generate -mode composed -duration 50s -hold-final 
   -explode 10s -explode-style isometric -explode-reassemble=true `
   -out timeline.json -cues-out cues.json PROJECT
 
-# 大型多图层工程（如 40+ 层）使用长卷扫视 sweep 或多排展墙 shelf（可选 -explode-max-layers 合并微层）
+# 大型多图层工程（如 40+ 层）使用长卷扫视 sweep 或多排展墙 shelf（可选 -cursor / -include-variants / -explode-max-layers）
 dezirobroso painting-timeline generate -mode composed -duration 52s -hold-final 2s -overlap 0.18 `
+  -cursor -cursor-style brush -include-variants `
   -explode 16s -explode-style sweep -explode-reassemble=true `
   -out timeline-sweep.json -cues-out cues.json PROJECT
 dezirobroso painting-timeline generate -mode composed -duration 52s -hold-final 2s `
@@ -73,5 +75,5 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
   -matte '#f7f2e6' -crf 16 -music music.wav -overwrite -out showcase-music.mp4 PROJECT
 ```
 
-- **MCP 工具**：`workbench_replay_timeline`、`workbench_replay_history`、`workbench_replay_frame`、`workbench_replay_export`（均支持 `explode`、`explode_style`（`isometric`/`horizontal`/`cascade`/`sweep`/`shelf`）、`explode_max_layers`、`explode_reassemble`、`explode_frames`，`workbench_replay_frame` 额外支持 `resolution`）。
-- **桌面工作台**：打开工程后点击顶栏「绘画回放」（或启动时传入 `-replay`），可在「阶段 / 图层 / 时间线」侧栏实时拖动进度、单笔步进、开关「画完后拆层爆炸」（含 `长卷扫视`/`多排展墙` 与 `合并层数`）并直接导出 MP4。
+- **MCP 工具**：`workbench_replay_timeline`、`workbench_replay_history`、`workbench_replay_frame`、`workbench_replay_export`（均支持 `cursor`、`cursor_style`（`brush`/`pen`/`ring`）、`cursor_scale`、`cursor_trail`、`include_variants`、`explode`、`explode_style`（`isometric`/`horizontal`/`cascade`/`sweep`/`shelf`）、`explode_max_layers`、`explode_reassemble`、`explode_frames`，`workbench_replay_frame` 额外支持 `resolution`）。
+- **桌面工作台**：打开工程后点击顶栏「绘画回放」（或启动时传入 `-replay`），可在「阶段 / 图层 / 时间线」侧栏实时拖动进度、单笔步进、开关「显示画笔光标」「包含差分换图层」「画完后拆层爆炸」（含 `长卷扫视`/`多排展墙` 与 `合并层数`）并直接导出 MP4。
