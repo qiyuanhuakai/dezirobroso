@@ -241,41 +241,65 @@ func blendChannel(cb, cs float64, mode string) float64 {
 // compositeOffscreenLayer composites a premultiplied offscreen layer buffer onto dst,
 // applying layer opacity, blend mode, and optional clip-to-below alpha mask.
 func compositeOffscreenLayer(dst, src *image.RGBA64, opacity uint16, mode string, clipBelow *image.RGBA64) {
+	if src == nil {
+		return
+	}
+	compositeOffscreenLayerIn(dst, src, src.Bounds(), opacity, mode, clipBelow)
+}
+
+// compositeOffscreenLayerIn is compositeOffscreenLayer restricted to srcBounds,
+// which must contain every non-zero pixel of src. Each destination pixel only
+// depends on itself and read-only inputs, so row bands run in parallel with
+// bit-identical results.
+func compositeOffscreenLayerIn(dst, src *image.RGBA64, srcBounds image.Rectangle, opacity uint16, mode string, clipBelow *image.RGBA64) {
 	if opacity == 0 || src == nil {
 		return
 	}
-	bounds := dst.Bounds().Intersect(src.Bounds())
+	bounds := dst.Bounds().Intersect(src.Bounds()).Intersect(srcBounds)
 	if clipBelow != nil {
 		bounds = bounds.Intersect(clipBelow.Bounds())
 	}
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			sp := src.RGBA64At(x, y)
-			if sp.A == 0 {
-				continue
-			}
-			sa := sp.A
-			if opacity != 65535 {
-				sa = mul16(sa, opacity)
-			}
+	if bounds.Empty() {
+		return
+	}
+	parallelRows(bounds.Min.Y, bounds.Max.Y, bounds.Dx()*4, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			off := src.PixOffset(bounds.Min.X, y)
+			row := src.Pix[off : off+8*bounds.Dx()]
+			var clipRow []byte
 			if clipBelow != nil {
-				ba := clipBelow.RGBA64At(x, y).A
-				if ba == 0 {
+				coff := clipBelow.PixOffset(bounds.Min.X, y)
+				clipRow = clipBelow.Pix[coff : coff+8*bounds.Dx()]
+			}
+			for i := range bounds.Dx() {
+				p := row[8*i : 8*i+8 : 8*i+8]
+				spA := uint16(p[6])<<8 | uint16(p[7])
+				if spA == 0 {
 					continue
 				}
-				sa = mul16(sa, ba)
+				sa := spA
+				if opacity != 65535 {
+					sa = mul16(sa, opacity)
+				}
+				if clipRow != nil {
+					ba := uint16(clipRow[8*i+6])<<8 | uint16(clipRow[8*i+7])
+					if ba == 0 {
+						continue
+					}
+					sa = mul16(sa, ba)
+				}
+				if sa == 0 {
+					continue
+				}
+				// Unpremultiply src to straight 16-bit RGB.
+				a32 := uint32(spA)
+				sr := uint16(min(65535, ((uint32(p[0])<<8|uint32(p[1]))*65535+a32/2)/a32))
+				sg := uint16(min(65535, ((uint32(p[2])<<8|uint32(p[3]))*65535+a32/2)/a32))
+				sb := uint16(min(65535, ((uint32(p[4])<<8|uint32(p[5]))*65535+a32/2)/a32))
+				blendPixelMode(dst, bounds.Min.X+i, y, sr, sg, sb, sa, mode)
 			}
-			if sa == 0 {
-				continue
-			}
-			// Unpremultiply src to straight 16-bit RGB.
-			a32 := uint32(sp.A)
-			sr := uint16(min(65535, (uint32(sp.R)*65535+a32/2)/a32))
-			sg := uint16(min(65535, (uint32(sp.G)*65535+a32/2)/a32))
-			sb := uint16(min(65535, (uint32(sp.B)*65535+a32/2)/a32))
-			blendPixelMode(dst, x, y, sr, sg, sb, sa, mode)
 		}
-	}
+	})
 }
 
 // rgba64HasPixels reports whether img has any pixel with non-zero alpha.
@@ -294,6 +318,15 @@ func rgba64HasPixels(img *image.RGBA64) bool {
 
 // applyLayerOpacityRGBA64 scales all premultiplied channels of img by opacity in place.
 func applyLayerOpacityRGBA64(img *image.RGBA64, opacity uint16) {
+	if img == nil {
+		return
+	}
+	applyLayerOpacityRGBA64In(img, img.Bounds(), opacity)
+}
+
+// applyLayerOpacityRGBA64In is applyLayerOpacityRGBA64 restricted to bounds,
+// which must contain every non-zero pixel.
+func applyLayerOpacityRGBA64In(img *image.RGBA64, bounds image.Rectangle, opacity uint16) {
 	if opacity == 65535 || img == nil {
 		return
 	}
@@ -301,18 +334,26 @@ func applyLayerOpacityRGBA64(img *image.RGBA64, opacity uint16) {
 		clear(img.Pix)
 		return
 	}
-	bounds := img.Bounds()
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			p := img.RGBA64At(x, y)
-			if p.A == 0 {
-				continue
+	bounds = bounds.Intersect(img.Bounds())
+	parallelRows(bounds.Min.Y, bounds.Max.Y, bounds.Dx(), func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			off := img.PixOffset(bounds.Min.X, y)
+			row := img.Pix[off : off+8*bounds.Dx()]
+			for i := 0; i < len(row); i += 8 {
+				p := row[i : i+8 : i+8]
+				pa := uint16(p[6])<<8 | uint16(p[7])
+				if pa == 0 {
+					continue
+				}
+				a := mul16(pa, opacity)
+				r := min(a, mul16(uint16(p[0])<<8|uint16(p[1]), opacity))
+				g := min(a, mul16(uint16(p[2])<<8|uint16(p[3]), opacity))
+				b := min(a, mul16(uint16(p[4])<<8|uint16(p[5]), opacity))
+				p[0], p[1] = uint8(r>>8), uint8(r)
+				p[2], p[3] = uint8(g>>8), uint8(g)
+				p[4], p[5] = uint8(b>>8), uint8(b)
+				p[6], p[7] = uint8(a>>8), uint8(a)
 			}
-			a := mul16(p.A, opacity)
-			r := min(a, mul16(p.R, opacity))
-			g := min(a, mul16(p.G, opacity))
-			b := min(a, mul16(p.B, opacity))
-			img.SetRGBA64(x, y, color.RGBA64{R: r, G: g, B: b, A: a})
 		}
-	}
+	})
 }

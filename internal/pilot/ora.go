@@ -12,7 +12,9 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"runtime"
 	"strconv"
+	"sync"
 )
 
 type oraImage struct {
@@ -86,26 +88,73 @@ func WriteORAAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 	var lastGroup PaintStudyObject
 	var groupNode *oraItem
 	// ORA lists the frontmost layer first. The source project paints it last.
+	var exportIndices []int
 	for i := len(rev.Layers) - 1; i >= 0; i-- {
+		if !rev.Layers[i].ReferenceOnly {
+			exportIndices = append(exportIndices, i)
+		}
+	}
+	type renderedORALayer struct {
+		bounds image.Rectangle
+		png    []byte
+		err    error
+	}
+	results := make([]renderedORALayer, len(exportIndices))
+	if len(exportIndices) > 0 {
+		workers := min(runtime.GOMAXPROCS(0), len(exportIndices), 8)
+		pctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		jobs := make(chan int, len(exportIndices))
+		for k := range exportIndices {
+			jobs <- k
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for k := range jobs {
+					if pctx.Err() != nil {
+						results[k].err = pctx.Err()
+						continue
+					}
+					layer := rev.Layers[exportIndices[k]]
+					img, rerr := renderLayerIsolatedAtScale(pctx, rev, layer.ID, scale)
+					if rerr != nil {
+						results[k].err = rerr
+						cancel()
+						continue
+					}
+					bounds := alphaBounds(img)
+					if bounds.Empty() {
+						// Keep the named layer in a portable ORA when it is transparent.
+						bounds = image.Rect(0, 0, 1, 1)
+					}
+					var buf bytes.Buffer
+					if eerr := EncodePNG(&buf, img.SubImage(bounds)); eerr != nil {
+						results[k].err = eerr
+						cancel()
+						continue
+					}
+					results[k] = renderedORALayer{bounds: bounds, png: buf.Bytes()}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	for k, i := range exportIndices {
+		if results[k].err != nil {
+			return results[k].err
+		}
 		layer := rev.Layers[i]
-		if layer.ReferenceOnly {
-			continue
-		}
-		img, err := renderLayerIsolatedAtScale(ctx, rev, layer.ID, scale)
-		if err != nil {
-			return err
-		}
-		bounds := alphaBounds(img)
-		if bounds.Empty() {
-			// Keep the named layer in a portable ORA when it is transparent.
-			bounds = image.Rect(0, 0, 1, 1)
-		}
+		bounds := results[k].bounds
 		source := fmt.Sprintf("data/layer%03d.png", i+1)
 		entry, err := z.Create(source)
 		if err != nil {
 			return err
 		}
-		if err := EncodePNG(entry, img.SubImage(bounds)); err != nil {
+		if _, err := entry.Write(results[k].png); err != nil {
 			return err
 		}
 		opacityStr := "1.0"

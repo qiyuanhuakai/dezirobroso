@@ -294,16 +294,18 @@ func (s *pixelSampler) pathAlphaStyled(op Operation, alphas []uint16) error {
 		}
 		if mask == nil {
 			var err error
+			var rowLo, rowHi int
 			if len(op.PressureSpans) > 0 {
-				mask, err = s.pass.rasterizeOperationCoverage(s.canvas, op)
+				mask, rowLo, rowHi, err = s.pass.rasterizeOperationCoverage(s.canvas, op)
 				if err != nil {
 					return err
 				}
 			} else {
 				mask = rasterizeCoverageOptions(&s.pass.raster, s.canvas, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule)
+				rowLo, rowHi = s.pass.raster.CoverageRows()
 			}
 			if op.BlurRadius > 0 {
-				mask = blurCoverage16(mask, s.canvas.X, s.canvas.Y, float64(op.BlurRadius)*float64(scale))
+				mask, _, _ = blurCoverage16Rows(mask, s.canvas.X, s.canvas.Y, rowLo, rowHi, float64(op.BlurRadius)*float64(scale))
 			}
 		}
 		alphas[i] = uint16(mask[at.Y*s.canvas.X+at.X])

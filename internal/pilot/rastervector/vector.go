@@ -91,7 +91,16 @@ type Rasterizer struct {
 
 	useFloatingPointMath bool
 
-	size   image.Point
+	size image.Point
+
+	// dirtyLo/dirtyHi bound the rows of bufF32 and bufU32 that may hold
+	// non-zero values. Rows outside the range are guaranteed zero, so Reset
+	// clears and accumulation scans only the touched rows. cleanReady reports
+	// that the buffers are sized for size and the current math mode.
+	dirtyLo, dirtyHi int
+	covLo, covHi     int
+	cleanReady       bool
+
 	firstX float32
 	firstY float32
 	penX   float32
@@ -110,18 +119,79 @@ type Rasterizer struct {
 //
 // This includes setting z.DrawOp to draw.Over.
 func (z *Rasterizer) Reset(w, h int) {
+	wantFloat := w > floatingPointMathThreshold || h > floatingPointMathThreshold
+	same := z.cleanReady && z.size == image.Point{w, h} && z.useFloatingPointMath == wantFloat
 	z.size = image.Point{w, h}
 	z.firstX = 0
 	z.firstY = 0
 	z.penX = 0
 	z.penY = 0
 	z.DrawOp = draw.Over
+	z.covLo, z.covHi = 0, 0
 
-	z.setUseFloatingPointMath(w > floatingPointMathThreshold || h > floatingPointMathThreshold)
+	if same {
+		// Only the rows touched since the last reset can be non-zero.
+		lo, hi := z.dirtyLo*w, z.dirtyHi*w
+		if hi > lo {
+			if z.useFloatingPointMath {
+				clear(z.bufF32[lo:hi])
+			}
+			clear(z.bufU32[lo:hi])
+		}
+		z.dirtyLo, z.dirtyHi = 0, 0
+		return
+	}
+	z.setUseFloatingPointMath(wantFloat)
+	if wantFloat {
+		// The floating accumulator writes its output into bufU32; keep it
+		// zero outside the touched rows as well.
+		if n := w * h; n > cap(z.bufU32) {
+			z.bufU32 = make([]uint32, n)
+		} else {
+			z.bufU32 = z.bufU32[:n]
+			clear(z.bufU32)
+		}
+	}
+	z.dirtyLo, z.dirtyHi = 0, 0
+	z.cleanReady = true
+}
+
+// markRows records that a line segment iterating rows [y0, y1) may write
+// rows [max(y0,0), y1+1): the column clamp spills into the next row's first
+// sample.
+func (z *Rasterizer) markRows(y0, y1 int32) {
+	if y0 >= y1 || y1 <= 0 {
+		return
+	}
+	lo := int(max(y0, 0))
+	hi := min(int(y1)+1, z.size.Y)
+	if lo >= hi {
+		return
+	}
+	if z.dirtyHi <= z.dirtyLo {
+		z.dirtyLo, z.dirtyHi = lo, hi
+		return
+	}
+	z.dirtyLo = min(z.dirtyLo, lo)
+	z.dirtyHi = max(z.dirtyHi, hi)
+}
+
+// markAllRows disables the touched-row optimization until the next Reset.
+func (z *Rasterizer) markAllRows() {
+	z.dirtyLo, z.dirtyHi = 0, z.size.Y
+}
+
+// CoverageRows reports the half-open row range [lo, hi) outside of which the
+// buffer returned by the last Coverage16 or Coverage16EvenOdd call is zero.
+func (z *Rasterizer) CoverageRows() (lo, hi int) {
+	return z.covLo, z.covHi
 }
 
 func (z *Rasterizer) setUseFloatingPointMath(b bool) {
 	z.useFloatingPointMath = b
+	// Direct mode switches (tests) invalidate the touched-row bookkeeping.
+	z.cleanReady = false
+	z.markAllRows()
 
 	// Make z.bufF32 or z.bufU32 large enough to hold width * height samples.
 	if z.useFloatingPointMath {
@@ -182,6 +252,7 @@ func (z *Rasterizer) MoveTo(ax, ay float32) {
 //
 // The coordinates are allowed to be out of the Rasterizer's bounds.
 func (z *Rasterizer) LineTo(bx, by float32) {
+	z.markSegmentRows(z.penY, by)
 	if z.useFloatingPointMath {
 		z.floatingLineTo(bx, by)
 	} else {
@@ -263,6 +334,8 @@ func devSquared(ax, ay, bx, by, cx, cy float32) float32 {
 // The vector paths previously added via the XxxTo calls become the mask for
 // drawing src onto dst.
 func (z *Rasterizer) Draw(dst draw.Image, r image.Rectangle, src image.Image, sp image.Point) {
+	// The generic draw paths read and may rewrite the whole buffer.
+	z.markAllRows()
 	// TODO: adjust r and sp (and mp?) if src.Bounds() doesn't contain
 	// r.Add(sp.Sub(r.Min)).
 
@@ -297,22 +370,54 @@ func (z *Rasterizer) Draw(dst draw.Image, r image.Rectangle, src image.Image, sp
 }
 
 func (z *Rasterizer) accumulateMask() {
+	n := z.size.X * z.size.Y
 	if z.useFloatingPointMath {
-		if n := z.size.X * z.size.Y; n > cap(z.bufU32) {
+		if n > cap(z.bufU32) {
 			z.bufU32 = make([]uint32, n)
 		} else {
 			z.bufU32 = z.bufU32[:n]
 		}
-		if haveAccumulateSIMD {
-			floatingAccumulateMaskSIMD(z.bufU32, z.bufF32)
+	}
+	// Rows before dirtyLo hold zero input, so the running sum stays exactly
+	// zero there and the outputs are already zero. The SIMD accumulators add
+	// four-sample groups at a time, so keep the original group alignment
+	// (relative to the buffer start) to reproduce its float rounding exactly.
+	lo, hi := (z.dirtyLo*z.size.X)&^3, min(n, (z.dirtyHi*z.size.X+3)&^3)
+	if hi > lo {
+		if z.useFloatingPointMath {
+			if haveAccumulateSIMD {
+				floatingAccumulateMaskSIMD(z.bufU32[lo:hi], z.bufF32[lo:hi])
+			} else {
+				floatingAccumulateMask(z.bufU32[lo:hi], z.bufF32[lo:hi])
+			}
 		} else {
-			floatingAccumulateMask(z.bufU32, z.bufF32)
+			if haveAccumulateSIMD {
+				fixedAccumulateMaskSIMD(z.bufU32[lo:hi])
+			} else {
+				fixedAccumulateMask(z.bufU32[lo:hi])
+			}
 		}
-	} else {
-		if haveAccumulateSIMD {
-			fixedAccumulateMaskSIMD(z.bufU32)
-		} else {
-			fixedAccumulateMask(z.bufU32)
+	}
+	z.finishCoverageRows(lo, hi, n)
+}
+
+// finishCoverageRows extends the accumulated rows [lo, hi) to the rest of
+// the buffer. Rows after hi add zero input, so every later output equals the
+// last accumulated output.
+func (z *Rasterizer) finishCoverageRows(lo, hi, n int) {
+	z.covLo, z.covHi = z.dirtyLo, z.dirtyHi
+	if hi <= lo {
+		z.covLo, z.covHi = 0, 0
+		return
+	}
+	if hi < n {
+		if v := z.bufU32[hi-1]; v != 0 {
+			tail := z.bufU32[hi:n]
+			for i := range tail {
+				tail[i] = v
+			}
+			z.dirtyHi = z.size.Y
+			z.covHi = z.size.Y
 		}
 	}
 }

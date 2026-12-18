@@ -6,7 +6,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"image"
 	"io"
+	"runtime"
+	"sync"
 )
 
 const (
@@ -136,25 +139,99 @@ func WriteInochiAtScale(ctx context.Context, w io.Writer, rev Revision, rig Inoc
 	report.Physics = len(rig.Pendulums)
 	factor := float64(scale)
 	var textures bytes.Buffer
-	pass := rasterPass{scale: scale}
+	type bakedInochiPart struct {
+		bounds     image.Rectangle
+		maxResidue int
+		png        []byte
+		err        error
+	}
+	baked := make([]bakedInochiPart, len(layout.drawings))
+	if len(layout.drawings) > 0 {
+		workers := min(runtime.GOMAXPROCS(0), len(layout.drawings), 8)
+		pctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		jobs := make(chan int, len(layout.drawings))
+		for idx := range layout.drawings {
+			jobs <- idx
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				pass := rasterPass{scale: scale}
+				for idx := range jobs {
+					if pctx.Err() != nil {
+						baked[idx].err = pctx.Err()
+						continue
+					}
+					drawing := layout.drawings[idx]
+					part := drawing.part
+					rgba, rerr := renderMotionTexture(pctx, rev, drawing, &pass, nil)
+					if rerr != nil {
+						baked[idx].err = rerr
+						cancel()
+						continue
+					}
+					bounds := alphaBounds(rgba)
+					if bounds.Empty() {
+						baked[idx].err = motionError(part.ID, "Inochi mesh needs a nonempty texture")
+						cancel()
+						continue
+					}
+					if rig.Rest != nil {
+						rest := rig.Rest[part.ID]
+						crop := rest.rect(scale)
+						if !bounds.In(crop) {
+							baked[idx].err = fmt.Errorf("E_REBIND: %s extends beyond the registered crop", part.ID)
+							cancel()
+							continue
+						}
+						bounds = crop
+					}
+					maxResidue := 0
+					// INP 0.8 loads texture channels directly into the premultiplied
+					// renderer. Use PNG to keep the resulting bytes lossless.
+					for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+						if pctx.Err() != nil {
+							baked[idx].err = pctx.Err()
+							break
+						}
+						start := rgba.PixOffset(bounds.Min.X, y)
+						row := rgba.Pix[start : start+4*bounds.Dx()]
+						for x := 0; x < len(row); x += 4 {
+							alpha := uint16(row[x+3])
+							for channel := 0; channel < 3; channel++ {
+								product := int(row[x+channel]) * int(alpha)
+								rounded := (product + 127) / 255
+								maxResidue = max(maxResidue, product-rounded*255, rounded*255-product)
+								row[x+channel] = uint8(rounded)
+							}
+						}
+					}
+					if baked[idx].err != nil {
+						continue
+					}
+					var pngBuf bytes.Buffer
+					if eerr := EncodePNG(&pngBuf, rgba.SubImage(bounds)); eerr != nil {
+						baked[idx].err = eerr
+						cancel()
+						continue
+					}
+					baked[idx] = bakedInochiPart{bounds: bounds, maxResidue: maxResidue, png: pngBuf.Bytes()}
+				}
+			}()
+		}
+		wg.Wait()
+	}
 	for index, drawing := range layout.drawings {
+		if baked[index].err != nil {
+			return InochiReport{}, baked[index].err
+		}
 		part := drawing.part
-		rgba, err := renderMotionTexture(ctx, rev, drawing, &pass, nil)
-		if err != nil {
-			return InochiReport{}, err
-		}
-		bounds := alphaBounds(rgba)
-		if bounds.Empty() {
-			return InochiReport{}, motionError(part.ID, "Inochi mesh needs a nonempty texture")
-		}
-		if rig.Rest != nil {
-			rest := rig.Rest[part.ID]
-			crop := rest.rect(scale)
-			if !bounds.In(crop) {
-				return InochiReport{}, fmt.Errorf("E_REBIND: %s extends beyond the registered crop", part.ID)
-			}
-			bounds = crop
-		}
+		bounds := baked[index].bounds
+		maxResidue := baked[index].maxResidue
 		pivotX := float64(bounds.Min.X) + float64(bounds.Dx())/2
 		pivotY := float64(bounds.Min.Y) + float64(bounds.Dy())/2
 		var explicitPivot *[2]float64
@@ -198,38 +275,15 @@ func WriteInochiAtScale(ctx context.Context, w io.Writer, rev Revision, rig Inoc
 			node.Masks = append(node.Masks, inochiMask{Source: targets[src.Part].ID, Mode: src.Mode})
 		}
 		parent.Children = append(parent.Children, node)
-		maxResidue := 0
-
-		// INP 0.8 loads texture channels directly into the premultiplied
-		// renderer. Use PNG to keep the resulting bytes lossless.
-		for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-			if err := ctx.Err(); err != nil {
-				return InochiReport{}, err
-			}
-			start := rgba.PixOffset(bounds.Min.X, y)
-			row := rgba.Pix[start : start+4*bounds.Dx()]
-			for x := 0; x < len(row); x += 4 {
-				alpha := uint16(row[x+3])
-				for channel := 0; channel < 3; channel++ {
-					product := int(row[x+channel]) * int(alpha)
-					rounded := (product + 127) / 255
-					maxResidue = max(maxResidue, product-rounded*255, rounded*255-product)
-					row[x+channel] = uint8(rounded)
-				}
-			}
-		}
 		info.Bake = TextureBake{Crop: info.Bounds, Scale: scale, Samples: bounds.Dx() * bounds.Dy(), MaxError: float64(maxResidue) / 255}
 		report.Parts = append(report.Parts, info)
-		var png bytes.Buffer
-		if err := EncodePNG(&png, rgba.SubImage(bounds)); err != nil {
-			return InochiReport{}, err
-		}
-		if textures.Len()+5+png.Len() > MaxInochiBytes {
+		pngBytes := baked[index].png
+		if textures.Len()+5+len(pngBytes) > MaxInochiBytes {
 			return InochiReport{}, fmt.Errorf("E_RESOURCE_LIMIT: INP exceeds %d bytes", MaxInochiBytes)
 		}
-		textures.Write(binary.BigEndian.AppendUint32(nil, uint32(png.Len())))
+		textures.Write(binary.BigEndian.AppendUint32(nil, uint32(len(pngBytes))))
 		textures.WriteByte(0)
-		textures.Write(png.Bytes())
+		textures.Write(pngBytes)
 	}
 
 	name := rev.Brief.Title

@@ -3,7 +3,6 @@ package pilot
 import (
 	"fmt"
 	"image"
-	"image/color"
 	"math"
 )
 
@@ -173,31 +172,51 @@ func (t *TextureOverlay) modulate(x, y, rasterScale int, r, g, b, a uint16) (uin
 
 // applyTextureRGBA64 applies a texture overlay in place to a premultiplied RGBA64 layer buffer.
 func applyTextureRGBA64(img *image.RGBA64, tex *TextureOverlay, rasterScale int) {
+	if img == nil {
+		return
+	}
+	applyTextureRGBA64In(img, img.Bounds(), tex, rasterScale)
+}
+
+// applyTextureRGBA64In is applyTextureRGBA64 restricted to bounds, which must
+// contain every non-zero pixel. Pixels are independent, so row bands run in
+// parallel with bit-identical results.
+func applyTextureRGBA64In(img *image.RGBA64, bounds image.Rectangle, tex *TextureOverlay, rasterScale int) {
 	if img == nil || tex == nil || tex.Strength <= 0 {
 		return
 	}
-	bounds := img.Bounds()
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			p := img.RGBA64At(x, y)
-			if p.A == 0 {
-				continue
-			}
-			a32 := uint32(p.A)
-			sr := uint16(min(65535, (uint32(p.R)*65535+a32/2)/a32))
-			sg := uint16(min(65535, (uint32(p.G)*65535+a32/2)/a32))
-			sb := uint16(min(65535, (uint32(p.B)*65535+a32/2)/a32))
-			mr, mg, mb, ma := tex.modulate(x, y, rasterScale, sr, sg, sb, p.A)
-			if ma == 0 {
-				img.SetRGBA64(x, y, color.RGBA64{})
-				continue
-			}
-			img.SetRGBA64(x, y, color.RGBA64{
-				R: mul16(mr, ma),
-				G: mul16(mg, ma),
-				B: mul16(mb, ma),
-				A: ma,
-			})
-		}
+	bounds = bounds.Intersect(img.Bounds())
+	if bounds.Empty() {
+		return
 	}
+	parallelRows(bounds.Min.Y, bounds.Max.Y, bounds.Dx()*8, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			off := img.PixOffset(bounds.Min.X, y)
+			row := img.Pix[off : off+8*bounds.Dx()]
+			for i := range bounds.Dx() {
+				p := row[8*i : 8*i+8 : 8*i+8]
+				pa := uint16(p[6])<<8 | uint16(p[7])
+				if pa == 0 {
+					continue
+				}
+				a32 := uint32(pa)
+				pr := uint32(p[0])<<8 | uint32(p[1])
+				pg := uint32(p[2])<<8 | uint32(p[3])
+				pb := uint32(p[4])<<8 | uint32(p[5])
+				sr := uint16(min(65535, (pr*65535+a32/2)/a32))
+				sg := uint16(min(65535, (pg*65535+a32/2)/a32))
+				sb := uint16(min(65535, (pb*65535+a32/2)/a32))
+				mr, mg, mb, ma := tex.modulate(bounds.Min.X+i, y, rasterScale, sr, sg, sb, pa)
+				if ma == 0 {
+					clear(p)
+					continue
+				}
+				r, g, b := mul16(mr, ma), mul16(mg, ma), mul16(mb, ma)
+				p[0], p[1] = uint8(r>>8), uint8(r)
+				p[2], p[3] = uint8(g>>8), uint8(g)
+				p[4], p[5] = uint8(b>>8), uint8(b)
+				p[6], p[7] = uint8(ma>>8), uint8(ma)
+			}
+		}
+	})
 }

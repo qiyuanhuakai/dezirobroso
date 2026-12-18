@@ -11,6 +11,8 @@ import (
 	"image"
 	"image/draw"
 	"io"
+	"runtime"
+	"sync"
 	"unicode/utf16"
 )
 
@@ -111,9 +113,78 @@ func WritePSDAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 	var active PaintStudyObject
 	var firstLayer int
 	// PSD records are stored from bottom to top, as drawn by the project.
+	var exportLayers []Layer
 	for _, layer := range rev.Layers {
-		if layer.ReferenceOnly {
-			continue
+		if !layer.ReferenceOnly {
+			exportLayers = append(exportLayers, layer)
+		}
+	}
+	type preparedPSDLayer struct {
+		info         PSDLayerInfo
+		rec          psdLayer
+		channelBytes int
+		err          error
+	}
+	prepared := make([]preparedPSDLayer, len(exportLayers))
+	if len(exportLayers) > 0 {
+		workers := min(runtime.GOMAXPROCS(0), len(exportLayers), 8)
+		pctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		jobs := make(chan int, len(exportLayers))
+		for k := range exportLayers {
+			jobs <- k
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for k := range jobs {
+					if pctx.Err() != nil {
+						prepared[k].err = pctx.Err()
+						continue
+					}
+					layer := exportLayers[k]
+					full, rerr := renderLayerIsolatedAtScale(pctx, rev, layer.ID, scale)
+					if rerr != nil {
+						prepared[k].err = rerr
+						cancel()
+						continue
+					}
+					name := layer.Name
+					if name == "" {
+						name = layer.ID
+					}
+					info := PSDLayerInfo{
+						Hidden:      layer.Alternate || layer.Hidden,
+						LayerID:     layer.ID,
+						Name:        name,
+						FileID:      psdFileID("drawing-layer", layer.ID),
+						ClipToBelow: layer.ClipToBelow,
+					}
+					if !isNormalBlend(layer.BlendMode) {
+						info.BlendMode = layer.BlendMode
+					}
+					if opQ16 := layer.opacity(); opQ16 != 65535 {
+						op8 := uint8((uint32(opQ16)*255 + 32767) / 65535)
+						info.Opacity = &op8
+					}
+					rec, chBytes, updatedInfo, perr := preparePSDLayer(pctx, info, full, alphaBounds(full), doc.compress)
+					if perr != nil {
+						prepared[k].err = perr
+						cancel()
+						continue
+					}
+					prepared[k] = preparedPSDLayer{info: updatedInfo, rec: rec, channelBytes: chBytes}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	for k, layer := range exportLayers {
+		if prepared[k].err != nil {
+			return PSDReport{}, prepared[k].err
 		}
 		if err := ctx.Err(); err != nil {
 			return PSDReport{}, err
@@ -132,31 +203,10 @@ func WritePSDAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 			}
 			active, firstLayer = group, len(doc.report.Layers)
 		}
-		full, err := renderLayerIsolatedAtScale(ctx, rev, layer.ID, scale)
-		if err != nil {
+		if err := doc.addRecord(layer.ID, prepared[k].info.FileID, prepared[k].rec, prepared[k].channelBytes); err != nil {
 			return PSDReport{}, err
 		}
-		name := layer.Name
-		if name == "" {
-			name = layer.ID
-		}
-		info := PSDLayerInfo{
-			Hidden:      layer.Alternate || layer.Hidden,
-			LayerID:     layer.ID,
-			Name:        name,
-			FileID:      psdFileID("drawing-layer", layer.ID),
-			ClipToBelow: layer.ClipToBelow,
-		}
-		if !isNormalBlend(layer.BlendMode) {
-			info.BlendMode = layer.BlendMode
-		}
-		if opQ16 := layer.opacity(); opQ16 != 65535 {
-			op8 := uint8((uint32(opQ16)*255 + 32767) / 65535)
-			info.Opacity = &op8
-		}
-		if err := doc.add(ctx, layer.ID, info, full, alphaBounds(full)); err != nil {
-			return PSDReport{}, err
-		}
+		doc.report.Layers = append(doc.report.Layers, prepared[k].info)
 	}
 	if active.ID != "" {
 		if err := doc.closeDrawingGroup(active, firstLayer); err != nil {
@@ -179,7 +229,7 @@ func newPSDDocument(size image.Point, scheme string) *psdDocument {
 	}
 }
 
-func (doc *psdDocument) add(ctx context.Context, id string, info PSDLayerInfo, full *image.NRGBA, bounds image.Rectangle) error {
+func preparePSDLayer(ctx context.Context, info PSDLayerInfo, full *image.NRGBA, bounds image.Rectangle, compress bool) (psdLayer, int, PSDLayerInfo, error) {
 	info.Transparent = bounds.Empty()
 	if info.Transparent {
 		bounds = image.Rect(0, 0, 1, 1)
@@ -190,10 +240,10 @@ func (doc *psdDocument) add(ctx context.Context, id string, info PSDLayerInfo, f
 	needsRaw := false
 	for channel := range channelSizes {
 		dataSize := bounds.Dx() * bounds.Dy()
-		if doc.compress {
+		if compress {
 			packed, err := packPSDPlanes(ctx, full, bounds, channel, 1, false)
 			if err != nil {
-				return err
+				return psdLayer{}, 0, info, err
 			}
 			if packed != nil {
 				layer.rle[channel], dataSize = packed, len(packed)
@@ -212,11 +262,19 @@ func (doc *psdDocument) add(ctx context.Context, id string, info PSDLayerInfo, f
 		layer.pixels = image.NewNRGBA(bounds)
 		draw.Draw(layer.pixels, bounds, full, bounds.Min, draw.Src)
 	}
-	if err := doc.addRecord(id, info.FileID, layer, totalChannelSize); err != nil {
+	info.Bounds = [4]int{bounds.Min.X, bounds.Min.Y, bounds.Dx(), bounds.Dy()}
+	return layer, totalChannelSize, info, nil
+}
+
+func (doc *psdDocument) add(ctx context.Context, id string, info PSDLayerInfo, full *image.NRGBA, bounds image.Rectangle) error {
+	layer, totalChannelSize, updatedInfo, err := preparePSDLayer(ctx, info, full, bounds, doc.compress)
+	if err != nil {
 		return err
 	}
-	info.Bounds = [4]int{bounds.Min.X, bounds.Min.Y, bounds.Dx(), bounds.Dy()}
-	doc.report.Layers = append(doc.report.Layers, info)
+	if err := doc.addRecord(id, updatedInfo.FileID, layer, totalChannelSize); err != nil {
+		return err
+	}
+	doc.report.Layers = append(doc.report.Layers, updatedInfo)
 	return nil
 }
 

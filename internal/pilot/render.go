@@ -775,7 +775,15 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 		}
 	}
 
-	var clipBase *image.RGBA64
+	// Plan every layer first: its first frozen operation index and whether it
+	// composites through an offscreen buffer.
+	type layerPlan struct {
+		start           int
+		offscreen       bool
+		needClipCapture bool
+	}
+	plans := make([]layerPlan, len(rev.Layers))
+	var offscreen []int
 	index := 0
 	for layerIdx, layer := range rev.Layers {
 		needClipCapture := opts.applyClipToBelow && layerIdx < lastClipIdx && !layer.ClipToBelow
@@ -798,9 +806,35 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 		if layer.hasEraseMark() && mode != "lineart" {
 			layerNeedsOffscreen = true
 		}
+		plans[layerIdx] = layerPlan{start: index, offscreen: layerNeedsOffscreen, needClipCapture: needClipCapture}
+		if layerNeedsOffscreen {
+			offscreen = append(offscreen, layerIdx)
+		}
+		index += len(layer.Marks)
+	}
+
+	// Offscreen layers do not read the canvas, so their marks and layer
+	// effects (blur, texture) render concurrently into pooled buffers. The
+	// canvas is still composited strictly bottom-to-top below, so the output
+	// is bit-identical to the sequential renderer.
+	pipe := startOffscreenLayers(ctx, rev, mode, scale, selectMark, opts, canvas.Bounds(), offscreen, func(layerIdx int) int {
+		return plans[layerIdx].start
+	})
+	defer pipe.stop()
+
+	var clipBase *image.RGBA64
+	var clipBaseBounds image.Rectangle
+	defer func() {
+		if clipBase != nil {
+			putRGBA64(clipBase, clipBaseBounds)
+		}
+	}()
+	for layerIdx, layer := range rev.Layers {
+		plan := plans[layerIdx]
 
 		// Fast path directly onto canvas when all layer compositing properties are default.
-		if !layerNeedsOffscreen {
+		if !plan.offscreen {
+			index := plan.start
 			for _, mark := range layer.Marks {
 				op := rev.Frozen[index]
 				selected := selectMark(layer, index)
@@ -824,40 +858,12 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 		}
 
 		// Offscreen layer compositing path.
-		var layerBuf *image.RGBA64
-		for _, mark := range layer.Marks {
-			op := rev.Frozen[index]
-			selected := selectMark(layer, index)
-			index++
-			if !selected || !rev.drawsInMode(mark, mode) {
-				continue
-			}
-			if mode == "lineart" && mark.Stage != Lineart {
-				op.Color = "#fffcf3"
-				op.Gradient = nil
-				op.BlendMode = ""
-				op.BlurRadius = 0
-				op.Texture = nil
-			}
-			if layerBuf == nil {
-				layerBuf = image.NewRGBA64(canvas.Bounds())
-			}
-			if err := pass.drawOperation(ctx, layerBuf, op); err != nil {
-				return nil, fmt.Errorf("operation %q: %w", op.ID, err)
-			}
+		layerBuf, active, err := pipe.wait(layerIdx)
+		if err != nil {
+			return nil, err
 		}
 		if layerBuf == nil {
-			continue
-		}
-		if opts.applyLayerEffects && mode != "lineart" {
-			if layer.BlurRadius > 0 {
-				blurRGBA64(layerBuf, float64(layer.BlurRadius)*float64(max(1, scale)))
-			}
-			if layer.Texture != nil && layer.Texture.Strength > 0 {
-				applyTextureRGBA64(layerBuf, layer.Texture, scale)
-			}
-		}
-		if !rgba64HasPixels(layerBuf) {
+			pipe.release()
 			continue
 		}
 		layerOpacity := uint16(65535)
@@ -866,19 +872,28 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 			layerOpacity = layer.opacity()
 			layerBlend = layer.BlendMode
 		}
+		keep := false
 		if layer.ClipToBelow && opts.applyClipToBelow {
 			if clipBase != nil {
-				compositeOffscreenLayer(canvas, layerBuf, layerOpacity, layerBlend, clipBase)
+				compositeOffscreenLayerIn(canvas, layerBuf, active, layerOpacity, layerBlend, clipBase)
 			}
 		} else {
-			compositeOffscreenLayer(canvas, layerBuf, layerOpacity, layerBlend, nil)
-			if needClipCapture && layerOpacity > 0 {
+			compositeOffscreenLayerIn(canvas, layerBuf, active, layerOpacity, layerBlend, nil)
+			if plan.needClipCapture && layerOpacity > 0 {
 				if layerOpacity < 65535 {
-					applyLayerOpacityRGBA64(layerBuf, layerOpacity)
+					applyLayerOpacityRGBA64In(layerBuf, active, layerOpacity)
 				}
-				clipBase = layerBuf
+				if clipBase != nil {
+					putRGBA64(clipBase, clipBaseBounds)
+				}
+				clipBase, clipBaseBounds = layerBuf, active
+				keep = true
 			}
 		}
+		if !keep {
+			putRGBA64(layerBuf, active)
+		}
+		pipe.release()
 	}
 	return toStraightAlpha(ctx, canvas)
 }
@@ -888,24 +903,27 @@ func toStraightAlpha(ctx context.Context, canvas *image.RGBA64) (*image.NRGBA, e
 		return nil, err
 	}
 	dst := image.NewNRGBA(canvas.Bounds())
-	for y := canvas.Rect.Min.Y; y < canvas.Rect.Max.Y; y++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		for x := canvas.Rect.Min.X; x < canvas.Rect.Max.X; x++ {
-			p := canvas.RGBA64At(x, y)
-			a := uint32(p.A)
-			if a < 129 {
-				continue
+	parallelRows(canvas.Rect.Min.Y, canvas.Rect.Max.Y, canvas.Rect.Dx(), func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			if ctx.Err() != nil {
+				return
 			}
-			dst.SetNRGBA(x, y, color.NRGBA{
-				R: uint8((uint32(p.R)*255 + a/2) / a),
-				G: uint8((uint32(p.G)*255 + a/2) / a),
-				B: uint8((uint32(p.B)*255 + a/2) / a),
-				A: uint8((a*255 + 32767) / 65535),
-			})
+			src := canvas.Pix[canvas.PixOffset(canvas.Rect.Min.X, y):]
+			out := dst.Pix[dst.PixOffset(canvas.Rect.Min.X, y):]
+			for i := range canvas.Rect.Dx() {
+				p := src[8*i : 8*i+8 : 8*i+8]
+				a := uint32(p[6])<<8 | uint32(p[7])
+				if a < 129 {
+					continue
+				}
+				q := out[4*i : 4*i+4 : 4*i+4]
+				q[0] = uint8(((uint32(p[0])<<8|uint32(p[1]))*255 + a/2) / a)
+				q[1] = uint8(((uint32(p[2])<<8|uint32(p[3]))*255 + a/2) / a)
+				q[2] = uint8(((uint32(p[4])<<8|uint32(p[5]))*255 + a/2) / a)
+				q[3] = uint8((a*255 + 32767) / 65535)
+			}
 		}
-	}
+	})
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -940,6 +958,9 @@ type rasterPass struct {
 	clips     map[string]*image.Alpha16
 	clipSize  image.Point
 	clipBytes int
+	// spanBuf combines pressure spans; rows [spanLo, spanHi) may be non-zero.
+	spanBuf        []uint32
+	spanLo, spanHi int
 }
 
 const maxCachedClipBytes = 64 << 20
@@ -1130,23 +1151,43 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 		return ctx.Err()
 	}
 	scale := max(1, pass.scale)
-	samples, err := pass.rasterizeOperationCoverage(size, op)
+	samples, rowLo, rowHi, err := pass.rasterizeOperationCoverage(size, op)
 	if err != nil {
 		return err
 	}
 	if op.BlurRadius > 0 {
-		samples = blurCoverage16(samples, size.X, size.Y, float64(op.BlurRadius)*float64(scale))
+		samples, rowLo, rowHi = blurCoverage16Rows(samples, size.X, size.Y, rowLo, rowHi, float64(op.BlurRadius)*float64(scale))
 	}
 	area := image.Rectangle{Max: size}
 	if clip != nil {
 		area = area.Intersect(clip.Rect)
 	}
+	// Rows outside [rowLo, rowHi) carry zero coverage and draw nothing.
+	area = area.Intersect(image.Rect(0, rowLo, size.X, rowHi))
+	if area.Empty() {
+		return ctx.Err()
+	}
 	hasTex := op.Texture != nil && op.Texture.Strength > 0
 	simpleBlend := pg == nil && !hasTex && isNormalBlend(op.BlendMode)
-	for y := area.Min.Y; y < area.Max.Y; y++ {
-		if err := ctx.Err(); err != nil {
-			return err
+	rowCost := area.Dx()
+	if !simpleBlend {
+		rowCost *= 8
+	}
+	// Every pixel blends independently onto dst, so row bands run in parallel.
+	parallelRows(area.Min.Y, area.Max.Y, rowCost, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			if ctx.Err() != nil {
+				return
+			}
+			drawCoverageRow(dst, samples, size, area, y, clip, opacity, r, g, b, pg, op, scale, hasTex, simpleBlend)
 		}
+	})
+	return ctx.Err()
+}
+
+func drawCoverageRow(dst *image.RGBA64, samples []uint32, size image.Point, area image.Rectangle, y int, clip *image.Alpha16,
+	opacity, r, g, b uint16, pg *preparedGradient, op Operation, scale int, hasTex, simpleBlend bool) {
+	{
 		start := y * size.X
 		row := samples[start+area.Min.X : start+area.Max.X]
 		var clipRow []byte
@@ -1170,7 +1211,7 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 					blendPixel(dst, area.Min.X+i, y, r, g, b, a)
 				}
 			}
-			continue
+			return
 		}
 		for i, sample := range row {
 			a := uint16(sample)
@@ -1203,7 +1244,6 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 			}
 		}
 	}
-	return ctx.Err()
 }
 
 func scaledDryGrain(grain DryGrain, scale int) DryGrain {
@@ -1277,37 +1317,59 @@ func drawDryGrain(dst *image.RGBA64, clip *image.Alpha16, grain DryGrain, r, g, 
 	}
 }
 
-func (pass *rasterPass) rasterizeOperationCoverage(size image.Point, op Operation) ([]uint32, error) {
+func (pass *rasterPass) rasterizeOperationCoverage(size image.Point, op Operation) ([]uint32, int, int, error) {
 	if len(op.PressureSpans) > 0 {
-		combined := make([]uint32, size.X*size.Y)
+		// Reuse one combined buffer per pass; only the rows touched by the
+		// previous pressure operation need clearing.
+		n := size.X * size.Y
+		if len(pass.spanBuf) != n {
+			pass.spanBuf = make([]uint32, n)
+			pass.spanLo, pass.spanHi = 0, 0
+		} else if pass.spanHi > pass.spanLo {
+			clear(pass.spanBuf[pass.spanLo*size.X : pass.spanHi*size.X])
+		}
+		combined := pass.spanBuf
+		lo, hi := size.Y, 0
 		for _, span := range op.PressureSpans {
 			if span.Opacity == 0 {
 				continue
 			}
 			segs, err := pass.parsePath(span.Path, false)
 			if err != nil {
-				return nil, err
+				pass.spanLo, pass.spanHi = 0, size.Y
+				return nil, 0, 0, err
 			}
 			cov := rasterizeCoverageOptions(&pass.raster, size, segs, 0, "", "", nil, op.FillRule)
-			for i, c := range cov {
+			cLo, cHi := pass.raster.CoverageRows()
+			if cHi <= cLo {
+				continue
+			}
+			lo, hi = min(lo, cLo), max(hi, cHi)
+			for i, c := range cov[cLo*size.X : cHi*size.X] {
 				if c != 0 {
 					v := uint32(mul16(uint16(c), span.Opacity))
-					if v > combined[i] {
-						combined[i] = v
+					if v > combined[cLo*size.X+i] {
+						combined[cLo*size.X+i] = v
 					}
 				}
 			}
 		}
-		return combined, nil
+		if hi <= lo {
+			lo, hi = 0, 0
+		}
+		pass.spanLo, pass.spanHi = lo, hi
+		return combined, lo, hi, nil
 	}
 	segments, err := pass.parsePath(op.Path, op.Stroke > 0)
 	if err != nil {
-		return nil, err
+		return nil, 0, 0, err
 	}
 	scale := max(1, pass.scale)
 	stroke := op.Stroke * float32(scale)
 	scaledDash := scaleStrokeDash(op.StrokeDash, scale)
-	return rasterizeCoverageOptions(&pass.raster, size, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule), nil
+	samples := rasterizeCoverageOptions(&pass.raster, size, segments, stroke, op.StrokeCap, op.StrokeJoin, scaledDash, op.FillRule)
+	lo, hi := pass.raster.CoverageRows()
+	return samples, lo, hi, nil
 }
 
 func paintRGB(op Operation) (uint64, error) {
