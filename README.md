@@ -161,7 +161,7 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（44 个整合工具，覆盖分层绘画、参考与差分审计、像素动画与体检、绘画回放与配乐，以及 Inochi2D 与桌宠绑定验收）。v0.4.5 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（44 个整合工具，覆盖分层绘画、参考与差分审计、像素动画与体检、绘画回放与配乐，以及 Inochi2D 与桌宠绑定验收）。v0.4.6 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带纯 Go 原生 MCP 服务（`dezirobroso-mcp\dezirobroso-mcp.exe`，单文件原生可执行程序，无需 Python 运行时）和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -209,7 +209,7 @@ go -C desktop/mygo test -count=1 ./...
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.4.5
+./packaging/build-windows.ps1 -Version 0.4.6
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.4.5`。`dezirobroso-mcp\dezirobroso-mcp.exe` 直接编译为单文件纯 Go 原生可执行程序，不包含 Python 运行时。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.4.6`。`dezirobroso-mcp\dezirobroso-mcp.exe` 直接编译为单文件纯 Go 原生可执行程序，不包含 Python 运行时。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

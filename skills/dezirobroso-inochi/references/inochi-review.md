@@ -12,7 +12,10 @@
 | 脖子像硬管或衣领被拉走 | 分开转头、侧倾、点头、耸肩和胸廓倾斜 | 让颈根接住衣领，头部水平转动只带少量颈侧位移。侧倾绕颈根渐变，投影裁切到颈部。高领、低领都要看 |
 | 耳朵穿发，手随头发动 | 暂停风和其他通道，分别扫头发、头饰、手臂参数 | 补画被挡部分，检查前发、耳朵、后发的顺序及遮罩。吊饰根部与花簪共用挂点，检查临近图层有无残线 |
 | 腿脚漂移，裙摆僵硬 | 全身镜头先关风，移动后急停 | 分开腰、裙摆、腿脚的权重。保持脚底和腿长，鞋与裸脚共用 2-step 膝/踝运动学且裸脚踝段权重在鞋口以上饱和；裙摆单独回摆 |
-| 抬臂时泡泡袖分半或肩部露内线 | 单独扫抬臂、屈肘、胸前内收与前后伸展 | 前后袖口（如主袖与反折内衬）必须挂在同一 `ArmRoot` 并共享 100% 一致的逐顶点形变；肩部锁骨联动采用同心重叠圆弧 |
+| 抬臂时泡泡袖分半、出现机械球关节或肩部错位凸起 | 单独扫抬臂、屈肘、持麦与胸前内收 | 裸臂与丝绸袖分治：裸臂用窄肘区折弯 + 同心圆腕帽；连续泡泡袖与反折内衬同挂 `ArmRoot` 共享连续曲线形变（禁拆上下袖刚性关节）；手臂局部参数肩部平移 `<= 12px`、肘角 `<= 135°` |
+| 持麦/举手时前发截断手腕或手腕贴在袖口外侧 | 扫持麦/高位挥手终态并放大肩袖与前发交界 | 按累加 `zsort` 将道具与同侧前景承载臂/袖置前于 `long-lock`/`fringe`；有袖衣装保持 `前袖口 < 手部 < 反折内衬` 夹层顺序；披肩下缘羽化前景臂须对 RGBA 四通道同乘羽化权重（防预乘 Alpha 发白） |
+| 后发运动呈纸片分层感或外缘露平涂色块 | 先跑 `ref-audit`（查 `flat_color_slab`），再扫转头与身体摇摆时间线（查 `FAIL_HAIR_LAYER_SHEAR`） | 后发发束绘制须覆盖 100% 裁剪外轮廓并用支持渐变同步翻转的 `flip_path` 镜像；后发内外层共享 `HairBack` 主相位，`HairRearOuter` 仅留 `<= 10px` 柔摆错相 |
+| 转头时耳朵僵平无透视 | 正面、±50%、±100% 五角度抽检 `HeadYaw`（查 `FAIL_EAR_YAW_NO_FORESHORTEN`） | 远耳绕贴颊缘横向压缩至 `~0.46x` 并内收至颧骨后方，近耳微展前移；叠加鼻/唇 `+Z` 视差、3/4 远侧颧骨弧度与远眼轻度横向压缩 |
 | 手势换图突兀、出现双指重影或手型怪异 | 先跑 `variant audit`，再用 `transition-audit` 扫 24 帧线性过渡 | 先在原稿层修平 `solidity`（消除团块拳）与 `interior_detail`；绑定改用双极参数 `[-1..0..+1]` + 腕/指尖地标双向 RBF 对应形变桥 + 宽幅不透明叠化，复查 `transition-strip.png` |
 | 微抖、闪烁或卡顿 | 固定姿势等物理稳定，再做慢转、快转、回正和说话 | 分别核对输入抖动、捕获跳帧、三角形翻折、遮罩与层间切换。记录缺帧时先复录相同输入 |
 
@@ -29,9 +32,21 @@
 
 ## 三项只读检查
 
-### 1. 网格翻折与形变检查（`rig-audit`）
+### 1. 网格翻折、结构与动态审计（`rig-audit`）
 
-运行 `dezirobroso rig-audit model.inp` 或调用 `workbench_audit_inochi_rig(artifact="model.inp")`。对照 `checked_bindings` 与 `unsupported_bindings`，检查 `at_risk_intervals` 和最多 32 条 `examples`。按部件 ID、参数、从零开始的三角形编号和归一化轴位置在 Creator 复现。最小有向面积比接近零或为负意味着塌缩或翻面风险。当前按独立、完整的一维线性形变求解。二维、稀疏绑定和非部件目标会跳过。父节点、组合参数、物理、透明度和遮罩仍须实录确认。
+运行 `dezirobroso rig-audit -sdk -timeline FILE model.inp`（或无时间线静态扫描 `dezirobroso rig-audit model.inp` / MCP `workbench_audit_inochi_rig(artifact="model.inp", sdk=True, timeline=...)`）。对照 `checked_bindings` 与 `unsupported_bindings`，检查 `at_risk_intervals` / `at_risk_samples` 和最多 32 条 `examples`；启用 `-sdk` 时同时输出 `motion_findings` 与 `swap_findings` 结构诊断：
+
+- **运动轨迹审计（`motion_findings`）**：
+  - `FAIL_PHYSICS_CLAMP_PLATEAU`：物理摆件连续多帧撞死在 `±1.0` 限位墙导致卡顿。
+  - `FAIL_MOTION_JERK_SPIKE` / `WARN_MOTION_JERK_SPIKE`：二阶加速度突刺（非时间线跳变处出现明显瞬移/抽动）。
+  - `FAIL_HAIR_LAYER_SHEAR`：`rear-outer-{side}` 相对 `rear-{side}` 峰值剪切超过 `18px`，导致头发运动出现纸片分层感。
+- **结构与遮挡审计（`swap_findings`）**：
+  - `FAIL_UNHIDDEN_SIBLING_LIMB` / `FAIL_WIDE_GHOST_CROSSFADE`：换手/换臂未隐藏旧肢体或大位移宽幅半透明叠化产生 X 形双臂重影。
+  - `FAIL_HAIRPIN_ELBOW_OVERLAP`：肘/膝关节单轴旋转超过 `140°` 造成折刀式发夹重叠。
+  - `FAIL_SHOULDER_DETACH_SHIFT`：手臂局部参数平移肩关节 `ArmRoot` 超过 `12px`，造成肩部方形错位凸起。
+  - `FAIL_SLEEVE_JOINT_SPLIT` / `FAIL_CUFF_PARENT_MISMATCH` / `FAIL_CUFF_BEHIND_HAND_SWAP`：连续布料袖被硬拆到不同刚性关节、反折内衬与袖身父关节不一致，或替换手渲染在前袖口之上。
+  - `FAIL_PROP_OCCLUDED_BY_HAIR` / `FAIL_LIMB_OCCLUDED_BY_HAIR`：按 Inochi2D 有效累加 `zsort` 检测手持道具或同侧承载臂/袖是否被前发（`long-lock`/`temple`/`fringe`）遮挡。
+  - `FAIL_EAR_YAW_NO_FORESHORTEN`：`头部左右` 下的耳朵缺少近大远小横向透视压缩（远侧横向跨度 `< 18%` 宽）。
 
 `motion` 按绑定给出局部网格单位的峰值移动和最下排顶点移动。比较 `peak_width_change_pct` 与 `peak_row_span_change_pct`。前者看外框，后者看静止时同一高度的最左、最右顶点在关键姿势里的水平跨度。只在 `horizontal_rows` 大于零时解释后者。网格底排不一定正好位于衣领，用可见标志点复核。不同画风和发型不共用固定比例阈值。
 

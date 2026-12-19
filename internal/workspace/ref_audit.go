@@ -398,6 +398,64 @@ func RunRefAudit(ctx context.Context, projectPath string, opts RefAuditOptions) 
 				})
 			}
 		}
+		// 8. Flat uncovered color-slab detector on hair layers (catches naked flat base lobes outside drawn locks!)
+		if vis >= 2500 && strings.Contains(strings.ToLower(layer.ID), "rear") {
+			const tile = 28
+			flatTiles := 0
+			worstStd := 999.0
+			for ty := 0; ty < h; ty += tile {
+				for tx := 0; tx < w; tx += tile {
+					cnt := 0
+					var cSum, cSq, rSum, rSq float64
+					for y := ty; y < min(h, ty+tile); y++ {
+						row := y * w
+						for x := tx; x < min(w, tx+tile); x++ {
+							p := row + x
+							if int(owner[p]) != li {
+								continue
+							}
+							cl := float64(curLum[p])
+							rl := float64(refLum[p])
+							cSum += cl
+							cSq += cl * cl
+							rSum += rl
+							rSq += rl * rl
+							cnt++
+						}
+					}
+					if cnt < 320 {
+						continue
+					}
+					fn := float64(cnt)
+					cVar := cSq/fn - (cSum/fn)*(cSum/fn)
+					rVar := rSq/fn - (rSum/fn)*(rSum/fn)
+					if cVar < 0 {
+						cVar = 0
+					}
+					if rVar < 0 {
+						rVar = 0
+					}
+					cStd := math.Sqrt(cVar)
+					rStd := math.Sqrt(rVar)
+					if cStd < 2.6 && rStd >= 4.5 {
+						flatTiles++
+						if cStd < worstStd {
+							worstStd = cStd
+						}
+					}
+				}
+			}
+			if flatTiles >= 2 {
+				findings = append(findings, RefAuditFinding{
+					Kind:     "flat_color_slab",
+					Severity: "high",
+					LayerID:  layer.ID,
+					PartID:   layer.ID,
+					Metric:   float64(flatTiles),
+					Message:  fmt.Sprintf("hair layer %s has %d flat uncovered color-slab tiles (min lum std=%.2f vs textured ref >=4.5) — outer silhouette lobes lack strand shading", layer.ID, flatTiles, worstStd),
+				})
+			}
+		}
 	}
 
 	sort.Slice(layerReports, func(i, j int) bool {

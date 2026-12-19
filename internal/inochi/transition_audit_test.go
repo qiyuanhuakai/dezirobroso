@@ -1,6 +1,7 @@
 package inochi
 
 import (
+	"encoding/binary"
 	"image"
 	"image/color"
 	"testing"
@@ -132,5 +133,104 @@ func TestSDKMotionAuditCatchesClampPlateau(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected FAIL_PHYSICS_CLAMP_PLATEAU, got %+v", findings)
+	}
+}
+
+func TestRigSwapAuditCatchesStructuralArmAndPropBugs(t *testing.T) {
+	payload := []byte(`{
+		"nodes": {
+			"uuid": 1, "name": "Root", "type": "Node", "zsort": 0,
+			"children": [
+				{"uuid": 10, "name": "ArmRoot_R", "type": "Node", "zsort": -5, "children": [
+					{"uuid": 11, "name": "petal-upper-sleeve-right", "type": "Part", "zsort": -10, "mesh": {"verts": [0,0, 10,0, 10,10]}},
+					{"uuid": 12, "name": "Elbow_R", "type": "Node", "zsort": -5, "children": [
+						{"uuid": 13, "name": "petal-lower-sleeve-right", "type": "Part", "zsort": -10, "mesh": {"verts": [0,0, 10,0, 10,10]}},
+						{"uuid": 14, "name": "cuff-reverse-right", "type": "Part", "zsort": -10, "mesh": {"verts": [0,0, 10,0, 10,10]}},
+						{"uuid": 15, "name": "petal-right-hand-mic", "type": "Part", "zsort": -10, "mesh": {"verts": [0,0, 10,0, 10,10]}}
+					]}
+				]},
+				{"uuid": 20, "name": "long-lock-right", "type": "Part", "zsort": -40, "mesh": {"verts": [0,0, 10,0, 10,10]}}
+			]
+		},
+		"param": [{
+			"name": "ArmPoseR",
+			"min": [0,0], "max": [1,1], "defaults": [0,0],
+			"axis_points": [[0, 1], [0]],
+			"bindings": [{
+				"node": 12,
+				"param_name": "transform.r.z",
+				"values": [[0.0], [3.228859]]
+			}]
+		}]
+	}`)
+	texSect := []byte("TEX_SECT\x00\x00\x00\x00")
+	buf := make([]byte, 12+len(payload)+len(texSect))
+	copy(buf[:8], "TRNSRTS\x00")
+	binary.BigEndian.PutUint32(buf[8:12], uint32(len(payload)))
+	copy(buf[12:12+len(payload)], payload)
+	copy(buf[12+len(payload):], texSect)
+	findings := (&Model{data: buf}).auditRigSwaps()
+	want := map[string]bool{
+		"FAIL_HAIRPIN_ELBOW_OVERLAP": false,
+		"FAIL_SLEEVE_JOINT_SPLIT":    false,
+		"FAIL_CUFF_PARENT_MISMATCH":  false,
+		"FAIL_PROP_OCCLUDED_BY_HAIR": false,
+	}
+	for _, f := range findings {
+		if _, ok := want[f.Code]; ok {
+			want[f.Code] = true
+		}
+	}
+	for code, seen := range want {
+		if !seen {
+			t.Fatalf("expected structural audit finding %s, got %+v", code, findings)
+		}
+	}
+
+	// Also verify Round-3 structural detectors: shoulder shift, cuff behind hand, limb occluded by hair, rigid ear yaw!
+	payload3 := []byte(`{
+		"nodes": {
+			"uuid": 1, "name": "Root", "type": "Node", "zsort": 0,
+			"children": [
+				{"uuid": 10, "name": "ArmRoot_R", "type": "Node", "zsort": 0, "children": [
+					{"uuid": 11, "name": "ball-right-sleeve", "type": "Part", "zsort": -22.5, "mesh": {"verts": [0,0, 10,0, 10,10]}},
+					{"uuid": 12, "name": "petal-right-hand-mic", "type": "Part", "zsort": -72.0, "mesh": {"verts": [0,0, 10,0, 10,10]}}
+				]},
+				{"uuid": 20, "name": "long-lock-right", "type": "Part", "zsort": -53.0, "mesh": {"verts": [0,0, 10,0, 10,10]}},
+				{"uuid": 30, "name": "ear-left", "type": "Part", "zsort": -10.0, "mesh": {"verts": [0,0, 40,0, 40,40, 0,40]}}
+			]
+		},
+		"param": [
+			{
+				"name": "右手持麦演唱", "min": [0,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 1], [0]],
+				"bindings": [{"node": 10, "param_name": "transform.t.y", "values": [[0.0], [-72.0]]}]
+			},
+			{
+				"name": "头部左右", "min": [-1,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 0.5, 1], [0]],
+				"bindings": [{"node": 30, "param_name": "deform", "values": [[[[10,0],[10,0],[10,0],[10,0]]], [[[0,0],[0,0],[0,0],[0,0]]], [[[-10,0],[-10,0],[-10,0],[-10,0]]]]}]
+			}
+		]
+	}`)
+	buf3 := make([]byte, 12+len(payload3)+len(texSect))
+	copy(buf3[:8], "TRNSRTS\x00")
+	binary.BigEndian.PutUint32(buf3[8:12], uint32(len(payload3)))
+	copy(buf3[12:12+len(payload3)], payload3)
+	copy(buf3[12+len(payload3):], texSect)
+	f3 := (&Model{data: buf3}).auditRigSwaps()
+	want3 := map[string]bool{
+		"FAIL_SHOULDER_DETACH_SHIFT":  false,
+		"FAIL_CUFF_BEHIND_HAND_SWAP":  false,
+		"FAIL_LIMB_OCCLUDED_BY_HAIR":  false,
+		"FAIL_EAR_YAW_NO_FORESHORTEN": false,
+	}
+	for _, f := range f3 {
+		if _, ok := want3[f.Code]; ok {
+			want3[f.Code] = true
+		}
+	}
+	for code, seen := range want3 {
+		if !seen {
+			t.Fatalf("expected round-3 audit finding %s, got %+v", code, f3)
+		}
 	}
 }

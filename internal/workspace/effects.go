@@ -70,6 +70,22 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 			err = e.rewritePath(op.PartID, fl.Target, before.ID, func(path string) (string, error) {
 				return pilot.FlipPath(path, fl.Axis, origin)
 			})
+			if err == nil && fl.Target == "paint" {
+				for i := range e.layers {
+					for j := range e.layers[i].Marks {
+						m := &e.layers[i].Marks[j]
+						if m.ID == op.PartID && m.Gradient != nil {
+							m.Gradient = m.Gradient.Clone()
+							sx, sy := transformPoint2D(m.Gradient.Start[0], m.Gradient.Start[1], 0, 0, fl.Axis, fl.OriginX, fl.OriginY)
+							m.Gradient.Start = [2]float64{sx, sy}
+							if m.Gradient.Kind == pilot.GradientLinear {
+								ex, ey := transformPoint2D(m.Gradient.End[0], m.Gradient.End[1], 0, 0, fl.Axis, fl.OriginX, fl.OriginY)
+								m.Gradient.End = [2]float64{ex, ey}
+							}
+						}
+					}
+				}
+			}
 		case "offset_path":
 			off := op.Offset
 			err = e.rewritePath(op.PartID, off.Target, before.ID, func(path string) (string, error) {

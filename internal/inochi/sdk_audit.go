@@ -433,6 +433,41 @@ func auditSDKMotionTrajectories(parts map[uint32]*sampledPart, poses []Pose) []S
 			}
 		}
 	}
+
+	// Check B: Back-hair inter-layer sliding shear (`rear-outer-{side}` detaching from `rear-{side}` like cardboard sheets!)
+	byName := map[string]*sampledPart{}
+	for _, p := range parts {
+		if p != nil && p.node != nil {
+			byName[strings.ToLower(p.node.Name)] = p
+		}
+	}
+	for _, side := range []string{"left", "right"} {
+		outer := byName["rear-outer-"+side]
+		main := byName["rear-"+side]
+		if outer == nil || main == nil || len(outer.tipDX) != n || len(main.tipDX) != n {
+			continue
+		}
+		maxShear, shearFrame := 0.0, 0
+		for i := 0; i < n; i++ {
+			sh := math.Hypot(outer.tipDX[i]-main.tipDX[i], outer.tipDY[i]-main.tipDY[i])
+			if sh > maxShear {
+				maxShear = sh
+				shearFrame = i + 1
+			}
+		}
+		// Model space is 2x art space (so 36 model units = 18px art shear!)
+		if maxShear > 36.0 {
+			findings = append(findings, SDKMotionFinding{
+				Severity: "fail",
+				Code:     "FAIL_HAIR_LAYER_SHEAR",
+				Node:     outer.node.ID,
+				Part:     outer.node.Name,
+				Frame:    shearFrame,
+				Metric:   math.Round(maxShear*0.5*10) / 10,
+				Message:  fmt.Sprintf("hair layer %s shears %.1fpx away from %s at frame %d (>18px) — causes visible cardboard-sheet layering during motion", outer.node.Name, maxShear*0.5, main.node.Name, shearFrame),
+			})
+		}
+	}
 	return findings
 }
 
@@ -518,6 +553,40 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 	if err := json.Unmarshal(m.data[12:end], &doc); err != nil || doc.Nodes == nil {
 		return nil
 	}
+
+	// Extra node metadata for structural rig checks (zsort, parent ID, node type)
+	type nodeMeta struct {
+		id       uint32
+		parentID uint32
+		name     string
+		typ      string
+		zsort    float64
+	}
+	// Re-decode lightweight tree with zsort so we can check front-hair z-occlusion & sleeve joint splitting!
+	type zNode struct {
+		ID       uint32   `json:"uuid"`
+		Name     string   `json:"name"`
+		Type     string   `json:"type"`
+		ZSort    float64  `json:"zsort"`
+		Children []*zNode `json:"children"`
+	}
+	var zDoc struct {
+		Nodes *zNode `json:"nodes"`
+	}
+	_ = json.Unmarshal(m.data[12:end], &zDoc)
+	metas := map[uint32]nodeMeta{}
+	var walkZ func(n *zNode, pid uint32, parentZ float64)
+	walkZ = func(n *zNode, pid uint32, parentZ float64) {
+		if n == nil {
+			return
+		}
+		effZ := parentZ + n.ZSort
+		metas[n.ID] = nodeMeta{id: n.ID, parentID: pid, name: n.Name, typ: n.Type, zsort: effZ}
+		for _, ch := range n.Children {
+			walkZ(ch, n.ID, effZ)
+		}
+	}
+	walkZ(zDoc.Nodes, 0, 0)
 
 	type partBox struct {
 		id         uint32
@@ -715,6 +784,283 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 						Message:   fmt.Sprintf("%s crossfades %s <-> %s (centroid shift %.0fpx) over %.0f%% of parameter range (>22%%) — produces translucent X-limb ghosting", pname, outBox.name, inBox.name, dist, overlapFrac*100),
 					})
 				}
+			}
+		}
+	}
+
+	// Check 3: Hairpin/pocketknife elbow rotation (`|transform.r.z| > 140 deg` = 2.443 rad on any Elbow/Knee joint!)
+	for _, p := range doc.Param {
+		for _, b := range p.Bindings {
+			if b.Kind != "transform.r.z" {
+				continue
+			}
+			nm, ok := metas[b.Node]
+			if !ok {
+				continue
+			}
+			low := strings.ToLower(nm.name)
+			if !strings.Contains(low, "elbow") && !strings.Contains(low, "knee") {
+				continue
+			}
+			var grid [][]float64
+			if err := json.Unmarshal(b.Values, &grid); err != nil {
+				continue
+			}
+			maxAbsDeg := 0.0
+			for _, row := range grid {
+				for _, v := range row {
+					deg := math.Abs(v) * 180.0 / math.Pi
+					if deg > maxAbsDeg {
+						maxAbsDeg = deg
+					}
+				}
+			}
+			if maxAbsDeg > 140.0 {
+				findings = append(findings, SDKSwapFinding{
+					Severity:  "fail",
+					Code:      "FAIL_HAIRPIN_ELBOW_OVERLAP",
+					Parameter: p.Name,
+					Part:      nm.name,
+					Metric:    math.Round(maxAbsDeg*10) / 10,
+					Message:   fmt.Sprintf("%s bends joint %s by %.1f deg (>140 deg) — causes unnatural pocketknife forearm-over-upper-arm overlap (lift shoulder + keep elbow <=135 deg)", p.Name, nm.name, maxAbsDeg),
+				})
+			}
+		}
+	}
+
+	// Check 3b: Excessive shoulder-root translation on arm-local parameters (`ArmRoot*` `transform.t.x`/`t.y` > 24 model units = 12px art)
+	// prevents dislocated square shoulder humps when raising arms (whole-body torso sway/squat naturally moves shoulders with torso).
+	for _, p := range doc.Param {
+		pl := strings.ToLower(p.Name)
+		isArmLocal := strings.Contains(pl, "arm") || strings.Contains(pl, "shoulder") ||
+			strings.Contains(p.Name, "臂") || strings.Contains(p.Name, "手") ||
+			strings.Contains(p.Name, "肩") || strings.Contains(p.Name, "麦")
+		if !isArmLocal {
+			continue
+		}
+		for _, b := range p.Bindings {
+			if b.Kind != "transform.t.x" && b.Kind != "transform.t.y" {
+				continue
+			}
+			nm, ok := metas[b.Node]
+			if !ok {
+				continue
+			}
+			if !strings.Contains(strings.ToLower(nm.name), "armroot") {
+				continue
+			}
+			var grid [][]float64
+			if err := json.Unmarshal(b.Values, &grid); err != nil {
+				continue
+			}
+			maxAbs := 0.0
+			for _, row := range grid {
+				for _, v := range row {
+					if a := math.Abs(v); a > maxAbs {
+						maxAbs = a
+					}
+				}
+			}
+			if maxAbs > 24.0 {
+				findings = append(findings, SDKSwapFinding{
+					Severity:  "fail",
+					Code:      "FAIL_SHOULDER_DETACH_SHIFT",
+					Parameter: p.Name,
+					Part:      nm.name,
+					Metric:    math.Round(maxAbs*0.5*10) / 10,
+					Message:   fmt.Sprintf("%s shifts shoulder %s %s by %.1fpx (>12px) — causes dislocated square shoulder hump", p.Name, nm.name, b.Kind, maxAbs*0.5),
+				})
+			}
+		}
+	}
+
+	// Check 4: Rigid joint split on continuous sleeves (`upper-sleeve` and `lower-sleeve` on different parent joints!)
+	// AND cuff-reverse parent mismatch (`cuff-reverse` mounted on a different joint than its paired `sleeve`!).
+	sleevesBySide := map[string][]nodeMeta{}
+	cuffsBySide := map[string][]nodeMeta{}
+	armsBySide := map[string][]nodeMeta{}
+	handSwapsBySide := map[string][]nodeMeta{}
+	var frontHair []nodeMeta
+	var longLocks []nodeMeta
+	var props []nodeMeta
+	for _, nm := range metas {
+		if nm.typ != "Part" {
+			continue
+		}
+		low := strings.ToLower(nm.name)
+		sd := partSide(nm.name)
+		if strings.Contains(low, "sleeve") && sd != "" {
+			sleevesBySide[sd] = append(sleevesBySide[sd], nm)
+		}
+		if strings.Contains(low, "cuff-reverse") && sd != "" {
+			cuffsBySide[sd] = append(cuffsBySide[sd], nm)
+		}
+		if (strings.Contains(low, "arm-shaft") || strings.Contains(low, "arm-front") || strings.Contains(low, "forearm")) && sd != "" {
+			armsBySide[sd] = append(armsBySide[sd], nm)
+		}
+		if (strings.Contains(low, "hand-mic") || strings.Contains(low, "hand-wave-up")) && sd != "" {
+			handSwapsBySide[sd] = append(handSwapsBySide[sd], nm)
+		}
+		if strings.Contains(low, "long-lock") || strings.Contains(low, "temple") || strings.Contains(low, "fringe") {
+			frontHair = append(frontHair, nm)
+		}
+		if strings.Contains(low, "long-lock") {
+			longLocks = append(longLocks, nm)
+		}
+		if strings.Contains(low, "mic") || strings.Contains(low, "prop") {
+			props = append(props, nm)
+		}
+	}
+	for _, sd := range []string{"left", "right"} {
+		slvs := sleevesBySide[sd]
+		if len(slvs) >= 2 {
+			p0 := slvs[0].parentID
+			for _, s := range slvs[1:] {
+				if s.parentID != p0 {
+					findings = append(findings, SDKSwapFinding{
+						Severity: "fail",
+						Code:     "FAIL_SLEEVE_JOINT_SPLIT",
+						Part:     s.name,
+						Conflict: slvs[0].name,
+						Message:  fmt.Sprintf("continuous %s sleeve is split across different rigid joints (%s on #%d vs %s on #%d) — creates artificial mechanical elbow joint in fabric", sd, slvs[0].name, p0, s.name, s.parentID),
+					})
+				}
+			}
+		}
+		for _, cf := range cuffsBySide[sd] {
+			for _, sl := range slvs {
+				if cf.parentID != sl.parentID {
+					findings = append(findings, SDKSwapFinding{
+						Severity: "fail",
+						Code:     "FAIL_CUFF_PARENT_MISMATCH",
+						Part:     cf.name,
+						Conflict: sl.name,
+						Message:  fmt.Sprintf("cuff %s (parent #%d) does not share parent joint with sleeve %s (parent #%d) — risks sleeve/cuff split", cf.name, cf.parentID, sl.name, sl.parentID),
+					})
+				}
+			}
+		}
+		// Check 4b: On sleeved models, swapped hand (`*-hand-mic` / `*-hand-wave-up`) must NOT render IN FRONT OF front sleeve bell cuff!
+		for _, hs := range handSwapsBySide[sd] {
+			for _, sl := range slvs {
+				if hs.zsort < sl.zsort {
+					findings = append(findings, SDKSwapFinding{
+						Severity: "fail",
+						Code:     "FAIL_CUFF_BEHIND_HAND_SWAP",
+						Part:     hs.name,
+						Conflict: sl.name,
+						Metric:   math.Round((sl.zsort-hs.zsort)*100) / 100,
+						Message:  fmt.Sprintf("swapped hand %s (zsort=%.2f) renders ON TOP OF front sleeve cuff %s (zsort=%.2f) — wrist will paste over ruffled cuff instead of emerging inside it", hs.name, hs.zsort, sl.name, sl.zsort),
+					})
+				}
+			}
+		}
+	}
+
+	// Check 5: Held prop / microphone AND its carrying limb occluded by front hair locks (`zsort` more negative renders IN FRONT!)
+	for _, pr := range props {
+		prSide := partSide(pr.name)
+		for _, fh := range frontHair {
+			if fh.zsort < pr.zsort {
+				if partSide(fh.name) == "" || prSide == "" || partSide(fh.name) == prSide {
+					findings = append(findings, SDKSwapFinding{
+						Severity: "fail",
+						Code:     "FAIL_PROP_OCCLUDED_BY_HAIR",
+						Part:     pr.name,
+						Conflict: fh.name,
+						Metric:   math.Round((pr.zsort-fh.zsort)*100) / 100,
+						Message:  fmt.Sprintf("held prop %s (zsort=%.2f) renders BEHIND front hair %s (zsort=%.2f) — hair will clip across microphone/hand", pr.name, pr.zsort, fh.name, fh.zsort),
+					})
+					break
+				}
+			}
+		}
+		// Check paired carrying sleeve/forearm against same-side long-lock!
+		// Passes if ANY foreground carrying limb on that side renders IN FRONT OF same-side long-lock (e.g. ball-right-sleeve or spring-right-arm-front).
+		if prSide != "" {
+			carrying := append([]nodeMeta{}, sleevesBySide[prSide]...)
+			carrying = append(carrying, armsBySide[prSide]...)
+			if len(carrying) > 0 {
+				for _, ll := range longLocks {
+					if partSide(ll.name) != prSide {
+						continue
+					}
+					hasFront := false
+					bestLimb := carrying[0]
+					for _, limb := range carrying {
+						if limb.zsort < ll.zsort {
+							hasFront = true
+							break
+						}
+						if limb.zsort < bestLimb.zsort {
+							bestLimb = limb
+						}
+					}
+					if !hasFront {
+						findings = append(findings, SDKSwapFinding{
+							Severity: "fail",
+							Code:     "FAIL_LIMB_OCCLUDED_BY_HAIR",
+							Part:     bestLimb.name,
+							Conflict: ll.name,
+							Metric:   math.Round((bestLimb.zsort-ll.zsort)*100) / 100,
+							Message:  fmt.Sprintf("mic-carrying limb %s (zsort=%.2f) renders BEHIND front hair lock %s (zsort=%.2f) — hair lock slices across raised wrist/sleeve", bestLimb.name, bestLimb.zsort, ll.name, ll.zsort),
+						})
+						break
+					}
+				}
+			}
+		}
+	}
+
+	// Check 6: HeadYaw ear 3D foreshortening check (far ear must compress horizontally >= 18% of width on full turn, not stay rigid!)
+	for _, p := range doc.Param {
+		if !strings.Contains(p.Name, "头部左右") && !strings.Contains(strings.ToLower(p.Name), "headyaw") {
+			continue
+		}
+		for _, b := range p.Bindings {
+			if b.Kind != "deform" {
+				continue
+			}
+			nm, ok := metas[b.Node]
+			if !ok || !strings.HasPrefix(strings.ToLower(nm.name), "ear") {
+				continue
+			}
+			box, ok := boxes[b.Node]
+			if !ok || !box.valid || box.maxX-box.minX < 4.0 {
+				continue
+			}
+			var grid [][][][2]float64
+			if err := json.Unmarshal(b.Values, &grid); err != nil || len(grid) < 2 {
+				continue
+			}
+			restW := box.maxX - box.minX
+			maxComp := 0.0
+			for _, kIdx := range []int{0, len(grid) - 1} {
+				if len(grid[kIdx]) == 0 || len(grid[kIdx][0]) == 0 {
+					continue
+				}
+				minDX, maxDX := math.MaxFloat64, -math.MaxFloat64
+				for _, pt := range grid[kIdx][0] {
+					if pt[0] < minDX {
+						minDX = pt[0]
+					}
+					if pt[0] > maxDX {
+						maxDX = pt[0]
+					}
+				}
+				if span := maxDX - minDX; span > maxComp {
+					maxComp = span
+				}
+			}
+			if maxComp < restW*0.18 {
+				findings = append(findings, SDKSwapFinding{
+					Severity:  "fail",
+					Code:      "FAIL_EAR_YAW_NO_FORESHORTEN",
+					Parameter: p.Name,
+					Part:      nm.name,
+					Metric:    math.Round((maxComp/restW)*1000) / 1000,
+					Message:   fmt.Sprintf("ear %s lacks 3D perspective foreshortening under %s (dx span %.1f%% of width < 18%%) — looks flat/rigid during head turns", nm.name, p.Name, (maxComp/restW)*100),
+				})
 			}
 		}
 	}

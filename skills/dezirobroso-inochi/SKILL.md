@@ -40,12 +40,15 @@ description: 用 Dezirobroso 制作或修复 Inochi2D 虚拟主播（L2D）直�
 ## 换图差分与平滑过渡
 
 - **差分原画先过静态审计**：同一部件的多手势/多表情差分优先在 Dezirobroso 工程中用 `variant_group` / `variant_name` 管理，绑定前先通过 `dezirobroso variant audit -out DIR PROJECT`（或 MCP 的 `workbench_variant(action="audit")`）（接口贴合、纯底色差、凸包团块实心度 `solidity`、内部结构线 `interior_detail`、轮廓位移 `contour_dist_p90_px` 均达标）。
+- **裸臂与布料泡泡袖分治弯曲**：裸臂应保持大臂与小臂平直骨骼，仅在肘部窄区做解剖学折弯并保留内侧折痕与微尖外肘骨（避免橡皮管 U 形弯），腕部使用与臂身同半径的同心圆帽衔接手部；丝绸/泡泡袖等连续布料不得拆成刚性机械肘关节，主袖与反折内衬（`cuff-reverse`）必须同挂 `ArmRoot` 并共享 100% 一致的连续曲线形变。
+- **手持道具遮挡、肩部与深度规范**：手持道具/麦克风及同侧承载小臂或袖身的有效累加 `zsort` 必须位于同侧前发（`long-lock`/`fringe`）之前；有袖衣装须保持「前袖口（更负）→ 手部 → 反折内衬」三层夹层，避免手腕贴在袖口外侧；手臂局部参数对 `ArmRoot` 的肩部平移应控制在 `<= 12px`、肘关节单轴旋转控制在 `<= 135°`（防止肩部方形错位凸起与 `> 140°` 的发夹式折刀重叠）。
+- **后发整体柔动与 3D 球面转头/耳朵**：后发内外层应共享主摆动相位（层间相对剪切 `<= 18px`）以消除纸片滑动分层感；`HeadYaw` 须为左右耳配置非对称近大远小透视（远侧耳绕贴颊轴横向压缩 `>= 18%` 并内收至颧骨后方，近耳微展前移）。
 - **Inochi2D 透明度与双极参数铁律**：Inochi2D 的 `opacity` 参数绑定为**乘法关系**，差分 `Part` 自身的基础 `opacity` 必须保持 `1.0`（设为 `0.0` 会导致永远不可见），由参数曲线在静止态归零。三态手势（如 `fist <-> default <-> wave`）采用双极参数 `[-1..0..+1]`，避免 `0..1..2` 经过中间态时闪过第三种手势。
 - **地标对应形变桥 + 宽幅不透明叠化**：单靠几帧硬切或通用扇形形变极易产生跳变峰与双手指重影。应以手腕固定锚点 + 各指尖对应地标构造双向高斯 RBF（或等效对应形变桥），让 `default` 与目标手势在过渡段轨迹重合；将目标层 `zsort` 置前，采用 Porter-Duff 宽幅不透明叠化（旧层保持 `1.0` 直到目标层覆盖充分后再淡出，全程 `max(alpha_old, alpha_new) ≈ 1.0`），最后用 `dezirobroso transition-audit`（或 MCP 的 `workbench_transition_audit`）实测验收。
 
 ## 验收与排查
 
-检查网格、处理异常或验收交付时读[修复方法和回放记录格式](references/inochi-review.md)。用 `workbench_audit_inochi_rig`（或 `dezirobroso rig-audit -sdk -timeline FILE MODEL.inp`）检查 INP；有换图/手势差分过渡时用 `workbench_transition_audit`（或 `dezirobroso transition-audit -timeline FILE -width 1024 -height 1536 -zoom 1.0 -crop x,y,w,h -out DIR MODEL.inp`）审计帧间跳变峰 `pop_ratio`、双影边缘膨胀 `peak_edge_inflation`、最小透明度 `min_alpha_ratio` 并肉眼复核 8 帧 `transition-strip.png`。有回放记录时用 `workbench_check_inochi_capture` 核对文件与跳帧。
+检查网格、处理异常或验收交付时读[修复方法和回放记录格式](references/inochi-review.md)。用 `workbench_audit_inochi_rig`（或 `dezirobroso rig-audit -sdk -timeline FILE MODEL.inp`）检查 INP（含三角形翻折、物理夹紧卡顿 `FAIL_PHYSICS_CLAMP_PLATEAU`、后发层间剪切 `FAIL_HAIR_LAYER_SHEAR`、发夹式弯肘 `FAIL_HAIRPIN_ELBOW_OVERLAP`、肩部大幅错位 `FAIL_SHOULDER_DETACH_SHIFT`、布料袖硬拆关节/袖口脱节 `FAIL_SLEEVE_JOINT_SPLIT` / `FAIL_CUFF_PARENT_MISMATCH` / `FAIL_CUFF_BEHIND_HAND_SWAP`、道具与承载臂被前发遮挡 `FAIL_PROP_OCCLUDED_BY_HAIR` / `FAIL_LIMB_OCCLUDED_BY_HAIR` 以及转头耳朵无透视压缩 `FAIL_EAR_YAW_NO_FORESHORTEN`）；有换图/手势差分过渡时用 `workbench_transition_audit`（或 `dezirobroso transition-audit -timeline FILE -width 1024 -height 1536 -zoom 1.0 -crop x,y,w,h -out DIR MODEL.inp`）审计帧间跳变峰 `pop_ratio`、双影边缘膨胀 `peak_edge_inflation`、最小透明度 `min_alpha_ratio` 并肉眼复核 8 帧 `transition-strip.png`。有回放记录时用 `workbench_check_inochi_capture` 核对文件与跳帧。
 
 - 固定输入、取景和分辨率，从实际播放器获取透明帧。用同一段动作对照旧版和新版。检查静止、左右转头、眨眼、说话、衣物运动和回正，覆盖中间帧与组合动作。
 - 原尺寸对照眼唇边缘，叠加转头、半闭眼与闭眼检查虹膜和睫毛残线。站姿还要用全身镜头核对领口、胸衣、腿脚和裙摆，关闭独立风力后检查急停回摆与腰部连接。
