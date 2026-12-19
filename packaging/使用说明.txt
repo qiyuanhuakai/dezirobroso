@@ -1,4 +1,4 @@
-Dezirobroso v0.4.10 | Windows x64
+Dezirobroso v0.4.11 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -51,8 +51,9 @@ Agent Skill
 按需把安装目录 skills 下的以下文件夹分别复制到 %USERPROFILE%\.codex\skills，
 保留各自的子目录。重启 Codex 后使用对应入口。
 dezirobroso            $dezirobroso            分层绘画、参考临摹、ORA
-dezirobroso-replay     $dezirobroso-replay     可回放绘画、2.5D 拆层爆炸与过程视频
-dezirobroso-soundtrack $dezirobroso-soundtrack 按时间线合成确定性配乐、混入外部音轨
+dezirobroso-replay     $dezirobroso-replay     可回放绘画、2.5D 拆层爆炸与过程母带
+dezirobroso-edit       $dezirobroso-edit       绘画过程导演剪辑、MyGo 动态包装与 GoCut 总装
+dezirobroso-soundtrack $dezirobroso-soundtrack 程序化拟音/配乐、纯音乐双轨混合与混流
 dezirobroso-pixel      $dezirobroso-pixel      像素画、Aseprite、动画分镜与动作体检
 dezirobroso-inochi     $dezirobroso-inochi     Inochi2D 绑定、直播回放和验收
 dezirobroso-pet        $dezirobroso-pet        桌宠制作、动作调校与演示视频

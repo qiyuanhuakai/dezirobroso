@@ -228,14 +228,27 @@ func TestReplayTimelineHistoryFrameExplodeAndSoundtrack(t *testing.T) {
 	if !fileExists(asStr(sketch["file"])) {
 		t.Fatalf("sketch wav missing")
 	}
+	foley := mustCall(t, srv, "workbench_soundtrack", map[string]any{
+		"action": "synth", "timeline": timed["path"], "style": "foley", "seed": 19, "brush": true,
+	})
+	if !fileExists(asStr(foley["file"])) {
+		t.Fatalf("foley wav missing")
+	}
 
-	// 6. Optional FFmpeg MP4 export & mux when ffmpeg is on PATH
+	// 6. Optional FFmpeg MP4 export, hybrid mix & mux when ffmpeg is on PATH
 	if _, err := exec.LookPath("ffmpeg"); err == nil {
+		mixed := mustCall(t, srv, "workbench_soundtrack", map[string]any{
+			"action": "mix", "bgm": sketch["file"], "overlay": foley["file"],
+			"bgm_gain": 0.75, "overlay_gain": 1.0, "duck": 0.35, "fade_in": "150ms", "fade_out": "250ms", "normalize": true,
+		})
+		if !fileExists(asStr(mixed["file"])) {
+			t.Fatalf("soundtrack mix failed: %v", mixed)
+		}
 		vid := mustCall(t, srv, "workbench_replay_export", map[string]any{
 			"project": project, "timeline": timed["path"], "duration": "1500ms", "fps": 12,
-			"resolution": "native", "matte": "#fffcf3", "crf": 24, "music": wavPath, "music_gain": 0.9,
+			"resolution": "native", "matte": "#fffcf3", "crf": 24, "music": mixed["file"], "music_gain": 0.9,
 		})
-		if !fileExists(asStr(vid["file"])) || vid["music"] != wavPath {
+		if !fileExists(asStr(vid["file"])) || vid["music"] != mixed["file"] {
 			t.Fatalf("replay export failed: %v", vid)
 		}
 		muxed := mustCall(t, srv, "workbench_soundtrack", map[string]any{

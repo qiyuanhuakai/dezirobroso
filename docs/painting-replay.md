@@ -75,20 +75,28 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
   -overwrite -out replay-motion.mp4 PROJECT
 ```
 
-## 配乐（`painting-soundtrack`）
+## 配乐与导演剪辑（`painting-soundtrack` + `$dezirobroso-edit`）
 
-给导出的回放视频配上与时间线同步的音乐：
+给导出的回放视频配上与时间线同步的声音，支持**程序化无调性拟音轨（`foley`）叠加外部纯音乐（`mix`）**以及独立纯合成（`ambient`/`sketch`）：
 
 ```powershell
-# 按阶段与拆层节点合成确定性配乐（纯 Go 合成，无外部素材）
+# 1. 推荐：合成无调性物理拟音/拆层冲击轨，并与外部纯音乐双轨叠加（支持偏移对点、侧链闪避与 -14 LUFS 标准化）
+dezirobroso painting-soundtrack synth -timeline timeline.json -style foley -out foley.wav -overwrite
+dezirobroso painting-soundtrack mix -bgm piano-bgm.mp3 -overlay foley.wav `
+  -bgm-gain 0.78 -overlay-gain 1.0 -bgm-offset 14.5s -bgm-loop -duck 0.35 `
+  -fade-in 400ms -fade-out 2s -normalize -target-lufs -14 -out hybrid.wav -overwrite
+
+# 2. 或按阶段与拆层节点合成独立确定性配乐（纯 Go 合成，无外部素材）
 dezirobroso painting-soundtrack synth -timeline timeline.json -out music.wav -overwrite
 
-# 导出时直接混入，或事后用 mux 混入任意音轨
-dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 -music music.wav -out showcase.mp4 PROJECT
-dezirobroso painting-soundtrack mux -video showcase.mp4 -audio my-track.mp3 -out showcase-music.mp4 -fade-out 2s -overwrite
+# 3. 导出时直接混入，或事后用 mux 混入任意音轨
+dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 -music hybrid.wav -out showcase.mp4 PROJECT
+dezirobroso painting-soundtrack mux -video showcase.mp4 -audio hybrid.wav -out showcase-music.mp4 -fade-out 2s -overwrite
 ```
 
-配乐结构：每个绘画阶段一个和弦（pad 渐强 + 起始钟音 + 稀疏琶音），`reveal` 回到主和弦，`explode_start` 上行 riser，`explode_peak` 宽和弦冲击，`explode_reassemble` 下行五声音阶；每一笔还会叠加极轻的笔触噪声（`-brush`，默认增益 0.06 并做了低通，基本不抢音乐）。默认音色偏安静：`-gain 0.55`、`-tempo 56`，实测 `mean_volume` 约 −21 dB。可用 `-style ambient|sketch`、`-key`、`-minor`、`-seed`、`-gain`、`-brush-gain`、`-tempo` 调整；同一时间线 + 同一种子必得同一条配乐。MCP 中可直接调用 `workbench_soundtrack(action="synth"|"mux", ...)` 或 `workbench_replay_export(..., music=..., music_gain=...)`。完整用法与验收清单见 [`$dezirobroso-soundtrack`](../skills/dezirobroso-soundtrack/SKILL.md)。
+- **`foley` 风格（专为叠加纯音乐设计）**：不含任何冲突和弦或旋律，按绘画阶段区分物理质感（线稿铅笔沙沙声、铺色水彩暖扫、高光点彩微亮）、阶段柔纸翻页、`reveal` 空气绽放，以及 `explode_start` 气浪上扬、`explode_peak` 次低音冲击与 `explode_reassemble` 磁吸锁定音；配合 `mix` 子命令或 GoCut 多轨混音即可兼得真实纯音乐的情绪张力与毫秒级笔触/拆层触感。
+- **`ambient` / `sketch` 风格**：每个绘画阶段一个和弦（pad 渐强 + 起始钟音 + 稀疏琶音），`reveal` 回到主和弦，`explode_start` 上行 riser，`explode_peak` 宽和弦冲击，`explode_reassemble` 下行五声音阶；每一笔叠加极轻笔触噪声（`-brush`）。同一时间线 + 同一种子必得同一条配乐。
+- MCP 中可直接调用 `workbench_soundtrack(action="synth"|"mix"|"mux", ...)` 或 `workbench_replay_export(..., music=..., music_gain=...)`。完整配乐参数与验收清单见 [`$dezirobroso-soundtrack`](../skills/dezirobroso-soundtrack/SKILL.md)；若需将过程母带升级为带黄金 3 秒 Hook、色卡过场、线稿↔完稿划像、关键帧推拉特写与多平台导出的完整成片，请接入 [`$dezirobroso-edit`](../skills/dezirobroso-edit/SKILL.md)（MyGo Render + GoCut 工作流）。
 
 ## 手动配置步骤时长与压缩不显眼步骤
 
@@ -136,8 +144,8 @@ dezirobroso painting-timeline generate -mode composed -duration 50s -auto-compre
   - `workbench_replay_timeline`：生成时间线与可选 Cue 表（支持 `mode="composed"|"revision"|"history"`、`raw_history=True` 读取原始历史日志，以及 `phase_durations`、`phase_merges`、`auto_compress`、`cursor`、`include_variants`、`explode` 等参数）。
   - `workbench_replay_frame`：按 `progress` 或 `at` 渲染单帧 PNG（支持 `resolution` 宽屏拆层检查）。
   - `workbench_replay_export`：导出 MP4 视频（支持 `music`、`music_gain` 导出时直接混入配乐）。
-  - `workbench_soundtrack`：按时间线合成确定性配乐 WAV（`action="synth"`）或把音频混入已有 MP4（`action="mux"`）。
-- **Agent Skill**：制作完整过程展示视频与规避常见美术/工程问题，使用 [`$dezirobroso-replay`](../skills/dezirobroso-replay/SKILL.md)。
+  - `workbench_soundtrack`：按时间线合成确定性配乐或无调性拟音 WAV（`action="synth"`，`style="ambient"|"sketch"|"foley"`）、将外部纯音乐与程序化音轨双轨叠加（`action="mix"`），或把音频混入已有 MP4（`action="mux"`）。
+- **Agent Skill**：制作过程母带与 2.5D 拆层使用 [`$dezirobroso-replay`](../skills/dezirobroso-replay/SKILL.md)；混合配乐使用 [`$dezirobroso-soundtrack`](../skills/dezirobroso-soundtrack/SKILL.md)；结合 MyGo Render 与 GoCut 做导演剪辑、动态包装与双画幅发布使用 [`$dezirobroso-edit`](../skills/dezirobroso-edit/SKILL.md)。
 
 ## 开发与创作中总结的典型问题
 

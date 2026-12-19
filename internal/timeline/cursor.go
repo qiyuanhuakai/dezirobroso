@@ -123,6 +123,15 @@ func (e *PlaybackEngine) tipForEventAt(ev TimelineEvent, timeMS int64, overrideP
 	return tip, defaultRGB
 }
 
+func (e *PlaybackEngine) inCanvas(x, y float64) bool {
+	if math.IsNaN(x) || math.IsNaN(y) || math.IsInf(x, 0) || math.IsInf(y, 0) {
+		return false
+	}
+	w := float64(e.finalRev.Width)
+	h := float64(e.finalRev.Height)
+	return x >= 0 && x <= w && y >= 0 && y <= h
+}
+
 func isSoftWashStage(stageID string) bool {
 	switch stageID {
 	case "base_fills", "shadows", "highlights":
@@ -148,6 +157,8 @@ func (e *PlaybackEngine) evaluateCursor(timeMS int64) cursorEval {
 	var firstDrawStart int64 = math.MaxInt64
 	var lastDrawEnd int64 = -1
 	activeIdx := -1
+	var activeTip pilot.StrokeTip
+	var activeRGB [3]uint8
 	prevCompletedIdx := -1
 	nextUpcomingIdx := -1
 
@@ -162,10 +173,15 @@ func (e *PlaybackEngine) evaluateCursor(timeMS int64) cursorEval {
 			lastDrawEnd = ev.EndMS
 		}
 		if ev.StartMS <= timeMS && timeMS < ev.EndMS {
-			// Pick the most recently started active event (tie-break by later event order)
-			// so the cursor tracks one coherent stroke without teleporting between overlaps.
+			// Pick the most recently started active event whose active tip is inside the canvas
+			// so off-canvas bleed segments never lure the brush into the widescreen matte margin.
 			if activeIdx < 0 || ev.StartMS >= e.tl.Events[activeIdx].StartMS {
-				activeIdx = i
+				tip, rgb := e.tipForEventAt(ev, timeMS, nil)
+				if tip.Valid && e.inCanvas(tip.X, tip.Y) {
+					activeIdx = i
+					activeTip = tip
+					activeRGB = rgb
+				}
 			}
 		} else if ev.EndMS <= timeMS {
 			if prevCompletedIdx < 0 || ev.EndMS >= e.tl.Events[prevCompletedIdx].EndMS {
@@ -201,17 +217,17 @@ func (e *PlaybackEngine) evaluateCursor(timeMS int64) cursorEval {
 		return cursorEval{}
 	}
 
-	// Case 1: Active drawing stroke.
+	// Case 1: Active drawing stroke (guaranteed in-canvas).
 	if activeIdx >= 0 {
 		ev := e.tl.Events[activeIdx]
-		curTip, rgb := e.tipForEventAt(ev, timeMS, nil)
-		if !curTip.Valid {
+		curTip, rgb := activeTip, activeRGB
+		if !curTip.Valid || !e.inCanvas(curTip.X, curTip.Y) {
 			return cursorEval{}
 		}
 		x, y := curTip.X, curTip.Y
 		lift := 0.0
 
-		// Smooth pen-lift hop over the first ~85ms when jumping > 20px from the previous stroke.
+		// Smooth pen-lift hop over the first ~35ms when jumping > 40px from the previous on-canvas stroke.
 		if elapsedIn := timeMS - ev.StartMS; elapsedIn >= 0 && elapsedIn < cursorHopMS {
 			prevIdx := -1
 			for j := activeIdx - 1; j >= 0; j-- {
@@ -229,7 +245,7 @@ func (e *PlaybackEngine) evaluateCursor(timeMS int64) cursorEval {
 				} else {
 					prevTip, _ = e.tipForEventAt(prevEv, ev.StartMS, nil)
 				}
-				if prevTip.Valid && math.Hypot(curTip.X-prevTip.X, curTip.Y-prevTip.Y) > cursorHopMinDist {
+				if prevTip.Valid && e.inCanvas(prevTip.X, prevTip.Y) && math.Hypot(curTip.X-prevTip.X, curTip.Y-prevTip.Y) > cursorHopMinDist {
 					ht := float64(elapsedIn) / float64(cursorHopMS)
 					s := easeInOutCubic(ht)
 					x = prevTip.X + (curTip.X-prevTip.X)*s
@@ -247,7 +263,7 @@ func (e *PlaybackEngine) evaluateCursor(timeMS int64) cursorEval {
 				for s := range cursorTrailSteps {
 					st := tStart + int64(float64(timeMS-tStart)*float64(s)/float64(cursorTrailSteps))
 					tp, _ := e.tipForEventAt(ev, st, nil)
-					if tp.Valid {
+					if tp.Valid && e.inCanvas(tp.X, tp.Y) {
 						trail = append(trail, cursorPoint{x: tp.X, y: tp.Y})
 					}
 				}
@@ -275,16 +291,18 @@ func (e *PlaybackEngine) evaluateCursor(timeMS int64) cursorEval {
 		one, zero := 1.0, 0.0
 		p0, rgb0 := e.tipForEventAt(prevEv, prevEv.EndMS, &one)
 		p1, rgb1 := e.tipForEventAt(nextEv, nextEv.StartMS, &zero)
-		if !p0.Valid && !p1.Valid {
+		p0OK := p0.Valid && e.inCanvas(p0.X, p0.Y)
+		p1OK := p1.Valid && e.inCanvas(p1.X, p1.Y)
+		if !p0OK && !p1OK {
 			return cursorEval{}
 		}
-		if !p0.Valid {
+		if !p0OK {
 			p0, rgb0 = p1, rgb1
 		}
-		if !p1.Valid {
+		if !p1OK {
 			p1, rgb1 = p0, rgb0
 		}
-		gap := max(int64(1), nextEv.StartMS-prevEv.StartMS)
+		gap := max(int64(1), nextEv.StartMS-prevEv.EndMS)
 		gt := clampFloat(float64(timeMS-prevEv.EndMS)/float64(gap), 0, 1)
 		s := easeInOutCubic(gt)
 		lift := math.Sin(math.Pi * gt)
@@ -310,7 +328,7 @@ func (e *PlaybackEngine) evaluateCursor(timeMS int64) cursorEval {
 		prevEv := e.tl.Events[prevCompletedIdx]
 		one := 1.0
 		p0, rgb0 := e.tipForEventAt(prevEv, prevEv.EndMS, &one)
-		if !p0.Valid {
+		if !p0.Valid || !e.inCanvas(p0.X, p0.Y) {
 			return cursorEval{}
 		}
 		fadeDur := max(int64(1), min(cursorFadeOutMS, paintEnd-lastDrawEnd))
@@ -330,7 +348,9 @@ func (e *PlaybackEngine) evaluateCursor(timeMS int64) cursorEval {
 	return cursorEval{}
 }
 
-// overlayPaintingCursor draws the live brush/pen/ring cursor onto dst when active at timeMS.
+// overlayPaintingCursor draws the live brush/pen/ring cursor onto dst when active at timeMS,
+// strictly clipped to the rendered artwork canvas rectangle so neither trails nor the brush
+// ever draw outside the painting into widescreen matte margins.
 // For native canvas renders, pass fitScale=float64(e.scale), offX=0, offY=0.
 // For fitted viewport renders, pass the exact viewport fit transform.
 func (e *PlaybackEngine) overlayPaintingCursor(dst *image.NRGBA, timeMS int64, fitScale, offX, offY float64) {
@@ -338,13 +358,22 @@ func (e *PlaybackEngine) overlayPaintingCursor(dst *image.NRGBA, timeMS int64, f
 	if !ev.visible || ev.alpha <= 0.002 {
 		return
 	}
-	drawPaintingCursor(dst, ev, e.tl.Cursor, fitScale, offX, offY)
+	clip := image.Rect(
+		int(math.Floor(offX)),
+		int(math.Floor(offY)),
+		int(math.Ceil(offX+float64(e.finalRev.Width)*fitScale)),
+		int(math.Ceil(offY+float64(e.finalRev.Height)*fitScale)),
+	).Intersect(dst.Bounds())
+	if clip.Empty() {
+		return
+	}
+	drawPaintingCursor(dst, clip, ev, e.tl.Cursor, fitScale, offX, offY)
 }
 
-func drawPaintingCursor(dst *image.NRGBA, ev cursorEval, cfg *CursorConfig, fitScale, offX, offY float64) {
+func drawPaintingCursor(dst *image.NRGBA, clip image.Rectangle, ev cursorEval, cfg *CursorConfig, fitScale, offX, offY float64) {
 	b := dst.Bounds()
 	w, h := b.Dx(), b.Dy()
-	if w <= 0 || h <= 0 {
+	if w <= 0 || h <= 0 || clip.Empty() {
 		return
 	}
 
@@ -360,7 +389,7 @@ func drawPaintingCursor(dst *image.NRGBA, ev cursorEval, cfg *CursorConfig, fitS
 
 	// 1. Optional subtle fading pigment motion ribbon behind the moving tip.
 	if len(ev.trail) >= 2 && cfg.ShouldShowTrail() {
-		drawCursorTrail(dst, ev.trail, fitScale, offX, offY, uiScale, alpha, pR, pG, pB)
+		drawCursorTrail(dst, clip, ev.trail, fitScale, offX, offY, uiScale, alpha, pR, pG, pB)
 	}
 
 	// 2. Contact halo at the exact active tip pixel (tipX, tipY).
@@ -370,24 +399,22 @@ func drawPaintingCursor(dst *image.NRGBA, ev cursorEval, cfg *CursorConfig, fitS
 	}
 	haloStrength := float32((0.20 - 0.12*lift)) * alpha
 	if haloStrength > 0.004 {
-		drawSoftDisc(dst, tipX, tipY, haloR, pR, pG, pB, haloStrength)
+		drawSoftDisc(dst, clip, tipX, tipY, haloR, pR, pG, pB, haloStrength)
 	}
 
 	switch cfg.ResolvedStyle() {
 	case CursorStyleRing:
 		ringR := max(8.5*uiScale, min(ev.radius*fitScale, 30.0*uiScale))
-		drawRingCursorSSAA(dst, tipX, tipY, ringR, uiScale, alpha, lift, pR, pG, pB)
+		drawRingCursorSSAA(dst, clip, tipX, tipY, ringR, uiScale, alpha, lift, pR, pG, pB)
 	case CursorStylePen:
-		drawStylusCursorSSAA(dst, tipX, tipY, uiScale, alpha, lift, pR, pG, pB, true)
+		drawStylusCursorSSAA(dst, clip, tipX, tipY, uiScale, alpha, lift, pR, pG, pB, true)
 	default: // CursorStyleBrush
-		drawStylusCursorSSAA(dst, tipX, tipY, uiScale, alpha, lift, pR, pG, pB, false)
+		drawStylusCursorSSAA(dst, clip, tipX, tipY, uiScale, alpha, lift, pR, pG, pB, false)
 	}
 }
 
-func drawCursorTrail(dst *image.NRGBA, trail []cursorPoint, fitScale, offX, offY, uiScale float64, alpha, pR, pG, pB float32) {
+func drawCursorTrail(dst *image.NRGBA, clip image.Rectangle, trail []cursorPoint, fitScale, offX, offY, uiScale float64, alpha, pR, pG, pB float32) {
 	n := len(trail)
-	b := dst.Bounds()
-	w, h := b.Dx(), b.Dy()
 	maxWidth := 3.2 * uiScale
 
 	for i := 1; i < n; i++ {
@@ -406,10 +433,10 @@ func drawCursorTrail(dst *image.NRGBA, trail []cursorPoint, fitScale, offX, offY
 			continue
 		}
 		pad := int(math.Ceil(rad)) + 2
-		minX := max(0, int(math.Floor(min(x0, x1)))-pad)
-		maxX := min(w, int(math.Ceil(max(x0, x1)))+pad)
-		minY := max(0, int(math.Floor(min(y0, y1)))-pad)
-		maxY := min(h, int(math.Ceil(max(y0, y1)))+pad)
+		minX := max(clip.Min.X, int(math.Floor(min(x0, x1)))-pad)
+		maxX := min(clip.Max.X, int(math.Ceil(max(x0, x1)))+pad)
+		minY := max(clip.Min.Y, int(math.Floor(min(y0, y1)))-pad)
+		maxY := min(clip.Max.Y, int(math.Ceil(max(y0, y1)))+pad)
 		dx, dy := x1-x0, y1-y0
 		invLen2 := 1.0 / (dx*dx + dy*dy)
 		for y := minY; y < maxY; y++ {
@@ -431,14 +458,12 @@ func drawCursorTrail(dst *image.NRGBA, trail []cursorPoint, fitScale, offX, offY
 	}
 }
 
-func drawSoftDisc(dst *image.NRGBA, cx, cy, r float64, cr, cg, cb, maxAlpha float32) {
-	b := dst.Bounds()
-	w, h := b.Dx(), b.Dy()
+func drawSoftDisc(dst *image.NRGBA, clip image.Rectangle, cx, cy, r float64, cr, cg, cb, maxAlpha float32) {
 	pad := int(math.Ceil(r)) + 1
-	minX := max(0, int(math.Floor(cx))-pad)
-	maxX := min(w, int(math.Ceil(cx))+pad)
-	minY := max(0, int(math.Floor(cy))-pad)
-	maxY := min(h, int(math.Ceil(cy))+pad)
+	minX := max(clip.Min.X, int(math.Floor(cx))-pad)
+	maxX := min(clip.Max.X, int(math.Ceil(cx))+pad)
+	minY := max(clip.Min.Y, int(math.Floor(cy))-pad)
+	maxY := min(clip.Max.Y, int(math.Ceil(cy))+pad)
 	if minX >= maxX || minY >= maxY {
 		return
 	}
@@ -509,16 +534,14 @@ func blendPremulOverNRGBA(dst *image.NRGBA, x, y int, pr, pg, pb, pa float32) {
 }
 
 // drawRingCursorSSAA renders a 4x4 supersampled (16x MSAA) tablet brush reticle + active pigment dot.
-func drawRingCursorSSAA(dst *image.NRGBA, tipX, tipY, radius, uiScale float64, alpha float32, lift float64, pR, pG, pB float32) {
-	b := dst.Bounds()
-	w, h := b.Dx(), b.Dy()
+func drawRingCursorSSAA(dst *image.NRGBA, clip image.Rectangle, tipX, tipY, radius, uiScale float64, alpha float32, lift float64, pR, pG, pB float32) {
 	r := radius * (1.0 + 0.14*lift)
 	tickLen := 4.0 * uiScale
 	pad := int(math.Ceil(r+tickLen)) + 4
-	minX := max(0, int(math.Floor(tipX))-pad)
-	maxX := min(w, int(math.Ceil(tipX))+pad)
-	minY := max(0, int(math.Floor(tipY))-pad)
-	maxY := min(h, int(math.Ceil(tipY))+pad)
+	minX := max(clip.Min.X, int(math.Floor(tipX))-pad)
+	maxX := min(clip.Max.X, int(math.Ceil(tipX))+pad)
+	minY := max(clip.Min.Y, int(math.Floor(tipY))-pad)
+	maxY := min(clip.Max.Y, int(math.Ceil(tipY))+pad)
 	if minX >= maxX || minY >= maxY {
 		return
 	}
@@ -578,10 +601,7 @@ func drawRingCursorSSAA(dst *image.NRGBA, tipX, tipY, radius, uiScale float64, a
 // drawStylusCursorSSAA renders a 4x4 supersampled (16x MSAA) studio-grade artist sable brush
 // (penMode=false) or precision steel fountain/drafting pen nib (penMode=true) angled ~38° upper-right
 // so its needle-sharp tip touches the exact active drawing pixel (tipX, tipY).
-func drawStylusCursorSSAA(dst *image.NRGBA, tipX, tipY, uiScale float64, alpha float32, lift float64, pR, pG, pB float32, penMode bool) {
-	b := dst.Bounds()
-	w, h := b.Dx(), b.Dy()
-
+func drawStylusCursorSSAA(dst *image.NRGBA, clip image.Rectangle, tipX, tipY, uiScale float64, alpha float32, lift float64, pR, pG, pB float32, penMode bool) {
 	// Unit vector along barrel pointing up-right (~38° clockwise from vertical).
 	const angle = -52.0 * math.Pi / 180.0
 	ax := math.Cos(angle) // +0.616
@@ -597,14 +617,14 @@ func drawStylusCursorSSAA(dst *image.NRGBA, tipX, tipY, uiScale float64, alpha f
 	liftShiftX := (3.2 + 5.2*lift) * uiScale
 	liftShiftY := (5.2 + 6.8*lift) * uiScale
 
-	// Tight bounding box covering brush + soft drop shadow + contrast rim.
+	// Tight bounding box covering brush + soft drop shadow + contrast rim, strictly clipped to canvas.
 	endX := tipX + ax*totalLen
 	endY := tipY + ay*totalLen
 	pad := int(math.Ceil(maxHalfW + 13.0*uiScale))
-	minX := max(0, int(math.Floor(min(tipX, endX)))-pad)
-	maxX := min(w, int(math.Ceil(max(tipX, endX)+liftShiftX))+pad)
-	minY := max(0, int(math.Floor(min(tipY, endY)))-pad)
-	maxY := min(h, int(math.Ceil(max(tipY, endY)+liftShiftY))+pad)
+	minX := max(clip.Min.X, int(math.Floor(min(tipX, endX)))-pad)
+	maxX := min(clip.Max.X, int(math.Ceil(max(tipX, endX)+liftShiftX))+pad)
+	minY := max(clip.Min.Y, int(math.Floor(min(tipY, endY)))-pad)
+	maxY := min(clip.Max.Y, int(math.Ceil(max(tipY, endY)+liftShiftY))+pad)
 	if minX >= maxX || minY >= maxY {
 		return
 	}

@@ -1549,40 +1549,55 @@ func clampFloat(v, lo, hi float64) float64 {
 }
 
 func orderPhaseItems(phase string, items []scheduledItem) []scheduledItem {
-	// First sort by semantic artistic priority, then layer grouping, then document order.
+	if len(items) <= 1 {
+		return slices.Clone(items)
+	}
+	// Keep each semantic layer cohesive (visited once per phase instead of ping-ponging
+	// back and forth across unrelated layers when sibling marks match different keywords).
+	layerPrio := make(map[string]int, 32)
+	for _, it := range items {
+		p := semanticPriority(phase, it)
+		if cur, ok := layerPrio[it.layerID]; !ok || p < cur {
+			layerPrio[it.layerID] = p
+		}
+	}
+
+	// Sort by cohesive layer priority -> layer stack order -> within-layer semantic priority -> mark order.
 	sorted := slices.Clone(items)
 	slices.SortStableFunc(sorted, func(a, b scheduledItem) int {
-		pa := semanticPriority(phase, a)
-		pb := semanticPriority(phase, b)
-		if pa != pb {
-			return pa - pb
+		if a.layerID != b.layerID {
+			if la, lb := layerPrio[a.layerID], layerPrio[b.layerID]; la != lb {
+				return la - lb
+			}
+			if a.layerIdx != b.layerIdx {
+				return a.layerIdx - b.layerIdx
+			}
+			return strings.Compare(a.layerID, b.layerID)
 		}
-		if a.layerIdx != b.layerIdx {
-			return a.layerIdx - b.layerIdx
+		if pa, pb := semanticPriority(phase, a), semanticPriority(phase, b); pa != pb {
+			return pa - pb
 		}
 		return a.markIdx - b.markIdx
 	})
 
-	// For lineart & structure phases, chain strokes within each (semanticPriority, layerID) group
-	// using primary-first + nearest-neighbor spatial flow so the pen glides smoothly across adjacent strokes.
-	if phase != "structure" && phase != "lineart" {
-		return sorted
-	}
-
+	// Chain strokes within each contiguous (layerID, semanticPriority) group using spatial flow
+	// so the brush glides naturally across adjacent strokes instead of teleporting across the canvas.
 	out := make([]scheduledItem, 0, len(sorted))
 	i := 0
 	for i < len(sorted) {
 		p := semanticPriority(phase, sorted[i])
 		lID := sorted[i].layerID
 		j := i + 1
-		for j < len(sorted) && semanticPriority(phase, sorted[j]) == p && sorted[j].layerID == lID {
+		for j < len(sorted) && sorted[j].layerID == lID && semanticPriority(phase, sorted[j]) == p {
 			j++
 		}
 		group := sorted[i:j]
 		if len(group) <= 2 {
 			out = append(out, group...)
-		} else {
+		} else if phase == "structure" || phase == "lineart" {
 			out = append(out, chainPenFlow(group)...)
+		} else {
+			out = append(out, nearestNeighborChain(group, nil)...)
 		}
 		i = j
 	}
@@ -1759,7 +1774,7 @@ func semanticPriority(phase string, item scheduledItem) int {
 		if hasWord(combToks, "hand", "wrist", "finger", "palm", "arm") {
 			return 48
 		}
-		if hasWord(combToks, "leg", "thigh", "knee", "ankle", "calf", "body") {
+		if hasWord(combToks, "leg", "thigh", "knee", "ankle", "body") || (hasWord(combToks, "calf") && !containsAny(combined, "幼鲸", "鲸")) {
 			return 50
 		}
 		if hasWord(combToks, "hair") {
@@ -1789,7 +1804,7 @@ func semanticPriority(phase string, item scheduledItem) int {
 			!isGarmentLayerSemantic(combToks, idToks, combined) {
 			return 20
 		}
-		if hasWord(combToks, "hand", "wrist", "finger", "palm", "leg", "thigh", "knee", "ankle", "calf") &&
+		if (hasWord(combToks, "hand", "wrist", "finger", "palm", "leg", "thigh", "knee", "ankle") || (hasWord(combToks, "calf") && !containsAny(combined, "幼鲸", "鲸"))) &&
 			!isGarmentLayerSemantic(combToks, idToks, combined) {
 			return 24
 		}
@@ -1838,7 +1853,7 @@ func semanticPriority(phase string, item scheduledItem) int {
 			!isGarmentLayerSemantic(combToks, idToks, combined) {
 			return 12
 		}
-		if hasWord(combToks, "hand", "wrist", "finger", "palm", "leg", "thigh", "knee", "ankle", "calf") &&
+		if (hasWord(combToks, "hand", "wrist", "finger", "palm", "leg", "thigh", "knee", "ankle") || (hasWord(combToks, "calf") && !containsAny(combined, "幼鲸", "鲸"))) &&
 			!isGarmentLayerSemantic(combToks, idToks, combined) {
 			return 16
 		}

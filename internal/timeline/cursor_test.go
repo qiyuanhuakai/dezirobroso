@@ -311,3 +311,92 @@ func TestIncludeVariantsStageSwappingExplodeAndZeroDiff(t *testing.T) {
 	}
 	mustEqualImages(t, "variants+cursor+explode t=1.0 0-diff", atFinal, wantFull)
 }
+
+func TestCursorStaysStrictlyInsideCanvasViewport(t *testing.T) {
+	plan := pilot.Plan{
+		Format: pilot.PlanFormat,
+		Canvas: [2]int{256, 256},
+		Brief:  pilot.Brief{Title: "cursor-bounds-test", Prompt: "Verify cursor never draws into widescreen matte outside the canvas"},
+		Layers: []pilot.Layer{
+			{
+				ID: "bleed", Name: "满出血笔触",
+				Marks: []pilot.Mark{
+					// Crosses from outside left (-80) to outside right (+340)
+					{ID: "bleed-line", Stage: pilot.Lineart, Path: "M -80 128 L 340 128", Color: "#2b5278", Stroke: 4.0},
+					// Entirely outside the right border of the 256x256 canvas
+					{ID: "off-canvas", Stage: pilot.Lineart, Path: "M 280 100 L 340 140", Color: "#c93333", Stroke: 4.0},
+					// Near the right border so the angled brush handle would extend past x=256 if unclipped
+					{ID: "edge-line", Stage: pilot.Lineart, Path: "M 248 40 L 254 220", Color: "#2b5278", Stroke: 3.0},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pilot.ReadPlan(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("ReadPlan: %v", err)
+	}
+	rev := p.Revisions[0]
+	proj := &ProjectData{Revisions: p.Revisions, ByID: map[string]pilot.Revision{rev.ID: rev}}
+	tl := Timeline{
+		Format:          Format,
+		Mode:            ModeComposed,
+		SourceRevision:  rev.ID,
+		Canvas:          [2]int{256, 256},
+		TotalDurationMS: 3000,
+		HoldFinalMS:     300,
+		Cursor:          &CursorConfig{Enabled: true, Style: CursorStyleBrush, Scale: 1.2},
+		Stages:          []TimelineStage{{ID: "lineart", Label: "线稿", StartMS: 0, EndMS: 2700}},
+		Events: []TimelineEvent{
+			{ID: "e1", Kind: EventMarkDraw, StageID: "lineart", LayerID: "bleed", MarkID: "bleed-line", StartMS: 0, EndMS: 1000},
+			{ID: "e2", Kind: EventMarkDraw, StageID: "lineart", LayerID: "bleed", MarkID: "off-canvas", StartMS: 1000, EndMS: 1800},
+			{ID: "e3", Kind: EventMarkDraw, StageID: "lineart", LayerID: "bleed", MarkID: "edge-line", StartMS: 1800, EndMS: 2600},
+		},
+	}
+	eng, err := NewPlaybackEngine(proj, tl, PlaybackOptions{Scale: 1})
+	if err != nil {
+		t.Fatalf("NewPlaybackEngine: %v", err)
+	}
+	matte := color.NRGBA{R: 0xf7, G: 0xf2, B: 0xe6, A: 255}
+	const outW, outH = 1280, 720
+	// Fitted 256x256 inside 1280x720 occupies x in [280, 1000).
+	canvasMinX, canvasMaxX := 280, 1000
+
+	// During the left bleed segment (t=50ms -> x < 0, no prior stroke), cursor must not be visible.
+	if ev := eng.evaluateCursor(50); ev.visible {
+		t.Fatalf("expected cursor hidden during left bleed segment, got %+v", ev)
+	}
+	// Sample across all three events and assert:
+	// 1. Any visible cursor tip & trail point stays strictly inside [0, 256] x [0, 256].
+	// 2. ZERO matte pixels outside [canvasMinX, canvasMaxX) are modified.
+	for _, ts := range []int64{50, 250, 500, 950, 1400, 2000, 2300} {
+		if ev := eng.evaluateCursor(ts); ev.visible {
+			if ev.x < 0 || ev.x > 256 || ev.y < 0 || ev.y > 256 {
+				t.Fatalf("at t=%dms, cursor tip (%v,%v) is outside canvas [0,256]", ts, ev.x, ev.y)
+			}
+			for _, pt := range ev.trail {
+				if pt.x < 0 || pt.x > 256 || pt.y < 0 || pt.y > 256 {
+					t.Fatalf("at t=%dms, cursor trail point (%v,%v) is outside canvas [0,256]", ts, pt.x, pt.y)
+				}
+			}
+		}
+		vp, _, err := eng.RenderViewportAt(t.Context(), ts, outW, outH, matte)
+		if err != nil {
+			t.Fatalf("RenderViewportAt(%d): %v", ts, err)
+		}
+		for y := 0; y < outH; y++ {
+			for x := 0; x < outW; x++ {
+				if x >= canvasMinX && x < canvasMaxX {
+					continue
+				}
+				c := vp.NRGBAAt(x, y)
+				if c != matte {
+					t.Fatalf("at t=%dms, cursor bled outside canvas into matte at (%d,%d): got %+v, want %+v", ts, x, y, c, matte)
+				}
+			}
+		}
+	}
+}

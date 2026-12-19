@@ -26,6 +26,7 @@ type Section struct {
 type Stroke struct {
 	StartMS int64
 	EndMS   int64
+	Stage   string  // timeline stage ID (e.g. guides, lineart, base_fills, shadows, highlights)
 	Weight  float64 // 0..1 loudness hint derived from stroke duration
 }
 
@@ -60,10 +61,7 @@ func FromTimeline(tl timeline.Timeline) Score {
 		dur := tl.Explode.DurationMS
 		hold := tl.Explode.ResolvedHoldFinalMS()
 		active := max(dur-hold, 1)
-		expandRatio, holdEndRatio := 0.30, 0.96
-		if tl.Explode.ShouldReassemble() {
-			expandRatio, holdEndRatio = 0.31, 0.78
-		}
+		expandRatio, holdEndRatio := explodePhaseRatios(tl.Explode)
 		peakMS := startMS + int64(float64(active)*expandRatio)
 		reassembleMS := startMS + int64(float64(active)*holdEndRatio)
 		score.Sections = append(score.Sections,
@@ -84,11 +82,29 @@ func FromTimeline(tl timeline.Timeline) Score {
 			continue
 		}
 		dur := float64(ev.EndMS - ev.StartMS)
+		stage := ev.StageID
+		if stage == "" && ev.Kind == timeline.EventGuideDraw {
+			stage = "guides"
+		}
 		score.Strokes = append(score.Strokes, Stroke{
 			StartMS: ev.StartMS,
 			EndMS:   ev.EndMS,
+			Stage:   stage,
 			Weight:  clamp(dur/600.0, 0.25, 1.0),
 		})
 	}
 	return score
+}
+
+func explodePhaseRatios(cfg *timeline.ExplodeConfig) (expandRatio, holdEndRatio float64) {
+	if cfg != nil && cfg.ResolvedStyle() == timeline.ExplodeStyleSweep {
+		if cfg.ShouldReassemble() {
+			return 0.14, 0.84
+		}
+		return 0.16, 0.96
+	}
+	if cfg != nil && cfg.ShouldReassemble() {
+		return 0.31, 0.78
+	}
+	return 0.30, 0.96
 }

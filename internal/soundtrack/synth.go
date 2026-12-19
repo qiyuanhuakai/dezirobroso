@@ -12,13 +12,15 @@ import (
 const (
 	StyleAmbient = "ambient"
 	StyleSketch  = "sketch"
+	StyleFoley   = "foley"
 )
 
 const (
-	DefaultSampleRate = 44100
-	DefaultGain       = 0.55
-	DefaultBrushGain  = 0.06
-	DefaultTempo      = 56.0
+	DefaultSampleRate      = 44100
+	DefaultGain            = 0.55
+	DefaultBrushGain       = 0.045
+	DefaultFoleyBrushGain  = 0.09
+	DefaultTempo           = 56.0
 
 	maxDurationMS = 20 * 60 * 1000
 )
@@ -50,7 +52,11 @@ func (o Options) resolved() Options {
 		o.Gain = DefaultGain
 	}
 	if o.BrushGain <= 0 {
-		o.BrushGain = DefaultBrushGain
+		if o.Style == StyleFoley {
+			o.BrushGain = DefaultFoleyBrushGain
+		} else {
+			o.BrushGain = DefaultBrushGain
+		}
 	}
 	if o.Tempo <= 0 {
 		o.Tempo = DefaultTempo
@@ -64,9 +70,9 @@ func (o Options) Validate() error {
 		return errors.New("E_SCHEMA: -sample-rate must be in [22050, 96000]")
 	}
 	switch o.Style {
-	case "", StyleAmbient, StyleSketch:
+	case "", StyleAmbient, StyleSketch, StyleFoley:
 	default:
-		return fmt.Errorf("E_SCHEMA: unsupported style %q (use ambient or sketch)", o.Style)
+		return fmt.Errorf("E_SCHEMA: unsupported style %q (use ambient, sketch, or foley)", o.Style)
 	}
 	if strings.TrimSpace(o.Key) != "" {
 		if _, ok := keySemitone(o.Key); !ok {
@@ -369,6 +375,258 @@ func (m *mixer) brush(st Stroke) {
 	}
 }
 
+// brushFoley renders stage-aware physical painting foley (pencil/fineliner grain for
+// guides/lineart, soft wet wash for fills/shadows, airy stipple shimmer for highlights/textures).
+func (m *mixer) brushFoley(st Stroke) {
+	start := m.ms(st.StartMS)
+	stage := strings.ToLower(st.Stage)
+	var minDur, maxDur, loCut, hiCut, gainScale float64
+	switch {
+	case strings.Contains(stage, "guide") || strings.Contains(stage, "structure") || strings.Contains(stage, "line"):
+		// Crisp graphite / fineliner scratch on paper
+		minDur, maxDur = 0.03, 0.14
+		loCut, hiCut = 1500, 3800
+		gainScale = 1.0
+	case strings.Contains(stage, "base") || strings.Contains(stage, "fill") || strings.Contains(stage, "shadow"):
+		// Broader soft brush / watercolor wash sweep
+		minDur, maxDur = 0.06, 0.22
+		loCut, hiCut = 420, 1450
+		gainScale = 0.85
+	case strings.Contains(stage, "highlight") || strings.Contains(stage, "texture") || strings.Contains(stage, "variant"):
+		// Delicate stipple / airy sparkle brush touch
+		minDur, maxDur = 0.03, 0.12
+		loCut, hiCut = 2400, 5400
+		gainScale = 0.78
+	default:
+		minDur, maxDur = 0.035, 0.14
+		loCut, hiCut = 1000, 2600
+		gainScale = 0.9
+	}
+	dur := int(clamp(st.Weight*maxDur, minDur, maxDur) * float64(m.sr))
+	if dur <= 0 {
+		return
+	}
+	amp := m.brushGain * gainScale * (0.38 + 0.62*st.Weight)
+	gl, gr := panGains(m.rnd.Float64()*1.3 - 0.65)
+	sr := float64(m.sr)
+	aHi := 1 - math.Exp(-2*math.Pi*hiCut/sr)
+	aLo := 1 - math.Exp(-2*math.Pi*loCut/sr)
+	var lpHi, lpLo float64
+	grainFreq := 18.0 + 36.0*m.rnd.Float64()
+	grainPhase := m.rnd.Float64() * 2 * math.Pi
+	for s := 0; s < dur; s++ {
+		idx := start + s
+		if idx >= len(m.l) {
+			break
+		}
+		x := m.rnd.Float64()*2 - 1
+		lpHi += aHi * (x - lpHi)
+		lpLo += aLo * (x - lpLo)
+		bp := lpHi - lpLo
+		p := float64(s) / float64(dur)
+		// Smooth paper-grain amplitude modulation for tactile realism.
+		grain := 0.75 + 0.25*math.Sin(2*math.Pi*grainFreq*(float64(s)/sr)+grainPhase)
+		env := math.Min(1, p/0.14) * math.Pow(1-p, 1.3)
+		v := bp * env * grain * amp
+		m.l[idx] += float32(v * gl)
+		m.r[idx] += float32(v * gr)
+	}
+}
+
+// stageSwish adds a harmony-free soft paper-turn / air swish at stage boundaries.
+func (m *mixer) stageSwish(startMS int64, intensity float64) {
+	start := m.ms(startMS)
+	sr := float64(m.sr)
+	dur := int(0.28 * sr)
+	if dur <= 0 {
+		return
+	}
+	amp := 0.08 + 0.04*intensity
+	pan := -0.25 + 0.5*intensity
+	gl, gr := panGains(pan)
+	var lpHi, lpLo float64
+	for s := 0; s < dur; s++ {
+		idx := start + s
+		if idx >= len(m.l) {
+			break
+		}
+		p := float64(s) / float64(dur)
+		hiCut := 900.0 + 2200.0*math.Sin(math.Pi*p)
+		loCut := 260.0 + 500.0*p
+		aHi := 1 - math.Exp(-2*math.Pi*hiCut/sr)
+		aLo := 1 - math.Exp(-2*math.Pi*loCut/sr)
+		x := m.rnd.Float64()*2 - 1
+		lpHi += aHi * (x - lpHi)
+		lpLo += aLo * (x - lpLo)
+		env := math.Sin(math.Pi * p)
+		v := (lpHi - lpLo) * env * env * amp
+		m.l[idx] += float32(v * gl)
+		m.r[idx] += float32(v * gr)
+	}
+}
+
+// foleyReveal marks the finished artwork reveal with a clean, pitch-neutral air bloom and soft click.
+func (m *mixer) foleyReveal(startMS int64) {
+	start := m.ms(startMS)
+	sr := float64(m.sr)
+	// Crisp shutter-like transient (18ms)
+	clickN := int(0.022 * sr)
+	var prev float64
+	for s := 0; s < clickN; s++ {
+		idx := start + s
+		if idx >= len(m.l) {
+			break
+		}
+		t := float64(s) / sr
+		x := m.rnd.Float64()*2 - 1
+		hp := x - prev
+		prev = x
+		v := hp * math.Exp(-t*180) * 0.18
+		m.l[idx] += float32(v)
+		m.r[idx] += float32(v)
+	}
+	// Warm stereo air bloom (650ms)
+	bloomN := int(0.65 * sr)
+	var lpL, lpR float64
+	for s := 0; s < bloomN; s++ {
+		idx := start + s
+		if idx >= len(m.l) {
+			break
+		}
+		p := float64(s) / float64(bloomN)
+		cut := 1800.0 * math.Exp(-p*2.0) + 320.0
+		a := 1 - math.Exp(-2*math.Pi*cut/sr)
+		lpL += a * ((m.rnd.Float64()*2 - 1) - lpL)
+		lpR += a * ((m.rnd.Float64()*2 - 1) - lpR)
+		env := math.Min(1, p/0.12) * math.Exp(-p*3.4)
+		m.l[idx] += float32(lpL * env * 0.20)
+		m.r[idx] += float32(lpR * env * 0.20)
+	}
+}
+
+// foleyRiser renders a pitch-neutral bandpass air riser + low sub swell into explode_peak.
+func (m *mixer) foleyRiser(startMS, endMS int64) {
+	start := m.ms(startMS)
+	n := m.ms(endMS) - start
+	if n <= 0 {
+		return
+	}
+	sr := float64(m.sr)
+	var lpHiL, lpLoL, lpHiR, lpLoR, subPhase float64
+	for s := 0; s < n; s++ {
+		idx := start + s
+		if idx >= len(m.l) {
+			break
+		}
+		p := float64(s) / float64(n)
+		curve := p * p
+		hiCut := 350.0 + 4400.0*curve
+		loCut := 140.0 + 1200.0*curve
+		aHi := 1 - math.Exp(-2*math.Pi*hiCut/sr)
+		aLo := 1 - math.Exp(-2*math.Pi*loCut/sr)
+		xL := m.rnd.Float64()*2 - 1
+		xR := m.rnd.Float64()*2 - 1
+		lpHiL += aHi * (xL - lpHiL)
+		lpLoL += aLo * (xL - lpLoL)
+		lpHiR += aHi * (xR - lpHiR)
+		lpLoR += aLo * (xR - lpLoR)
+
+		subFreq := 42.0 + 38.0*curve
+		subPhase += 2 * math.Pi * subFreq / sr
+		sub := math.Sin(subPhase) * 0.14 * curve
+
+		env := curve * math.Min(1, (1-p)/0.02+0.2)
+		m.l[idx] += float32((lpHiL-lpLoL)*0.26*env + sub)
+		m.r[idx] += float32((lpHiR-lpLoR)*0.26*env + sub)
+	}
+}
+
+// foleyImpact delivers a key-agnostic cinematic sub-drop + crisp cel-card spread burst at explode_peak.
+func (m *mixer) foleyImpact(startMS int64) {
+	start := m.ms(startMS)
+	sr := float64(m.sr)
+	// Sub-bass punch (75Hz -> 34Hz pitch drop over 0.7s, harmony-neutral)
+	subN := int(0.75 * sr)
+	var phase float64
+	for s := 0; s < subN; s++ {
+		idx := start + s
+		if idx >= len(m.l) {
+			break
+		}
+		t := float64(s) / sr
+		freq := 34.0 + 44.0*math.Exp(-t*9.5)
+		phase += 2 * math.Pi * freq / sr
+		env := math.Min(1, t/0.005) * math.Exp(-t*4.8)
+		v := math.Sin(phase) * env * 0.48
+		m.l[idx] += float32(v)
+		m.r[idx] += float32(v)
+	}
+	// Stereo air/glass card fan-out burst (0.9s)
+	airN := int(0.9 * sr)
+	var lpL, lpR float64
+	for s := 0; s < airN; s++ {
+		idx := start + s
+		if idx >= len(m.l) {
+			break
+		}
+		t := float64(s) / sr
+		cut := 4800.0*math.Exp(-t*3.5) + 450.0
+		a := 1 - math.Exp(-2*math.Pi*cut/sr)
+		lpL += a * ((m.rnd.Float64()*2 - 1) - lpL)
+		lpR += a * ((m.rnd.Float64()*2 - 1) - lpR)
+		env := math.Min(1, t/0.008) * math.Exp(-t*3.6)
+		m.l[idx] += float32(lpL * env * 0.30)
+		m.r[idx] += float32(lpR * env * 0.30)
+	}
+}
+
+// foleyReassemble renders a reverse-pull air whoosh ending in a tactile magnetic lock-in snap.
+func (m *mixer) foleyReassemble(startMS, endMS int64) {
+	start := m.ms(startMS)
+	n := m.ms(endMS) - start
+	if n <= 0 {
+		return
+	}
+	sr := float64(m.sr)
+	var lpHi, lpLo float64
+	for s := 0; s < n; s++ {
+		idx := start + s
+		if idx >= len(m.l) {
+			break
+		}
+		p := float64(s) / float64(n)
+		hiCut := 3400.0*(1-0.65*p) + 400.0
+		loCut := 300.0 + 700.0*p
+		aHi := 1 - math.Exp(-2*math.Pi*hiCut/sr)
+		aLo := 1 - math.Exp(-2*math.Pi*loCut/sr)
+		x := m.rnd.Float64()*2 - 1
+		lpHi += aHi * (x - lpHi)
+		lpLo += aLo * (x - lpLo)
+		env := math.Pow(p, 1.5) * math.Min(1, (1-p)/0.04+0.15)
+		v := (lpHi - lpLo) * env * 0.24
+		m.l[idx] += float32(v)
+		m.r[idx] += float32(v)
+	}
+	// Tactile lock-in thump + crisp click at EndMS
+	lockStart := m.ms(endMS)
+	lockN := int(0.16 * sr)
+	var phase float64
+	for s := 0; s < lockN; s++ {
+		idx := lockStart + s
+		if idx >= len(m.l) {
+			break
+		}
+		t := float64(s) / sr
+		freq := 68.0 + 90.0*math.Exp(-t*45.0)
+		phase += 2 * math.Pi * freq / sr
+		thump := math.Sin(phase) * math.Exp(-t*22.0) * 0.28
+		click := (m.rnd.Float64()*2 - 1) * math.Exp(-t*140.0) * 0.14
+		v := thump + click
+		m.l[idx] += float32(v)
+		m.r[idx] += float32(v)
+	}
+}
+
 // riser builds tension into the exploded-layer peak.
 func (m *mixer) riser(startMS, endMS int64, root int) {
 	start := m.ms(startMS)
@@ -484,7 +742,11 @@ func reverbChannel(in []float32, sr, offset int) []float32 {
 }
 
 func (m *mixer) finish(o Options) *Track {
-	const wet = 0.34
+	wet := float32(0.34)
+	if o.Style == StyleFoley {
+		// Keep physical foley dry and intimate so it sits cleanly over an external BGM track.
+		wet = 0.14
+	}
 	rl := reverbChannel(m.l, m.sr, 0)
 	rr := reverbChannel(m.r, m.sr, 23)
 	n := len(m.l)
@@ -546,42 +808,75 @@ func Synthesize(score Score, opts Options) (*Track, Report, error) {
 	paintIdx := 0
 	for _, s := range score.Sections {
 		sec := SectionReport{ID: s.ID, Kind: s.Kind, StartMS: s.StartMS, EndMS: s.EndMS}
-		switch s.Kind {
-		case KindPaint:
-			c := prog[paintIdx%len(prog)]
-			intensity := 0.0
-			if paintSections > 1 {
-				intensity = float64(paintIdx) / float64(paintSections-1)
+		if o.Style == StyleFoley {
+			switch s.Kind {
+			case KindPaint:
+				intensity := 0.0
+				if paintSections > 1 {
+					intensity = float64(paintIdx) / float64(paintSections-1)
+				}
+				if paintIdx > 0 {
+					m.stageSwish(s.StartMS, intensity)
+				}
+				sec.Chord = "foley"
+				paintIdx++
+			case KindReveal:
+				m.foleyReveal(s.StartMS)
+				sec.Chord = "reveal_bloom"
+			case KindExplodeStart:
+				m.foleyRiser(s.StartMS, s.EndMS)
+				sec.Chord = "air_riser"
+			case KindExplodePeak:
+				m.foleyImpact(s.StartMS)
+				sec.Chord = "sub_impact"
+			case KindExplodeReassemble:
+				m.foleyReassemble(s.StartMS, s.EndMS)
+				sec.Chord = "lock_reassemble"
+			case KindExplode:
+				sec.Chord = "explode_bed"
 			}
-			m.pad(chordNotes(root, c), s.StartMS, s.EndMS, 0.34+0.22*intensity)
-			m.bell(root+24+c.root, s.StartMS, 0.17+0.08*intensity, 0)
-			m.arp(chordTones(root, c), s.StartMS, s.EndMS, o, intensity)
-			sec.Chord = c.name(keySemi)
-			paintIdx++
-		case KindReveal:
-			c := prog[0]
-			m.pad(chordNotes(root, c), s.StartMS, s.EndMS, 0.42)
-			m.bell(root+24, s.StartMS, 0.22, 0)
-			sec.Chord = c.name(keySemi)
-		case KindExplodeStart:
-			m.riser(s.StartMS, s.EndMS, root)
-			sec.Chord = "riser"
-		case KindExplodePeak:
-			m.impact(root, s.StartMS)
-			m.pad(chordNotes(root, prog[0]), s.StartMS, s.EndMS, 0.44)
-			sec.Chord = prog[0].name(keySemi)
-		case KindExplodeReassemble:
-			m.descent(root, s.StartMS, s.EndMS, o.Minor)
-			sec.Chord = "descent"
-		case KindExplode:
-			m.pad(chordNotes(root, prog[0]), s.StartMS, s.EndMS, 0.38)
-			sec.Chord = prog[0].name(keySemi)
+		} else {
+			switch s.Kind {
+			case KindPaint:
+				c := prog[paintIdx%len(prog)]
+				intensity := 0.0
+				if paintSections > 1 {
+					intensity = float64(paintIdx) / float64(paintSections-1)
+				}
+				m.pad(chordNotes(root, c), s.StartMS, s.EndMS, 0.34+0.22*intensity)
+				m.bell(root+24+c.root, s.StartMS, 0.17+0.08*intensity, 0)
+				m.arp(chordTones(root, c), s.StartMS, s.EndMS, o, intensity)
+				sec.Chord = c.name(keySemi)
+				paintIdx++
+			case KindReveal:
+				c := prog[0]
+				m.pad(chordNotes(root, c), s.StartMS, s.EndMS, 0.42)
+				m.bell(root+24, s.StartMS, 0.22, 0)
+				sec.Chord = c.name(keySemi)
+			case KindExplodeStart:
+				m.riser(s.StartMS, s.EndMS, root)
+				sec.Chord = "riser"
+			case KindExplodePeak:
+				m.impact(root, s.StartMS)
+				m.pad(chordNotes(root, prog[0]), s.StartMS, s.EndMS, 0.44)
+				sec.Chord = prog[0].name(keySemi)
+			case KindExplodeReassemble:
+				m.descent(root, s.StartMS, s.EndMS, o.Minor)
+				sec.Chord = "descent"
+			case KindExplode:
+				m.pad(chordNotes(root, prog[0]), s.StartMS, s.EndMS, 0.38)
+				sec.Chord = prog[0].name(keySemi)
+			}
 		}
 		report.Sections = append(report.Sections, sec)
 	}
 	if o.Brush {
 		for _, st := range score.Strokes {
-			m.brush(st)
+			if o.Style == StyleFoley {
+				m.brushFoley(st)
+			} else {
+				m.brush(st)
+			}
 		}
 		report.Strokes = len(score.Strokes)
 	}

@@ -1,11 +1,15 @@
 package soundtrack
 
 import (
+	"context"
 	"encoding/binary"
+	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"dezirobroso/internal/timeline"
 )
@@ -145,5 +149,161 @@ func TestFromTimelineMapsStagesExplodeAndStrokes(t *testing.T) {
 		if !kinds[want] {
 			t.Fatalf("missing section kind %q in %+v", want, score.Sections)
 		}
+	}
+	if score.Strokes[0].Stage != "lineart" {
+		t.Fatalf("stroke stage = %q, want lineart", score.Strokes[0].Stage)
+	}
+}
+
+func TestFromTimelineUsesSweepPhaseRatios(t *testing.T) {
+	tl := timeline.Timeline{
+		Format:          timeline.Format,
+		Mode:            timeline.ModeComposed,
+		SourceRevision:  "r001",
+		Canvas:          [2]int{800, 600},
+		TotalDurationMS: 20000,
+		Stages: []timeline.TimelineStage{
+			{ID: "lineart", Label: "线稿", StartMS: 0, EndMS: 10000},
+			{ID: timeline.StageLayerExplode, Label: "拆层爆炸", StartMS: 10000, EndMS: 20000},
+		},
+		Explode: &timeline.ExplodeConfig{
+			DurationMS:  10000,
+			Style:       timeline.ExplodeStyleSweep,
+			HoldFinalMS: 1000,
+		},
+	}
+	score := FromTimeline(tl)
+	var peakMS, reassembleMS int64
+	for _, s := range score.Sections {
+		if s.Kind == KindExplodePeak {
+			peakMS = s.StartMS
+		}
+		if s.Kind == KindExplodeReassemble {
+			reassembleMS = s.StartMS
+		}
+	}
+	// active = 9000ms; sweep reassemble ratios are 0.14 and 0.84 -> 11260 and 17560.
+	if peakMS != 11260 {
+		t.Fatalf("sweep peakMS = %d, want 11260", peakMS)
+	}
+	if reassembleMS != 17560 {
+		t.Fatalf("sweep reassembleMS = %d, want 17560", reassembleMS)
+	}
+}
+
+func TestSynthesizeFoleyStyleIsDeterministicAndStageAware(t *testing.T) {
+	score := testScore()
+	score.Strokes = []Stroke{
+		{StartMS: 100, EndMS: 450, Stage: "lineart", Weight: 0.6},
+		{StartMS: 1600, EndMS: 2200, Stage: "base_fills", Weight: 0.9},
+		{StartMS: 2300, EndMS: 2450, Stage: "highlights", Weight: 0.4},
+	}
+	a, rep, err := Synthesize(score, Options{Style: StyleFoley, Seed: 13, Brush: true})
+	if err != nil {
+		t.Fatalf("Synthesize foley: %v", err)
+	}
+	b, _, err := Synthesize(score, Options{Style: StyleFoley, Seed: 13, Brush: true})
+	if err != nil {
+		t.Fatalf("Synthesize foley repeat: %v", err)
+	}
+	if !slices.Equal(a.Left, b.Left) || !slices.Equal(a.Right, b.Right) {
+		t.Fatal("foley synthesis must be deterministic for the same seed")
+	}
+	if rep.Style != StyleFoley {
+		t.Fatalf("style = %q, want %q", rep.Style, StyleFoley)
+	}
+	if rep.Peak <= 0 || rep.Peak > 1 || rep.RMS <= 0 {
+		t.Fatalf("unexpected foley level peak=%v rms=%v", rep.Peak, rep.RMS)
+	}
+	if DefaultFoleyBrushGain > 0.12 {
+		t.Fatalf("DefaultFoleyBrushGain = %v, want <= 0.12 so brush strokes sit gently beneath BGM", DefaultFoleyBrushGain)
+	}
+	// Verify brush strokes during the painting phase stay gently beneath the explode impact peak.
+	paintSamples := int(2.5 * float64(a.SampleRate))
+	if paintSamples > len(a.Left) {
+		paintSamples = len(a.Left)
+	}
+	var paintPeak float64
+	for i := 0; i < paintSamples; i++ {
+		if v := math.Abs(float64(a.Left[i])); v > paintPeak {
+			paintPeak = v
+		}
+		if v := math.Abs(float64(a.Right[i])); v > paintPeak {
+			paintPeak = v
+		}
+	}
+	if paintPeak >= rep.Peak*0.5 {
+		t.Fatalf("painting brush peak %v should stay gently below half of explode impact peak %v", paintPeak, rep.Peak)
+	}
+	foundImpact := false
+	for _, s := range rep.Sections {
+		if s.Kind == KindExplodePeak && s.Chord == "sub_impact" {
+			foundImpact = true
+		}
+	}
+	if !foundImpact {
+		t.Fatalf("expected foley explode_peak section to report sub_impact, got %+v", rep.Sections)
+	}
+}
+
+func TestMixValidationAndFFmpegLayering(t *testing.T) {
+	if err := (MixOptions{}).Validate(); err == nil {
+		t.Fatal("expected error for empty MixOptions")
+	}
+	dir := t.TempDir()
+	bgmPath := filepath.Join(dir, "bgm.wav")
+	foleyPath := filepath.Join(dir, "foley.wav")
+	outPath := filepath.Join(dir, "hybrid.wav")
+
+	bgmTrack, _, err := Synthesize(testScore(), Options{Style: StyleAmbient, SampleRate: 22050, Seed: 3})
+	if err != nil {
+		t.Fatalf("synth bgm: %v", err)
+	}
+	foleyTrack, _, err := Synthesize(testScore(), Options{Style: StyleFoley, SampleRate: 22050, Seed: 7, Brush: true})
+	if err != nil {
+		t.Fatalf("synth foley: %v", err)
+	}
+	if err := WriteWAV(bgmPath, bgmTrack, true); err != nil {
+		t.Fatalf("write bgm: %v", err)
+	}
+	if err := WriteWAV(foleyPath, foleyTrack, true); err != nil {
+		t.Fatalf("write foley: %v", err)
+	}
+
+	if err := (MixOptions{BGM: bgmPath, Overlay: foleyPath, Out: outPath, Duck: 1.5}).Validate(); err == nil {
+		t.Fatal("expected validation error for duck > 1")
+	}
+	if err := (MixOptions{BGM: bgmPath, Overlay: foleyPath, Out: bgmPath}).Validate(); err == nil {
+		t.Fatal("expected validation error when out == bgm")
+	}
+
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not on PATH")
+	}
+	rep, err := Mix(context.Background(), MixOptions{
+		BGM:         bgmPath,
+		Overlay:     foleyPath,
+		Out:         outPath,
+		BGMGain:     0.75,
+		OverlayGain: 0.95,
+		BGMOffset:   200 * time.Millisecond,
+		BGMLoop:     true,
+		Duck:        0.35,
+		FadeIn:      150 * time.Millisecond,
+		FadeOut:     300 * time.Millisecond,
+		Normalize:   true,
+		TargetLUFS:  -14,
+		SampleRate:  22050,
+		Overwrite:   true,
+	})
+	if err != nil {
+		t.Fatalf("Mix: %v", err)
+	}
+	fi, err := os.Stat(outPath)
+	if err != nil || fi.Size() <= 1024 {
+		t.Fatalf("mixed output invalid: %v, %v", fi, err)
+	}
+	if rep.DurationSec <= 0 || !rep.Normalized || rep.TargetLUFS != -14 {
+		t.Fatalf("unexpected mix report: %+v", rep)
 	}
 }

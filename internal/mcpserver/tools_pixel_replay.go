@@ -1230,8 +1230,86 @@ func (s *Server) handleSoundtrack(args map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if action != "synth" && action != "mux" {
+	if action != "synth" && action != "mix" && action != "mux" {
 		return nil, fmt.Errorf("Unsupported soundtrack action: %q", action)
+	}
+	if action == "mix" {
+		bgm, _, err := optString(args, "bgm", "")
+		if err != nil {
+			return nil, err
+		}
+		overlay, _, err := optString(args, "overlay", "")
+		if err != nil {
+			return nil, err
+		}
+		if bgm == "" || overlay == "" {
+			return nil, errors.New("Mix requires bgm and overlay paths")
+		}
+		bp, err := s.Workspace.Path(bgm)
+		if err != nil {
+			return nil, err
+		}
+		op, err := s.Workspace.Path(overlay)
+		if err != nil {
+			return nil, err
+		}
+		outDir, err := s.Workspace.Output("soundtrack-mix")
+		if err != nil {
+			return nil, err
+		}
+		outFile := filepath.Join(outDir, "hybrid-soundtrack.wav")
+		flags := []string{"painting-soundtrack", "mix", "-bgm", bp, "-overlay", op, "-out", outFile}
+		if v, err := optFloatPtr(args, "bgm_gain"); err != nil {
+			return nil, err
+		} else if v != nil {
+			flags = append(flags, "-bgm-gain", strconv.FormatFloat(*v, 'f', -1, 64))
+		}
+		if v, err := optFloatPtr(args, "overlay_gain"); err != nil {
+			return nil, err
+		} else if v != nil {
+			flags = append(flags, "-overlay-gain", strconv.FormatFloat(*v, 'f', -1, 64))
+		}
+		if v, ok, err := optString(args, "bgm_offset", ""); err != nil {
+			return nil, err
+		} else if ok {
+			flags = append(flags, "-bgm-offset", v)
+		}
+		if v, ok, err := optBool(args, "bgm_loop", false); err != nil {
+			return nil, err
+		} else if ok && v {
+			flags = append(flags, "-bgm-loop")
+		}
+		if v, err := optFloatPtr(args, "duck"); err != nil {
+			return nil, err
+		} else if v != nil {
+			flags = append(flags, "-duck", strconv.FormatFloat(*v, 'f', -1, 64))
+		}
+		if v, ok, err := optString(args, "duration", ""); err != nil {
+			return nil, err
+		} else if ok {
+			flags = append(flags, "-duration", v)
+		}
+		if v, ok, err := optString(args, "fade_in", ""); err != nil {
+			return nil, err
+		} else if ok {
+			flags = append(flags, "-fade-in", v)
+		}
+		if v, ok, err := optString(args, "fade_out", ""); err != nil {
+			return nil, err
+		} else if ok {
+			flags = append(flags, "-fade-out", v)
+		}
+		if v, ok, err := optBool(args, "normalize", false); err != nil {
+			return nil, err
+		} else if ok && v {
+			flags = append(flags, "-normalize")
+		}
+		if v, err := optFloatPtr(args, "target_lufs"); err != nil {
+			return nil, err
+		} else if v != nil {
+			flags = append(flags, "-target-lufs", strconv.FormatFloat(*v, 'f', -1, 64))
+		}
+		return s.Workspace.Run(flags...)
 	}
 	gain, err := optFloatPtr(args, "gain")
 	if err != nil {
@@ -1294,7 +1372,7 @@ func (s *Server) handleSoundtrack(args map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !validateEnum(style, "ambient", "sketch") {
+	if !validateEnum(style, "ambient", "sketch", "foley") {
 		return nil, fmt.Errorf("Unsupported soundtrack style: %q", style)
 	}
 	key, _, err := optString(args, "key", "D")

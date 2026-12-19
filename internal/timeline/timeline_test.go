@@ -1123,3 +1123,71 @@ func TestComposerFullBodyLive2DOrderingAndReadableGlide(t *testing.T) {
 	}
 	mustEqualImages(t, "full-body live2d t=1.0", got, want)
 }
+
+func TestComposerKeepsLayersCohesiveWithoutPingPong(t *testing.T) {
+	// A multi-subject illustration where one hero layer ("whale") contains marks matching
+	// different semantic keywords ("eye", "body", "rim", "star") alongside other layers.
+	// Each layer must be visited as ONE cohesive run per phase rather than ping-ponging.
+	plan := pilot.Plan{
+		Format: pilot.PlanFormat,
+		Canvas: [2]int{512, 512},
+		Brief:  pilot.Brief{Title: "layer-cohesion", Prompt: "Verify each layer stays cohesive within a phase"},
+		Layers: []pilot.Layer{
+			{
+				ID: "whale", Name: "鲸",
+				Marks: []pilot.Mark{
+					{ID: "whale-eye-catch-light", Stage: pilot.Shade, Path: "M 180 200 L 190 200 L 190 210 L 180 210 Z", Color: "#ffffff"},
+					{ID: "whale-rim-light", Stage: pilot.Shade, Path: "M 160 170 L 320 170 L 320 182 L 160 182 Z", Color: "#e8f6ff"},
+					{ID: "whale-star-speckle", Stage: pilot.Shade, Path: "M 240 200 L 250 200 L 250 210 L 240 210 Z", Color: "#fff3c4"},
+				},
+			},
+			{
+				ID: "lighthouse", Name: "灯塔",
+				Marks: []pilot.Mark{
+					{ID: "lighthouse-lamp-light", Stage: pilot.Shade, Path: "M 400 260 L 425 260 L 425 290 L 400 290 Z", Color: "#ffdc8a"},
+					{ID: "lighthouse-rim-light", Stage: pilot.Shade, Path: "M 395 290 L 405 290 L 405 380 L 395 380 Z", Color: "#f5f0e0"},
+				},
+			},
+			{
+				ID: "atmosphere", Name: "氛围",
+				Marks: []pilot.Mark{
+					{ID: "spark-a", Stage: pilot.Shade, Path: "M 60 60 L 70 60 L 70 70 L 60 70 Z", Color: "#fff5d0"},
+					{ID: "spark-b", Stage: pilot.Shade, Path: "M 450 80 L 460 80 L 460 90 L 450 90 Z", Color: "#fff5d0"},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pilot.ReadPlan(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl, err := Compose(p.Revisions[0], "", ComposeOptions{DurationMS: 9000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seenFinished := map[string]bool{}
+	var lastStage, lastLayer string
+	for _, ev := range tl.Events {
+		if ev.LayerID == "" {
+			continue
+		}
+		if ev.StageID != lastStage {
+			seenFinished = map[string]bool{}
+			lastStage = ev.StageID
+			lastLayer = ""
+		}
+		if ev.LayerID != lastLayer {
+			if seenFinished[ev.LayerID] {
+				t.Fatalf("stage %q ping-ponged back to layer %q after leaving it", ev.StageID, ev.LayerID)
+			}
+			if lastLayer != "" {
+				seenFinished[lastLayer] = true
+			}
+			lastLayer = ev.LayerID
+		}
+	}
+}

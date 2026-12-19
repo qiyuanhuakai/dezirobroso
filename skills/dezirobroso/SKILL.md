@@ -3,9 +3,9 @@ name: dezirobroso
 description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿、拆分 OpenRaster（ORA），以及生成绘画回放时间线与导出过程视频。也用于查找工作台功能和选择专项流程。
 ---
 
-# 分层绘画与参考临摹（v0.4.10）
+# 分层绘画与参考临摹（v0.4.11）
 
-通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.10`，共 46 项 MCP 工具，其中含 16 项 Inochi2D/桌宠工具与 `nijilive_renderer_available` 检测）的能力和输入限制。工程操作、参考诊断、自动绑定与多目标导出、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
+通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.11`，共 46 项 MCP 工具，其中含 16 项 Inochi2D/桌宠工具与 `nijilive_renderer_available` 检测）的能力和输入限制。工程操作、参考诊断、自动绑定与多目标导出、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
 
 ## 从参考到可编辑原稿
 
@@ -42,4 +42,4 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 
 ## 专项任务
 
-安装了配套入口时，可回放绘画过程与 2.5D 拆层爆炸视频使用 `$dezirobroso-replay`。按时间线合成配乐、混入外部音轨或带配乐导出使用 `$dezirobroso-soundtrack`。像素网格、Aseprite 和逐帧动画使用 `$dezirobroso-pixel`。L2D、虚拟主播或直播模型使用 `$dezirobroso-inochi`，按 Inochi2D 三层架构（支持 PSD/工程 `auto-rig`、内置 `internal/skeleton` 2D 骨骼/RBF、双后端 `stock-inochi-0.8` / `nijilive-ext`）交付内含贴图的 `.inp`，或从同一工程多目标导出 `.dzpet`、Spine 4.x（`-format spine`）与 Godot 4（`-format godot`）。制作与调校 `.dzpet` 桌宠使用 `$dezirobroso-pet`。跨任务时保留同一原稿版本和部件名称。仅安装本入口时，可从能力列表查询相应命令。
+安装了配套入口时，可回放绘画过程与 2.5D 拆层爆炸视频母带使用 `$dezirobroso-replay`。结合 MyGo Render（矢量动态片头/色卡/划像对比/装裱片尾）与 GoCut（节拍卡点、运镜特写、变速与多轨剪辑导出）制作高质量展示成片使用 `$dezirobroso-edit`。按时间线合成程序化配乐/无调性拟音轨（`foley`）、与外部纯音乐双轨混合（`mix`）或带配乐导出使用 `$dezirobroso-soundtrack`。像素网格、Aseprite 和逐帧动画使用 `$dezirobroso-pixel`。L2D、虚拟主播或直播模型使用 `$dezirobroso-inochi`，按 Inochi2D 三层架构（支持 PSD/工程 `auto-rig`、内置 `internal/skeleton` 2D 骨骼/RBF、双后端 `stock-inochi-0.8` / `nijilive-ext`）交付内含贴图的 `.inp`，或从同一工程多目标导出 `.dzpet`、Spine 4.x（`-format spine`）与 Godot 4（`-format godot`）。制作与调校 `.dzpet` 桌宠使用 `$dezirobroso-pet`。跨任务时保留同一原稿版本和部件名称。仅安装本入口时，可从能力列表查询相应命令。
