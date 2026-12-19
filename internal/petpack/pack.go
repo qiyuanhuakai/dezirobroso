@@ -16,17 +16,19 @@ import (
 	"dezirobroso/internal/inochi"
 	"dezirobroso/internal/petmotion"
 	"dezirobroso/internal/pilot"
+	"dezirobroso/internal/skeleton"
 )
 
 const Profile = "dezirobroso-pet-v1"
 const modelLimit = 192 << 20
-const manifestLimit = 1 << 20
+const manifestLimit = 8 << 20
 
 type Controls struct {
 	Anchors     []inochi.Anchor        `json:"anchors,omitempty"`
 	Correctives []petmotion.Corrective `json:"correctives,omitempty"`
 	Actions     petmotion.Program      `json:"actions,omitempty"`
 	Names       map[string]string      `json:"parameters,omitempty"`
+	Skeleton    *skeleton.Skeleton     `json:"skeleton,omitempty"`
 }
 type manifest struct {
 	Controls
@@ -101,40 +103,52 @@ func Load(path string) (*inochi.Model, error) {
 	return inochi.Open(path)
 }
 func Open(path string) (*inochi.Model, map[string]string, error) {
+	m, roles, _, err := OpenWithControls(path)
+	return m, roles, err
+}
+
+// OpenWithControls loads a .dzpet package and returns its decoded model,
+// desktop parameter roles, and manifest controls (including optional Skeleton).
+func OpenWithControls(path string) (*inochi.Model, map[string]string, Controls, error) {
 	z, err := zip.OpenReader(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, Controls{}, err
 	}
 	defer z.Close()
 	if len(z.File) != 2 {
-		return nil, nil, errors.New("expected a .dzpet manifest and model")
+		return nil, nil, Controls{}, errors.New("expected a .dzpet manifest and model")
 	}
 	meta, err := read(&z.Reader, "manifest.json", manifestLimit)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, Controls{}, err
 	}
 	var info manifest
 	if json.Unmarshal(meta, &info) != nil || info.Profile != Profile {
-		return nil, nil, errors.New("invalid desktop pet manifest")
+		return nil, nil, Controls{}, errors.New("invalid desktop pet manifest")
 	}
 	data, err := read(&z.Reader, "model.inp", modelLimit)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, Controls{}, err
 	}
 	m, err := inochi.Decode(data)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, Controls{}, err
 	}
 	if info.Hash != m.Hash {
-		return nil, nil, errors.New("desktop pet model hash mismatch")
+		return nil, nil, Controls{}, errors.New("desktop pet model hash mismatch")
 	}
 	if err = Configure(m, info.Roles, info.Controls); err != nil {
-		return nil, nil, err
+		return nil, nil, Controls{}, err
 	}
 	m.ControlsHash = fmt.Sprintf("%x", sha256.Sum256(meta))
-	return m, info.Roles, nil
+	return m, info.Roles, info.Controls, nil
 }
 func Configure(m *inochi.Model, roles map[string]string, c Controls) error {
+	if c.Skeleton != nil {
+		if err := c.Skeleton.Validate(); err != nil {
+			return fmt.Errorf("invalid desktop pet skeleton: %w", err)
+		}
+	}
 	for name, role := range roles {
 		if _, ok := m.Lookup(name); !ok || role == "" {
 			return errors.New("unknown parameter or empty role: " + name)
@@ -202,7 +216,7 @@ func Configure(m *inochi.Model, roles map[string]string, c Controls) error {
 
 func FromRig(rig pilot.InochiRig) (map[string]string, Controls) {
 	roles := map[string]string{}
-	c := Controls{Correctives: rig.Correctives, Actions: rig.Actions, Names: map[string]string{}}
+	c := Controls{Correctives: rig.Correctives, Actions: rig.Actions, Names: map[string]string{}, Skeleton: rig.Skeleton}
 	for _, p := range rig.Parameters {
 		if p.PetRole != "" {
 			roles[p.Name] = p.PetRole

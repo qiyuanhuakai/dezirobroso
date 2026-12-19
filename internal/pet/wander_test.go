@@ -235,3 +235,64 @@ func TestWanderRespectsItsModel(t *testing.T) {
 		}
 	}
 }
+
+// A window top is a surface: the pet lands on it, walks off its end, and
+// rides a window that moves up.
+func TestWanderPlatforms(t *testing.T) {
+	w := placed(3)
+	w.Place(900, 300)
+	w.SetPlatforms([]Platform{{Left: 800, Right: 1200, Top: 700}})
+	w.Release()
+	if w.Mode != Falling {
+		t.Fatal("a pet released above a window must fall", w.Mode)
+	}
+	landed := false
+	for range 240 {
+		hit, _ := w.Step(1./30, false, true)
+		landed = landed || hit
+		if w.Mode != Falling {
+			break
+		}
+	}
+	if !landed || w.Y+w.Height != 700 {
+		t.Fatal("the pet must land on the window top", landed, w.Y+w.Height)
+	}
+	// Walking past the end of the window drops it to the floor.
+	w.Mode, w.Direction, w.Phase, w.walked = Walking, 1, 0, 5
+	for range 600 {
+		_, _ = w.Step(1./30, false, true)
+		if w.Mode == Falling {
+			break
+		}
+	}
+	if w.Mode != Falling || w.X+w.Width/2 < 1200 {
+		t.Fatal("the pet must fall off the end of the window", w.Mode, w.X)
+	}
+	for range 240 {
+		if hit, _ := w.Step(1./30, false, true); hit {
+			break
+		}
+	}
+	if w.Y+w.Height != w.Floor {
+		t.Fatal("the pet must end on the floor", w.Y+w.Height, w.Floor)
+	}
+	// A window that rises carries the pet standing on it.
+	w = placed(4)
+	w.Place(900, 700-w.Height)
+	w.SetPlatforms([]Platform{{Left: 800, Right: 1200, Top: 700}})
+	w.Release()
+	if w.Mode != Still {
+		t.Fatal("a pet released on a window top stays", w.Mode)
+	}
+	w.SetPlatforms([]Platform{{Left: 800, Right: 1200, Top: 650}})
+	_, _ = w.Step(1./30, false, true)
+	if w.Y+w.Height != 650 {
+		t.Fatal("a rising window must lift the pet", w.Y+w.Height)
+	}
+	// A window that closes drops it.
+	w.SetPlatforms(nil)
+	_, _ = w.Step(1./30, false, true)
+	if w.Mode != Falling {
+		t.Fatal("a pet whose window closed must fall", w.Mode)
+	}
+}

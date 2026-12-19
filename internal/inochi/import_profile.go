@@ -5,23 +5,27 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // ImportProfile inventories what survives intact in the embedded binary.
 // Playback is sampled separately. The local mesh audit is intentionally
 // narrower than the SDK renderer, particularly for sparse and cubic keys.
 type ImportReport struct {
-	Textures      int               `json:"texture_slots"`
-	Nodes         map[string]int    `json:"node_types"`
-	Masks         map[string]int    `json:"masks"`
-	Bindings      map[string]int    `json:"bindings"`
-	Interpolation map[string]int    `json:"interpolation"`
-	Vertices      int               `json:"vertices"`
-	Triangles     int               `json:"triangles"`
-	Parameters    []ImportParameter `json:"parameters"`
-	Extensions    []string          `json:"preserved_extensions,omitempty"`
-	Warnings      []string          `json:"warnings,omitempty"`
-	Scope         string            `json:"scope"`
+	RuntimeProfile  RuntimeProfile    `json:"runtime_profile"`
+	RequiredBackend Backend           `json:"required_backend"`
+	NijiliveReasons []string          `json:"nijilive_features,omitempty"`
+	Textures        int               `json:"texture_slots"`
+	Nodes           map[string]int    `json:"node_types"`
+	Masks           map[string]int    `json:"masks"`
+	Bindings        map[string]int    `json:"bindings"`
+	Interpolation   map[string]int    `json:"interpolation"`
+	Vertices        int               `json:"vertices"`
+	Triangles       int               `json:"triangles"`
+	Parameters      []ImportParameter `json:"parameters"`
+	Extensions      []string          `json:"preserved_extensions,omitempty"`
+	Warnings        []string          `json:"warnings,omitempty"`
+	Scope           string            `json:"scope"`
 }
 type ImportParameter struct {
 	ID   uint32 `json:"id"`
@@ -36,6 +40,21 @@ func (m *Model) ImportProfile(roles map[string]string) (ImportReport, error) {
 	end, err := sections(m.data)
 	if err != nil {
 		return r, err
+	}
+	if m.Backend != "" && m.RuntimeProfile != "" {
+		r.RequiredBackend = m.Backend
+		r.RuntimeProfile = m.RuntimeProfile
+		if len(m.NijiliveReasons) > 0 {
+			r.NijiliveReasons = append([]string(nil), m.NijiliveReasons...)
+		}
+	} else {
+		capReport, capErr := ClassifyJSON(m.data[12:end])
+		if capErr != nil {
+			return r, capErr
+		}
+		r.RequiredBackend = capReport.Backend
+		r.RuntimeProfile = capReport.RuntimeProfile
+		r.NijiliveReasons = capReport.NijiliveReasons
 	}
 	r.Textures = int(binary.BigEndian.Uint32(m.data[end+8:]))
 	var doc struct {
@@ -133,6 +152,9 @@ func (m *Model) ImportProfile(roles map[string]string) (ImportReport, error) {
 	}
 	if r.Nodes["Composite"] > 0 {
 		r.Warnings = append(r.Warnings, "Part picking resolves the outer composite, not its individual children.")
+	}
+	if r.RuntimeProfile == RuntimeProfileNijiliveExt {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("Model requires nijilive-ext runtime (%s); incompatible with stock Inochi2D 0.8.7 / Inochi Session 0.8.", strings.Join(r.NijiliveReasons, ", ")))
 	}
 	for _, name := range m.extensionNames {
 		r.Extensions = append(r.Extensions, name)

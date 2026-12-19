@@ -17,7 +17,7 @@ description: 用 Dezirobroso 绘制或分层像素画，编辑 Aseprite、逐帧
 ## 输出与复核
 
 ```powershell
-dezirobroso pixel-animation -format aseprite -all-frames -out animation.aseprite source.aseprite
+dezirobroso pixel-animation -format aseprite -out animation.aseprite source.aseprite
 dezirobroso pixel-animation -format mp4 -frames 1:8 -out clip.mp4 source.aseprite
 dezirobroso pixel-review -rule wrist.json animation.aseprite
 ```

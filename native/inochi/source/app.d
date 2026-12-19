@@ -81,6 +81,8 @@ struct Frame {
     uint flags,count;
 }
 struct Value { uint id; float x,y; }
+struct DeformOverride { uint partUUID; float[] deltas; }
+enum uint FLAG_DEFORM_OVERRIDES = 16;
 
 void run(){
     uint[1] size;
@@ -143,13 +145,16 @@ void run(){
     auto b=puppet.root.getCombinedBounds!(true)();
     inSetUpdateBounds(false);
     float[4] bounds=[b.x,b.y,b.z,b.w];
-    send("DZI4");
+    send("DZI5");
     auto parts=puppet.getAllParts();
+    Part[uint] partsById;
+    foreach(part; parts) partsById[part.uuid]=part;
     float[] coords;
     send(bounds[]);
     ubyte[] pixels;
     int width,height;
     Value[] values;
+    DeformOverride[] overrides;
     Frame[1] packet;
     while(receive(packet[],true)){
         auto f=packet[0];
@@ -207,6 +212,26 @@ void run(){
         }
         values.length=f.count;
         receive(values);
+        overrides.length=0;
+        if(f.flags & FLAG_DEFORM_OVERRIDES) {
+            uint[1] ovCount;
+            receive(ovCount[]);
+            enforce(ovCount[0]<=65536,"too many deform overrides");
+            overrides.length=ovCount[0];
+            foreach(k; 0..ovCount[0]) {
+                uint[2] ovMeta;
+                receive(ovMeta[]);
+                auto partPtr=ovMeta[0] in partsById;
+                enforce(partPtr !is null,"unknown override part");
+                auto vertCount=ovMeta[1];
+                enforce(vertCount==(*partPtr).vertices.length,"override vertex count mismatch");
+                overrides[k].partUUID=ovMeta[0];
+                overrides[k].deltas.length=vertCount*2;
+                if(vertCount>0) {
+                    receive(overrides[k].deltas);
+                }
+            }
+        }
         auto camera=inGetCamera();
         camera.scale=vec2(f.scale);
         camera.position=vec2(-f.x,-f.y);
@@ -221,6 +246,16 @@ void run(){
         now+=f.dt;
         inUpdate();
         puppet.update();
+        if(f.flags & FLAG_DEFORM_OVERRIDES) {
+            foreach(ref ov; overrides) {
+                auto part=partsById[ov.partUUID];
+                foreach(i; 0..part.vertices.length) {
+                    part.deformation[i].x+=ov.deltas[2*i];
+                    part.deformation[i].y+=ov.deltas[2*i+1];
+                }
+                part.refreshDeform();
+            }
+        }
         inBeginScene();
         puppet.draw();
         inEndScene();

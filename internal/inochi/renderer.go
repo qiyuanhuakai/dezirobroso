@@ -17,6 +17,26 @@ import (
 	"time"
 )
 
+const (
+	frameFlagDrivers         uint32 = 1
+	frameFlagReset           uint32 = 2
+	frameFlagPick            uint32 = 4
+	frameFlagGeometry        uint32 = 8
+	frameFlagDeformOverrides uint32 = 16
+)
+
+// ErrNijiliveNotInstalled is returned when a model requires the nijilive
+// sidecar runtime but dezirobroso-nijilive is not installed.
+var ErrNijiliveNotInstalled = errors.New("nijilive runtime sidecar not installed")
+
+// VertexOverride specifies additive per-vertex deformation deltas (in local
+// part space) applied between puppet.update() and puppet.draw() on DZI5+
+// native runtimes.
+type VertexOverride struct {
+	PartUUID uint32
+	Deltas   [][2]float32
+}
+
 type Frame struct {
 	Width, Height          int
 	Zoom, PanX, PanY       float32
@@ -26,49 +46,120 @@ type Frame struct {
 	// physics-driven parts can swing outside the rest-pose bounds; Fit is for
 	// deterministic pose playback and for overlaying a render on a painting of
 	// the same canvas, where any margin shows up as a scale mismatch.
-	Fit   bool
-	Delta float32
-	Pose  Pose
+	Fit             bool
+	Delta           float32
+	Pose            Pose
+	DeformOverrides []VertexOverride
 }
 
 type Renderer struct {
-	geometry bool
-	Model    *Model
-	Bounds   [4]float32
-	cmd      *exec.Cmd
-	cancel   context.CancelFunc
-	in       io.WriteCloser
-	out      io.ReadCloser
-	log      bytes.Buffer
-	closed   bool
-	pick     bool
-	size     image.Point
+	geometry        bool
+	backend         Backend
+	ProtocolVersion int
+	Model           *Model
+	Bounds          [4]float32
+	cmd             *exec.Cmd
+	cancel          context.CancelFunc
+	in              io.WriteCloser
+	out             io.ReadCloser
+	log             bytes.Buffer
+	closed          bool
+	pick            bool
+	size            image.Point
 }
 
-func RuntimePath() (string, error) {
-	if path := os.Getenv("DEZIROBROSO_INOCHI_RUNTIME"); path != "" && filepath.IsAbs(path) {
-		return path, nil
+// Backend reports which native runtime sidecar backs this Renderer instance.
+func (r *Renderer) Backend() Backend {
+	if r == nil || r.backend == "" {
+		return BackendInochi08
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
+	return r.backend
+}
+
+// SupportsDeformOverrides reports whether the connected native runtime spoke
+// DZI5 or newer and accepts live per-vertex deformation overrides.
+func (r *Renderer) SupportsDeformOverrides() bool {
+	return r != nil && r.ProtocolVersion >= 5
+}
+
+func sidecarBinaryName(backend Backend) string {
 	name := "dezirobroso-inochi"
+	if backend == BackendNijilive {
+		name = "dezirobroso-nijilive"
+	}
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	return filepath.Join(filepath.Dir(exe), name), nil
+	return name
+}
+
+func RuntimePath() (string, error) {
+	return RuntimePathFor(BackendInochi08)
+}
+
+// RuntimePathFor resolves the native sidecar executable path for the requested
+// backend. BackendInochi08 preserves the existing DEZIROBROSO_INOCHI_RUNTIME /
+// sibling resolution. BackendNijilive checks DEZIROBROSO_NIJILIVE_RUNTIME or
+// sibling dezirobroso-nijilive(.exe) and fails fast if the sidecar is missing.
+func RuntimePathFor(backend Backend) (string, error) {
+	switch backend {
+	case "", BackendInochi08:
+		if path := os.Getenv("DEZIROBROSO_INOCHI_RUNTIME"); path != "" && filepath.IsAbs(path) {
+			return path, nil
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(filepath.Dir(exe), sidecarBinaryName(BackendInochi08)), nil
+	case BackendNijilive:
+		var candidate string
+		if path := os.Getenv("DEZIROBROSO_NIJILIVE_RUNTIME"); path != "" && filepath.IsAbs(path) {
+			candidate = path
+		} else {
+			exe, err := os.Executable()
+			if err != nil {
+				return "", err
+			}
+			candidate = filepath.Join(filepath.Dir(exe), sidecarBinaryName(BackendNijilive))
+		}
+		info, err := os.Stat(candidate)
+		if err != nil || !info.Mode().IsRegular() {
+			return "", fmt.Errorf("%w: expected %s (build with packaging/build-nijilive.ps1 -Destination <dir> or set DEZIROBROSO_NIJILIVE_RUNTIME)", ErrNijiliveNotInstalled, candidate)
+		}
+		return candidate, nil
+	default:
+		return "", fmt.Errorf("unsupported inochi backend %q", backend)
+	}
+}
+
+func formatNijiliveMissingError(m *Model, cause error) error {
+	reasons := "nijilive-ext features"
+	if m != nil && len(m.NijiliveReasons) > 0 {
+		reasons = strings.Join(m.NijiliveReasons, ", ")
+	}
+	return fmt.Errorf(
+		"model requires nijilive runtime (%s), which cannot run on stock Inochi2D 0.8.7: %w; build/install %s via packaging/build-nijilive.ps1 -Destination <dir> (or set DEZIROBROSO_NIJILIVE_RUNTIME)",
+		reasons, cause, sidecarBinaryName(BackendNijilive),
+	)
 }
 
 // Start owns a single native SDK instance. Render and Close are serialized by
 // the caller. Cancel the context to interrupt a blocked driver or pipe read.
 func Start(ctx context.Context, m *Model) (*Renderer, error) {
-	path, err := RuntimePath()
+	if m == nil {
+		return nil, errors.New("nil model")
+	}
+	backend := m.EffectiveBackend()
+	path, err := RuntimePathFor(backend)
 	if err != nil {
+		if backend == BackendNijilive {
+			return nil, formatNijiliveMissingError(m, err)
+		}
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	r := &Renderer{Model: m, cancel: cancel, cmd: exec.CommandContext(ctx, path)}
+	r := &Renderer{backend: backend, Model: m, cancel: cancel, cmd: exec.CommandContext(ctx, path)}
 	hide(r.cmd)
 	r.cmd.Dir = filepath.Dir(path)
 	r.cmd.Stderr = &r.log
@@ -83,52 +174,112 @@ func Start(ctx context.Context, m *Model) (*Renderer, error) {
 	}
 	if err = r.cmd.Start(); err != nil {
 		cancel()
+		if backend == BackendNijilive {
+			return nil, formatNijiliveMissingError(m, err)
+		}
 		return nil, fmt.Errorf("Inochi2D runtime: %w", err)
 	}
-	timer := time.AfterFunc(45*time.Second, cancel)
+	if err = r.handshake(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func startWithPipes(m *Model, backend Backend, in io.WriteCloser, out io.ReadCloser, cancel context.CancelFunc) (*Renderer, error) {
+	if cancel == nil {
+		cancel = func() {}
+	}
+	if backend == "" {
+		backend = m.EffectiveBackend()
+	}
+	r := &Renderer{
+		backend: backend,
+		Model:   m,
+		cancel:  cancel,
+		in:      in,
+		out:     out,
+	}
+	if err := r.handshake(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *Renderer) handshake() error {
+	timer := time.AfterFunc(45*time.Second, r.cancel)
 	defer timer.Stop()
-	if err = binary.Write(r.in, binary.LittleEndian, uint32(len(m.data))); err == nil {
-		_, err = r.in.Write(m.data)
+	err := binary.Write(r.in, binary.LittleEndian, uint32(len(r.Model.data)))
+	if err == nil {
+		_, err = r.in.Write(r.Model.data)
 	}
 	var magic [4]byte
 	if err == nil {
 		_, err = io.ReadFull(r.out, magic[:])
 	}
-	r.geometry = string(magic[:]) == "DZI4"
-	r.pick = r.geometry || string(magic[:]) == "DZI3"
-	if err == nil && !r.pick && string(magic[:]) != "DZI2" {
-		err = errors.New("Inochi2D runtime version mismatch")
+	if err == nil {
+		switch string(magic[:]) {
+		case "DZI5":
+			r.ProtocolVersion = 5
+			r.geometry = true
+			r.pick = true
+		case "DZI4":
+			r.ProtocolVersion = 4
+			r.geometry = true
+			r.pick = true
+		case "DZI3":
+			r.ProtocolVersion = 3
+			r.pick = true
+		case "DZI2":
+			r.ProtocolVersion = 2
+		default:
+			err = fmt.Errorf("Inochi2D runtime version mismatch: %q", string(magic[:]))
+		}
 	}
 	if err == nil {
 		err = binary.Read(r.out, binary.LittleEndian, &r.Bounds)
 	}
 	if err != nil {
-		return nil, r.fail(err)
+		return r.fail(err)
 	}
 	b := r.Bounds
 	if !(b[2] > b[0] && b[3] > b[1]) {
-		return nil, r.fail(errors.New("model has no visible bounds"))
+		return r.fail(errors.New("model has no visible bounds"))
 	}
-	return r, nil
+	return nil
 }
 func (r *Renderer) fail(err error) error {
-	r.cancel()
+	if r.cancel != nil {
+		r.cancel()
+	}
 	r.Close()
-	return fmt.Errorf("Inochi2D: %w · %.1000s", err, strings.TrimSpace(r.log.String()))
+	return fmt.Errorf("Inochi2D(%s): %w · %.1000s", r.Backend(), err, strings.TrimSpace(r.log.String()))
 }
 
 // ProcessID allows resource accounting for the dedicated SDK process.
-func (r *Renderer) ProcessID() int { return r.cmd.Process.Pid }
+func (r *Renderer) ProcessID() int {
+	if r.cmd == nil || r.cmd.Process == nil {
+		return 0
+	}
+	return r.cmd.Process.Pid
+}
 func (r *Renderer) Close() {
 	if r.closed {
 		return
 	}
 	r.closed = true
-	r.in.Close()
-	timer := time.AfterFunc(2*time.Second, r.cancel)
-	_ = r.cmd.Wait()
-	timer.Stop()
-	r.cancel()
+	if r.in != nil {
+		_ = r.in.Close()
+	}
+	if r.cmd != nil {
+		timer := time.AfterFunc(2*time.Second, r.cancel)
+		_ = r.cmd.Wait()
+		timer.Stop()
+	} else if r.out != nil {
+		_ = r.out.Close()
+	}
+	if r.cancel != nil {
+		r.cancel()
+	}
 }
 
 type camera struct{ X, Y, Scale float32 }
@@ -151,8 +302,31 @@ func (r *Renderer) camera(f Frame) camera {
 	return camera{(b[0]+b[2])/2 + f.PanX, b[1] + h/2 + f.PanY, margin * zoom * min(float32(f.Width)/w, float32(f.Height)/h)}
 }
 func (r *Renderer) Render(f Frame) (*image.RGBA, error) {
+	return r.renderFrame(context.Background(), f)
+}
+
+// RenderWithDeforms renders a frame while injecting optional additive
+// per-vertex deformation overrides between puppet.update() and puppet.draw().
+// If overrides is non-empty and the connected runtime only speaks DZI4 or
+// older, RenderWithDeforms returns a clear error requesting a sidecar rebuild.
+func (r *Renderer) RenderWithDeforms(ctx context.Context, f Frame, overrides []VertexOverride) (*image.RGBA, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if len(overrides) > 0 {
+		f.DeformOverrides = overrides
+	}
+	return r.renderFrame(ctx, f)
+}
+
+func (r *Renderer) renderFrame(ctx context.Context, f Frame) (*image.RGBA, error) {
 	if r.closed {
 		return nil, errors.New("renderer closed")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	if f.Width < 1 || f.Width > 4096 || f.Height < 1 || f.Height > 4096 || f.Delta < 0 || f.Delta > .25 || f.Zoom < 0 || f.Zoom > 64 {
 		return nil, errors.New("invalid viewport, zoom or time step")
@@ -171,10 +345,32 @@ func (r *Renderer) Render(f Frame) (*image.RGBA, error) {
 	}
 	var flags uint32
 	if !f.NoPhysics {
-		flags |= 1
+		flags |= frameFlagDrivers
 	}
 	if f.Reset {
-		flags |= 2
+		flags |= frameFlagReset
+	}
+	if len(f.DeformOverrides) > 0 {
+		if r.ProtocolVersion < 5 {
+			return nil, fmt.Errorf(
+				"live vertex overrides require DZI5 runtime (connected %s runtime speaks DZI%d); rebuild %s",
+				r.Backend(), r.ProtocolVersion, sidecarBinaryName(r.Backend()),
+			)
+		}
+		if len(f.DeformOverrides) > 65536 {
+			return nil, errors.New("too many vertex override entries")
+		}
+		for i, ov := range f.DeformOverrides {
+			if len(ov.Deltas) > 1<<20 {
+				return nil, fmt.Errorf("vertex override %d exceeds maximum vertex count", i)
+			}
+			for j, d := range ov.Deltas {
+				if math.IsNaN(float64(d[0])) || math.IsInf(float64(d[0]), 0) || math.IsNaN(float64(d[1])) || math.IsInf(float64(d[1]), 0) {
+					return nil, fmt.Errorf("non-finite vertex override delta on part #%d vertex %d", ov.PartUUID, j)
+				}
+			}
+		}
+		flags |= frameFlagDeformOverrides
 	}
 	var buf bytes.Buffer
 	header := struct {
@@ -188,6 +384,20 @@ func (r *Renderer) Render(f Frame) (*image.RGBA, error) {
 		p, _ := r.Model.Lookup(key)
 		binary.Write(&buf, binary.LittleEndian, p.ID)
 		binary.Write(&buf, binary.LittleEndian, v)
+	}
+	if flags&frameFlagDeformOverrides != 0 {
+		binary.Write(&buf, binary.LittleEndian, uint32(len(f.DeformOverrides)))
+		for _, ov := range f.DeformOverrides {
+			binary.Write(&buf, binary.LittleEndian, ov.PartUUID)
+			binary.Write(&buf, binary.LittleEndian, uint32(len(ov.Deltas)))
+			if len(ov.Deltas) > 0 {
+				binary.Write(&buf, binary.LittleEndian, ov.Deltas)
+			}
+		}
+	}
+	if ctx != nil && ctx.Done() != nil && r.cancel != nil {
+		stopCtx := context.AfterFunc(ctx, r.cancel)
+		defer stopCtx()
 	}
 	timer := time.AfterFunc(20*time.Second, r.cancel)
 	defer timer.Stop()

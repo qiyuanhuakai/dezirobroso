@@ -99,7 +99,7 @@ func withProps(base map[string]any, extra map[string]any) map[string]any {
 	return out
 }
 
-// NewServer creates a Server with all 44 Dezirobroso workbench MCP tools registered.
+// NewServer creates a Server with all 46 Dezirobroso workbench MCP tools registered.
 func NewServer(ws *Workspace) *Server {
 	s := &Server{Workspace: ws}
 
@@ -542,7 +542,7 @@ func NewServer(ws *Workspace) *Server {
 	})
 
 	// =========================================================================
-	// 6. Inochi2D & Desktop Pet (14 tools)
+	// 6. Inochi2D & Desktop Pet (16 tools)
 	// =========================================================================
 
 	s.Register(Tool{
@@ -576,10 +576,12 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_export_inochi",
-		Description: "Export a saved revision or frozen proposal as an Inochi2D stream bundle (.zip), .inp, or desktop pet (.dzpet).",
+		Description: "Export a saved revision or frozen proposal as an Inochi2D stream bundle (.zip), .inp (stock-inochi-0.8 or nijilive-ext), desktop pet (.dzpet), Spine 4.x directory, or Godot 4.x directory.",
 		InputSchema: objSchema(map[string]any{
 			"project":               strProp(),
 			"target":                enumProp("bundle", "bundle", "inp", "dzpet"),
+			"format":                enumProp("", "inp", "zip", "dzpet", "spine", "godot"),
+			"profile":               enumProp("", "stock-inochi-0.8", "inochi2d-0.8", "nijilive-ext"),
 			"revision":              strProp(),
 			"proposal":              strProp(),
 			"rig":                   strProp(),
@@ -593,6 +595,35 @@ func NewServer(ws *Workspace) *Server {
 			"height":                intProp(800),
 		}, "project"),
 		Handler: s.handleExportInochi,
+	})
+	s.Register(Tool{
+		Name:        "workbench_measure_layers",
+		Description: "Measure layered PSD or project MotionPart pixel geometry (tight bbox, centroid, pixel area, suggested pivots, multi-language roles, and health warnings).",
+		InputSchema: objSchema(map[string]any{
+			"psd_path":        strProp(),
+			"project":         strProp(),
+			"revision":        strProp(),
+			"role_overrides":  mapProp(strProp()),
+			"alpha_threshold": intProp(8),
+		}),
+		Handler: s.handleMeasureLayers,
+	})
+	s.Register(Tool{
+		Name:        "workbench_auto_rig_inochi",
+		Description: "Auto-rig a layered PSD directly to a verified .inp (when psd_path is given) or auto-rig an open project's enabled motion parts via transactional set_inochi_rig (when project is given).",
+		InputSchema: objSchema(map[string]any{
+			"psd_path":        strProp(),
+			"project":         strProp(),
+			"revision":        strProp(),
+			"enable_arkit52":  boolProp(false),
+			"enable_vbridger": boolProp(false),
+			"enable_skeleton": boolProp(false),
+			"disable_physics": boolProp(false),
+			"mesh_mode":       enumProp("", "", "grid"),
+			"role_overrides":  mapProp(strProp()),
+			"commit":          boolProp(true),
+		}),
+		Handler: s.handleAutoRigInochi,
 	})
 	s.Register(Tool{
 		Name:        "workbench_import_pet",

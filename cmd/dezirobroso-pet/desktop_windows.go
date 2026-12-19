@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"dezirobroso/internal/pet"
 )
 
 type placement struct {
@@ -120,6 +122,120 @@ func workArea(center pt) (rect, bool) {
 
 func fitWorkArea(pos, size pt, area rect) pt {
 	return pt{max(area.L, min(area.R-size.X, pos.X)), max(area.T, min(area.B-size.Y, pos.Y))}
+}
+
+// The pet can stand on the top edges of ordinary visible windows. The list is
+// rebuilt a few times a second, so a window that opens, moves or closes
+// changes where the pet lands. The callback is created once because Windows
+// hands out a limited number of them.
+// petWindow is a window the pet may stand on or hide behind.
+type petWindow struct {
+	win uintptr
+	r   rect
+}
+
+var (
+	platformList []pet.Platform
+	platformWins []petWindow
+	platformSelf uintptr
+	platformArea rect
+	platformCB   = syscall.NewCallback(platformProc)
+
+	enumWindows = user.NewProc("EnumWindows")
+	visibleWin  = user.NewProc("IsWindowVisible")
+	iconicWin   = user.NewProc("IsIconic")
+	windowRect  = user.NewProc("GetWindowRect")
+	dwmAttr     = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmGetWindowAttribute")
+)
+
+const (
+	dwmExtendedFrameBounds = 9
+	dwmCloaked             = 14
+	wsExToolWindow         = 0x80
+)
+
+func platformProc(win, _ uintptr) uintptr {
+	if win == platformSelf {
+		return 1
+	}
+	if v, _, _ := visibleWin.Call(win); v == 0 {
+		return 1
+	}
+	if v, _, _ := iconicWin.Call(win); v != 0 {
+		return 1
+	}
+	if style, _, _ := user.NewProc("GetWindowLongPtrW").Call(win, ^uintptr(19)); style&wsExToolWindow != 0 {
+		return 1
+	}
+	var cloaked uint32
+	if r, _, _ := dwmAttr.Call(win, dwmCloaked, uintptr(unsafe.Pointer(&cloaked)), 4); r == 0 && cloaked != 0 {
+		return 1
+	}
+	var r rect
+	// The extended frame bounds skip the invisible shadow border, so the pet
+	// stands on the visible edge and not a few pixels above it.
+	if res, _, _ := dwmAttr.Call(win, dwmExtendedFrameBounds, uintptr(unsafe.Pointer(&r)), unsafe.Sizeof(r)); res != 0 {
+		if ok, _, _ := windowRect.Call(win, uintptr(unsafe.Pointer(&r))); ok == 0 {
+			return 1
+		}
+	}
+	// A window that covers the whole work area would put the pet on the top
+	// edge of the screen, which reads as a glitch rather than a window.
+	if r.T <= platformArea.T+2 || r.B-r.T < 40 || r.R-r.L < 120 {
+		return 1
+	}
+	platformList = append(platformList, pet.Platform{Left: float64(r.L), Right: float64(r.R), Top: float64(r.T)})
+	platformWins = append(platformWins, petWindow{win: win, r: r})
+	return 1
+}
+
+// Walking the window list twice a second costs more than the pet needs, so
+// the host listens for windows appearing, disappearing and moving and only
+// rebuilds the list when one of those happened. A slow sweep every two
+// seconds covers anything the hook missed.
+var (
+	platformDirty = true
+	platformHook  uintptr
+	platformEvent = syscall.NewCallback(func(hook, event, win, idObject, idChild, thread, at uintptr) uintptr {
+		if idObject == objIDWindow && idChild == 0 {
+			platformDirty = true
+		}
+		return 0
+	})
+	setWinEventHook   = user.NewProc("SetWinEventHook")
+	unhookWinEvent    = user.NewProc("UnhookWinEvent")
+)
+
+const (
+	eventObjectCreate         = 0x8000
+	eventObjectLocationChange = 0x800B
+	objIDWindow               = 0
+	winEventOutOfContext      = 0x0000
+	winEventSkipOwnProcess    = 0x0002
+)
+
+// watchWindows starts the notification. It reports whether the hook exists,
+// so the host can lean on the sweep alone when it does not.
+func (h *host) watchWindows() bool {
+	platformHook, _, _ = setWinEventHook.Call(eventObjectCreate, eventObjectLocationChange, 0,
+		platformEvent, 0, 0, winEventOutOfContext|winEventSkipOwnProcess)
+	return platformHook != 0
+}
+
+func (h *host) unwatchWindows() {
+	if platformHook != 0 {
+		unhookWinEvent.Call(platformHook)
+		platformHook = 0
+	}
+}
+
+// platforms lists the window tops the pet may stand on.
+func (h *host) platforms(area rect) []pet.Platform {
+	platformSelf, platformArea = h.hwnd, area
+	platformList = platformList[:0]
+	platformWins = platformWins[:0]
+	enumWindows.Call(platformCB, 0)
+	return platformList
 }
 
 func scalePosition(pos, at, down, old, next pt, held bool) (pt, pt) {

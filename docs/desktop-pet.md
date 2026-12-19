@@ -1,6 +1,6 @@
 # Dezirobroso 桌宠 · Windows x64 试验版
 
-解压整个目录，双击 dezirobroso-pet.exe，选择本地可信的桌宠运行包（.dzpet）或 Inochi2D 模型（.inp）。也可以把模型拖到程序图标上。保留同目录内的 dezirobroso-inochi.exe，它负责渲染。示例包中双击 `Start-Shell.cmd` 或 `Start-Tide.cmd` 启动角色。
+解压整个目录，双击 dezirobroso-pet.exe，选择本地可信的桌宠运行包（.dzpet）或 Inochi2D 模型（.inp）。也可以把模型拖到程序图标上。保留同目录内的 `dezirobroso-inochi.exe`（默认 `stock-inochi-0.8` 渲染器；若模型使用 `nijilive-ext` 扩展，则按需自动路由至同目录的 `dezirobroso-nijilive.exe`）。示例包中双击 `Start-Shell.cmd` 或 `Start-Tide.cmd` 启动角色。
 
 - 鼠标移动时，模型会尝试看向指针。右键角色可关闭视线跟随。
 - 左键轻点打招呼。按住左键并移动超过 4 像素即可拖动，角色随即被拎起：身体离开地面、双腿交替蹬动，窗口在四周留出透明边距，整只角色绕抓取点像钟摆一样跟着指针摆动，停下时回摆。松手后它落地、屈膝缓冲，再站稳。
@@ -27,7 +27,7 @@ dezirobroso-pet -demo demo.json shell-notes.dzpet
 dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json -out frames shell-notes.dzpet
 ```
 
-工作台打开工程，在导出面板选择「Inochi2D 模型」后点「预览本版绑定」，可以调整参数和载入姿态序列。选择「桌宠运行包」会使用当前版本保存的绑定。CLI 和 MCP 使用同一编译器和 Inochi2D 渲染进程。MCP 的 `workbench_export_inochi` 接受已保存版本或待提交提案 `proposal`，并通过 `target="bundle"|"inp"|"dzpet"` 选择目标格式；传入 `render=True` 及 `pose` 或 `timeline` 时返回 `render.first_frame` 和回放记录，只需导出文件时保持 `render=False`。
+工作台打开工程，在导出面板选择「Inochi2D 模型」后点「预览本版绑定」，可以调整参数和载入姿态序列。选择「桌宠运行包」会使用当前版本保存的绑定（含可选的 2D `Skeleton` 清单）。CLI 和 MCP 使用同一编译器和 Inochi2D 渲染进程。MCP 的 `workbench_export_inochi` 接受已保存版本或待提交提案 `proposal`，可通过 `target="bundle"|"inp"|"dzpet"` 或 `format="inp"|"zip"|"dzpet"|"spine"|"godot"` 与 `profile="stock-inochi-0.8"|"inochi2d-0.8"|"nijilive-ext"` 选择目标格式与规范；传入 `render=True` 及 `pose` 或 `timeline` 时返回 `render.first_frame` 和回放记录，只需导出文件时保持 `render=False`。此外，`dezirobroso auto-rig` 与 MCP `workbench_measure_layers` / `workbench_auto_rig_inochi` 支持从 PSD 或工程一键生成绑定（可选 `-arkit52`、`-vbridger`、`-skeleton`）。
 
 八个姿态覆盖默认、斜向注视、转头半眨眼、转头闭眼、单眼招呼、休息、反向摆腕和张口。它们用于检查组合效果，不代表连续动画或所有姿态的覆盖率。
 
@@ -61,7 +61,7 @@ dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json 
 
 ## 原型的工作方式
 
-工作台沿用 Inochi2D。Go 宿主通过本地管道将参数和时间步传给 Inochi2D 0.8.7 渲染进程。每个实例只启动一个渲染进程。Windows 端逐帧提交预乘透明度的 BGRA 图像，低于 10/255 的透明度归零。[Windows 分层窗口文档](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features)说明透明像素可让鼠标消息穿过，整个窗口设为鼠标穿透则会让拖动和右键失效。
+工作台沿用 Inochi2D。Go 宿主通过本地管道将参数、时间步及（在 `DZI5` 协议下的）实时顶点形变覆盖传给渲染进程——标准 `stock-inochi-0.8` 模型由 `dezirobroso-inochi.exe`（Inochi2D 0.8.7）渲染，`nijilive-ext` 模型自动路由至 `dezirobroso-nijilive.exe`。每个实例只启动一个渲染进程。Windows 端逐帧提交预乘透明度的 BGRA 图像，低于 10/255 的透明度归零。[Windows 分层窗口文档](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features)说明透明像素可让鼠标消息穿过，整个窗口设为鼠标穿透则会让拖动和右键失效。
 
 窗口以约 33 毫秒的间隔请求刷新，休息时为 100 毫秒。实际帧率取决于模型和显卡。眼神加入平滑过渡，点击反馈约 1.2 秒。窗口位置与模型局部动作分开计算。视线和表情按模型参数的默认值与最大、最小值映射。拖动超过 4 像素才算拎起，轻点不会闪现拎起或落地动作；点击命中测试在窗口有边距时先按摆动角度换算回模型坐标。
 
@@ -72,7 +72,9 @@ dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json 
 | 打招呼 | Smile、Wave、挥手、张口、左肩抬起、右肩抬起 |
 | 待机、休息 | Breath、呼吸、HeadRoll、Sleep、休息 |
 
-模型必须事先绑定相应动作。未识别的参数保留原值，双轴参数仅改变第一轴。运行包内的 `manifest.json` 保存模型摘要和动作映射，`model.inp` 保存原生网格、绑定、物理和内嵌贴图。宿主在内存中校验并加载。当前渲染范围限于工作台渲染器支持的 .inp，不支持 .moc3 或 .model3.json。没有针对特定角色的专用绑定，也未实现自动行走或语音。
+模型必须事先绑定相应动作。未识别的参数保留原值，双轴参数仅改变第一轴。运行包内的 `manifest.json` 保存模型摘要、动作映射以及可选的 `Controls.Skeleton` 2D 骨骼定义，`model.inp` 保存原生网格、绑定、物理和内嵌贴图。宿主在内存中校验并加载；包含骨骼定义时，可通过 `SkeletonPlayer` 三阶段混合管线（静止参数形变 → FK/IK/DQS 骨骼与路径/RBF/焊接 → 后蒙皮 XPBD 布料）经 `DZI5` 协议实时提交顶点偏移。当前渲染范围限于工作台渲染器支持的 .inp，不支持 .moc3 或 .model3.json。没有针对特定角色的专用绑定，也未实现语音对话。
+
+此外，`internal/pet/` 在 v0.4.10 中内置四个纯 Go 直播控制器模块，可独立输出 Inochi2D 参数映射并支持 `ApplyPose`：`MotionSyncProcessor`（音频共振峰实时口型 `MouthOpen`/`MouthForm`/`VowelA..O`）、`DisplayLightController`（屏幕色彩/色温环境补光 `tint`/`screenTint`）、`VBridgerMixer`（ARKit-52 混合与 JSON/OSC 解码）以及 `MediaPipeController`（面部混合形状、左右手 21 关键点与 5 类手势分类及可锁定 2D IK 目标）。详见[三层增强与混合骨骼架构说明](inochi2d-3tier-patch-architecture.md)。
 
 ## 复验
 
@@ -202,7 +204,7 @@ dezirobroso rig-audit -sdk -timeline take.json actor.dzpet
 
 `compatibility` 列出贴图槽、部件、遮罩、几何数量、绑定属性、插值类型、参数和扩展名。导入保留原文件字节。未知扩展是否执行取决于 SDK 和宿主。七个采样点只验证可见性，静态模型可以产生相同的帧。
 
-在工作台载入回放后点「审核回放网格」，或运行上面的 `-sdk` 命令，也可以调用 `workbench_audit_inochi_rig(artifact, timeline, sdk=True)`。需要 DZI4 渲染器。检查器以固定时间步重新播放，读取每个 Part 在 SDK 求值后的局部顶点，包含稀疏键、三次插值、物理驱动产生的局部变形和隐藏部件。静止三角形的有向面积为分母，比例不超过 0.000001 的采样计入风险。静止时已退化的三角形另计。报告按部件汇总受影响的帧数、不同三角形数和最低面积比例。帧号从 1 开始，三角形序号从 0 开始。检查不涵盖世界空间父变换、遮挡可见性或帧间插值。仅有局部翻折记录无法判定画面一定破损。
+在工作台载入回放后点「审核回放网格」，或运行上面的 `-sdk` 命令，也可以调用 `workbench_audit_inochi_rig(artifact, timeline, sdk=True)`。需要 DZI4 或 DZI5 渲染器（DZI5 同时支持 `SkeletonPlayer` 实时顶点形变覆盖）。检查器以固定时间步重新播放，读取每个 Part 在 SDK 求值后的局部顶点，包含稀疏键、三次插值、物理驱动产生的局部变形和隐藏部件。静止三角形的有向面积为分母，比例不超过 0.000001 的采样计入风险。静止时已退化的三角形另计。报告按部件汇总受影响的帧数、不同三角形数和最低面积比例。帧号从 1 开始，三角形序号从 0 开始。检查不涵盖世界空间父变换、遮挡可见性或帧间插值。仅有局部翻折记录无法判定画面一定破损。
 
 外部回归使用 [Inochi2D 官方示例](https://github.com/Inochi2D/example-models/tree/cd95dd00ddff63b1f7d2b84a19914c3c70d05945) 的 Aka 和 Midori。设计与绑定均为 seagetch，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。`internal/pilotcheck`（`check_pet_external.go`）固定了两个上游 LFS 对象的提交、大小与 SHA-256 摘要，保留原件，发布包不附带这些模型。
 

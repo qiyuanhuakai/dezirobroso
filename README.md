@@ -6,6 +6,16 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 
 ## 作品示例
 
+### 星海鲸歌 · 分层绘画、2.5D 拆层与 Inochi2D 动态
+
+夜空里一头母鲸带着幼鲸游过灯塔的光束，崖顶有人提灯仰望，海面漂着帆船。原稿采用 `1200 × 900` 矢量画布（2× 导出 `2400 × 1800`），由 `24` 个绘制图层、`518` 个矢量/画笔标记（含 10 条构图辅助线与 27 个配色令牌 `brief.palette`）组成。`composed` 编排回放原片总长 `111` 秒（529 个事件），依次呈现构图辅助线、轮廓结构、细节线稿、底色铺色、明暗阴影、排线与干刷质感、高光与氛围点缀 7 个阶段，成图后展开 `10` 秒等轴 2.5D 拆层爆炸并合层归位（下方为加速循环预览）。
+
+![星海鲸歌分层绘画回放与 2.5D 拆层爆炸预览](docs/examples/sky-whale-painting.webp)
+
+同一份 24 层原画拆分出 `67` 个运动部件并绑定 `45` 个参数（覆盖母鲸与幼鲸的游动与喷泉、极光与星芒闪烁、流星、流云、灯塔光束与海面帆船波动），经 `dezirobroso-inochi` 渲染为 `300` 帧（30 fps，10 秒无缝循环）的 Inochi2D 实时动态画面。
+
+![星海鲸歌 Inochi2D 实时动态循环演示](docs/examples/sky-whale-motion.webp)
+
 ### 桃花精灵像素短片
 
 沈红雪追过溪流，把种子带到草根旁种下。全片 60 秒，由 8 个分镜和 750 个原稿帧组成。背景、角色、种子和水纹分层编辑，脚步、溅水与花开的声音跟随画面时序。 [观看 2560 × 1440 有声成片](https://github.com/qiyuanhuakai/dezirobroso/releases/download/v0.2.3/peach-fairy-short.mp4)
@@ -23,7 +33,7 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 从 [GitHub Releases](https://github.com/qiyuanhuakai/dezirobroso/releases) 下载 `dezirobroso-*-windows-x64-setup.exe`，运行安装程序。支持 Windows 10 和 11 的 x64 环境。安装到当前用户，可在 Windows 的「已安装的应用」中卸载。开始菜单包含工作台、CLI 和中文使用说明。
 
 - **工作台**可打开目录工程、OpenRaster（`.ora`）和 Aseprite（`.ase`、`.aseprite`）。支持参考图分屏、局部诊断、笔画编辑、候选审阅、图层导出、绘画回放与 2.5D 拆层预览、像素动画预览和拼接。
-- **CLI**支持工程检查、修订、预览与提交，绘画时间线生成、历史回放与 2.5D 拆层视频导出，OpenRaster 图层检查和拆分，以及 PNG、ORA、PSD、SVG、Aseprite 和 Inochi2D 等格式的相应导出。
+- **CLI**支持工程检查、修订、预览与提交，绘画时间线生成、历史回放与 2.5D 拆层视频导出，OpenRaster 图层检查和拆分，PSD/工程一键自动绑定（`auto-rig`），以及 PNG、ORA、PSD、SVG、Aseprite、Inochi2D（`.inp` / `.zip` / `.dzpet`）、Spine 4.x 与 Godot 4 `Skeleton2D` 等格式的导出。
 - **视频导出**（绘画回放与像素动画 MP4）需要 [FFmpeg](https://ffmpeg.org/download.html) 在 `PATH` 中。
 - **Agent Skill**提供参考诊断、分层绘画和动画导出的操作流程。可以直接调用 CLI，也可配置本地 MCP。
 - **布料运行器**随应用安装，可用于配套的 Inochi2D 实时布料包。
@@ -34,11 +44,11 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 
 Windows 安装器提供简体中文和英文。在「设置」的「软件更新」中可以查看版本、检查更新或打开 Release 页面。自动更新检查直接通过 GitHub Releases 重定向与 `SHA256SUMS.txt` 获取正式版及校验和（避免匿名 GitHub API 403 限流）。开启「自动下载安装」后，工作台在启动时自动检查、下载并通过 SHA-256 校验安装包，在正常关闭且没有进行中的编辑或导出时安装；也可点击「安装并重新打开」立即安装。
 
-工作台与命令行均支持直接从 GitHub Releases 下载并更新：在「软件更新」中输入框留空（获取最新正式版）或填写版本号 / 官方 Release 链接（如 `v0.4.0`），点击「从 Release 下载」即可下载并校验；命令行支持 `dezirobroso update [-check] [-release vX.Y.Z|URL] [-apply] [-restart]`，例如：
+工作台与命令行均支持直接从 GitHub Releases 下载并更新：在「软件更新」中输入框留空（获取最新正式版）或填写版本号 / 官方 Release 链接（如 `v0.4.10`），点击「从 Release 下载」即可下载并校验；命令行支持 `dezirobroso update [-check] [-release vX.Y.Z|URL] [-apply] [-restart]`，例如：
 
 ```powershell
 dezirobroso update -check
-dezirobroso update -release v0.4.0 -apply -restart
+dezirobroso update -release v0.4.10 -apply -restart
 ```
 
 ## 快速开始
@@ -115,11 +125,24 @@ dezirobroso pixel-review -rule shoulder.json animation.aseprite
 
 `metric` 还可用 `change` 检查像素变化比例、`step` 检查相邻帧中心位移，或 `size` 检查宽度或高度的最大变化比例。`change` 和 `size` 的阈值单位是百分比，`step` 和 `drift` 的单位是原稿像素格。选中图层时，`change` 按两帧可见像素的并集计比例。
 
-## Inochi2D 预览和编辑
+## Inochi2D 预览、自动绑定与三层增强
 
-可直接打开或拖入自带贴图的 `.inp`。在工作台内调整参数、预览物理、修改网格和关键形态，或加载同一段面捕数据并排对照两份模型。透明 PNG 序列和回放记录可供 Agent 复核。详见[工作台操作、CLI 示例和格式限制](docs/inochi-studio.md)。
+可直接打开或拖入自带贴图的 `.inp`。在工作台内调整参数、预览物理、修改网格和关键形态，或加载同一段面捕数据并排对照两份模型。透明 PNG 序列和回放记录可供 Agent 复核。详见[工作台操作、CLI 示例和格式限制](docs/inochi-studio.md)与[三层增强与混合骨骼架构说明](docs/inochi2d-3tier-patch-architecture.md)。
 
-Windows 安装版包含官方 Inochi2D SDK 0.8.7 渲染组件，需 OpenGL 3.2。指定 SVG 图层同步需要可在 PATH 找到的 resvg，直接替换等尺寸 PNG 无需额外程序。
+Windows 安装版默认包含双后端渲染组件：官方 Inochi2D SDK 0.8.7 的 `dezirobroso-inochi.exe`（默认用于 `stock-inochi-0.8`，需 OpenGL 3.2）与独立 sidecar `dezirobroso-nijilive.exe`（按需用于 `nijilive-ext`）。指定 SVG 图层同步需要可在 PATH 找到的 resvg，直接替换等尺寸 PNG 无需额外程序。
+
+v0.4.10 引入纯 Go（`CGO_ENABLED=0`）三层 Inochi2D 增强架构，在保持上游 Inochi2D v0.8.7 100% 兼容的同时补齐自动绑定、骨骼导出与实时扩展能力：
+
+- **Tier 1（官方 Inochi2D v0.8.7 原生能力全量解锁）**：完整支持参数合成 `merge_mode`（`Additive` 等 BlendShape 叠加）、插值模式 `interpolate_mode`（`Cubic` / `Nearest` / `Stepped`）、全部 19 种 `BlendMode`、部件材质与动态通道（`tint`、`screenTint`、`emissionStrength`、`alphaThreshold`、`zSort` 与 3D 倾斜 `rotate_x/y` / `translate_z`）、`Composite` / `MeshGroup` 容器、`SimplePhysics`（`SpringPendulum` 与 `XY`/`YX` 二维物理映射）、原生 `.inp` `"animations"` 轨道及 ARKit-52 追踪预设。
+- **Tier 2（`auto-rig` 自动绑定、统一 2D 骨骼与单工程多格式导出）**：内置纯 Go 8-bit RGB/灰度 PSD 解析器、多语种图层角色量测与 Alpha 轮廓 CDT 自动构网；提供 `dezirobroso auto-rig`（支持 `-psd`、`-project`、`-measure-only`、`-arkit52`、`-vbridger`、`-skeleton`、`-no-physics`、`-grid`、`-roles` 等参数）以及内置 2D `Skeleton` 引擎（FK、2-Bone/FABRIK IK、LBS/DQS 蒙皮、`PathDeformer`、接缝焊接 `Welds` 与 `RBF` 桥接）。同一工程可通过 `dezirobroso export -format inp|zip|dzpet|spine|godot [-profile stock-inochi-0.8|nijilive-ext]` 一键导出默认 `stock-inochi-0.8` `.inp`/直播包、桌宠包、Spine 4.1（兼容 Spine 4.x 与 MIT Bone-2D）或 Godot 4 `Skeleton2D` + `Bone2D`。
+- **Tier 3（双后端自动路由、`DZI5` 实时顶点覆盖与直播控制器）**：按模型特性自动路由双后端——标准 `stock-inochi-0.8` 模型默认调用 `dezirobroso-inochi.exe`（v0.8.7），包含 `nijilive-ext` 扩展（`PathDeformer`/`GridDeformer`/焊接等）的模型按需调用 `dezirobroso-nijilive.exe`（未安装时明确报错，绝不静默降级）。渲染协议升级至向后兼容的 `DZI5` 实时顶点覆盖，驱动 `SkeletonPlayer` 三阶段混合管线（静止参数形变 → IK/DQS 骨骼与路径/RBF/焊接 → 后蒙皮 XPBD 布料），并提供纯 Go 直播控制器模块（`MotionSync` 音频口型、`DisplayLight` 屏幕补光、`VBridgerMixer` ARKit-52 混合与 `MediaPipeController` 手势/IK OSC）。
+
+```powershell
+dezirobroso auto-rig -psd character.psd -measure-only
+dezirobroso auto-rig -psd character.psd -out character.inp -arkit52 -vbridger -skeleton
+dezirobroso export -format spine -out out/spine-export project
+dezirobroso export -format godot -out out/godot-export project
+```
 
 ## Inochi2D 直播验收
 
@@ -161,7 +184,7 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（44 个整合工具，覆盖分层绘画、参考与差分审计、像素动画与体检、绘画回放与配乐，以及 Inochi2D 与桌宠绑定验收）。v0.4.6 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+七个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（46 个整合工具，其中 16 个为 Inochi2D 与桌宠工具，覆盖分层绘画、参考与差分审计、像素动画与体检、绘画回放与配乐，以及图层量测 `workbench_measure_layers`、自动绑定 `workbench_auto_rig_inochi`、多目标导出与 Inochi2D/桌宠验收，并在 `workbench_capabilities` 中汇报 `nijilive_renderer_available`）。v0.4.10 安装包在 skills 目录提供这七个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，配乐使用 dezirobroso-soundtrack，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带纯 Go 原生 MCP 服务（`dezirobroso-mcp\dezirobroso-mcp.exe`，单文件原生可执行程序，无需 Python 运行时）和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -209,7 +232,7 @@ go -C desktop/mygo test -count=1 ./...
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.4.6
+./packaging/build-windows.ps1 -Version 0.4.10
 ```
 
-安装程序和 SHA-256 校验文件写入 `out/releases/v0.4.6`。`dezirobroso-mcp\dezirobroso-mcp.exe` 直接编译为单文件纯 Go 原生可执行程序，不包含 Python 运行时。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序和 SHA-256 校验文件写入 `out/releases/v0.4.10`（默认同时构建并打包 `dezirobroso-inochi.exe` 与 `dezirobroso-nijilive.exe`，传入 `-SkipNijilive` 可跳过 sidecar 构建）。`dezirobroso-mcp\dezirobroso-mcp.exe` 直接编译为单文件纯 Go 原生可执行程序，不包含 Python 运行时。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

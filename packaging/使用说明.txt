@@ -1,4 +1,4 @@
-Dezirobroso v0.4.6 | Windows x64
+Dezirobroso v0.4.10 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -35,10 +35,16 @@ Direct3D 11 GPU 高斯模糊加速（export / painting-replay 支持 -gpu auto|o
 开启「画完后拆层爆炸」（含长卷扫视与多排展墙）并导出 MP4。
 详细命令行、MCP 工具与使用说明见安装目录 painting-replay.md。
 
-Inochi2D 模型
+Inochi2D 模型与三层增强
 打开或拖入 .inp，选择半身或全身，载入 JSON 时间线，使用并排对照和透明帧导出。
 绑定编辑可修改基础网格、已有关键形态、遮罩、层级、挂点和物理节点。先加入修改，
 再另存新模型。渲染需要 OpenGL 3.2。离线回放使用本地管道，不需要摄像头。
+支持双后端自动路由：标准 stock-inochi-0.8 模型默认由随包的 dezirobroso-inochi.exe
+（官方 Inochi2D SDK 0.8.7，支持 DZI5 实时顶点覆盖）渲染；包含 nijilive-ext 扩展的模型
+自动路由至随包的独立 sidecar dezirobroso-nijilive.exe（缺失时显式报错不静默降级）。
+CLI 新增 auto-rig（支持 -psd / -project / -measure-only / -arkit52 / -vbridger /
+-skeleton / -no-physics / -grid / -roles）与多目标导出 export -format inp|zip|dzpet|spine|godot
+（兼容 Spine 4.x / MIT Bone-2D 与 Godot 4 Skeleton2D）。
 操作和命令行示例见安装目录 inochi-studio.md。同步 SVG 贴图需另装 resvg。
 
 Agent Skill
@@ -57,7 +63,7 @@ Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 在 MCP 客户端添加 stdio 服务。command 填入安装目录下
 dezirobroso-mcp\dezirobroso-mcp.exe 的完整路径。
 args 填入两个参数：--workspace 和画稿工作区的完整路径。
-MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 44 个整合工具覆盖分层绘画、参考与差分审计、像素动画、回放配乐和 Inochi2D/桌宠验证。Inochi2D 验证组件随安装包分发。
+MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 46 个整合工具（含 16 个 Inochi2D / 桌宠工具，新增 workbench_measure_layers、workbench_auto_rig_inochi，并在 workbench_capabilities 返回 nijilive_renderer_available），覆盖分层绘画、参考与差分审计、像素动画、回放配乐和 Inochi2D/桌宠验证。Inochi2D 验证组件随安装包分发。
 从 v0.1.0 升级时，把命令和参数替换为以上配置。
 工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
 布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置

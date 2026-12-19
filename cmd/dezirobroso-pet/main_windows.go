@@ -112,8 +112,12 @@ type host struct {
 	start, last, tap                     time.Time
 	mixer                                pet.Mixer
 	held, drag, asleep, pinned, follow   bool
-	walk, fall, dropped                  bool
+	walk, fall, dropped, dbl             bool
+	usePlatforms                         bool
+	peekWin, peekPinned                 uintptr
+	peekEdge                             int
 	blank                                int
+	zoomTo, home                         int32
 
 	renderer   *inochi.Renderer
 	err        error
@@ -237,6 +241,13 @@ func (h *host) placeWander() bool {
 	w.Width, w.Height, w.Float = float64(h.size.X), float64(h.size.Y), !h.fall
 	w.SetBounds(float64(area.L), float64(area.R), float64(area.B))
 	w.Place(float64(h.pos.X+h.pad.X), float64(h.pos.Y+h.pad.Y))
+	// The list only changes when a window does: the hook marks it dirty and a
+	// slow sweep catches what the hook missed. While windows keep moving the
+	// list is rebuilt at most ten times a second.
+	if h.usePlatforms && h.frames%3 == 0 && (platformDirty || h.frames%60 == 0) {
+		platformDirty = false
+		w.SetPlatforms(h.platforms(area))
+	}
 	return true
 }
 
@@ -275,7 +286,111 @@ func (h *host) roamStep(dt float64) error {
 	return nil
 }
 
+// zoom asks for a size and lets the frames ease towards it, so the wheel and
+// the menu resize the pet smoothly instead of one notch at a time.
+func (h *host) zoom(height int32) {
+	h.zoomTo = max(180, min(900, height))
+	h.schedule()
+}
+
+// zoomStep moves the surface a third of the way to the requested size. It
+// keeps the feet where they are and leaves the last step to the next frame.
+func (h *host) zoomStep() error {
+	if h.zoomTo <= 0 || h.held {
+		return nil
+	}
+	next := h.zoomTo
+	if d := h.zoomTo - h.size.Y; d > 3 || d < -3 {
+		next = h.size.Y + d/3
+	} else {
+		h.zoomTo = 0
+	}
+	if next == h.size.Y {
+		return nil
+	}
+	if err := h.resizeSurface(next); err != nil {
+		return err
+	}
+	h.baseHeight, h.baseDPI = h.size.Y, h.dpi
+	h.recoverPosition = true
+	return nil
+}
+
+// peekTarget reports the window the pet was dropped into and the edge it
+// should peek from: the nearest of the bottom, left and right edges.
+func (h *host) peekTarget() (uintptr, int) {
+	cx := h.pos.X + h.pad.X + h.size.X/2
+	cy := h.pos.Y + h.pad.Y + h.size.Y/2
+	for _, w := range platformWins {
+		if cx <= w.r.L || cx >= w.r.R || cy <= w.r.T || cy >= w.r.B {
+			continue
+		}
+		edge, best := 1, w.r.B-cy
+		if left := cx - w.r.L; left < best {
+			edge, best = 2, left
+		}
+		if right := w.r.R - cx; right < best {
+			edge, best = 3, right
+		}
+		return w.win, edge
+	}
+	return 0, 0
+}
+
+// enterPeek hides the pet in a window and moves it to the edge it peeks
+// from. From the bottom the pet stays in front and only its head shows,
+// sitting on the bottom edge as if it were inside the window. From a side it
+// goes behind the window and leans out past the edge, so the window covers
+// the half that stays in.
+func (h *host) enterPeek(win uintptr, edge int) {
+	var r rect
+	for _, w := range platformWins {
+		if w.win == win {
+			r = w.r
+		}
+	}
+	h.peekWin, h.peekEdge = win, edge
+	if edge == 1 {
+		h.pos.Y = r.B - h.size.Y*38/100
+	} else {
+		h.peekPinned = 0
+		if h.pinned {
+			h.peekPinned = 1
+		}
+		h.pinned = false
+		h.pin()
+		// The bottom of the z-order is the one placement that is certain to
+		// be behind the window the pet hides in.
+		user.NewProc("SetWindowPos").Call(h.hwnd, 1, 0, 0, 0, 0, 0x13)
+		if edge == 2 {
+			h.pos.X = r.L - h.size.X*65/100
+		} else {
+			h.pos.X = r.R - h.size.X*35/100
+		}
+	}
+	// Never off screen, and no walking or blinking away from the spot.
+	if area, ok := workArea(pt{h.pos.X + h.size.X/2, h.pos.Y + h.size.Y/2}); ok {
+		h.pos = fitWorkArea(h.pos, h.size, area)
+	}
+	h.at = h.pos
+	h.wander.Interrupt(4)
+}
+
+// leavePeek puts the pet back in front of everything.
+func (h *host) leavePeek() {
+	if h.peekWin == 0 {
+		return
+	}
+	h.peekWin, h.peekEdge = 0, 0
+	h.pinned = h.peekPinned != 0
+	h.pin()
+	h.recoverPosition = true
+}
+
 func (h *host) tick() error {
+	if err := h.zoomStep(); err != nil {
+		return err
+	}
 	if err := h.applyLayout(); err != nil {
 		return err
 	}
@@ -304,23 +419,35 @@ func (h *host) tick() error {
 		}
 	}
 	if h.dropped {
-		// The pointer let go. A pet that will fall keeps hanging until it
-		// lands; one that stays in the air just settles.
+		// The pointer let go. A pet dropped inside a window hides behind it
+		// and peeks out; a pet that will fall keeps hanging until it lands;
+		// one that stays in the air just settles.
 		h.dropped = false
-		falling := false
-		if h.roam() && h.fall && h.placeWander() {
-			h.wander.Release()
-			falling = h.wander.Mode == pet.Falling
+		peeking := false
+		if h.fall {
+			if win, edge := h.peekTarget(); win != 0 {
+				h.enterPeek(win, edge)
+				h.mixer.Let()
+				peeking = true
+			}
 		}
-		switch {
-		case falling:
-		case h.onFloor():
-			h.mixer.Land()
-		default:
-			h.mixer.Let()
+		if !peeking {
+			falling := false
+			if h.roam() && h.fall && h.placeWander() {
+				h.wander.Release()
+				falling = h.wander.Mode == pet.Falling
+			}
+			switch {
+			case falling:
+			case h.fall:
+				// Released onto a window top or onto the floor: it has landed.
+				h.mixer.Land()
+			default:
+				h.mixer.Let()
+			}
 		}
 	}
-	if !h.held && h.roam() && !h.asleep {
+	if !h.held && h.roam() && !h.asleep && h.peekWin == 0 {
 		if err := h.roamStep(dt); err != nil {
 			return err
 		}
@@ -343,7 +470,11 @@ func (h *host) tick() error {
 		}
 	}
 	elapsed := now.Sub(h.tap).Seconds()
-	pose := h.mixer.Drive(t, dt, pet.Drive{Tap: elapsed, X: x, Y: y, Sleep: h.asleep, VX: vx, VY: vy})
+	peek := 0.
+	if h.peekWin != 0 && h.peekEdge == 1 {
+		peek = 1
+	}
+	pose := h.mixer.Drive(t, dt, pet.Drive{Tap: elapsed, X: x, Y: y, Sleep: h.asleep, VX: vx, VY: vy, Peek: peek})
 	f := inochi.Frame{Width: int(h.size.X), Height: int(h.size.Y), Zoom: .94, Delta: float32(min(.08, dt)), Pose: pose, Reset: dt > .25}
 	img, err := h.renderer.Render(f)
 	if err != nil {
@@ -376,6 +507,7 @@ func (h *host) menu() {
 	}{
 		{1, "打招呼", false}, {2, "休息", h.asleep}, {3, "视线跟随", h.follow}, {4, "保持置顶", h.pinned},
 		{5, "退出桌宠", false}, {6, "放大", false}, {7, "缩小", false}, {8, "自主走动", h.walk}, {9, "松手下落", h.fall},
+		{11, "重置大小", false},
 	}
 	if h.hasTray {
 		items = append(items, struct {
@@ -414,14 +546,13 @@ func (h *host) command(id uintptr) {
 		h.pinned = !h.pinned
 		h.pin()
 	case 6, 7:
-		step := int32(36)
+		step := max(12, h.size.Y/10)
 		if id == 7 {
 			step = -step
 		}
-		if h.err = h.resize(h.size.Y + step); h.err != nil {
-			destroy.Call(h.hwnd)
-			return
-		}
+		h.zoom(h.size.Y + step)
+	case 11:
+		h.zoom(h.home)
 	case 8:
 		h.walk = !h.walk
 		if !h.walk {
@@ -467,6 +598,10 @@ func (h *host) move(cur pt) error {
 func (h *host) proc(win, m, w, l uintptr) uintptr {
 	if m != 0 && m == h.taskbarCreated {
 		h.hasTray = h.tray(0)
+	if h.usePlatforms {
+		h.watchWindows()
+		defer h.unwatchWindows()
+	}
 		if !h.hasTray && h.hidden {
 			h.toggleVisible()
 		}
@@ -501,12 +636,23 @@ func (h *host) proc(win, m, w, l uintptr) uintptr {
 			h.schedule()
 		}
 		return 1
-	case 0x20a:
+	case 0x20a: // WM_MOUSEWHEEL
 		if !h.held {
-			if int16(w>>16) > 0 {
-				h.command(6)
-			} else {
-				h.command(7)
+			if delta := int32(int16(w >> 16)); delta != 0 {
+				base := h.zoomTo
+				if base == 0 {
+					base = h.size.Y
+				}
+				// A notch is a share of the current size, so the pet grows
+				// evenly from small to large.
+				step := int32(float64(base) * .08 * float64(delta) / 120)
+				if step == 0 {
+					step = 1
+					if delta < 0 {
+						step = -1
+					}
+				}
+				h.zoom(base + step)
 			}
 		}
 	case 0x21:
@@ -519,6 +665,7 @@ func (h *host) proc(win, m, w, l uintptr) uintptr {
 		}
 		return 1
 	case 0x201:
+		h.leavePeek()
 		h.held = true
 		h.drag = false
 		h.at = h.pos
@@ -533,6 +680,15 @@ func (h *host) proc(win, m, w, l uintptr) uintptr {
 				destroy.Call(win)
 			}
 		}
+	case 0x203: // WM_LBUTTONDBLCLK
+		h.leavePeek()
+		// A double click puts the pet to sleep or wakes it; the click that
+		// ends it must not also play a tap reaction.
+		h.dbl = true
+		h.asleep = !h.asleep
+		h.schedule()
+	case 0x208: // WM_MBUTTONUP
+		h.command(1)
 	case 0x202:
 		if h.held {
 			h.held = false
@@ -551,6 +707,9 @@ func (h *host) proc(win, m, w, l uintptr) uintptr {
 				}
 			}
 		}
+		// The second press of a double click never set held, so the flag is
+		// cleared here whether or not this release ended a drag.
+		h.dbl = false
 	case 0x215:
 		if h.held && h.drag {
 			h.dropped = true
@@ -659,7 +818,58 @@ func (h *host) check() error {
 	if h.asleep || bytes.Equal(before, h.pix) {
 		return errors.New("wake animation failed")
 	}
-	fmt.Printf("PASS layered-window alpha-hit drag rest wake frames=%d size=%dx%d\n", h.frames, h.size.X, h.size.Y)
+	// A window top is a surface: the pet falls onto it instead of the floor.
+	area, ok := workArea(pt{h.pos.X + h.size.X/2, h.pos.Y + h.size.Y/2})
+	if !ok {
+		return errors.New("no work area for the window check")
+	}
+	// Start near the top of the work area so the window top below the pet is
+	// always above the floor, whatever the screen height is.
+	h.pos = pt{h.pos.X, area.T + 40}
+	want := h.pos.Y + h.size.Y + 120
+	h.wander.SetPlatforms([]pet.Platform{{
+		Left:  float64(h.pos.X - 200),
+		Right: float64(h.pos.X + h.size.X + 200),
+		Top:   float64(want),
+	}})
+	h.fall, h.walk = true, false
+	h.dropped = true
+	for range 120 {
+		h.last = time.Now().Add(-33 * time.Millisecond)
+		if err := h.tick(); err != nil {
+			return err
+		}
+		if h.pos.Y+h.size.Y == want {
+			break
+		}
+	}
+	if h.pos.Y+h.size.Y != want {
+		return fmt.Errorf("the pet did not land on the window top: %d want %d", h.pos.Y+h.size.Y, want)
+	}
+	h.wander.SetPlatforms(nil)
+	// The wheel and the menu ease the pet to a new size and settle there.
+	start := h.size.Y
+	h.zoom(start + 60)
+	for range 60 {
+		h.last = time.Now().Add(-33 * time.Millisecond)
+		if err := h.tick(); err != nil {
+			return err
+		}
+	}
+	if h.size.Y != start+60 || h.zoomTo != 0 {
+		return fmt.Errorf("zoom did not settle: size=%d want=%d zoomTo=%d", h.size.Y, start+60, h.zoomTo)
+	}
+	h.command(11)
+	for range 60 {
+		h.last = time.Now().Add(-33 * time.Millisecond)
+		if err := h.tick(); err != nil {
+			return err
+		}
+	}
+	if h.size.Y != h.home {
+		return fmt.Errorf("reset size failed: size=%d want=%d", h.size.Y, h.home)
+	}
+	fmt.Printf("PASS layered-window alpha-hit drag rest wake zoom frames=%d size=%dx%d\n", h.frames, h.size.X, h.size.Y)
 	return nil
 }
 
@@ -736,7 +946,7 @@ func selfTest(h *host) error {
 	fmt.Println("PASS simulated DPI display-change suspend resume")
 	return nil
 }
-func run(path string, height int, verify func(*host) error, demo, input string, port, cameraPort int) error {
+func run(path string, height int, verify func(*host) error, demo, input string, port, cameraPort int, windows bool) error {
 	test := verify != nil
 	if path == "" {
 		if test || demo != "" {
@@ -798,8 +1008,9 @@ func run(path string, height int, verify func(*host) error, demo, input string, 
 		return fmt.Errorf("SystemParametersInfoW: %w", e)
 	}
 	height = min(max(180, height), 900, int(area.B-area.T))
-	h := &host{mixer: mix, renderer: r, size: pt{int32(height * 9 / 10), int32(height)}, pinned: true, follow: true, walk: !test, fall: !test, wander: pet.NewWander(time.Now().UnixNano())}
+	h := &host{mixer: mix, renderer: r, size: pt{int32(height * 9 / 10), int32(height)}, pinned: true, follow: true, walk: !test, fall: !test, usePlatforms: windows && !test, wander: pet.NewWander(time.Now().UnixNano())}
 	h.pos = pt{area.R - h.size.X - 16, area.B - h.size.Y - 8}
+	h.home = h.size.Y
 	if !test {
 		state := stateFile(path)
 		explicit := false
@@ -810,6 +1021,7 @@ func run(path string, height int, verify func(*host) error, demo, input string, 
 		})
 		h.loadPlacement(state, explicit)
 		defer h.savePlacement(state)
+		h.home = h.size.Y
 	}
 	defer h.release()
 	if err = h.surface(); err != nil {
@@ -860,6 +1072,10 @@ func run(path string, height int, verify func(*host) error, demo, input string, 
 		defer wts.NewProc("WTSUnRegisterSessionNotification").Call(win)
 	}
 	h.hasTray = h.tray(0)
+	if h.usePlatforms {
+		h.watchWindows()
+		defer h.unwatchWindows()
+	}
 	h.taskbarCreated, _, _ = user.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(utf("TaskbarCreated"))))
 	h.pin()
 	user.NewProc("ShowWindow").Call(win, 4)
@@ -889,13 +1105,14 @@ func main() {
 	input := flag.String("input", "", "optional looping pose or tracking JSON")
 	demo := flag.String("demo", "", "save deterministic desktop poses as a timeline JSON")
 	osf := flag.Int("osf", 0, "optional loopback OpenSeeFace UDP port (face ID 0)")
+	windows := flag.Bool("windows", false, "let the pet stand on and hide behind other windows (off: it only uses the floor)")
 	port := flag.Int("osc", 0, "optional loopback UDP port for VMC head, blendshapes and OSC lip input")
 	flag.Parse()
 	var verify func(*host) error
 	if *test {
 		verify = selfTest
 	}
-	if err := run(flag.Arg(0), *size, verify, *demo, *input, *port, *osf); err != nil {
+	if err := run(flag.Arg(0), *size, verify, *demo, *input, *port, *osf, *windows); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		if !*test && *demo == "" {
 			body, title := utf(err.Error()), utf("Dezirobroso 桌宠")

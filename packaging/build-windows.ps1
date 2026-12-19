@@ -4,7 +4,9 @@
     [string]$Version,
     [string]$Go = 'go',
     [string]$Iscc,
-    [string]$OutputDir
+    [string]$OutputDir,
+    [switch]$IncludeNijilive = $true,
+    [switch]$SkipNijilive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,6 +41,9 @@ try {
     & $Go build -trimpath -ldflags '-s -w' -o (Join-Path $payload 'dezirobroso-cloth.exe') ./pilot/development/cloth/live
     & $Go build -trimpath -ldflags '-s -w -H windowsgui' -o (Join-Path $payload 'dezirobroso-pet.exe') ./cmd/dezirobroso-pet
     & "$PSScriptRoot/build-inochi.ps1" -Destination $payload
+    if ($IncludeNijilive -and !$SkipNijilive) {
+        & "$PSScriptRoot/build-nijilive.ps1" -Destination $payload
+    }
     $packageFormat = '{{with .Module}}{{if and .Dir (not .Main)}}{{.Path}}@{{.Version}}|{{.Dir}}{{end}}{{end}}'
     $modules = & $Go list -deps -f $packageFormat ./cmd/dezirobroso ./cmd/dezirobroso-mcp ./cmd/dezirobroso-pet ./pilot/development/cloth/live
     Push-Location desktop/mygo

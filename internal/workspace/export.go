@@ -18,6 +18,7 @@ import (
 type ExportOptions struct {
 	AllowControllerLoss                            bool
 	Format, Profile, Revision, Compare, Layer, Out string
+	InochiProfile                                  string
 	Variants                                       string
 	MotionPart                                     string
 	CubismMeshDump, CubismMeshMap                  string
@@ -61,14 +62,14 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 		options.ExpectedRevision != nil || options.ExpectedProjectID != "") {
 		return ExportReport{}, errors.New("E_SCHEMA: -proposal requires drawing PNG, INP or dzpet export without a saved revision")
 	}
-	if options.InochiRig != "" && options.Format != "inp" && options.Format != "zip" {
-		return ExportReport{}, errors.New("E_SCHEMA: -inochi-rig requires INP or Inochi2D bundle export")
+	if options.InochiRig != "" && options.Format != "inp" && options.Format != "zip" && options.Format != "spine" && options.Format != "godot" {
+		return ExportReport{}, errors.New("E_SCHEMA: -inochi-rig requires INP, Inochi2D bundle, Spine or Godot export")
 	}
 	if options.MotionPart != "" && (options.Format != "png" || options.Layer != "") {
 		return ExportReport{}, errors.New("E_SCHEMA: -motion-part requires PNG and cannot be combined with -layer")
 	}
 	if (options.Format == "ora" || options.Format == "psd" || options.Format == "inp" || options.Format == "zip" ||
-		options.Format == "aseprite" || options.Format == "dzpet") && options.Layer != "" {
+		options.Format == "aseprite" || options.Format == "dzpet" || options.Format == "spine" || options.Format == "godot") && options.Layer != "" {
 		return ExportReport{}, fmt.Errorf("E_SCHEMA: %s exports the drawing stack", options.Format)
 	}
 	switch options.Format {
@@ -87,10 +88,13 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 		if filepath.Ext(options.Out) != ".inp" {
 			return ExportReport{}, errors.New("E_SCHEMA: Inochi2D requires the .inp file extension")
 		}
+		if options.Profile == "" && options.InochiProfile != "" {
+			options.Profile = options.InochiProfile
+		}
 		if options.Profile == "" {
 			options.Profile = pilot.InochiProfile
 		}
-		if options.Profile != pilot.InochiProfile {
+		if !pilot.ValidInochiProfile(options.Profile) {
 			return ExportReport{}, fmt.Errorf("E_UNSUPPORTED_PROFILE: INP profile %q is unavailable", options.Profile)
 		}
 	case "dzpet":
@@ -116,8 +120,12 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 		if !strings.EqualFold(filepath.Ext(options.Out), ".aseprite") || options.Profile != "" {
 			return ExportReport{}, errors.New("E_SCHEMA: Aseprite export requires a .aseprite file without a profile")
 		}
+	case "spine", "godot":
+		if options.Profile != "" {
+			return ExportReport{}, fmt.Errorf("E_SCHEMA: %s export does not accept -profile", options.Format)
+		}
 	default:
-		return ExportReport{}, errors.New("E_SCHEMA: export format must be png, ora, svg, psd, inp, dzpet, zip or aseprite")
+		return ExportReport{}, errors.New("E_SCHEMA: export format must be png, ora, svg, psd, inp, dzpet, zip, aseprite, spine or godot")
 	}
 	scale := options.RasterScale
 	if scale == 0 {
@@ -302,7 +310,15 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 		if options.Format != "dzpet" && !options.AllowControllerLoss && rig.HasControllers() {
 			return ExportReport{}, errors.New("E_CONTROLLER_LOSS: INP retains parameter keys but cannot run desktop actions, corrective drivers, attachments or the cloth solver. Export dzpet or select -allow-controller-loss for a controls-only model")
 		}
-		report, err := pilot.WriteInochiAtScale(ctx, &data, rev, rig, scale, stageZoom)
+		inpProfile := pilot.ProfileStockInochi08
+		if options.Format == "inp" {
+			inpProfile = options.Profile
+		}
+		report, err := pilot.WriteInochiWithOptions(ctx, &data, rev, rig, pilot.InochiWriteOptions{
+			Scale:     scale,
+			StageZoom: stageZoom,
+			Profile:   inpProfile,
+		})
 		if err != nil {
 			return ExportReport{}, err
 		}
@@ -324,6 +340,50 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 				return ExportReport{}, err
 			}
 		}
+	case "spine", "godot":
+		var rigPtr *pilot.InochiRig
+		if rev.Rig != nil {
+			r := *rev.Rig
+			rigPtr = &r
+		}
+		if options.InochiRig != "" {
+			file, err := os.Open(options.InochiRig)
+			if err != nil {
+				return ExportReport{}, err
+			}
+			loaded, err := pilot.ReadInochiRig(file)
+			if err := errors.Join(err, file.Close()); err != nil {
+				return ExportReport{}, err
+			}
+			rigPtr = &loaded
+		}
+		if options.Format == "spine" {
+			if err := pilot.ExportSpine(&rev, rigPtr, options.Out); err != nil {
+				return ExportReport{}, err
+			}
+		} else {
+			if err := pilot.ExportGodot(&rev, rigPtr, options.Out); err != nil {
+				return ExportReport{}, err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return ExportReport{}, err
+		}
+		primaryExt := ".json"
+		if options.Format == "godot" {
+			primaryExt = ".tscn"
+		}
+		if entries, rerr := os.ReadDir(options.Out); rerr == nil {
+			for _, ent := range entries {
+				if !ent.IsDir() && strings.EqualFold(filepath.Ext(ent.Name()), primaryExt) {
+					if primaryBytes, berr := os.ReadFile(filepath.Join(options.Out, ent.Name())); berr == nil {
+						result.SHA256 = fmt.Sprintf("%x", sha256.Sum256(primaryBytes))
+						break
+					}
+				}
+			}
+		}
+		return result, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return ExportReport{}, err

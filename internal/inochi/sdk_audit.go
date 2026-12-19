@@ -43,22 +43,24 @@ type SDKSwapFinding struct {
 // including nodes inside composites. Coordinates remain in the part's local
 // space. A zero-area source triangle has no meaningful signed area ratio.
 type SDKAudit struct {
-	Model          string             `json:"model_sha256"`
-	Controls       string             `json:"desktop_controls_sha256,omitempty"`
-	Timeline       string             `json:"timeline_sha256,omitempty"`
-	Frames         int                `json:"frames"`
-	Parts          int                `json:"drawable_parts"`
-	Triangles      int64              `json:"triangle_samples"`
-	Degenerate     int                `json:"degenerate_rest_triangles"`
-	Risks          int                `json:"at_risk_samples"`
-	MotionFailures int                `json:"motion_failures,omitempty"`
-	SwapFailures   int                `json:"swap_failures,omitempty"`
-	Affected       []SDKPartRisk      `json:"affected_parts,omitempty"`
-	MotionFindings []SDKMotionFinding `json:"motion_findings,omitempty"`
-	SwapFindings   []SDKSwapFinding   `json:"swap_findings,omitempty"`
-	Worst          *PoseFinding       `json:"minimum,omitempty"`
-	Examples       []PoseFinding      `json:"examples,omitempty"`
-	Scope          string             `json:"scope"`
+	Model           string             `json:"model_sha256"`
+	Backend         Backend            `json:"backend,omitempty"`
+	ProtocolVersion int                `json:"protocol_version,omitempty"`
+	Controls        string             `json:"desktop_controls_sha256,omitempty"`
+	Timeline        string             `json:"timeline_sha256,omitempty"`
+	Frames          int                `json:"frames"`
+	Parts           int                `json:"drawable_parts"`
+	Triangles       int64              `json:"triangle_samples"`
+	Degenerate      int                `json:"degenerate_rest_triangles"`
+	Risks           int                `json:"at_risk_samples"`
+	MotionFailures  int                `json:"motion_failures,omitempty"`
+	SwapFailures    int                `json:"swap_failures,omitempty"`
+	Affected        []SDKPartRisk      `json:"affected_parts,omitempty"`
+	MotionFindings  []SDKMotionFinding `json:"motion_findings,omitempty"`
+	SwapFindings    []SDKSwapFinding   `json:"swap_findings,omitempty"`
+	Worst           *PoseFinding       `json:"minimum,omitempty"`
+	Examples        []PoseFinding      `json:"examples,omitempty"`
+	Scope           string             `json:"scope"`
 }
 
 // Each repeated fold is counted once per affected triangle and once per
@@ -166,8 +168,14 @@ func (m *Model) AuditSDK(ctx context.Context, t Timeline) (SDKAudit, error) {
 		return report, err
 	}
 	defer r.Close()
+	report.Backend = r.Backend()
+	report.ProtocolVersion = r.ProtocolVersion
+	report.Scope = fmt.Sprintf(
+		"Native backend %s (DZI%d) evaluated Part vertices plus deformation after each fixed step, including hidden parts. Local signed areas only. Excludes world transforms, occlusion, unsampled times and zero-area source triangles.",
+		r.Backend(), r.ProtocolVersion,
+	)
 	if !r.geometry {
-		return report, errors.New("SDK mesh readback requires the DZI4 runtime")
+		return report, errors.New("SDK mesh readback requires the DZI4 or DZI5 runtime")
 	}
 	for i, pose := range poses {
 		if err = ctx.Err(); err != nil {

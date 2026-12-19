@@ -17,6 +17,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 
 	"dezirobroso/internal/inochi"
 )
@@ -376,17 +377,11 @@ func VerifyINPBytes(data []byte) (map[string]any, error) {
 		}
 	}
 
-	// Validate node tree.
-	knownNodeTypes := map[string]bool{
-		"Node":          true,
-		"Puppet":        true,
-		"Part":          true,
-		"Mask":          true,
-		"Composite":     true,
-		"MeshGroup":     true,
-		"SimplePhysics": true,
-		"Camera":        true,
-		"PathDeform":    true,
+	// Validate node tree using split stock Inochi2D v0.8.7 vs nijilive-ext classification.
+	capReport := inochi.ClassifyPayload(doc.Payload)
+	nijiliveFeatures := []string{}
+	if len(capReport.NijiliveReasons) > 0 {
+		nijiliveFeatures = append(nijiliveFeatures, capReport.NijiliveReasons...)
 	}
 	root := doc.Root()
 	nodeIDs := map[uint32]map[string]any{}
@@ -409,7 +404,7 @@ func VerifyINPBytes(data []byte) (map[string]any, error) {
 			nodeType, _ := node["type"].(string)
 			if nodeType == "" {
 				errs = append(errs, fmt.Sprintf("node %d missing type", id))
-			} else if !knownNodeTypes[nodeType] {
+			} else if !inochi.IsStockInochi08NodeType(nodeType) && !inochi.IsNijiliveNodeType(nodeType) {
 				warnings = append(warnings, fmt.Sprintf("node %d unknown node type %q", id, nodeType))
 			}
 			transformRaw, hasTransform := node["transform"]
@@ -564,6 +559,10 @@ func VerifyINPBytes(data []byte) (map[string]any, error) {
 		}
 	}
 
+	if capReport.RuntimeProfile == inochi.RuntimeProfileNijiliveExt {
+		warnings = append(warnings, fmt.Sprintf("model requires nijilive-ext runtime (%s): incompatible with stock Inochi2D 0.8.7 / Inochi Session 0.8", strings.Join(nijiliveFeatures, ", ")))
+	}
+
 	valid := len(errs) == 0 && len(roundTripFailures) == 0
 	return map[string]any{
 		"ok":                  valid,
@@ -572,6 +571,9 @@ func VerifyINPBytes(data []byte) (map[string]any, error) {
 		"size_bytes":          len(data),
 		"name":                name,
 		"version":             version,
+		"runtime_profile":     string(capReport.RuntimeProfile),
+		"required_backend":    string(capReport.Backend),
+		"nijilive_features":   nijiliveFeatures,
 		"nodes":               len(nodeIDs),
 		"node_count":          len(nodeIDs),
 		"part_count":          partCount,

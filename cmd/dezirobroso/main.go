@@ -35,7 +35,8 @@ const usage = `dezirobroso
   ref-audit -ref REFERENCE.png [-rev ID] [-layers ID,...] [-out DIRECTORY] [-propose REQUEST.json] [-max-delta F] PROJECT
   variant (list|sheet|audit) [-rev ID] [-group GROUP] [-scale N] [-out PATH] PROJECT
   pick (-at X,Y | -points FILE) [-rev ID | -proposal FILE] [-mode full|lineart|base] [-scale N] [-limit N] [-include-occluded] DIRECTORY
-  export -format png|ora|svg|psd|inp|dzpet|zip|aseprite [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-allow-controller-loss] [-inochi-stage-zoom N] [-layer ID | -variant GROUP=NAME,... | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE PROJECT
+  export -format png|ora|svg|psd|inp|dzpet|zip|aseprite|spine|godot [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-allow-controller-loss] [-inochi-stage-zoom N] [-layer ID | -variant GROUP=NAME,... | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE_OR_DIR PROJECT
+  auto-rig (-psd FILE.psd (-out FILE.inp | -measure-only) | -project DIR_OR_PLAN [-rev ID] [-measure-only] [-out-rig FILE.json] [-apply]) [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]
   plan -request FILE [-timeout DURATION] DIRECTORY
   preview -request FILE [-timeout DURATION] -out CANDIDATE_DIR DIRECTORY
   commit -proposal FILE [-timeout DURATION] DIRECTORY
@@ -87,6 +88,8 @@ func run(args []string) error {
 	switch args[0] {
 	case "update":
 		return runUpdate(args[1:])
+	case "auto-rig":
+		return runAutoRig(args[1:])
 	case "pet-import":
 		return runPetImport(args[1:])
 	case "inochi-edit":

@@ -14,6 +14,14 @@ const (
 	Walking
 )
 
+// Platform is a surface the pet can stand on besides the floor: the top edge
+// of a window, in the same coordinates as the wander's bounds.
+type Platform struct{ Left, Right, Top float64 }
+
+// lift is how far above the feet a surface may rise and still count as the
+// one the pet stands on, so a window that moves up carries the pet with it.
+const lift = 32
+
 // Wander moves the pet without the pointer: a released pet falls to the
 // floor, lands, and strolls along it, turning at the edges. It works in the
 // coordinates of the pet frame, not of the layered window that hosts it.
@@ -35,6 +43,12 @@ type Wander struct {
 	// Float keeps the pet in the air: it never falls and strolls at whatever
 	// height the pointer left it.
 	Float bool
+	// Platforms are the surfaces the host found besides the floor. The pet
+	// falls onto the highest one under its middle and walks off its edges.
+	Platforms []Platform
+	// plat records that the pet rests on a platform rather than the floor, so
+	// a window that moves a long way still carries it.
+	plat bool
 	// BlinkEvery is the average number of seconds of walking between two
 	// blinks, and BlinkGap the least time between them. A blink teleports
 	// the pet to another place at the same height. A blink is a rare treat:
@@ -77,15 +91,41 @@ func (w *Wander) settle() {
 	}
 }
 
+// SetPlatforms records the surfaces the pet may stand on besides the floor.
+func (w *Wander) SetPlatforms(list []Platform) { w.Platforms = append(w.Platforms[:0], list...) }
+
+// surface returns the top of the surface under the pet's middle: the highest
+// platform at or below the feet, or the floor. A platform that rose into the
+// feet by less than lift still counts, so a window moving up lifts the pet
+// instead of letting it sink through.
+func (w *Wander) surface(x, feet float64) float64 {
+	best := w.Floor
+	carry := float64(lift)
+	if w.plat {
+		// A window the pet already stands on may move further than a window
+		// that merely opens above it, and the pet rides along.
+		carry = w.Height
+	}
+	for _, p := range w.Platforms {
+		if x < p.Left || x > p.Right || p.Top < feet-carry || p.Top >= best {
+			continue
+		}
+		best = p.Top
+	}
+	return best
+}
+
 // Release is the pointer letting go: the pet falls if it is above the floor,
 // unless it floats.
 func (w *Wander) Release() {
 	w.VY = 0
-	if !w.Float && w.Y+w.Height < w.Floor-1 {
-		w.Mode = Falling
+	top := w.surface(w.X+w.Width/2, w.Y+w.Height)
+	if !w.Float && w.Y+w.Height < top-1 {
+		w.Mode, w.plat = Falling, false
 		return
 	}
 	w.Mode = Still
+	w.plat = top != w.Floor
 	w.wait = w.pause(1.5, 4)
 }
 
@@ -114,8 +154,9 @@ func (w *Wander) Step(dt float64, held, canWalk bool) (landed, blinked bool) {
 		}
 		w.VY = min(w.VY+2*w.Height*dt, 3.2*w.Height)
 		w.Y += w.VY * dt
-		if w.Y+w.Height >= w.Floor {
-			w.Y, w.VY, w.Mode = w.Floor-w.Height, 0, Still
+		if top := w.surface(w.X+w.Width/2, w.Y+w.Height); w.Y+w.Height >= top {
+			w.Y, w.VY, w.Mode = top-w.Height, 0, Still
+			w.plat = top != w.Floor
 			w.wait = w.pause(1.2, 3.5)
 			return true, false
 		}
@@ -145,11 +186,31 @@ func (w *Wander) Step(dt float64, held, canWalk bool) (landed, blinked bool) {
 		if w.X+w.Width >= w.Right {
 			w.X, w.Direction = w.Right-w.Width, -1
 		}
-		if w.walked <= 0 {
+		// Walking off the end of a window drops the pet to whatever is
+		// below. A floating pet keeps its height instead.
+		if !w.Float {
+			if top := w.surface(w.X+w.Width/2, w.Y+w.Height); top > w.Y+w.Height+1 {
+				w.Mode, w.VY, w.plat = Falling, 0, false
+			} else {
+				w.Y = top - w.Height
+				w.plat = top != w.Floor
+			}
+		}
+		if w.walked <= 0 && w.Mode == Walking {
 			w.Mode = Still
 			w.wait = w.pause(2, 6)
 		}
 	case Still:
+		// The window it stood on may have moved or closed.
+		if !w.Float {
+			top := w.surface(w.X+w.Width/2, w.Y+w.Height)
+			if top > w.Y+w.Height+1 {
+				w.Mode, w.VY, w.plat = Falling, 0, false
+				return false, false
+			}
+			w.Y = top - w.Height
+			w.plat = top != w.Floor
+		}
 		w.wait -= dt
 		if w.wait > 0 {
 			return false, false

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"dezirobroso/internal/inochi"
 	"dezirobroso/internal/refdiag"
 )
 
@@ -35,11 +36,14 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		engine["psd_profiles"] = filtered
 	}
 	delete(engine, "motion_psd_cubism_mesh_coverage")
+	_, nijiliveErr := inochi.RuntimePathFor(inochi.BackendNijilive)
+	nijiliveAvail := nijiliveErr == nil || fileExists(s.Workspace.siblingBinary("dezirobroso-nijilive"))
 	return map[string]any{
 		"workspace":                   s.Workspace.Root,
 		"artifacts":                   s.Workspace.Artifacts,
 		"animation_backend":           "inochi2d",
 		"inochi_renderer_available":   fileExists(s.Workspace.siblingBinary("dezirobroso-inochi")),
+		"nijilive_renderer_available": nijiliveAvail,
 		"engine":                      engine,
 		"inochi_toolkit_available":    true,
 		"live_cloth_driver_available": fileExists(s.Workspace.siblingBinary("dezirobroso-cloth")),

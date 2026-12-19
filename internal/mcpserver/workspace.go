@@ -1,5 +1,5 @@
 // Package mcpserver implements the pure-Go Dezirobroso workbench MCP server
-// over stdio (JSON-RPC 2.0), exposing all 44 workbench tools directly on top
+// over stdio (JSON-RPC 2.0), exposing all 46 workbench tools directly on top
 // of internal/refdiag, internal/pixeltool, internal/pettool, internal/inoverify,
 // and the local dezirobroso CLI engine.
 package mcpserver

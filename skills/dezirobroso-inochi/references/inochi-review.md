@@ -16,7 +16,7 @@
 | 持麦/举手时前发截断手腕或手腕贴在袖口外侧 | 扫持麦/高位挥手终态并放大肩袖与前发交界 | 按累加 `zsort` 将道具与同侧前景承载臂/袖置前于 `long-lock`/`fringe`；有袖衣装保持 `前袖口 < 手部 < 反折内衬` 夹层顺序；披肩下缘羽化前景臂须对 RGBA 四通道同乘羽化权重（防预乘 Alpha 发白） |
 | 后发运动呈纸片分层感或外缘露平涂色块 | 先跑 `ref-audit`（查 `flat_color_slab`），再扫转头与身体摇摆时间线（查 `FAIL_HAIR_LAYER_SHEAR`） | 后发发束绘制须覆盖 100% 裁剪外轮廓并用支持渐变同步翻转的 `flip_path` 镜像；后发内外层共享 `HairBack` 主相位，`HairRearOuter` 仅留 `<= 10px` 柔摆错相 |
 | 转头时耳朵僵平无透视 | 正面、±50%、±100% 五角度抽检 `HeadYaw`（查 `FAIL_EAR_YAW_NO_FORESHORTEN`） | 远耳绕贴颊缘横向压缩至 `~0.46x` 并内收至颧骨后方，近耳微展前移；叠加鼻/唇 `+Z` 视差、3/4 远侧颧骨弧度与远眼轻度横向压缩 |
-| 手势换图突兀、出现双指重影或手型怪异 | 先跑 `variant audit`，再用 `transition-audit` 扫 24 帧线性过渡 | 先在原稿层修平 `solidity`（消除团块拳）与 `interior_detail`；绑定改用双极参数 `[-1..0..+1]` + 腕/指尖地标双向 RBF 对应形变桥 + 宽幅不透明叠化，复查 `transition-strip.png` |
+| 手势换图突兀、出现双指重影或手型怪异 | 先跑 `variant audit`，再用 `transition-audit` 扫 24 帧线性过渡 | 先在原稿层修平 `solidity`（消除团块拳）与 `interior_detail`；绑定改用双极参数 `[-1..0..+1]` + 内置 `internal/skeleton` RBF 桥（`RBFBridges` / `CompileRBF`，腕/指尖地标双向对应，或用 `BakeJoint1D`/`BakeJoint2D` 烘焙 DQS 柔性关节）+ 宽幅不透明叠化，复查 `transition-strip.png` |
 | 微抖、闪烁或卡顿 | 固定姿势等物理稳定，再做慢转、快转、回正和说话 | 分别核对输入抖动、捕获跳帧、三角形翻折、遮罩与层间切换。记录缺帧时先复录相同输入 |
 
 ## 动态链路排查
@@ -29,12 +29,14 @@
 | 同一参数里后一条形变没生效 | 一个参数内每个部件只允许一条 deformation | 合并成一条 |
 | 循环接缝处跳变 | 参数曲线在循环点不连续 | 用线性扫过 + 首尾都归零的通道（如 `opacity` 0→1→0），让循环点不可见 |
 | 预览每次渲染结果不同 | Inochi2D 物理驱动跨帧带状态 | 预览关物理（`inochi-render -no-physics`；`painting-replay -motion-physics` 默认关） |
+| 打开含高级变形器的 `.inp` 报 `ErrNijiliveNotInstalled` | 模型使用了 `PathDeformer` / `GridDeformer` / `welded` 等 `nijilive-ext` 特性，本地未安装 `dezirobroso-nijilive` sidecar | 检查 `workbench_capabilities` 的 `nijilive_renderer_available` 或按提示构建 sidecar；若需兼容官方 Inochi Session 0.8，请以默认 `-profile stock-inochi-0.8` 导出让 `CompileSkeletonIntoRig` 自动烘焙 |
+| 实时骨骼/布料顶点覆写报错 | 预编译的 `dezirobroso-inochi` 仍停留在 `DZI4` 协议，不支持 `FLAG_DEFORM_OVERRIDES` | 使用 v0.4.10 及以上支持 `DZI5` 的宿主（兼容 `DZI2`..`DZI5`，调用 `Renderer.RenderWithDeforms` 注入实时形变） |
 
 ## 三项只读检查
 
-### 1. 网格翻折、结构与动态审计（`rig-audit`）
+### 1. 网格翻折、结构、插值与动态审计（`rig-audit`）
 
-运行 `dezirobroso rig-audit -sdk -timeline FILE model.inp`（或无时间线静态扫描 `dezirobroso rig-audit model.inp` / MCP `workbench_audit_inochi_rig(artifact="model.inp", sdk=True, timeline=...)`）。对照 `checked_bindings` 与 `unsupported_bindings`，检查 `at_risk_intervals` / `at_risk_samples` 和最多 32 条 `examples`；启用 `-sdk` 时同时输出 `motion_findings` 与 `swap_findings` 结构诊断：
+运行 `dezirobroso rig-audit -sdk -timeline FILE model.inp`（或无时间线静态扫描 `dezirobroso rig-audit model.inp` / MCP `workbench_audit_inochi_rig(artifact="model.inp", sdk=True, timeline=...)`）。v0.4.10 的 `rigreview.AuditReader` 已原生支持 `Cubic`（1D/2D Catmull-Rom）、`Nearest`/`Stepped` 离散关键帧（消除离散切图在线性中点处的误报）、稀疏关键点、`Composite` 与 `MeshGroup`，同时 `inoverify` / `inochi-info` 会回报 `runtime_profile`（`stock-inochi-0.8` 或 `nijilive-ext`）、`required_backend`、`nijilive_features` 及与官方 Inochi Session 0.8 的兼容性告警。对照 `checked_bindings` 与 `unsupported_bindings`，检查 `at_risk_intervals` / `at_risk_samples` 和最多 32 条 `examples`；启用 `-sdk` 时同时输出 `motion_findings` 与 `swap_findings` 结构诊断（含 `SDKAudit.Backend` 与 `SDKAudit.ProtocolVersion`）：
 
 - **运动轨迹审计（`motion_findings`）**：
   - `FAIL_PHYSICS_CLAMP_PLATEAU`：物理摆件连续多帧撞死在 `±1.0` 限位墙导致卡顿。

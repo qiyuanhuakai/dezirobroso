@@ -25,13 +25,16 @@ type Parameter struct {
 	Dual     bool        `json:"is_vec2"`
 }
 type Model struct {
-	extensionNames []string
-	HitParts       map[uint32]string `json:"-"`
-	ControlsHash   string            `json:"-"`
-	Anchors        *Constraints      `json:"-"`
-	DesktopRoles   map[string]string `json:"-"`
-	Actions        *petmotion.Player `json:"-"`
-	Meta           struct {
+	extensionNames  []string
+	HitParts        map[uint32]string `json:"-"`
+	ControlsHash    string            `json:"-"`
+	Anchors         *Constraints      `json:"-"`
+	DesktopRoles    map[string]string `json:"-"`
+	Actions         *petmotion.Player `json:"-"`
+	Backend         Backend           `json:"-"`
+	RuntimeProfile  RuntimeProfile    `json:"-"`
+	NijiliveReasons []string          `json:"-"`
+	Meta            struct {
 		Name    string `json:"name"`
 		Version string `json:"version"`
 	} `json:"meta"`
@@ -98,6 +101,13 @@ func Decode(data []byte) (*Model, error) {
 	if err = json.Unmarshal(data[12:end], m); err != nil {
 		return nil, err
 	}
+	capReport, err := ClassifyJSON(data[12:end])
+	if err != nil {
+		return nil, err
+	}
+	m.Backend = capReport.Backend
+	m.RuntimeProfile = capReport.RuntimeProfile
+	m.NijiliveReasons = capReport.NijiliveReasons
 	m.Bindings, err = readExtensions(data, end, &m.extensionNames)
 	if err != nil {
 		return nil, err
@@ -131,6 +141,15 @@ func (m *Model) Lookup(name string) (Parameter, bool) {
 		return Parameter{}, false
 	}
 	return m.Parameters[i], true
+}
+
+// EffectiveBackend returns the backend required by this model, defaulting to
+// stock Inochi2D v0.8.7 when unspecified.
+func (m *Model) EffectiveBackend() Backend {
+	if m != nil && m.Backend != "" {
+		return m.Backend
+	}
+	return BackendInochi08
 }
 
 // Key keeps readable names when unambiguous, falling back to the stable

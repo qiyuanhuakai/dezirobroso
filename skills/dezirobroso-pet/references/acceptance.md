@@ -3,7 +3,7 @@
 ## 桌宠包
 
 - `dezirobroso-pet -selftest MODEL.dzpet` 退出码 0：可见与透明像素命中、拖动阈值、拎起后窗口扩大一倍、松手并站稳后复原、松手后落到工作区下沿、休息与唤醒。
-- `dezirobroso rig-audit MODEL.inp`：`at_risk_intervals` 与 `unsupported_bindings` 均为空。
+- `dezirobroso rig-audit MODEL.inp`：`at_risk_intervals` 与 `unsupported_bindings` 均为空；`dezirobroso inochi-info MODEL.dzpet` 核对 `runtime_profile`（`stock-inochi-0.8` 或 `nijilive-ext`）与所需渲染后端；含 `Controls.Skeleton` 时确认 `DZI5` 宿主（`RenderWithDeforms`）无协议降级报错。
 - `dezirobroso capture-check MODEL.dzpet RECEIPT.json TIMELINE.json`：`consistent` 为真。
 - 打包脚本里的 `TestExamplePicking` 与 `TestCarriedExamples` 通过：点击、抚摸、拎起、落地、闪现、睡醒各有一段回放，且网格审计无风险帧。
 

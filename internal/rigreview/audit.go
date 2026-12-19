@@ -24,10 +24,11 @@ type Part struct {
 	}
 }
 type binding struct {
-	Node   uint32
-	Kind   string `json:"param_name"`
-	Values json.RawMessage
-	Set    [][]bool `json:"isSet"`
+	Node        uint32
+	Kind        string `json:"param_name"`
+	Interpolate string `json:"interpolate_mode"`
+	Values      json.RawMessage
+	Set         [][]bool `json:"isSet"`
 }
 type parameter struct {
 	Name     string
@@ -119,27 +120,52 @@ func AuditReader(f io.Reader) (Report, error) {
 		return r, e
 	}
 	r.Hash = fmt.Sprintf("%x", h.Sum(nil))
-	r.Scope = "Independent local linear 1D intervals and 5x5 bilinear samples per 2D cell (not exhaustive). Check masks, combined poses, physics and appearance in Inochi Session."
+	r.Scope = "Independent local 1D/2D deformation checks (Linear, Cubic, Nearest, Stepped; sparse keys skipped). Check masks, combined poses, physics and appearance in Inochi Session."
 	parts := map[uint32]*Part{}
+	deformTargets := map[uint32]*Part{}
+	validateMesh := func(p *Part) error {
+		mesh := p.Mesh
+		if len(mesh.Verts) < 6 || len(mesh.Verts)%2 != 0 || len(mesh.Indices) < 3 || len(mesh.Indices)%3 != 0 {
+			return fmt.Errorf("%s: invalid mesh", p.Name)
+		}
+		for _, v := range mesh.Verts {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return fmt.Errorf("%s: invalid mesh", p.Name)
+			}
+		}
+		for _, i := range mesh.Indices {
+			if i < 0 || i >= len(mesh.Verts)/2 {
+				return fmt.Errorf("%s: invalid triangle index", p.Name)
+			}
+		}
+		return nil
+	}
 	var visit func(*Part) error
 	visit = func(p *Part) error {
 		if p == nil {
 			return fmt.Errorf("missing INP node")
 		}
-		if p.Type == "Part" {
-			if parts[p.ID] != nil {
+		switch p.Type {
+		case "Part":
+			if parts[p.ID] != nil || deformTargets[p.ID] != nil {
 				return fmt.Errorf("duplicate part %d", p.ID)
 			}
-			mesh := p.Mesh
-			if len(mesh.Verts) < 6 || len(mesh.Verts)%2 != 0 || len(mesh.Indices) < 3 || len(mesh.Indices)%3 != 0 {
-				return fmt.Errorf("%s: invalid mesh", p.Name)
-			}
-			for _, i := range mesh.Indices {
-				if i < 0 || i >= len(mesh.Verts)/2 {
-					return fmt.Errorf("%s: invalid triangle index", p.Name)
-				}
+			if err := validateMesh(p); err != nil {
+				return err
 			}
 			parts[p.ID] = p
+			deformTargets[p.ID] = p
+		case "MeshGroup":
+			if deformTargets[p.ID] != nil {
+				return fmt.Errorf("duplicate mesh group %d", p.ID)
+			}
+			// An empty MeshGroup mesh is valid in stock Inochi2D (e.g. after applying to children).
+			if len(p.Mesh.Verts) > 0 || len(p.Mesh.Indices) > 0 {
+				if err := validateMesh(p); err != nil {
+					return err
+				}
+				deformTargets[p.ID] = p
+			}
 		}
 		for _, c := range p.Children {
 			if err := visit(c); err != nil {
@@ -161,33 +187,58 @@ func AuditReader(f io.Reader) (Report, error) {
 			if b.Kind != "deform" {
 				continue
 			}
-			part := parts[b.Node]
-			if part != nil && len(p.Axis) == 2 && len(p.Axis[0]) >= 2 && len(p.Axis[1]) >= 2 {
-				if err := inspectGrid(&r, part, p, b, &budget); err != nil {
-					return r, err
-				}
+			part := deformTargets[b.Node]
+			if part == nil || len(p.Axis) != 2 || len(p.Axis[0]) < 2 || len(p.Axis[1]) < 1 {
+				r.Skipped++
 				continue
 			}
-			if part == nil || len(p.Axis) != 2 || len(p.Axis[1]) != 1 || len(p.Axis[0]) < 2 {
+			mode := b.Interpolate
+			if mode == "" {
+				mode = "Linear"
+			}
+			switch mode {
+			case "Linear", "Cubic", "Nearest", "Stepped":
+			default:
 				r.Skipped++
+				continue
+			}
+			nx, ny := len(p.Axis[0]), len(p.Axis[1])
+			for _, axis := range p.Axis {
+				for i := 1; i < len(axis); i++ {
+					if axis[i] <= axis[i-1] {
+						return r, fmt.Errorf("%s: non-increasing axis", p.Name)
+					}
+				}
+			}
+			if isSparseBinding(b.Set, nx, ny) {
+				r.Skipped++
+				continue
+			}
+			if ny >= 2 {
+				switch mode {
+				case "Linear":
+					if err := inspectGrid(&r, part, p, b, &budget); err != nil {
+						return r, err
+					}
+				case "Nearest", "Stepped":
+					if err := inspectGridDiscrete(&r, part, p, b, &budget); err != nil {
+						return r, err
+					}
+				case "Cubic":
+					if err := inspectGridCubic(&r, part, p, b, &budget); err != nil {
+						return r, err
+					}
+				}
 				continue
 			}
 			var frames [][][][]float64
 			if err := json.Unmarshal(b.Values, &frames); err != nil {
 				return r, err
 			}
-			if len(frames) != len(p.Axis[0]) {
+			if len(frames) != nx {
 				return r, fmt.Errorf("%s: invalid key count", p.Name)
 			}
-			sparse := false
-			for j, row := range frames {
-				if j > 0 && p.Axis[0][j] <= p.Axis[0][j-1] {
-					return r, fmt.Errorf("%s: non-increasing axis", p.Name)
-				}
-				if len(b.Set) > 0 && (j >= len(b.Set) || len(b.Set[j]) != 1 || !b.Set[j][0]) {
-					sparse = true
-					continue
-				}
+			for _, row := range frames {
 				if len(row) != 1 || len(row[0]) != len(part.Mesh.Verts)/2 {
 					return r, fmt.Errorf("%s: invalid deform size", part.Name)
 				}
@@ -197,16 +248,31 @@ func AuditReader(f io.Reader) (Report, error) {
 					}
 				}
 			}
-			if sparse {
-				r.Skipped++
-				continue
-			}
-			budget -= int64(len(part.Mesh.Indices)/3) * int64(len(frames)-1)
-			if budget < 0 {
-				return r, fmt.Errorf("mesh interval budget exceeded")
-			}
-			if err := inspect(&r, part, p.Name, p.Axis[0], frames); err != nil {
-				return r, err
+			switch mode {
+			case "Linear":
+				budget -= int64(len(part.Mesh.Indices)/3) * int64(len(frames)-1)
+				if budget < 0 {
+					return r, fmt.Errorf("mesh interval budget exceeded")
+				}
+				if err := inspect(&r, part, p.Name, p.Axis[0], frames); err != nil {
+					return r, err
+				}
+			case "Nearest", "Stepped":
+				budget -= int64(len(part.Mesh.Indices)/3) * int64(len(frames))
+				if budget < 0 {
+					return r, fmt.Errorf("mesh interval budget exceeded")
+				}
+				if err := inspectDiscrete(&r, part, p.Name, p.Axis[0], frames); err != nil {
+					return r, err
+				}
+			case "Cubic":
+				budget -= int64(len(part.Mesh.Indices)/3) * int64(len(frames)-1) * 9
+				if budget < 0 {
+					return r, fmt.Errorf("mesh interval budget exceeded")
+				}
+				if err := inspectCubic(&r, part, p.Name, p.Axis[0], frames); err != nil {
+					return r, err
+				}
 			}
 			r.Checked++
 		}
@@ -307,6 +373,332 @@ func inspect(r *Report, p *Part, name string, axis []float64, frames [][][][]flo
 		prior, next = next, prior
 	}
 	r.Motion = append(r.Motion, stat)
+	return nil
+}
+
+func isSparseBinding(set [][]bool, nx, ny int) bool {
+	if len(set) == 0 {
+		return false
+	}
+	if len(set) != nx {
+		return true
+	}
+	for x := 0; x < nx; x++ {
+		if len(set[x]) != ny {
+			return true
+		}
+		for y := 0; y < ny; y++ {
+			if !set[x][y] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func cubicInterp(p0, p1, p2, p3, t float64) float64 {
+	a := -0.5*p0 + 1.5*p1 - 1.5*p2 + 0.5*p3
+	b := p0 - 2.5*p1 + 2.0*p2 - 0.5*p3
+	c := -0.5*p0 + 0.5*p2
+	return ((a*t+b)*t+c)*t + p1
+}
+
+func computeRestMotion(p *Part, name string, frames [][][][]float64) ([]point, Motion) {
+	v := p.Mesh.Verts
+	rest := make([]point, len(v)/2)
+	minX, maxX, bottom := v[0], v[0], v[1]
+	for i := range rest {
+		x, y := v[2*i], v[2*i+1]
+		rest[i] = point{x, y}
+		minX = math.Min(minX, x)
+		maxX = math.Max(maxX, x)
+		bottom = math.Max(bottom, y)
+	}
+	rows := map[float64][2]int{}
+	for i, pt := range rest {
+		ij, ok := rows[pt[1]]
+		if !ok {
+			ij = [2]int{i, i}
+		}
+		if rest[ij[0]][0] > pt[0] {
+			ij[0] = i
+		}
+		if rest[ij[1]][0] < pt[0] {
+			ij[1] = i
+		}
+		rows[pt[1]] = ij
+	}
+	stat := Motion{Part: p.Name, ID: p.ID, Parameter: name}
+	posed := make([]point, len(rest))
+	for k, row := range frames {
+		lo, hi := math.Inf(1), math.Inf(-1)
+		for i, d := range row[0] {
+			posed[i] = point{rest[i][0] + d[0], rest[i][1] + d[1]}
+			travel := math.Hypot(d[0], d[1])
+			stat.Travel = math.Max(travel, stat.Travel)
+			if rest[i][1] == bottom {
+				stat.Base = math.Max(travel, stat.Base)
+			}
+			lo = math.Min(lo, posed[i][0])
+			hi = math.Max(hi, posed[i][0])
+		}
+		for _, ij := range rows {
+			a, b := ij[0], ij[1]
+			if rest[b][0]-rest[a][0] <= 1e-8 {
+				continue
+			}
+			if k == 0 {
+				stat.Rows++
+			}
+			ratio := (posed[b][0] - posed[a][0]) / (rest[b][0] - rest[a][0])
+			stat.RowChange = math.Max(stat.RowChange, 100*math.Abs(ratio-1))
+		}
+		if maxX > minX {
+			stat.Width = math.Max(stat.Width, 100*math.Abs((hi-lo)/(maxX-minX)-1))
+		}
+	}
+	return rest, stat
+}
+
+func inspectDiscrete(r *Report, p *Part, name string, axis []float64, frames [][][][]float64) error {
+	rest, stat := computeRestMotion(p, name, frames)
+	posed := make([]point, len(rest))
+	for k, row := range frames {
+		for i, d := range row[0] {
+			posed[i] = point{rest[i][0] + d[0], rest[i][1] + d[1]}
+		}
+		for j := 0; j < len(p.Mesh.Indices); j += 3 {
+			tri := p.Mesh.Indices[j : j+3]
+			a, b, c := tri[0], tri[1], tri[2]
+			base := cross(sub(rest[b], rest[a]), sub(rest[c], rest[a]))
+			if base == 0 || math.IsInf(base, 0) || math.IsNaN(base) {
+				return fmt.Errorf("%s: degenerate rest triangle %d", p.Name, j/3)
+			}
+			ratio := cross(sub(posed[b], posed[a]), sub(posed[c], posed[a])) / base
+			if math.IsNaN(ratio) || math.IsInf(ratio, 0) {
+				return fmt.Errorf("%s: invalid area", p.Name)
+			}
+			if ratio <= 1e-6 {
+				r.Risks++
+				if len(r.Findings) < 32 {
+					r.Findings = append(r.Findings, Finding{p.Name, p.ID, name, j / 3, axis[k], ratio, nil})
+				}
+			}
+		}
+	}
+	r.Motion = append(r.Motion, stat)
+	return nil
+}
+
+func inspectCubic(r *Report, p *Part, name string, axis []float64, frames [][][][]float64) error {
+	rest, stat := computeRestMotion(p, name, frames)
+	n := len(frames)
+	for j := 0; j < len(p.Mesh.Indices); j += 3 {
+		tri := p.Mesh.Indices[j : j+3]
+		a, b, c := tri[0], tri[1], tri[2]
+		base := cross(sub(rest[b], rest[a]), sub(rest[c], rest[a]))
+		if base == 0 || math.IsInf(base, 0) || math.IsNaN(base) {
+			return fmt.Errorf("%s: degenerate rest triangle %d", p.Name, j/3)
+		}
+		for k := 0; k < n-1; k++ {
+			i0 := max(k-1, 0)
+			i1 := k
+			i2 := k + 1
+			i3 := min(k+2, n-1)
+			worst := math.Inf(1)
+			worstT := 0.0
+			for s := 0; s <= 8; s++ {
+				t := float64(s) / 8.0
+				var q [3]point
+				for ti, vi := range tri {
+					for d := range 2 {
+						off := cubicInterp(
+							frames[i0][0][vi][d],
+							frames[i1][0][vi][d],
+							frames[i2][0][vi][d],
+							frames[i3][0][vi][d],
+							t,
+						)
+						q[ti][d] = rest[vi][d] + off
+					}
+				}
+				ratio := cross(sub(q[1], q[0]), sub(q[2], q[0])) / base
+				if math.IsNaN(ratio) || math.IsInf(ratio, 0) {
+					return fmt.Errorf("%s: invalid area", p.Name)
+				}
+				if ratio < worst {
+					worst = ratio
+					worstT = t
+				}
+			}
+			if worst <= 1e-6 {
+				r.Risks++
+				if len(r.Findings) < 32 {
+					r.Findings = append(r.Findings, Finding{p.Name, p.ID, name, j / 3, axis[k] + worstT*(axis[k+1]-axis[k]), worst, nil})
+				}
+			}
+		}
+	}
+	r.Motion = append(r.Motion, stat)
+	return nil
+}
+
+func decodeGridCells(part *Part, p parameter, b binding) ([][][][]float64, bool, error) {
+	var cells [][][][]float64
+	if err := json.Unmarshal(b.Values, &cells); err != nil {
+		return nil, false, err
+	}
+	nx, ny := len(p.Axis[0]), len(p.Axis[1])
+	if len(cells) != nx {
+		return nil, false, fmt.Errorf("%s: invalid grid", p.Name)
+	}
+	for _, row := range cells {
+		if len(row) != ny {
+			return nil, true, nil
+		}
+		for _, key := range row {
+			if len(key) != len(part.Mesh.Verts)/2 {
+				return nil, false, fmt.Errorf("%s: invalid grid offsets", p.Name)
+			}
+			for _, v := range key {
+				if len(v) != 2 {
+					return nil, false, fmt.Errorf("%s: invalid vertex offset", p.Name)
+				}
+			}
+		}
+	}
+	return cells, false, nil
+}
+
+func inspectGridDiscrete(r *Report, part *Part, p parameter, b binding, budget *int64) error {
+	cells, skip, err := decodeGridCells(part, p, b)
+	if err != nil {
+		return err
+	}
+	if skip {
+		r.Skipped++
+		return nil
+	}
+	nx, ny := len(p.Axis[0]), len(p.Axis[1])
+	*budget -= int64(nx) * int64(ny) * int64(len(part.Mesh.Indices)/3)
+	if *budget < 0 {
+		return fmt.Errorf("mesh interval budget exceeded")
+	}
+	r.Checked++
+	for j := 0; j < len(part.Mesh.Indices); j += 3 {
+		tri := part.Mesh.Indices[j : j+3]
+		var rest [3]point
+		for i, index := range tri {
+			rest[i] = point(part.Mesh.Verts[2*index : 2*index+2])
+		}
+		area := func(q [3]point) float64 { return cross(sub(q[1], q[0]), sub(q[2], q[0])) }
+		base := area(rest)
+		if base == 0 || math.IsInf(base, 0) || math.IsNaN(base) {
+			return fmt.Errorf("%s: degenerate rest triangle %d", part.Name, j/3)
+		}
+		for x := 0; x < nx; x++ {
+			for y := 0; y < ny; y++ {
+				q := rest
+				for i, vertex := range tri {
+					q[i][0] += cells[x][y][vertex][0]
+					q[i][1] += cells[x][y][vertex][1]
+				}
+				ratio := area(q) / base
+				if math.IsInf(ratio, 0) || math.IsNaN(ratio) {
+					return fmt.Errorf("%s: invalid area", p.Name)
+				}
+				if ratio <= 1e-6 {
+					r.Risks++
+					if len(r.Findings) < 32 {
+						atY := p.Axis[1][y]
+						r.Findings = append(r.Findings, Finding{part.Name, part.ID, p.Name, j / 3, p.Axis[0][x], ratio, &atY})
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func inspectGridCubic(r *Report, part *Part, p parameter, b binding, budget *int64) error {
+	cells, skip, err := decodeGridCells(part, p, b)
+	if err != nil {
+		return err
+	}
+	if skip {
+		r.Skipped++
+		return nil
+	}
+	nx, ny := len(p.Axis[0]), len(p.Axis[1])
+	*budget -= int64(nx-1) * int64(ny-1) * 25 * int64(len(part.Mesh.Indices)/3)
+	if *budget < 0 {
+		return fmt.Errorf("mesh interval budget exceeded")
+	}
+	r.Checked++
+	r.Cells += (nx - 1) * (ny - 1)
+	r.Samples += (nx - 1) * (ny - 1) * 25
+	clampIdx := func(i, limit int) int {
+		if i < 0 {
+			return 0
+		}
+		if i >= limit {
+			return limit - 1
+		}
+		return i
+	}
+	for j := 0; j < len(part.Mesh.Indices); j += 3 {
+		tri := part.Mesh.Indices[j : j+3]
+		var rest [3]point
+		for i, index := range tri {
+			rest[i] = point(part.Mesh.Verts[2*index : 2*index+2])
+		}
+		area := func(q [3]point) float64 { return cross(sub(q[1], q[0]), sub(q[2], q[0])) }
+		base := area(rest)
+		if base == 0 || math.IsInf(base, 0) || math.IsNaN(base) {
+			return fmt.Errorf("%s: degenerate rest triangle %d", part.Name, j/3)
+		}
+		for x := 0; x < nx-1; x++ {
+			for y := 0; y < ny-1; y++ {
+				worst := math.Inf(1)
+				var atX, atY float64
+				for a := range 5 {
+					for d := range 5 {
+						u, v := float64(a)/4, float64(d)/4
+						q := rest
+						for i, vertex := range tri {
+							for k := range 2 {
+								var col [4]float64
+								for oy := range 4 {
+									yp := clampIdx(y+oy-1, ny)
+									p0 := cells[clampIdx(x-1, nx)][yp][vertex][k]
+									p1 := cells[x][yp][vertex][k]
+									p2 := cells[x+1][yp][vertex][k]
+									p3 := cells[clampIdx(x+2, nx)][yp][vertex][k]
+									col[oy] = cubicInterp(p0, p1, p2, p3, u)
+								}
+								q[i][k] += cubicInterp(col[0], col[1], col[2], col[3], v)
+							}
+						}
+						ratio := area(q) / base
+						if math.IsInf(ratio, 0) || math.IsNaN(ratio) {
+							return fmt.Errorf("%s: invalid area", p.Name)
+						}
+						if ratio < worst {
+							worst = ratio
+							atX = p.Axis[0][x]*(1-u) + p.Axis[0][x+1]*u
+							atY = p.Axis[1][y]*(1-v) + p.Axis[1][y+1]*v
+						}
+					}
+				}
+				if worst <= 1e-6 {
+					r.Risks++
+					if len(r.Findings) < 32 {
+						r.Findings = append(r.Findings, Finding{part.Name, part.ID, p.Name, j / 3, atX, worst, &atY})
+					}
+				}
+			}
+		}
+	}
 	return nil
 }
 func (r Report) Summary() string {

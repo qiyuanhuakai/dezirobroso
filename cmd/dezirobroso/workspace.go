@@ -96,8 +96,8 @@ func runWorkspace(args []string) error {
 		cmd.BoolVar(&pickOptions.SampleColor, "sample-color", false, "sample rendered pixel color at each picked point")
 		cmd.IntVar(&pickOptions.SampleRadius, "sample-radius", 0, "square neighborhood radius in pixels for mean color sampling (0-16)")
 	case "export":
-		cmd.StringVar(&export.Format, "format", "", "png, ora, svg, psd, inp, dzpet, zip (Inochi2D bundle) or aseprite")
-		cmd.StringVar(&export.Profile, "profile", "", "SVG, PSD or INP profile")
+		cmd.StringVar(&export.Format, "format", "", "png, ora, svg, psd, inp, dzpet, zip (Inochi2D bundle), aseprite, spine or godot")
+		cmd.StringVar(&export.Profile, "profile", "", "SVG, PSD or INP profile (stock-inochi-0.8, inochi2d-0.8 or nijilive-ext)")
 		cmd.StringVar(&export.Revision, "rev", "", "revision (default current)")
 		cmd.StringVar(&proposalFile, "proposal", "", "frozen proposal to export as a drawing PNG or INP preview")
 		cmd.StringVar(&export.Compare, "compare-rev", "", "motion PSD comparison revision")
@@ -474,7 +474,7 @@ func runWorkspace(args []string) error {
 			MotionPartPNG:           true,
 			DrawingRasterScaleMax:   pilot.MaxRasterExportScale,
 			MotionPSDMeshCoverage:   true,
-			ExportFormats:           []string{"png", "ora", "svg", "psd", "inp", "zip", "aseprite", "dzpet"}, SVGProfiles: []string{pilot.SVGStrictVector, pilot.SVGHybrid},
+			ExportFormats:           []string{"png", "ora", "svg", "psd", "inp", "zip", "aseprite", "dzpet", "spine", "godot"}, SVGProfiles: []string{pilot.SVGStrictVector, pilot.SVGHybrid},
 			SVGNativeStrokes: true,
 			SVGOutputLimit:   pilot.MaxSVGBytes,
 			RefAudit:         true,
@@ -482,7 +482,7 @@ func runWorkspace(args []string) error {
 			VariantAudit:     true,
 			TransitionAudit:  true,
 			PSDProfiles:      []string{pilot.PSDDrawingProfile, pilot.PSDCubismProfile}, PSDOutputLimit: pilot.MaxPSDBytes,
-			InochiProfiles: []string{pilot.InochiProfile}, InochiOutputLimit: pilot.MaxInochiBytes,
+			InochiProfiles: []string{pilot.InochiProfile, "stock-inochi-0.8", pilot.ProfileNijiliveExt}, InochiOutputLimit: pilot.MaxInochiBytes,
 			InochiRigTranslations:         true,
 			InochiRigChannels:             []string{"translate_x", "translate_y", "scale_x", "scale_y", "rotate_z", "opacity"},
 			InochiPreview:                 true,
@@ -529,6 +529,9 @@ func runWorkspace(args []string) error {
 				return err
 			}
 			export.Proposal = &proposal
+		}
+		if export.Format == "inp" && export.Profile != "" {
+			export.InochiProfile = export.Profile
 		}
 		return exportFile(ctx, cmd.Arg(0), export)
 	case "init":

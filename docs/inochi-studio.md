@@ -2,7 +2,9 @@
 
 ## 打开和预览
 
-Windows 版使用官方 Inochi2D SDK 0.8.7，要求 OpenGL 3.2。工作台通过本地管道连接随包的 `dezirobroso-inochi.exe`。每个同时预览的模型有独立的物理状态，关闭预览时释放。播放器不启动 OBS 或 Session，不读取摄像头，也不监听网络端口。
+Windows 版支持双后端自动路由，要求 OpenGL 3.2：标准 `stock-inochi-0.8` 模型默认通过本地管道连接随包的 `dezirobroso-inochi.exe`（官方 Inochi2D SDK 0.8.7）；包含 `nijilive-ext` 扩展（如原生 `PathDeformer`、`GridDeformer`、焊接等）的模型自动路由至独立 sidecar `dezirobroso-nijilive.exe`（若未安装则返回明确错误，不会静默降级）。渲染协议支持 `DZI5` 实时顶点覆盖（向后兼容 `DZI2`–`DZI4`）。每个同时预览的模型有独立的物理状态，关闭预览时释放。播放器不启动 OBS 或 Session，不读取摄像头，也不监听网络端口。
+
+v0.4.10 已全量解锁官方 Inochi2D v0.8.7 原生能力（`Additive`/`Weighted`/`Multiplicative`/`Forced` 参数合成、`Cubic`/`Nearest`/`Stepped` 插值、19 种 `BlendMode`、`tint`/`screenTint`/`emissionStrength`/`alphaThreshold`/`zSort`/3D 倾斜通道、`Composite`/`MeshGroup` 容器、`SpringPendulum`/`XY` 物理、原生 `.inp` `"animations"` 与 ARKit-52 追踪预设），并提供纯 Go `auto-rig` 自动绑定、统一 2D `Skeleton`（FK/IK/DQS/PathDeformer/Welds/RBF）与多格式导出。完整架构见[三层增强与混合骨骼架构说明](inochi2d-3tier-patch-architecture.md)。
 
 - 在起始页选「Inochi2D」，或把自带贴图的 0.8 系列 `.inp` 拖进窗口。也可以直接运行 `dezirobroso-workbench.exe model.inp`。绘画工程的导出面板提供「打开 INP 预览」。
 - 选择半身或全身，拖动参数，切换物理。鼠标驱动识别「头部左右」「头部俯仰」及常用英文名。其他命名可用参数滑块或载入时间线。
@@ -29,11 +31,15 @@ dezirobroso inochi-render -half -width 1280 -height 1440 -timeline take.json -co
 dezirobroso inochi-render -fit -width 2400 -height 1800 -timeline take.json -out frames model-2x.inp
 dezirobroso inspect -scope motion-bounds -scale 2 PROJECT
 dezirobroso capture-check model.inp review/capture.json take.json
+dezirobroso auto-rig -psd character.psd -measure-only [-roles LAYER=ROLE,...]
+dezirobroso auto-rig -psd character.psd -out character.inp [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]
+dezirobroso auto-rig -project PROJECT [-rev ID] [-measure-only] [-out-rig rig.json] [-apply] [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]
+dezirobroso export -format inp|zip|dzpet|spine|godot [-profile stock-inochi-0.8|inochi2d-0.8|nijilive-ext] -out OUT PROJECT
 ```
 
-`-fit` 让模型包围盒精确铺满视口，去掉默认的 3.5% 安全边距；按画布栅格尺寸出图时，渲染结果与同画布的静态成图逐像素对位，不需要再算 zoom 或做亚像素裁切。`inspect -scope motion-bounds` 栅格化每个启用的运动部件，同时给出 `texture_bounds_xywh`（栅格像素）和换算好的 `model_bounds_xywh`（模型像素）—— 网格形变按顶点绝对模型坐标采样，而顶点位置由部件贴图包围盒决定，所以生成形变前先取这张表，不要为了拿包围盒去导出一次 `.inp` 再解析报告。
+`-fit` 让模型包围盒精确铺满视口，去掉默认的 3.5% 安全边距；按画布栅格尺寸出图时，渲染结果与同画布的静态成图逐像素对位，不需要再算 zoom 或做亚像素裁切。`inspect -scope motion-bounds` 栅格化每个启用的运动部件，同时给出 `texture_bounds_xywh`（栅格像素）和换算好的 `model_bounds_xywh`（模型像素）—— 网格形变按顶点绝对模型坐标采样，而顶点位置由部件贴图包围盒决定，所以生成形变前先取这张表，不要为了拿包围盒去导出一次 `.inp` 再解析报告。`auto-rig` 支持从 8-bit RGB/灰度 PSD 直接测量并生成通过校验的 `.inp`，或为现有工程的启用运动部件生成并通过 `set_inochi_rig` 事务性写入 `InochiRig`；`export` 支持单工程多格式导出至 `.inp` / `.zip` / `.dzpet` / Spine 4.1（兼容 Spine 4.x 与 MIT Bone-2D）或 Godot 4 `Skeleton2D` + `Bone2D`。
 
-`inochi-info` 返回参数范围和 Session 映射。`inochi-edit` 不带修改文件时列出节点，加上节点编号可读取顶点、三角形和关键形态偏移。在 MCP 中对应 `workbench_inspect_inochi`（传 `include_nodes=True` 或 `node=UUID` 读取节点与网格）、`workbench_edit_inochi`、`workbench_render_inochi`（传 `strip_frame` 与 `crop` 生成九格图）、`workbench_audit_inochi_rig`、`workbench_transition_audit`、`workbench_check_inochi_capture` 与 `workbench_sync_inochi_texture`。示例中的摘要、编号和坐标要换成当前模型的值。
+`inochi-info` 返回参数范围、Session 映射与所需渲染后端（`stock-inochi-0.8` 或 `nijilive-ext`）。`inochi-edit` 不带修改文件时列出节点，加上节点编号可读取顶点、三角形和关键形态偏移。MCP 服务共提供 46 个整合工具（其中 16 个为 Inochi2D 与桌宠工具）：`workbench_capabilities` 返回 `inochi_renderer_available` 与 `nijilive_renderer_available`；Inochi2D 相关工具包括 `workbench_inspect_inochi`（传 `include_nodes=True` 或 `node=UUID` 读取节点与网格）、`workbench_measure_layers`、`workbench_auto_rig_inochi`、`workbench_export_inochi`（支持 `format="inp"|"zip"|"dzpet"|"spine"|"godot"` 与 `profile="stock-inochi-0.8"|"inochi2d-0.8"|"nijilive-ext"`）、`workbench_edit_inochi`、`workbench_render_inochi`（传 `strip_frame` 与 `crop` 生成九格图）、`workbench_audit_inochi_rig`、`workbench_transition_audit`、`workbench_check_inochi_capture`、`workbench_verify_inochi`、`workbench_sync_inochi_texture`、`workbench_review_motion`、`workbench_sweep_inochi`、`workbench_import_pet`、`workbench_edit_pet_rig` 与 `workbench_prepare_live_cloth`。示例中的摘要、编号和坐标要换成当前模型的值。
 
 ```json
 {"model_sha256":"<原件 SHA-256>","changes":[
@@ -62,4 +68,4 @@ dezirobroso inochi-sync -node 10009 -source drawing.svg -group spring-cape-back 
 
 ## 构建
 
-运行 `./packaging/build-inochi.ps1 -Destination out/runtime` 构建原生工作进程。完整 Windows 打包脚本会自动执行这一步。首次构建需要 PowerShell 7、Git、tar 和网络，脚本下载并校验固定版本的 LDC，检出固定提交的 SDK 并通过 DUB 构建。开发时将 `DEZIROBROSO_INOCHI_RUNTIME` 设为工作进程的绝对路径，或将其放在 CLI、工作台程序旁边。安装版不需要 D 编译器。
+运行 `./packaging/build-inochi.ps1 -Destination out/runtime` 构建默认官方 SDK 0.8.7 原生工作进程 `dezirobroso-inochi.exe`；运行 `./packaging/build-nijilive.ps1 -Destination out/runtime` 构建独立 sidecar `dezirobroso-nijilive.exe`。完整 Windows 打包脚本 `build-windows.ps1` 默认同时构建并打包两个渲染进程（可传 `-SkipNijilive` 跳过 sidecar）。首次构建需要 PowerShell 7、Git、tar 和网络，脚本下载并校验固定版本的 LDC，检出固定提交的 SDK 并通过 DUB 构建。开发时可将 `DEZIROBROSO_INOCHI_RUNTIME` / `DEZIROBROSO_NIJILIVE_RUNTIME` 设为对应工作进程的绝对路径，或将其放在 CLI、工作台程序旁边。安装版不需要 D 编译器。

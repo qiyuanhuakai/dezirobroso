@@ -90,12 +90,15 @@ try {
         throw "Pure-Go MCP unexpectedly loaded Python DLL(s): $($pythonModules.ModuleName -join ', ')"
     }
     $tools = (Invoke-Message 'tools/list' @{}).tools
-    if ($tools.Count -ne 44) {
-        throw "Expected 44 MCP tools, got $($tools.Count)"
+    if ($tools.Count -ne 46) {
+        throw "Expected 46 MCP tools, got $($tools.Count)"
     }
     $capabilities = Invoke-Tool 'workbench_capabilities' @{}
-    if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available) {
-        throw 'MCP did not find the bundled CLI, cloth driver and Inochi2D toolkit'
+    if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available -or !$capabilities.inochi_renderer_available) {
+        throw 'MCP did not find the bundled CLI, cloth driver, Inochi2D renderer and Inochi2D toolkit'
+    }
+    if ((Test-Path -LiteralPath (Join-Path (Resolve-Path -LiteralPath $InstallDir).Path 'dezirobroso-nijilive.exe')) -and !$capabilities.nijilive_renderer_available) {
+        throw 'MCP did not report nijilive_renderer_available=true even though dezirobroso-nijilive.exe is installed'
     }
     if (!$capabilities.engine.painting_timeline -or !$capabilities.engine.painting_timeline_explode -or
         !$capabilities.engine.painting_timeline_cursor -or !$capabilities.engine.painting_timeline_variants) {

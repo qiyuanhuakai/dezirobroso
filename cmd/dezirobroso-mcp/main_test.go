@@ -85,8 +85,8 @@ func TestMCPBinaryStdioSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 44 {
-		t.Fatalf("binary tools/list count = %d, want 44", len(tools))
+	if len(tools) != 46 {
+		t.Fatalf("binary tools/list count = %d, want 46", len(tools))
 	}
 
 	var capResp map[string]any

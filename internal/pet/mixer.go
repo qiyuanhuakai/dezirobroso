@@ -50,6 +50,9 @@ type Drive struct {
 	X, Y   float64
 	Sleep  bool
 	VX, VY float64
+	// Peek hides everything below the head, for a pet that burrows under a
+	// window and only shows its face.
+	Peek float64
 }
 
 // inertia lists the authored channels that trail pointer motion, with the
@@ -263,6 +266,13 @@ func (m *Mixer) Drive(t, dt float64, d Drive) inochi.Pose {
 		Tap: d.Tap, Drop: m.dropT, Stroke: m.strokeT, Wake: m.wakeT, Blink: m.blinkT,
 		Hit: m.hit, StrokeHit: m.strokeHit,
 	})
+	if d.Peek > 0 {
+		if p, ok := m.model.Lookup("Peek"); ok {
+			v := p.Defaults
+			v[0] = mapped(p, 0, d.Peek)
+			pose[m.model.Key(p)] = v
+		}
+	}
 	// Tracking overrides only its own channels. Rest smoothly returns control
 	// to the sleeping pose. Physics owns all cloth vertex channels.
 	if len(m.frames) > 0 {

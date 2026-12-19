@@ -3,9 +3,9 @@ name: dezirobroso-pet
 description: 用 Dezirobroso 制作桌宠（.dzpet）并调校它的动作与自主行为，以及用项目自带渲染进程录制桌宠演示视频。覆盖动作触发器、绑定与形变经验、宿主行为、演示脚本和验收。
 ---
 
-# 桌宠与演示视频
+# 桌宠与演示视频（v0.4.10）
 
-桌宠是带动作控制器的 `.dzpet`：内含 Inochi2D 模型、参数映射、动作和组合修正，由 `dezirobroso-pet` 宿主实时驱动。动作和自主行为都在 `examples/*/plan.json` 的 `inochi_rig` 里声明，改完用 CLI 重建模型，不需要改宿主。演示视频用同一个渲染进程加一个脚本程序生成，不要另找渲染器。
+桌宠是带动作控制器的 `.dzpet`：内含 Inochi2D 模型、参数映射、动作、组合修正与可选 2D 骨骼清单（`Controls.Skeleton`），由 `dezirobroso-pet` 宿主实时驱动。动作、骨骼和自主行为都在 `examples/*/plan.json` 的 `inochi_rig` 里声明，改完用 CLI 重建模型，不需要改宿主。演示视频用同一个渲染进程加一个脚本程序生成，不要另找渲染器。
 
 ## 流程
 
@@ -33,11 +33,23 @@ description: 用 Dezirobroso 制作桌宠（.dzpet）并调校它的动作与自
 - **膝盖用绕膝关节的转动**：膝关节以下的网格顶点绕膝盖刚性旋转，膝盖处留一小段过渡；鞋先绕自己的前掌支点转同样的角度，再平移到小腿末端的新位置。
 - **`stride` 必须和形变幅度一致**：支撑期脚相对身体移动的距离要等于身体在这段时间前进的距离。改摆腿幅度时两者一起改，幅度用拾取实测。
 - **手背和掌心换图**（`Relax` 经过 0.48 附近）时，手指在换图前后保持并拢（`Wave` 为 0），掌心出现后手指才张开。不要为了"让手先收窄"在 `Relax` 上加慢速平台，那会让手臂卡顿，反而把换图衬托得更明显。
+- **走动时抬起的脚不能翻折过去**。膝盖通道在峰值处把小腿转了近半圈，抬起的脚会横到另一条腿前面；走动动作里把膝盖峰值压到 0.3 左右，脚只是离地、保持平。支撑期膝盖本来就是 0，所以这样改不影响脚不打滑。
+- **静置呼吸要看得见**。`Breath` 的通道幅度太小（胸腔缩放只有 0.7%）时几乎看不出呼吸；把胸腔缩放和挂饰摆动放大，曲线用"吸气快、呼气慢、中间停一下"，不要用正弦。
 - **菜单项必须带显式命令 ID**。宿主用位置生成菜单时，插入一项会让后面所有项的命令错位。
 
 ## 宿主行为
 
-Windows 宿主（`cmd/dezirobroso-pet/main_windows.go`）：拖动超过 4 像素才算拎起，轻点不会闪现拎起或落地动作；拎起期间把分层窗口扩大到角色的两倍留出透明边距，站稳后缩回；点击命中测试在窗口有边距时先按摆角换算回模型坐标；闪现时清空两帧再出现。Linux 宿主只有姿势，没有摆动和自主移动。自主移动的两个开关（走动、下落）按模型文件记住。
+Windows 宿主（`cmd/dezirobroso-pet/main_windows.go`）：拖动超过 4 像素才算拎起，轻点不会闪现拎起或落地动作；拎起期间把分层窗口扩大到角色的两倍留出透明边距，站稳后缩回；点击命中测试在窗口有边距时先按摆角换算回模型坐标；闪现时清空两帧再出现。滚轮和菜单的缩放按当前高度的比例给目标尺寸，每帧向目标靠近三分之一，所以是连续缩放而不是一级一级跳；双击切换休息与唤醒（第二次按下不再触发轻点反应），中键打招呼，菜单里可以重置大小。宿主用 `SetWinEventHook` 监听窗口出现、消失和移动，只在有变化时重新枚举窗口，另外每两秒兜底扫一次；窗口的顶边交给 `Wander` 当落脚点：桌宠会被拖到窗口上、落在标题栏上、沿着走、走出边缘掉下去，窗口上移会把它一起抬起来，窗口关掉它就掉下去；盖住整个工作区的窗口不算落脚点。把桌宠拖进窗口里松手，它会躲到那扇窗口后面，从最近的边探头：底边只露一个头（模型里的 `Peek` 参数把身体整层隐藏），左右侧边露出大半个身子；抓它或双击就出来。Linux 宿主只有姿势，没有摆动和自主移动。自主移动的两个开关（走动、下落）按模型文件记住。
+
+## 混合骨骼、直播控制器与双后端（v0.4.10）
+
+- **`.dzpet` 骨骼清单与 `DZI5` 三阶段混合运行时**：`.dzpet` 的 `manifest.json` 新增可选 `Controls.Skeleton`（`petpack.OpenWithControls` 读取）。运行时通过 `internal/inochi.SkeletonPlayer` 与 `DZI5` 协议（`FLAG_DEFORM_OVERRIDES = 16`、`Renderer.RenderWithDeforms`）按三阶段实时驱动：① 静止空间参数形变（表情/微调）→ ② `internal/skeleton` 骨骼 FK / 2-Bone & FABRIK IK + 保体积 DQS/LBS 蒙皮 + `PathDeformer`/RBF/`Weld` 输出部件顶点覆写 → ③ 通过 `ClothAnchorTargets` 将后蒙皮世界坐标喂给下游 XPBD 布料解算器，不修改上游 Inochi2D SDK 源码。
+- **纯 Go 直播控制器模块（`internal/pet/`）**：均支持独立解算参数并通过 `ApplyPose(inochi.Pose)` 叠加驱动：
+  - **`MotionSyncProcessor`（`motionsync.go`）**：Hann 窗 Goertzel 共振峰频带 + RMS/ZCR 擦音抑制的音频口型同步，驱动 `MouthOpen`、`MouthForm` 与元音 `VowelA/I/U/E/O`。
+  - **`DisplayLightController`（`display_light.go`）**：采样屏幕色彩或色温，经 EMA 平滑与亮度/饱和度限幅输出 Multiply（`tint.r/g/b`）与 Screen（`screenTint.r/g/b`）环境补光参数。
+  - **`VBridgerMixer`（`vbridger.go`）**：支持 52 项 ARKit FACS 混合形状及 JSON / OSC（`#bundle`、`/VMC/Ext/Blend/Val`、`/VBridger/Blend`、`/ARKit/<name>`）解码与非对称交叉口颊眉眼映射。
+  - **`MediaPipeController`（`mediapipe_osc.go`）**：解析面部混合形状、左右手 21 关键点与 5 类手势（`open_palm`/`peace`/`fist`/`thumbs_up`/`point`）及 2D IK 目标（`IKHandL`/`IKHandR`/`IKLookAt`），支持平滑目标锁定（`PinTarget`/`PinCurrent`/`SetPinWeight`/`UnpinTarget`）。
+- **双后端自动路由**：`internal/inochi` 按模型特性自动选择 `dezirobroso-inochi`（默认 `stock-inochi-0.8`）或按需独立 sidecar `dezirobroso-nijilive`（`nijilive-ext`，需通过 `workbench_capabilities` 的 `nijilive_renderer_available` 确认已安装；缺失时显式报错 `ErrNijiliveNotInstalled`，不静默降级）。
 
 ## 演示视频
 

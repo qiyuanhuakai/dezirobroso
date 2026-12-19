@@ -193,11 +193,13 @@ var expectedTools = map[string]bool{
 	"workbench_replay_frame":    true,
 	"workbench_replay_export":   true,
 	"workbench_soundtrack":      true,
-	// 6. Inochi2D & Pet (14)
-	"workbench_inspect_inochi":      true,
-	"workbench_render_inochi":       true,
-	"workbench_export_inochi":       true,
-	"workbench_import_pet":          true,
+	// 6. Inochi2D & Pet (16)
+	"workbench_inspect_inochi":       true,
+	"workbench_render_inochi":        true,
+	"workbench_export_inochi":        true,
+	"workbench_measure_layers":       true,
+	"workbench_auto_rig_inochi":      true,
+	"workbench_import_pet":           true,
 	"workbench_edit_inochi":         true,
 	"workbench_sync_inochi_texture": true,
 	"workbench_edit_pet_rig":        true,
@@ -274,8 +276,8 @@ func TestStdioJSONRPCRoundTripAndToolCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := resp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 44 {
-		t.Fatalf("tool count = %d, want 44", len(tools))
+	if len(tools) != 46 {
+		t.Fatalf("tool count = %d, want 46", len(tools))
 	}
 	gotNames := map[string]bool{}
 	for _, raw := range tools {

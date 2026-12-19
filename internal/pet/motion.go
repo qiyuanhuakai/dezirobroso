@@ -19,8 +19,21 @@ func pulse(t, d float64) float64 {
 	}
 	return math.Sin(math.Pi * t / d)
 }
+
+// breath is a resting breath in [0, 1]: a quick inhale, a slower exhale and a
+// short pause at rest, so the chest never snaps back the way a sine does.
+func breath(t, period float64) float64 {
+	p := math.Mod(t, period) / period
+	switch {
+	case p < .42:
+		return .5 - .5*math.Cos(p/.42*math.Pi)
+	case p < .9:
+		return .5 + .5*math.Cos((p-.42)/.48*math.Pi)
+	}
+	return 0
+}
 func sample(t, elapsed, dx, dy float64, sleep bool) motion {
-	v := motion{x: Clamp(dx), y: Clamp(dy), breath: math.Sin(t * 2.15), sway: math.Sin(t*1.74) * .24}
+	v := motion{x: Clamp(dx), y: Clamp(dy), breath: breath(t, 3.8), sway: math.Sin(t*1.74) * .24}
 	v.eyesX, v.eyesY = v.x, v.y
 	v.blink = max(pulse(math.Mod(t+1.5, 4.1), .19), pulse(math.Mod(t+.6, 6.7), .18))
 	v.pleased = pulse(elapsed, 1.2)
@@ -40,7 +53,7 @@ func sample(t, elapsed, dx, dy float64, sleep bool) motion {
 		v.pleased = 0
 		v.wrist, v.wink, v.mouth, v.tilt = 0, 0, 0, .38
 		v.eyesX, v.eyesY = 0, 0
-		v.breath = math.Sin(t*1.25) * .6
+		v.breath = .6 * breath(t, 5.2)
 		v.sway *= .3
 	}
 	return v

@@ -5338,54 +5338,54 @@
             "part_id": "1a99f304-ac64-5ab1-afd6-bd8d12ee21b9",
             "property": "scale_y",
             "values": [
-              0.993,
+              0.984,
               1,
-              1.007
+              1.016
             ]
           },
           {
             "part_id": "1dd07a76-01fb-5803-b8b5-3a7c3da62810",
             "property": "rotate_z",
             "values": [
-              -0.018,
+              -0.0288,
               0,
-              0.016
+              0.0256
             ]
           },
           {
             "part_id": "de3b61d6-e5f6-5a5e-ad7d-3bba07550d2d",
             "property": "rotate_z",
             "values": [
-              -0.012,
+              -0.0192,
               0,
-              0.014
+              0.0224
             ]
           },
           {
             "part_id": "a45ddc2e-cf88-59b7-8b2c-3e42932f57cf",
             "property": "translate_y",
             "values": [
-              3,
+              7,
               0,
-              -3
+              -7
             ]
           },
           {
             "part_id": "086de937-b6e6-5b17-a826-588556eeda9e",
             "property": "rotate_z",
             "values": [
-              -0.04,
+              -0.064,
               0,
-              0.04
+              0.064
             ]
           },
           {
             "part_id": "cba64d42-47b9-55c4-b77b-4da7a05b8f30",
             "property": "rotate_z",
             "values": [
-              0.018,
+              0.0288,
               0,
-              -0.018
+              -0.0288
             ]
           }
         ],
@@ -40616,6 +40616,280 @@
             ]
           }
         ]
+      },
+      {
+        "name": "Peek",
+        "keys": [
+          0,
+          1
+        ],
+        "default": 0,
+        "channels": [
+          {
+            "part_id": "826ad67d-ed97-597e-beb3-158ac75b4576",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "5bf6cca1-0254-51ea-bd83-efa3e426b820",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "1115ca83-be91-56e8-ad2f-2d6f599e668b",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "72cbaaef-31c1-5825-a1cd-0deefcfe7fce",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "e825da18-7dcc-53bb-bcef-cebe498869e6",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "67fcc881-c7a9-511b-ae1f-2d279b6f0aa0",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "f6b34cae-487c-5a54-aca4-0bdc3738bf5d",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "1a99f304-ac64-5ab1-afd6-bd8d12ee21b9",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "169d82b9-f6d5-55d4-9f0c-0270f2f3830d",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "68eebcf3-5cd7-57aa-9ce8-182d7c57d523",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "db0bb249-cf1e-5663-888c-dd76f034ac11",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "7aeb3992-0571-5d2d-9505-b840d176f72b",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "121a0d63-30bd-52e8-8e99-10da0260dda8",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "73cfed33-85f9-5380-8d70-abdd4192a62e",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "9583f07c-bc62-5065-8040-19f7ac854662",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "5212c17a-7278-5ec0-8c80-36d73697f964",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "18747f0b-2729-5604-a1fe-2927f0057c31",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "1dd07a76-01fb-5803-b8b5-3a7c3da62810",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "c2a78fee-85d0-5a23-8958-4ef9567d4b1d",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "fe8a451c-4310-52de-b583-84d8e957b0d3",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "de3b61d6-e5f6-5a5e-ad7d-3bba07550d2d",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "004ed88b-26ef-50f2-8704-c633ff6e64b1",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "9705313a-bb3b-532e-b153-a4967bd975a3",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "6fa4191c-2409-5bce-bb5e-dfd4292a0198",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "bdbf76e6-8a80-5e6d-94ec-7ed7cb4bd4de",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "671007df-19db-5209-b9b1-3e1262c3c088",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "1467fac9-d7b5-5556-ba9b-89fae0a1d8da",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "834440ed-1d6e-52c3-bc29-d8158a719e22",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "a1bad2a1-418b-5d78-b889-b24cf1ce4068",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "47762ee2-4449-5b6e-b672-f683feb7527a",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "c365200e-7391-5ab0-b6a5-896845238d9c",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "d52e5b83-a09b-55c2-9c15-21004e9e491a",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          },
+          {
+            "part_id": "fbbe7691-0d43-5346-8f08-ea0581704e9a",
+            "property": "opacity",
+            "values": [
+              1,
+              0
+            ]
+          }
+        ]
       }
     ],
     "groups": [
@@ -45456,6 +45730,14 @@
               ],
               [
                 0.1,
+                0
+              ],
+              [
+                0.3,
+                0.22
+              ],
+              [
+                0.5,
                 0
               ],
               [

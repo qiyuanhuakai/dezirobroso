@@ -2,6 +2,20 @@ package pilot
 
 import "slices"
 
+const (
+	ProfileStockInochi08 = InochiProfile
+	ProfileNijiliveExt   = "nijilive-ext"
+)
+
+// ValidInochiProfile reports whether profile is a recognized INP export profile.
+func ValidInochiProfile(profile string) bool {
+	return profile == "" || profile == InochiProfile || profile == "stock-inochi-0.8" || profile == ProfileNijiliveExt
+}
+
+func isNijiliveProfile(profile string) bool {
+	return profile == ProfileNijiliveExt
+}
+
 // These are compiler decisions, not a certification of every external player.
 type InochiFeature struct {
 	Object  string       `json:"object"`
@@ -76,7 +90,25 @@ func (rig InochiRig) Compatibility(native bool) []InochiFeature {
 		}
 	}
 	for _, g := range rig.Groups {
-		features = append(features, feature(g.ID, "transform group", "direct"))
+		kind := "transform group"
+		switch g.Kind {
+		case "Composite":
+			kind = "composite group"
+		case "MeshGroup":
+			kind = "mesh deformation group"
+		}
+		features = append(features, feature(g.ID, kind, "direct"))
+	}
+	for _, s := range rig.PartStyles {
+		if s.BlendMode != "" && s.BlendMode != "Normal" {
+			features = append(features, feature(s.PartID, "blend mode: "+s.BlendMode, "direct"))
+		}
+		if s.EmissivePNG != "" {
+			features = append(features, feature(s.PartID, "emissive texture", "direct"))
+		}
+		if s.BumpPNG != "" {
+			features = append(features, feature(s.PartID, "bump texture", "direct"))
+		}
 	}
 	for _, id := range sortedMeshIDs(rig.Meshes) {
 		mesh := rig.Meshes[id]
@@ -96,6 +128,12 @@ func (rig InochiRig) Compatibility(native bool) []InochiFeature {
 			kind = "2D linear keys"
 		}
 		features = append(features, feature(id, kind, "direct"))
+		if p.MergeMode != "" && p.MergeMode != "Additive" {
+			features = append(features, feature(id, "merge mode: "+p.MergeMode, "direct"))
+		}
+		if p.InterpolateMode != "" && p.InterpolateMode != "Linear" {
+			features = append(features, feature(id, "interpolation: "+p.InterpolateMode, "direct"))
+		}
 		if p.Tracking != nil {
 			features = append(features, feature(id, "Session tracking: "+p.Tracking.Source, "direct"))
 		}
@@ -109,6 +147,48 @@ func (rig InochiRig) Compatibility(native bool) []InochiFeature {
 	}
 	for _, p := range rig.Pendulums {
 		features = append(features, feature(p.ID, "SimplePhysics", "direct"))
+	}
+	for _, a := range rig.Animations {
+		features = append(features, feature(a.Name, "native animation", "direct"))
+	}
+	if s := rig.Skeleton; s != nil {
+		skelID := s.Name
+		if skelID == "" {
+			skelID = "skeleton"
+		}
+		if len(s.Bones) > 0 {
+			features = append(features, feature(skelID, "skeleton FK bones", "direct"))
+		}
+		if len(s.Skin) > 0 {
+			outcome := "baked"
+			if native {
+				outcome = "direct"
+			}
+			features = append(features, feature(skelID, "skeleton DQS skinning", outcome))
+		}
+		for _, ik := range s.IK {
+			outcome := "baked"
+			if native {
+				outcome = "direct"
+			}
+			features = append(features, feature(ik.Name, "skeleton IK constraint", outcome))
+		}
+		for _, path := range s.Paths {
+			features = append(features, feature(path.Name, "skeleton path deformer", "baked"))
+		}
+		for _, w := range s.Welds {
+			id := w.Name
+			if id == "" {
+				id = w.PartA + ":" + w.PartB
+			}
+			features = append(features, feature(id, "skeleton seam weld", "baked"))
+		}
+		for _, rbf := range s.RBFBridges {
+			features = append(features, feature(rbf.Name, "skeleton RBF bridge", "baked"))
+		}
+		for _, clip := range s.Clips {
+			features = append(features, feature(clip.Name, "skeleton clip to INP animation", "baked"))
+		}
 	}
 	return features
 }

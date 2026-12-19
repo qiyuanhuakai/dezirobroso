@@ -1,4 +1,4 @@
-# Workbench workflows
+# Workbench workflows (v0.4.10)
 
 ## Locate the tool
 
@@ -8,7 +8,7 @@ On Windows the installer defaults to `%LOCALAPPDATA%\Programs\Dezirobroso`. Use 
 
 Use `init -plan source-plan.json PROJECT` to initialize a directory project. Inspect it using `inspect PROJECT` and `pick -at X,Y [-sample-color] [-sample-radius 0..16] PROJECT` (eyedropper sampling returns `color.hex`, `color.rgba`, `color.mean_hex`, and `color.mean_rgba` per picked point). Run occlusion-aware reference audits via `ref-audit -ref REFERENCE.png [-rev ID] [-layers ID,...] [-out DIRECTORY] [-propose REQUEST.json] [-max-delta F] PROJECT` to rank per-layer visible ΔE/IoU, detect occluded color leaks, banded gradients, uncovered hair flat color slabs (`flat_color_slab`), jagged contours, and interior holes, render a 4-panel diagnostic board (`ref-audit-board.png`), and optionally emit an occlusion-safe `plan -request` calibration file. For pose/expression swap layers, assign `variant_group`/`variant_name` via `add_layer` or `set_layer_variant`, export specific combinations with `export -variant GROUP=NAME`, and verify cross-variant consistency (socket IoU, base color/luminance, solidity blob detection, interior detail, and contour travel) with `variant (list|sheet|audit) [-out DIR] PROJECT`. A revision-aware change uses `plan -request request.json PROJECT`, then `preview -request request.json -out CANDIDATE_DIR PROJECT`. After review, use `commit -proposal CANDIDATE_DIR/proposal.json PROJECT`. Inspect the proposed path reported by the preview.
 
-In MCP the corresponding tools include `workbench_init` (auto-generates an initial preview for `brief.paint_study` or when `preview=True`), `workbench_inspect` (`include_motion_coverage=True` for motion coverage), `workbench_pick` (supports `proposal`, `mode`, `scale`, `include_occluded`, and eyedropper `sample_color=True` / `sample_radius=0..16`), `workbench_plan_edit`, `workbench_preview_edit`, `workbench_commit`, `workbench_restore_revision`, and `workbench_export_drawing` (supports `variant`, `mode`, `svg_profile`). For reference studies, use `workbench_ref_audit` for native occlusion-aware per-layer audit and color calibration proposals, `workbench_align_reference` when registration is needed, `workbench_diagnose_reference` (accepts a saved `revision` or pre-commit `proposal`), and `workbench_diagnose_region` (`kind="line"` for line accuracy or `kind="style"` for value/contrast/material style). Review the tool schema to supply the intended image, alignment and patch bounds.
+In MCP (46 workbench tools total, including 16 Inochi2D/pet tools), `workbench_capabilities` reports engine limits plus `inochi_renderer_available`, `nijilive_renderer_available`, and `live_cloth_driver_available`. Core drawing tools include `workbench_init` (auto-generates an initial preview for `brief.paint_study` or when `preview=True`), `workbench_inspect` (`include_motion_coverage=True` for motion coverage), `workbench_pick` (supports `proposal`, `mode`, `scale`, `include_occluded`, and eyedropper `sample_color=True` / `sample_radius=0..16`), `workbench_plan_edit`, `workbench_preview_edit`, `workbench_commit`, `workbench_restore_revision`, and `workbench_export_drawing` (supports `variant`, `mode`, `svg_profile`). For reference studies, use `workbench_ref_audit` for native occlusion-aware per-layer audit and color calibration proposals, `workbench_align_reference` when registration is needed, `workbench_diagnose_reference` (accepts a saved `revision` or pre-commit `proposal`), and `workbench_diagnose_region` (`kind="line"` for line accuracy or `kind="style"` for value/contrast/material style). Review the tool schema to supply the intended image, alignment and patch bounds.
 
 ## Declarative painting primitives
 
@@ -61,6 +61,19 @@ Inspect and audit variants before rigging:
 - `dezirobroso variant audit [-rev ID] [-group GROUP] [-out DIR] PROJECT` — audit every non-default variant against `default` for socket IoU/shift, width/area ratio, lineart-excluded base RGB & luminance delta, convex-hull `solidity` (blob detector), `interior_detail`, and `contour_dist_p90_px`, writing `variant-audit.json` and 4-column `variant-audit-board.png`.
 
 In MCP, use `workbench_variant(project, action="list"|"sheet"|"audit", revision=..., group=..., scale=...)` and `workbench_export_drawing(..., variant={GROUP: NAME})`.
+
+## Inochi2D auto-rig, multi-format export & dual-backend profiles (v0.4.10)
+
+- **Layer measurement & auto-rig (`auto-rig`)**:
+  - `dezirobroso auto-rig -psd FILE.psd -measure-only [-roles LAYER=ROLE,...]` — measure layered 8-bit RGB/Grayscale PSD geometry, multi-language semantic roles, and health warnings.
+  - `dezirobroso auto-rig -psd FILE.psd -out FILE.inp [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]` — auto-rig a layered PSD directly to a verified `.inp` using alpha-contour CDT meshes (or regular grids with `-grid`).
+  - `dezirobroso auto-rig -project DIR_OR_PLAN [-rev ID] [-measure-only] [-out-rig FILE.json] [-apply] [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]` — measure or generate an `InochiRig` for an existing project (`-apply` transactionally commits `set_inochi_rig` on directory projects).
+  - MCP equivalents: `workbench_measure_layers` (`psd_path` or `project`, `revision`, `role_overrides`, `alpha_threshold`) and `workbench_auto_rig_inochi` (`psd_path` or `project`, `revision`, `enable_arkit52`, `enable_vbridger`, `enable_skeleton`, `disable_physics`, `mesh_mode`, `role_overrides`, `commit`).
+- **Multi-format rig export & profiles (`export`)**:
+  - `dezirobroso export -format inp|zip|dzpet|spine|godot [-profile stock-inochi-0.8|inochi2d-0.8|nijilive-ext] -out FILE_OR_DIR PROJECT`
+  - Default `-format inp` uses `stock-inochi-0.8` (100% compatible with official Inochi2D v0.8.7 / Inochi Creator / Inochi Session, automatically baking `InochiRig.Skeleton` joints/IK via `internal/skeleton`); `-profile nijilive-ext` emits native `PathDeformer`/`GridDeformer`/`welded` fields and routes to the on-demand `dezirobroso-nijilive` sidecar (`nijilive_renderer_available` in `workbench_capabilities`).
+  - `-format spine` exports Spine 4.1 JSON + `.atlas` + packed atlas PNG + `images/*.png` (compatible with Spine 4.x and MIT Bone-2D); `-format godot` exports a Godot 4 `.tscn` (`Skeleton2D` + `Bone2D` + `Polygon2D`) + `textures/*.png`.
+  - MCP equivalent: `workbench_export_inochi(project, format="inp"|"zip"|"dzpet"|"spine"|"godot", profile="stock-inochi-0.8"|"inochi2d-0.8"|"nijilive-ext", ...)`.
 
 ## OpenRaster
 

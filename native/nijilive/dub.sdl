@@ -1,0 +1,7 @@
+name "dezirobroso-nijilive"
+targetType "executable"
+targetPath "../../out/nijilive-sdk"
+dependency "nijilive" path="../../out/nijilive-sdk/stable"
+subConfiguration "nijilive" "full"
+versions "InDoesRender" "GL_32" "GL_ARB_gl_spirv" "GL_KHR_blend_equation_advanced" "GL_ARB_texture_filter_anisotropic"
+libs "X11" "GL" platform="linux"

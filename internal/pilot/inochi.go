@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/png"
 	"io"
+	"os"
 	"runtime"
 	"sync"
 )
@@ -21,6 +23,7 @@ const (
 type InochiReport struct {
 	Compatibility []InochiFeature   `json:"compatibility,omitempty"`
 	Physics       int               `json:"physics_count,omitempty"`
+	Animations    int               `json:"animation_count,omitempty"`
 	Canvas        [2]int            `json:"canvas_px"`
 	RasterScale   int               `json:"raster_scale,omitempty"`
 	StageZoom     int               `json:"stage_zoom,omitempty"`
@@ -47,12 +50,13 @@ type InochiGroupInfo struct {
 	Parent string     `json:"parent_id,omitempty"`
 	ID     string     `json:"group_id"`
 	Name   string     `json:"name"`
+	Kind   string     `json:"kind,omitempty"`
 	NodeID uint32     `json:"node_id"`
 	Pivot  [2]float64 `json:"pivot_xy_px"`
 	Parts  []string   `json:"part_ids"`
 }
 
-type inochiNode struct {
+type inochiNodeBase struct {
 	ID        uint32          `json:"uuid"`
 	Name      string          `json:"name"`
 	Type      string          `json:"type"`
@@ -60,8 +64,53 @@ type inochiNode struct {
 	ZSort     int             `json:"zsort"`
 	Transform inochiTransform `json:"transform"`
 	Children  []*inochiNode   `json:"children,omitempty"`
+}
+
+type inochiNode struct {
+	inochiNodeBase
 	*inochiDrawable
 	*inochiPhysics
+	composite    *inochiComposite
+	meshGroup    *inochiMeshGroup
+	pathDeformer *inochiNijilivePathDeformer
+	gridDeformer *inochiNijiliveGridDeformer
+}
+
+func (n inochiNode) MarshalJSON() ([]byte, error) {
+	switch {
+	case n.inochiDrawable != nil:
+		return json.Marshal(struct {
+			inochiNodeBase
+			*inochiDrawable
+		}{n.inochiNodeBase, n.inochiDrawable})
+	case n.composite != nil:
+		return json.Marshal(struct {
+			inochiNodeBase
+			*inochiComposite
+		}{n.inochiNodeBase, n.composite})
+	case n.meshGroup != nil:
+		return json.Marshal(struct {
+			inochiNodeBase
+			*inochiMeshGroup
+		}{n.inochiNodeBase, n.meshGroup})
+	case n.inochiPhysics != nil:
+		return json.Marshal(struct {
+			inochiNodeBase
+			*inochiPhysics
+		}{n.inochiNodeBase, n.inochiPhysics})
+	case n.pathDeformer != nil:
+		return json.Marshal(struct {
+			inochiNodeBase
+			*inochiNijilivePathDeformer
+		}{n.inochiNodeBase, n.pathDeformer})
+	case n.gridDeformer != nil:
+		return json.Marshal(struct {
+			inochiNodeBase
+			*inochiNijiliveGridDeformer
+		}{n.inochiNodeBase, n.gridDeformer})
+	default:
+		return json.Marshal(n.inochiNodeBase)
+	}
 }
 
 type inochiTransform struct {
@@ -83,22 +132,67 @@ type inochiMask struct {
 }
 
 type inochiDrawable struct {
-	Mesh          inochiMesh   `json:"mesh"`
-	Textures      [3]uint32    `json:"textures"`
-	BlendMode     string       `json:"blend_mode"`
-	MaskThreshold float32      `json:"mask_threshold"`
-	Opacity       float32      `json:"opacity"`
-	Masks         []inochiMask `json:"masks,omitempty"`
+	Mesh             inochiMesh          `json:"mesh"`
+	Textures         [3]uint32           `json:"textures"`
+	BlendMode        string              `json:"blend_mode"`
+	Tint             *[3]float64         `json:"tint,omitempty"`
+	ScreenTint       *[3]float64         `json:"screenTint,omitempty"`
+	EmissionStrength *float64            `json:"emissionStrength,omitempty"`
+	MaskThreshold    float32             `json:"mask_threshold"`
+	Opacity          float32             `json:"opacity"`
+	Masks            []inochiMask        `json:"masks,omitempty"`
+	Welded           []inochiNijiliveWeld `json:"welded,omitempty"`
+}
+
+type inochiComposite struct {
+	BlendMode          string       `json:"blend_mode"`
+	Tint               *[3]float64  `json:"tint,omitempty"`
+	ScreenTint         *[3]float64  `json:"screenTint,omitempty"`
+	MaskThreshold      float32      `json:"mask_threshold"`
+	Opacity            float32      `json:"opacity"`
+	PropagateMeshGroup bool         `json:"propagate_meshgroup"`
+	Masks              []inochiMask `json:"masks,omitempty"`
+}
+
+type inochiMeshGroup struct {
+	Mesh               inochiMesh `json:"mesh"`
+	DynamicDeformation bool       `json:"dynamic_deformation"`
+	TranslateChildren  bool       `json:"translate_children"`
+}
+
+type bakedInochiPart struct {
+	bounds     image.Rectangle
+	maxResidue int
+	png        []byte
+	err        error
 }
 
 // WriteInochi exports the saved motion stack as an Inochi2D 0.8 puppet with
 // one rectangular mesh per part, runtime masks and explicit pose controls.
 func WriteInochi(ctx context.Context, w io.Writer, rev Revision, rig InochiRig) (InochiReport, error) {
-	return WriteInochiAtScale(ctx, w, rev, rig, 1, 1)
+	return WriteInochiWithOptions(ctx, w, rev, rig, InochiWriteOptions{Scale: 1, StageZoom: 1, Profile: ProfileStockInochi08})
 }
 
 // WriteInochiAtScale rasterizes textures at scale and applies stageZoom above the rig.
 func WriteInochiAtScale(ctx context.Context, w io.Writer, rev Revision, rig InochiRig, scale, stageZoom int) (InochiReport, error) {
+	return WriteInochiWithOptions(ctx, w, rev, rig, InochiWriteOptions{Scale: scale, StageZoom: stageZoom, Profile: ProfileStockInochi08})
+}
+
+// WriteInochiWithOptions exports the saved motion stack as an Inochi2D .inp
+// using the requested raster scale, stage zoom, and export profile
+// (ProfileStockInochi08 default vs ProfileNijiliveExt).
+func WriteInochiWithOptions(ctx context.Context, w io.Writer, rev Revision, rig InochiRig, opts InochiWriteOptions) (InochiReport, error) {
+	scale := opts.Scale
+	if scale == 0 {
+		scale = 1
+	}
+	stageZoom := opts.StageZoom
+	if stageZoom == 0 {
+		stageZoom = 1
+	}
+	if !ValidInochiProfile(opts.Profile) {
+		return InochiReport{}, fmt.Errorf("E_UNSUPPORTED_PROFILE: INP profile %q is unavailable", opts.Profile)
+	}
 	if err := checkRasterScale(rev, scale); err != nil {
 		return InochiReport{}, err
 	}
@@ -115,36 +209,29 @@ func WriteInochiAtScale(ctx context.Context, w io.Writer, rev Revision, rig Inoc
 	if len(layout.drawings) == 0 {
 		return InochiReport{}, motionError("", "INP export needs enabled motion parts")
 	}
-	report := InochiReport{
-		Canvas: [2]int{rev.Width * scale, rev.Height * scale}, DisabledParts: layout.disabled, Unassigned: layout.unassigned,
-	}
-	if scale != 1 {
-		report.RasterScale = scale
-	}
-	if stageZoom != 1 {
-		report.StageZoom = stageZoom
-	}
 	if rig.Rest != nil {
 		if err := rev.checkRest(layout, rig); err != nil {
 			return InochiReport{}, err
 		}
 	}
-	scene, err := rev.compileScene(layout, rig, scale)
-	if err != nil {
-		return InochiReport{}, err
+	selected := make(map[string]bool)
+	for _, drawing := range layout.drawings {
+		for _, idx := range drawing.indices {
+			selected[rev.Frozen[idx].ID] = true
+		}
 	}
-	root, targets, parents, outputCenter := scene.root, scene.targets, scene.parents, scene.center
-	parameters, tracking := scene.parameters, scene.tracking
-	report.Groups, report.Parameters, report.Tracking = scene.groups, len(parameters), len(tracking)
-	report.Physics = len(rig.Pendulums)
-	factor := float64(scale)
-	var textures bytes.Buffer
-	type bakedInochiPart struct {
-		bounds     image.Rectangle
-		maxResidue int
-		png        []byte
-		err        error
+	if err := rev.checkDrawing(func(_ Layer, mark Mark) bool { return selected[mark.ID] }); err != nil {
+		return InochiReport{}, fmt.Errorf("E_STALE: %w", err)
 	}
+	if rig.Skeleton == nil {
+		// Validate rig eagerly before rasterizing when no skeleton lowering depends on pixel bounds.
+		if _, err := rev.compileScene(layout, rig, scale); err != nil {
+			return InochiReport{}, err
+		}
+	} else if err := rig.Skeleton.Validate(); err != nil {
+		return InochiReport{}, fmt.Errorf("E_INOCHI_RIG: skeleton: %w", err)
+	}
+
 	baked := make([]bakedInochiPart, len(layout.drawings))
 	if len(layout.drawings) > 0 {
 		workers := min(runtime.GOMAXPROCS(0), len(layout.drawings), 8)
@@ -190,52 +277,131 @@ func WriteInochiAtScale(ctx context.Context, w io.Writer, rev Revision, rig Inoc
 						}
 						bounds = crop
 					}
-					maxResidue := 0
-					// INP 0.8 loads texture channels directly into the premultiplied
-					// renderer. Use PNG to keep the resulting bytes lossless.
-					for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-						if pctx.Err() != nil {
-							baked[idx].err = pctx.Err()
-							break
-						}
-						start := rgba.PixOffset(bounds.Min.X, y)
-						row := rgba.Pix[start : start+4*bounds.Dx()]
-						for x := 0; x < len(row); x += 4 {
-							alpha := uint16(row[x+3])
-							for channel := 0; channel < 3; channel++ {
-								product := int(row[x+channel]) * int(alpha)
-								rounded := (product + 127) / 255
-								maxResidue = max(maxResidue, product-rounded*255, rounded*255-product)
-								row[x+channel] = uint8(rounded)
-							}
-						}
-					}
-					if baked[idx].err != nil {
-						continue
-					}
-					var pngBuf bytes.Buffer
-					if eerr := EncodePNG(&pngBuf, rgba.SubImage(bounds)); eerr != nil {
-						baked[idx].err = eerr
+					bakedPart, berr := premultiplyAndEncodePart(pctx, rgba, bounds)
+					if berr != nil {
+						baked[idx].err = berr
 						cancel()
 						continue
 					}
-					baked[idx] = bakedInochiPart{bounds: bounds, maxResidue: maxResidue, png: pngBuf.Bytes()}
+					baked[idx] = bakedPart
 				}
 			}()
 		}
 		wg.Wait()
 	}
-	for index, drawing := range layout.drawings {
+	opts.Scale = scale
+	opts.StageZoom = stageZoom
+	return writeInochiFromBaked(ctx, w, rev.Brief.Title, rev.Width, rev.Height, layout, baked, rig, opts)
+}
+
+func premultiplyAndEncodePart(ctx context.Context, rgba *image.NRGBA, bounds image.Rectangle) (bakedInochiPart, error) {
+	maxResidue := 0
+	// INP 0.8 loads texture channels directly into the premultiplied
+	// renderer. Use PNG to keep the resulting bytes lossless.
+	sub := image.NewNRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		if ctx != nil && ctx.Err() != nil {
+			return bakedInochiPart{}, ctx.Err()
+		}
+		srcStart := rgba.PixOffset(bounds.Min.X, y)
+		srcRow := rgba.Pix[srcStart : srcStart+4*bounds.Dx()]
+		dstStart := sub.PixOffset(0, y-bounds.Min.Y)
+		dstRow := sub.Pix[dstStart : dstStart+4*bounds.Dx()]
+		for x := 0; x < len(srcRow); x += 4 {
+			alpha := uint16(srcRow[x+3])
+			for channel := 0; channel < 3; channel++ {
+				product := int(srcRow[x+channel]) * int(alpha)
+				rounded := (product + 127) / 255
+				maxResidue = max(maxResidue, product-rounded*255, rounded*255-product)
+				dstRow[x+channel] = uint8(rounded)
+			}
+			dstRow[x+3] = uint8(alpha)
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := EncodePNG(&pngBuf, sub); err != nil {
+		return bakedInochiPart{}, err
+	}
+	return bakedInochiPart{bounds: bounds, maxResidue: maxResidue, png: pngBuf.Bytes()}, nil
+}
+
+func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width, height int, layout motionLayout, baked []bakedInochiPart, rig InochiRig, opts InochiWriteOptions) (InochiReport, error) {
+	scale := opts.Scale
+	if scale == 0 {
+		scale = 1
+	}
+	stageZoom := opts.StageZoom
+	if stageZoom == 0 {
+		stageZoom = 1
+	}
+	for index := range layout.drawings {
 		if baked[index].err != nil {
 			return InochiReport{}, baked[index].err
 		}
+	}
+
+	compiledRig := rig
+	var nijiliveExtras *nijiliveSkeletonExtras
+	if rig.Skeleton != nil {
+		partNames := make(map[string]string, len(layout.drawings))
+		sourceBounds := make(map[string]image.Rectangle, len(layout.drawings))
+		for index, drawing := range layout.drawings {
+			partNames[drawing.part.ID] = drawing.part.Name
+			b := baked[index].bounds
+			sourceBounds[drawing.part.ID] = image.Rect(b.Min.X/scale, b.Min.Y/scale, b.Max.X/scale, b.Max.Y/scale)
+		}
+		var err error
+		compiledRig, nijiliveExtras, err = compileSkeletonIntoRig(rig, partNames, sourceBounds, [2]int{width, height}, opts.Profile)
+		if err != nil {
+			return InochiReport{}, err
+		}
+	}
+
+	scene, err := compileSceneForLayout(width, height, layout, compiledRig, scale)
+	if err != nil {
+		return InochiReport{}, err
+	}
+	report := InochiReport{
+		Canvas: [2]int{width * scale, height * scale}, DisabledParts: layout.disabled, Unassigned: layout.unassigned,
+	}
+	if scale != 1 {
+		report.RasterScale = scale
+	}
+	if stageZoom != 1 {
+		report.StageZoom = stageZoom
+	}
+	root, targets, parents, outputCenter := scene.root, scene.targets, scene.parents, scene.center
+	parameters, tracking := scene.parameters, scene.tracking
+	report.Groups, report.Parameters, report.Tracking = scene.groups, len(parameters), len(tracking)
+	report.Physics = len(compiledRig.Pendulums)
+	report.Animations = len(scene.animations)
+	factor := float64(scale)
+	var textures bytes.Buffer
+	texCount := uint32(0)
+	appendTexture := func(pngBytes []byte) (uint32, error) {
+		if textures.Len()+5+len(pngBytes) > MaxInochiBytes {
+			return 0, fmt.Errorf("E_RESOURCE_LIMIT: INP exceeds %d bytes", MaxInochiBytes)
+		}
+		slot := texCount
+		texCount++
+		textures.Write(binary.BigEndian.AppendUint32(nil, uint32(len(pngBytes))))
+		textures.WriteByte(0)
+		textures.Write(pngBytes)
+		return slot, nil
+	}
+	partBounds := make(map[string]image.Rectangle, len(layout.drawings))
+	partOrder := make(map[string]int, len(layout.drawings))
+	partNodes := make(map[string]*inochiNode, len(layout.drawings))
+	for index, drawing := range layout.drawings {
 		part := drawing.part
 		bounds := baked[index].bounds
+		partBounds[part.ID] = bounds
+		partOrder[part.ID] = index
 		maxResidue := baked[index].maxResidue
 		pivotX := float64(bounds.Min.X) + float64(bounds.Dx())/2
 		pivotY := float64(bounds.Min.Y) + float64(bounds.Dy())/2
 		var explicitPivot *[2]float64
-		if pivot := rig.Pivots[part.ID]; pivot != nil {
+		if pivot := compiledRig.Pivots[part.ID]; pivot != nil {
 			pivotX, pivotY = float64(pivot[0])*factor, float64(pivot[1])*factor
 			explicitPivot = &[2]float64{pivotX, pivotY}
 		}
@@ -246,47 +412,97 @@ func WriteInochiAtScale(ctx context.Context, w io.Writer, rev Revision, rig Inoc
 		if group, assigned := parents[part.ID]; assigned {
 			parent, parentPivot, groupID = group.Node, group.Info.Pivot, group.Info.ID
 		}
-		node := newInochiNode(targets[part.ID].ID, part.Name, "Part", [2]float64{pivotX - parentPivot[0], pivotY - parentPivot[1]})
-		node.ZSort = -index
-		node.inochiDrawable = &inochiDrawable{
+		albedoSlot, err := appendTexture(baked[index].png)
+		if err != nil {
+			return InochiReport{}, err
+		}
+		emissiveSlot, bumpSlot := inochiUnsetID, inochiUnsetID
+		drawable := &inochiDrawable{
 			Mesh: inochiMesh{
 				Vertices: []float64{x0, y0, x0, y1, x1, y0, x1, y1},
 				UV:       []float64{0, 0, 0, 1, 1, 0, 1, 1},
 				Indices:  []int{0, 1, 2, 2, 1, 3},
 			},
-			Textures:  [3]uint32{uint32(index), inochiUnsetID, inochiUnsetID},
-			BlendMode: "Normal", MaskThreshold: 0.5, Opacity: 1,
+			Textures:      [3]uint32{albedoSlot, emissiveSlot, bumpSlot},
+			BlendMode:     "Normal",
+			MaskThreshold: 0.5,
+			Opacity:       1,
 		}
+		if style, styled := scene.styles[part.ID]; styled {
+			if style.BlendMode != "" {
+				drawable.BlendMode = style.BlendMode
+			}
+			if style.Opacity != nil {
+				drawable.Opacity = float32(*style.Opacity)
+			}
+			if style.Tint != nil {
+				t := *style.Tint
+				drawable.Tint = &t
+			}
+			if style.ScreenTint != nil {
+				st := *style.ScreenTint
+				drawable.ScreenTint = &st
+			}
+			if style.EmissionStrength != nil {
+				es := *style.EmissionStrength
+				drawable.EmissionStrength = &es
+			}
+			if style.AlphaThreshold != nil {
+				drawable.MaskThreshold = float32(*style.AlphaThreshold)
+			}
+			if style.EmissivePNG != "" {
+				emBytes, err := readInochiExtraPNG(style.EmissivePNG)
+				if err != nil {
+					return InochiReport{}, fmt.Errorf("E_INOCHI_RIG: part_style %q emissive_png: %w", part.ID, err)
+				}
+				emissiveSlot, err = appendTexture(emBytes)
+				if err != nil {
+					return InochiReport{}, err
+				}
+			}
+			if style.BumpPNG != "" {
+				bumpBytes, err := readInochiExtraPNG(style.BumpPNG)
+				if err != nil {
+					return InochiReport{}, fmt.Errorf("E_INOCHI_RIG: part_style %q bump_png: %w", part.ID, err)
+				}
+				bumpSlot, err = appendTexture(bumpBytes)
+				if err != nil {
+					return InochiReport{}, err
+				}
+			}
+			drawable.Textures = [3]uint32{albedoSlot, emissiveSlot, bumpSlot}
+		}
+		node := newInochiNode(targets[part.ID].ID, part.Name, "Part", [2]float64{pivotX - parentPivot[0], pivotY - parentPivot[1]})
+		node.ZSort = -index
+		node.inochiDrawable = drawable
 		info := InochiPartInfo{
 			MotionTextureInfo: MotionTextureInfo{PartID: part.ID, Name: part.Name, Canvas: report.Canvas,
 				Bounds: [4]int{bounds.Min.X, bounds.Min.Y, bounds.Dx(), bounds.Dy()}, DynamicClip: part.Clip},
 			NodeID: node.ID, Pivot: explicitPivot, GroupID: groupID,
 		}
-		if grid, enabled := rig.Meshes[part.ID]; enabled {
-			node.Mesh = grid.mesh(x0, y0, x1, y1)
+		if grid, enabled := compiledRig.Meshes[part.ID]; enabled {
+			drawable.Mesh = grid.mesh(x0, y0, x1, y1)
 			info.Grid = &grid
 		}
 		if part.Clip != nil {
 			info.MaskNodeID = targets[part.Clip.TargetPartID].ID
-			node.Masks = []inochiMask{{Source: info.MaskNodeID, Mode: "Mask"}}
+			drawable.Masks = []inochiMask{{Source: info.MaskNodeID, Mode: "Mask"}}
 		}
-		info.Masks = rig.Masks[part.ID]
+		info.Masks = compiledRig.Masks[part.ID]
 		for _, src := range info.Masks {
-			node.Masks = append(node.Masks, inochiMask{Source: targets[src.Part].ID, Mode: src.Mode})
+			drawable.Masks = append(drawable.Masks, inochiMask{Source: targets[src.Part].ID, Mode: src.Mode})
 		}
 		parent.Children = append(parent.Children, node)
+		partNodes[part.ID] = node
 		info.Bake = TextureBake{Crop: info.Bounds, Scale: scale, Samples: bounds.Dx() * bounds.Dy(), MaxError: float64(maxResidue) / 255}
 		report.Parts = append(report.Parts, info)
-		pngBytes := baked[index].png
-		if textures.Len()+5+len(pngBytes) > MaxInochiBytes {
-			return InochiReport{}, fmt.Errorf("E_RESOURCE_LIMIT: INP exceeds %d bytes", MaxInochiBytes)
-		}
-		textures.Write(binary.BigEndian.AppendUint32(nil, uint32(len(pngBytes))))
-		textures.WriteByte(0)
-		textures.Write(pngBytes)
+	}
+	finalizeInochiGroupNodes(compiledRig.Groups, scene, partBounds, partOrder, partNodes, report.Canvas)
+	if nijiliveExtras != nil {
+		attachNijiliveSkeletonExtras(root, nijiliveExtras, partNodes, scene.idOwners, factor)
 	}
 
-	name := rev.Brief.Title
+	name := title
 	if name == "" {
 		name = "Dezirobroso"
 	}
@@ -298,11 +514,15 @@ func WriteInochiAtScale(ctx context.Context, w io.Writer, rev Revision, rig Inoc
 		stage.Children = []*inochiNode{root}
 		root = stage
 	}
-	payload, err := json.Marshal(map[string]any{
+	doc := map[string]any{
 		"meta":    map[string]any{"name": name, "version": "v0.8.6", "thumbnailId": inochiUnsetID},
 		"physics": map[string]float64{"pixelsPerMeter": 1000, "gravity": 9.8},
 		"nodes":   root, "param": parameters,
-	})
+	}
+	if len(scene.animations) > 0 {
+		doc["animations"] = scene.animations
+	}
+	payload, err := json.Marshal(doc)
 	if err != nil {
 		return InochiReport{}, err
 	}
@@ -311,7 +531,7 @@ func WriteInochiAtScale(ctx context.Context, w io.Writer, rev Revision, rig Inoc
 	header.Write(binary.BigEndian.AppendUint32(nil, uint32(len(payload))))
 	header.Write(payload)
 	header.WriteString("TEX_SECT")
-	header.Write(binary.BigEndian.AppendUint32(nil, uint32(len(layout.drawings))))
+	header.Write(binary.BigEndian.AppendUint32(nil, texCount))
 	if len(tracking) > 0 {
 		const bindingKey = "com.inochi2d.inochi-session.bindings"
 		data, err := json.Marshal(tracking)
@@ -338,39 +558,190 @@ func WriteInochiAtScale(ctx context.Context, w io.Writer, rev Revision, rig Inoc
 	return report, err
 }
 
+func readInochiExtraPNG(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > MaxInochiBytes {
+		return nil, fmt.Errorf("invalid PNG file size")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > MaxCanvasDimension*4 || cfg.Height > MaxCanvasDimension*4 {
+		return nil, fmt.Errorf("invalid PNG dimensions %dx%d", cfg.Width, cfg.Height)
+	}
+	return data, nil
+}
+
+func finalizeInochiGroupNodes(groups []InochiGroup, scene *inochiScene, partBounds map[string]image.Rectangle, partOrder map[string]int, partNodes map[string]*inochiNode, canvas [2]int) {
+	if len(groups) == 0 {
+		return
+	}
+	byID := make(map[string]InochiGroup, len(groups))
+	childGroups := make(map[string][]string, len(groups))
+	for _, g := range groups {
+		byID[g.ID] = g
+		parentKey := g.Parent
+		if parentKey != "" && parentKey != "root" {
+			if scene.targets[parentKey].node == nil {
+				if resolved := scene.groupNames[parentKey]; resolved != "" {
+					parentKey = resolved
+				}
+			}
+			childGroups[parentKey] = append(childGroups[parentKey], g.ID)
+		}
+	}
+	var collectBounds func(id string) image.Rectangle
+	collectBounds = func(id string) image.Rectangle {
+		g := byID[id]
+		var union image.Rectangle
+		for _, pid := range g.Parts {
+			union = union.Union(partBounds[pid])
+		}
+		for _, cid := range childGroups[id] {
+			union = union.Union(collectBounds(cid))
+		}
+		return union
+	}
+	var collectMinOrder func(id string) (int, bool)
+	collectMinOrder = func(id string) (int, bool) {
+		g := byID[id]
+		minIdx := 0
+		found := false
+		for _, pid := range g.Parts {
+			if idx, ok := partOrder[pid]; ok && (!found || idx < minIdx) {
+				minIdx, found = idx, true
+			}
+		}
+		for _, cid := range childGroups[id] {
+			if idx, ok := collectMinOrder(cid); ok && (!found || idx < minIdx) {
+				minIdx, found = idx, true
+			}
+		}
+		return minIdx, found
+	}
+	for _, g := range groups {
+		target := scene.targets[g.ID]
+		if target.Kind == "MeshGroup" && target.node != nil && target.node.meshGroup != nil && target.meshGrid != nil {
+			union := collectBounds(g.ID)
+			if union.Empty() {
+				union = image.Rect(0, 0, canvas[0], canvas[1])
+			}
+			x0 := float64(union.Min.X) - target.pivot[0]
+			y0 := float64(union.Min.Y) - target.pivot[1]
+			x1 := float64(union.Max.X) - target.pivot[0]
+			y1 := float64(union.Max.Y) - target.pivot[1]
+			target.node.meshGroup.Mesh = target.meshGrid.mesh(x0, y0, x1, y1)
+		}
+	}
+	// Assign Composite ZSort so composites sort in bottom-to-top MotionParts order
+	// while keeping every descendant part's absolute ZSort equal to -partOrder[id].
+	var assignZ func(node *inochiNode, parentAbsZ int, groupByNode map[uint32]string)
+	groupByNode := make(map[uint32]string, len(groups))
+	for _, g := range groups {
+		groupByNode[scene.targets[g.ID].ID] = g.ID
+	}
+	assignZ = func(node *inochiNode, parentAbsZ int, groupByNode map[uint32]string) {
+		absZ := parentAbsZ
+		if gid, ok := groupByNode[node.ID]; ok {
+			if scene.targets[gid].Kind == "Composite" {
+				if minIdx, found := collectMinOrder(gid); found {
+					desired := -minIdx
+					node.ZSort = desired - parentAbsZ
+					absZ = desired
+				}
+			}
+		}
+		for _, child := range node.Children {
+			if child.Type == "Part" {
+				child.ZSort -= absZ
+			} else {
+				assignZ(child, absZ, groupByNode)
+			}
+		}
+	}
+	assignZ(scene.root, 0, groupByNode)
+	_ = partNodes
+}
+
 type inochiScene struct {
 	root       *inochiNode
 	targets    map[string]inochiTarget
+	groupNames map[string]string
+	idOwners   map[uint32]string
 	parents    map[string]inochiGroup
 	center     [2]float64
 	groups     []InochiGroupInfo
 	parameters []inochiParameter
 	tracking   []inochiSessionBinding
+	styles     map[string]InochiPartStyle
+	animations map[string]inochiAnimation
+}
+
+func (s *inochiScene) resolveTarget(id string) inochiTarget {
+	return resolveInochiTarget(id, s.targets, s.groupNames)
 }
 
 func (rev Revision) compileScene(layout motionLayout, rig InochiRig, scale int) (*inochiScene, error) {
+	selected := make(map[string]bool)
+	for _, drawing := range layout.drawings {
+		for _, index := range drawing.indices {
+			selected[rev.Frozen[index].ID] = true
+		}
+	}
+	if err := rev.checkDrawing(func(_ Layer, mark Mark) bool { return selected[mark.ID] }); err != nil {
+		return nil, fmt.Errorf("E_STALE: %w", err)
+	}
+	if rig.Skeleton != nil {
+		partNames := make(map[string]string, len(layout.drawings))
+		bounds := make(map[string]image.Rectangle, len(layout.drawings))
+		for _, d := range layout.drawings {
+			partNames[d.part.ID] = d.part.Name
+			if rig.Rest != nil {
+				if r, ok := rig.Rest[d.part.ID]; ok {
+					bounds[d.part.ID] = r.rect(1)
+				}
+			}
+		}
+		var err error
+		rig, _, err = compileSkeletonIntoRig(rig, partNames, bounds, [2]int{rev.Width, rev.Height}, ProfileStockInochi08)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return compileSceneForLayout(rev.Width, rev.Height, layout, rig, scale)
+}
+
+func compileSceneForLayout(width, height int, layout motionLayout, rig InochiRig, scale int) (*inochiScene, error) {
 	if err := rig.checkMasks(layout); err != nil {
 		return nil, err
 	}
 	factor := float64(scale)
 	const rootID = inochiUnsetID - 1
-	center := [2]float64{float64(rev.Width) / 2, float64(rev.Height) / 2}
+	center := [2]float64{float64(width) / 2, float64(height) / 2}
 	outputCenter := [2]float64{center[0] * factor, center[1] * factor}
 	root := newInochiNode(rootID, "Root", "Node", [2]float64{})
 	targets := make(map[string]inochiTarget, len(layout.drawings)+len(rig.Groups))
-	targets["root"] = inochiTarget{ID: rootID, Group: true, node: root, pivot: outputCenter}
+	targets["root"] = inochiTarget{ID: rootID, Group: true, Kind: "Node", node: root, pivot: outputCenter}
 	idOwners := make(map[uint32]string, len(targets))
-	selected := make(map[string]bool)
 	for _, drawing := range layout.drawings {
 		id := drawing.part.ID
 		nodeID := PartNodeID(id)
 		if other, used := idOwners[nodeID]; used {
 			return nil, motionError(id, "Inochi node ID collides with part %q", other)
 		}
-		targets[id], idOwners[nodeID] = inochiTarget{ID: nodeID}, id
-		for _, index := range drawing.indices {
-			selected[rev.Frozen[index].ID] = true
-		}
+		targets[id], idOwners[nodeID] = inochiTarget{ID: nodeID, Kind: "Part"}, id
+	}
+	styles, err := rig.checkPartStyles(targets)
+	if err != nil {
+		return nil, err
 	}
 	for id, grid := range rig.Meshes {
 		target := targets[id]
@@ -391,22 +762,19 @@ func (rev Revision) compileScene(layout motionLayout, rig InochiRig, scale int) 
 		target.MeshVertices = grid.Columns * grid.Rows
 		targets[id] = target
 	}
-	if err := rev.checkDrawing(func(_ Layer, mark Mark) bool { return selected[mark.ID] }); err != nil {
-		return nil, fmt.Errorf("E_STALE: %w", err)
-	}
-	parents, groups, err := buildInochiGroups(rig.Groups, targets, idOwners, center, factor, root)
+	parents, groups, groupNames, err := buildInochiGroups(rig.Groups, targets, idOwners, center, factor, root)
 	if err != nil {
 		return nil, err
 	}
 
-	parameters, tracking, err := rig.compile(targets)
+	parameters, tracking, animations, err := rig.compile(targets, groupNames)
 	if err != nil {
 		return nil, err
 	}
 	if scale != 1 {
 		for _, parameter := range parameters {
 			for _, binding := range parameter.Bindings {
-				if binding.Name == "transform.t.x" || binding.Name == "transform.t.y" {
+				if binding.Name == "transform.t.x" || binding.Name == "transform.t.y" || binding.Name == "transform.t.z" {
 					for i := range binding.Values {
 						for j := range binding.Values[i] {
 							binding.Values[i][j] *= float32(scale)
@@ -430,7 +798,19 @@ func (rev Revision) compileScene(layout motionLayout, rig InochiRig, scale int) 
 		}
 	}
 
-	scene := &inochiScene{root, targets, parents, outputCenter, groups, parameters, tracking}
+	scene := &inochiScene{
+		root:       root,
+		targets:    targets,
+		groupNames: groupNames,
+		idOwners:   idOwners,
+		parents:    parents,
+		center:     outputCenter,
+		groups:     groups,
+		parameters: parameters,
+		tracking:   tracking,
+		styles:     styles,
+		animations: animations,
+	}
 	if err := scene.addPendulums(rig, idOwners, factor); err != nil {
 		return nil, err
 	}

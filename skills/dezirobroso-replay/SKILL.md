@@ -9,7 +9,7 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 
 ## 三种回放模式与 2.5D 拆层尾声
 
-- **`composed`（编排回放）**：面向单版成稿的演出式回放。按「构图辅助线 → 焦点优先线稿（脸/眼/发/衣/臂手/道具/背景，连笔近邻流向）→ 底色 → 阴影 → 质感与高光 → 完稿」自适应分配阶段时长，并按笔画长度控制落笔速率；最终合成顺序严格保持自底向上，原生支持 v0.4.0 线性/径向渐变、11 种混合模式、图层离屏合成（`opacity_q16` / `clip_to_below` / `blur_radius_px` / `texture`）、笔画预裁切高斯模糊、扁头压感笔与多裁剪，保证完稿 `t=1.0` 与 `export -format png` 逐像素一致。
+- **`composed`（编排回放）**：面向单版成稿的演出式回放。按「构图辅助线 → 焦点优先线稿（脸/眼/发/衣/臂手/道具/背景，连笔近邻流向）→ 底色 → 阴影 → 质感与高光 → 完稿」自适应分配阶段时长，并按笔画长度控制落笔速率；最终合成顺序严格保持自底向上，原生支持 v0.4.10 线性/径向渐变、12 种混合模式（含 `erase` 橡皮擦）、图层离屏合成（`opacity_q16` / `clip_to_below` / `blur_radius_px` / `texture`）、笔画预裁切高斯模糊、扁头压感笔与多裁剪，保证完稿 `t=1.0` 与 `export -format png` 逐像素一致。
 - **`history`（真实历史）**：读取工作区 `init`/`commit`/`restore` 自动记录的 `timeline/history.jsonl`，还原真实的增删改与撤回过程（缺少日志时自动回退到版本差分）。
 - **`revision`（版本演进）**：按 `r001`→`rNNN` 逐版对比展示阶段推进。
 - **2.5D 拆层爆炸（`-explode`）**：完稿后无缝切入全画幅 2.5D 展开，支持五种风格：`isometric` 等轴、`horizontal` 水平扇展、`cascade` 斜向层叠，以及面向多图层大型工程的 **`sweep`（长卷扫视：70% 平滑扫视窗口 `0.14..0.84` + 大卡间距与虚拟运镜逐层巡礼，适合 20–100+ 原层）** 与 **`shelf`（多排展墙：15–54+ 层自动分 2–4 排单帧全览）**；另支持 `-explode-max-layers N` 按自底向上连续语义合并为 `≤N` 张卡、`-explode-frames` 纤细赛璐珞卡框与外投影、`-explode-reassemble` 展示后合拢复原。搭配 `-cues-out` 输出确定性阶段与拆层时间点，供 MyGo Render / 宣传片音频对齐。
@@ -22,7 +22,7 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 1. **按语义部件分层，不要把线稿与填色拆成两个图层**：每个独立部件（如 `bg-sky`、`back-hair`、`garment`、`left-arm`、`head-face`、`eyes`、`front-hair`、`lantern`、`right-arm`）内部同时包含自己的 `base`、`shade`、`lineart` 笔画。时间线引擎会按 `Stage` 解耦落笔顺序，同时在 2.5D 拆层爆炸中保持每个部件完整有质感。
 2. **共享控制点与色线**：填充轮廓与 `PressureStroke`/`Source` 描边共用同一套贝塞尔控制点，避免露白错位；用与色块同色系加深的色线替代纯黑线。
 3. **真实多版本提交与双阶段放大复核**：通过 `init` 与 `preview`/`commit` 推进多版工作区，依次完成「纯线稿门禁（`dezirobroso render -mode lineart -scale 2 PROJECT lineart.png`）→ 成稿门禁（`dezirobroso export -format png -scale 2 -out final.png PROJECT`）」及脸部、双手、道具的 3×–4× 局部放大复核。
-4. **生成时间线（默认按画面内容自动推算时长）**：省略 `-duration` 时编排器给每一笔保留可读时窗，并把任一阶段同时在飞的笔画压在 `-max-concurrency`（默认 `1.8`）以内，摘要里的 `duration_source` 与每阶段 `concurrency` 可直接核对是否还有哪段太挤；只有要卡固定片长时才显式给 `-duration`（此时笔画多就会自动变快）。手工参考值：约 400–500 事件的精细作品约 `50s` 绘画 + `10s` 拆层；**40–60+ 层 / 3,000+ 笔触大型全身工程**推荐给线稿充足时长（如 `-phase-duration structure=22s -phase-duration lineart=22s`，共 `40–44s`）、`sweep` 展演给 **`30–36s`**（70% 纯扫视窗口 `0.14..0.84`，约 `2 层/秒`），全片 **`120–144s`** 并配合 `painting-soundtrack synth` 同步配乐。可先导出 `painting-timeline.json` 微调节奏，再渲染成片。约 400–500 事件的精细作品推荐 `50s` 绘画 + `10s` 拆层 = `60s`（`overlap 0.18`、暖纸底 `#f7f2e6`、`-scale 2`）；**40–60+ 层 / 3,000+ 笔触大型全身工程**推荐给线稿充足时长（如 `-phase-duration structure=22s -phase-duration lineart=22s`，共 `40–44s`）、`sweep` 展演给 **`30–36s`**（70% 纯扫视窗口 `0.14..0.84`，约 `2 层/秒`），全片 **`120–144s`** 并配合 `painting-soundtrack synth` 同步配乐。可先导出 `painting-timeline.json` 微调节奏，再渲染成片。
+4. **生成时间线（默认按画面内容自动推算时长）**：省略 `-duration` 时编排器给每一笔保留可读时窗，并把任一阶段同时在飞的笔画压在 `-max-concurrency`（默认 `1.8`）以内，摘要里的 `duration_source` 与每阶段 `concurrency` 可直接核对是否还有哪段太挤；只有要卡固定片长时才显式给 `-duration`（此时笔画多就会自动变快）。手工参考值：约 400–500 事件的精细作品推荐 `50s` 绘画 + `10s` 拆层 = `60s`（`overlap 0.18`、暖纸底 `#f7f2e6`、`-scale 2`）；**40–60+ 层 / 3,000+ 笔触大型全身工程**推荐给线稿充足时长（如 `-phase-duration structure=22s -phase-duration lineart=22s`，共 `40–44s`）、`sweep` 展演给 **`30–36s`**（70% 纯扫视窗口 `0.14..0.84`，约 `2 层/秒`），全片 **`120–144s`** 并配合 `painting-soundtrack synth` 同步配乐。可先导出 `painting-timeline.json` 微调节奏，再渲染成片。
 5. **严格验收**：抽检关键进度帧确认落笔顺序、遮挡关系与 2.5D 展开清晰度，并验证 `progress=1.0`（或拆层前完稿帧）与 `export -format png` 像素 SHA-256 完全一致。
 
 ## 常见问题与避坑要点

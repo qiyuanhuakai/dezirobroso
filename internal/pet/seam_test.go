@@ -64,6 +64,11 @@ func TestShellNotesSleeveSeam(t *testing.T) {
 						continue
 					}
 					if ch.Property == "opacity" {
+						if param.Name == "Peek" {
+							// Peek hides the whole body, hands included; that
+							// is not a hand swap.
+							continue
+						}
 						if param.Name != "Relax" {
 							t.Fatalf("%s swaps hand artwork", param.Name)
 						}
@@ -119,7 +124,11 @@ func TestShellNotesSleeveSeam(t *testing.T) {
 			for _, c := range p.Channels {
 				switch c.PartID {
 				case shoulder.Parts[0], shoulder.Parts[1], elbow.Parts[0], elbow.Parts[1]:
-					t.Fatal("sleeve moves independently of joint", p.Name)
+					// Peek only hides the body, outline and fill together;
+					// the sleeve still must never be moved on its own.
+					if c.Property != "opacity" {
+						t.Fatal("sleeve moves independently of joint", p.Name)
+					}
 				case shoulder.ID, elbow.ID, wrist.ID:
 					if c.Property != "rotate_z" {
 						t.Fatal("joint can slide", p.Name)

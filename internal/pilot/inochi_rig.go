@@ -3,6 +3,7 @@ package pilot
 import (
 	"bytes"
 	"dezirobroso/internal/petmotion"
+	"dezirobroso/internal/skeleton"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,103 @@ type InochiRig struct {
 	Pivots      map[string][]float32          `json:"pivots_xy_px,omitempty"`
 	Groups      []InochiGroup                 `json:"groups,omitempty"`
 	Meshes      map[string]InochiGrid         `json:"meshes,omitempty"`
+	PartStyles  []InochiPartStyle             `json:"part_styles,omitempty"`
+	Animations  []InochiAnimation             `json:"animations,omitempty"`
+	Skeleton    *skeleton.Skeleton            `json:"skeleton,omitempty"`
+}
+
+// InochiPartStyle configures static stock Inochi2D v0.8.7 appearance properties
+// and optional emissive/bumpmap PNG textures for an enabled Part.
+type InochiPartStyle struct {
+	PartID           string      `json:"part_id"`
+	BlendMode        string      `json:"blend_mode,omitempty"`
+	Opacity          *float64    `json:"opacity,omitempty"`
+	Tint             *[3]float64 `json:"tint,omitempty"`
+	ScreenTint       *[3]float64 `json:"screen_tint,omitempty"`
+	EmissionStrength *float64    `json:"emission_strength,omitempty"`
+	AlphaThreshold   *float64    `json:"alpha_threshold,omitempty"`
+	EmissivePNG      string      `json:"emissive_png,omitempty"`
+	BumpPNG          string      `json:"bump_png,omitempty"`
+}
+
+// ValidInochiBlendMode reports whether mode is a stock Inochi2D v0.8.7 BlendMode.
+func ValidInochiBlendMode(mode string) bool {
+	switch mode {
+	case "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten",
+		"ColorDodge", "LinearDodge", "AddGlow", "ColorBurn", "HardLight",
+		"SoftLight", "Difference", "Exclusion", "Subtract", "Inverse",
+		"DestinationIn", "ClipToLower", "SliceFromLower":
+		return true
+	}
+	return false
+}
+
+func validInochiMergeMode(mode string, allowPassthrough bool) bool {
+	switch mode {
+	case "", "Additive", "Weighted", "Multiplicative", "Forced":
+		return true
+	case "Passthrough":
+		return allowPassthrough
+	}
+	return false
+}
+
+func validInochiInterpolateMode(mode string, allowBezier bool) bool {
+	switch mode {
+	case "", "Linear", "Cubic", "Nearest", "Stepped":
+		return true
+	case "Bezier":
+		return allowBezier
+	}
+	return false
+}
+
+func validInochiRGB(rgb [3]float64) bool {
+	for _, c := range rgb {
+		if !finiteInochi64(c) || c < 0 || c > 1 {
+			return false
+		}
+	}
+	return true
+}
+
+func (rig InochiRig) checkPartStyles(targets map[string]inochiTarget) (map[string]InochiPartStyle, error) {
+	if len(rig.PartStyles) == 0 {
+		return nil, nil
+	}
+	styles := make(map[string]InochiPartStyle, len(rig.PartStyles))
+	for _, style := range rig.PartStyles {
+		target := targets[style.PartID]
+		if target.ID == 0 || target.Group {
+			return nil, fmt.Errorf("E_INOCHI_RIG: part_style requires an enabled part %q", style.PartID)
+		}
+		if _, dup := styles[style.PartID]; dup {
+			return nil, fmt.Errorf("E_INOCHI_RIG: duplicate part_style for %q", style.PartID)
+		}
+		if style.BlendMode != "" && !ValidInochiBlendMode(style.BlendMode) {
+			return nil, fmt.Errorf("E_INOCHI_RIG: part_style %q has unknown blend_mode %q", style.PartID, style.BlendMode)
+		}
+		if style.Opacity != nil && (!finiteInochi64(*style.Opacity) || *style.Opacity < 0 || *style.Opacity > 1) {
+			return nil, fmt.Errorf("E_INOCHI_RIG: part_style %q opacity must be in [0, 1]", style.PartID)
+		}
+		if style.Tint != nil && !validInochiRGB(*style.Tint) {
+			return nil, fmt.Errorf("E_INOCHI_RIG: part_style %q tint channels must be in [0, 1]", style.PartID)
+		}
+		if style.ScreenTint != nil && !validInochiRGB(*style.ScreenTint) {
+			return nil, fmt.Errorf("E_INOCHI_RIG: part_style %q screen_tint channels must be in [0, 1]", style.PartID)
+		}
+		if style.EmissionStrength != nil && (!finiteInochi64(*style.EmissionStrength) || *style.EmissionStrength < 0 || *style.EmissionStrength > 100) {
+			return nil, fmt.Errorf("E_INOCHI_RIG: part_style %q emission_strength must be in [0, 100]", style.PartID)
+		}
+		if style.AlphaThreshold != nil && (!finiteInochi64(*style.AlphaThreshold) || *style.AlphaThreshold < 0 || *style.AlphaThreshold > 1) {
+			return nil, fmt.Errorf("E_INOCHI_RIG: part_style %q alpha_threshold must be in [0, 1]", style.PartID)
+		}
+		if strings.ContainsRune(style.EmissivePNG, 0) || strings.ContainsRune(style.BumpPNG, 0) {
+			return nil, fmt.Errorf("E_INOCHI_RIG: part_style %q has invalid texture path", style.PartID)
+		}
+		styles[style.PartID] = style
+	}
+	return styles, nil
 }
 
 // InochiMaskSource addresses the independent alpha of another part.
@@ -81,36 +179,47 @@ type InochiGrid struct {
 
 type InochiParameter struct {
 	// Values and offsets are flattened in X-major order (Y varies fastest).
-	KeysY        []float32           `json:"keys_y,omitempty"`
-	DefaultY     *float32            `json:"default_y,omitempty"`
-	PetRole      string              `json:"pet_role,omitempty"`
-	ID           string              `json:"id,omitempty"`
-	Name         string              `json:"name"`
-	Translations []InochiTranslation `json:"translations,omitempty"`
-	Keys         []float32           `json:"keys,omitempty"`
-	Default      *float32            `json:"default,omitempty"`
-	Channels     []InochiChannel     `json:"channels,omitempty"`
-	Deformations []InochiDeformation `json:"deformations,omitempty"`
-	Tracking     *InochiTracking     `json:"tracking,omitempty"`
+	KeysY           []float32           `json:"keys_y,omitempty"`
+	DefaultY        *float32            `json:"default_y,omitempty"`
+	PetRole         string              `json:"pet_role,omitempty"`
+	ID              string              `json:"id,omitempty"`
+	Name            string              `json:"name"`
+	MergeMode       string              `json:"merge_mode,omitempty"`
+	InterpolateMode string              `json:"interpolate_mode,omitempty"`
+	Translations    []InochiTranslation `json:"translations,omitempty"`
+	Keys            []float32           `json:"keys,omitempty"`
+	Default         *float32            `json:"default,omitempty"`
+	Channels        []InochiChannel     `json:"channels,omitempty"`
+	Deformations    []InochiDeformation `json:"deformations,omitempty"`
+	Tracking        *InochiTracking     `json:"tracking,omitempty"`
 }
 
 // InochiDeformation stores one xy offset per grid vertex, for every parameter key.
 type InochiDeformation struct {
-	PartID  string        `json:"part_id"`
-	Offsets [][][]float32 `json:"offsets_xy_px"`
+	PartID          string        `json:"part_id"`
+	Offsets         [][][]float32 `json:"offsets_xy_px"`
+	InterpolateMode string        `json:"interpolate_mode,omitempty"`
 }
 
 type InochiChannel struct {
-	PartID   string    `json:"part_id"`
-	Property string    `json:"property"`
-	Values   []float32 `json:"values"`
+	PartID          string    `json:"part_id"`
+	Property        string    `json:"property"`
+	Values          []float32 `json:"values"`
+	InterpolateMode string    `json:"interpolate_mode,omitempty"`
 }
 
 type InochiTracking struct {
-	Source     string    `json:"source"`
-	Kind       string    `json:"kind,omitempty"`
-	InputRange []float32 `json:"input_range"`
-	Inverse    bool      `json:"inverse,omitempty"`
+	Source      string    `json:"source"`
+	Kind        string    `json:"kind,omitempty"`
+	InputRange  []float32 `json:"input_range,omitempty"`
+	Inverse     bool      `json:"inverse,omitempty"`
+	Invert      bool      `json:"invert,omitempty"`
+	DampenLevel int       `json:"dampen_level,omitempty"`
+	Axis        int       `json:"axis,omitempty"`
+	InMin       *float32  `json:"in_min,omitempty"`
+	InMax       *float32  `json:"in_max,omitempty"`
+	OutMin      *float32  `json:"out_min,omitempty"`
+	OutMax      *float32  `json:"out_max,omitempty"`
 }
 
 type InochiTranslation struct {
@@ -119,7 +228,7 @@ type InochiTranslation struct {
 	Positive []float32 `json:"at_positive_xy_px"`
 }
 
-const MaxInochiRigBytes = 1 << 20
+const MaxInochiRigBytes = 8 << 20
 
 func ReadInochiRig(r io.Reader) (InochiRig, error) {
 	data, err := io.ReadAll(io.LimitReader(r, MaxInochiRigBytes+1))
@@ -127,7 +236,7 @@ func ReadInochiRig(r io.Reader) (InochiRig, error) {
 		return InochiRig{}, err
 	}
 	if len(data) > MaxInochiRigBytes {
-		return InochiRig{}, errors.New("E_RESOURCE_LIMIT: Inochi rig exceeds 1 MiB")
+		return InochiRig{}, errors.New("E_RESOURCE_LIMIT: Inochi rig exceeds 8 MiB")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -138,29 +247,31 @@ func ReadInochiRig(r io.Reader) (InochiRig, error) {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return InochiRig{}, errors.New("E_INOCHI_RIG: expected one JSON object")
 	}
-	if len(rig.Parameters) == 0 {
+	if len(rig.Parameters) == 0 && (rig.Skeleton == nil || len(rig.Skeleton.Bones) == 0) {
 		return InochiRig{}, errors.New("E_INOCHI_RIG: expected at least one parameter")
 	}
 	return rig, nil
 }
 
 type inochiParameter struct {
-	ID       uint32          `json:"uuid"`
-	Name     string          `json:"name"`
-	Vector   bool            `json:"is_vec2"`
-	Min      [2]float32      `json:"min"`
-	Max      [2]float32      `json:"max"`
-	Defaults [2]float32      `json:"defaults"`
-	Axes     [2][]float32    `json:"axis_points"`
-	Bindings []inochiBinding `json:"bindings"`
+	ID        uint32          `json:"uuid"`
+	Name      string          `json:"name"`
+	Vector    bool            `json:"is_vec2"`
+	Min       [2]float32      `json:"min"`
+	Max       [2]float32      `json:"max"`
+	Defaults  [2]float32      `json:"defaults"`
+	Axes      [2][]float32    `json:"axis_points"`
+	MergeMode string          `json:"merge_mode,omitempty"`
+	Bindings  []inochiBinding `json:"bindings"`
 }
 
 type inochiBinding struct {
-	NodeID       uint32           `json:"node"`
-	Name         string           `json:"param_name"`
-	Values       [][]float32      `json:"values"`
-	IsSet        [][]bool         `json:"isSet"`
-	DeformValues [][][][2]float32 `json:"-"`
+	NodeID          uint32           `json:"node"`
+	Name            string           `json:"param_name"`
+	Values          [][]float32      `json:"values"`
+	IsSet           [][]bool         `json:"isSet"`
+	InterpolateMode string           `json:"interpolate_mode,omitempty"`
+	DeformValues    [][][][2]float32 `json:"-"`
 }
 
 func (binding inochiBinding) MarshalJSON() ([]byte, error) {
@@ -180,12 +291,24 @@ type inochiSessionBinding struct {
 	SourceType  string     `json:"sourceType"`
 	Type        string     `json:"bindingType"`
 	ParameterID uint32     `json:"param"`
+	Axis        int        `json:"axis,omitempty"`
 	InputRange  []float32  `json:"inRange"`
 	OutputRange [2]float32 `json:"outRange"`
 	Inverse     bool       `json:"inverse"`
+	DampenLevel int        `json:"dampenLevel,omitempty"`
 }
 
-func (rig InochiRig) compile(targets map[string]inochiTarget) ([]inochiParameter, []inochiSessionBinding, error) {
+func resolveInochiTarget(id string, targets map[string]inochiTarget, groupNames map[string]string) inochiTarget {
+	if t, ok := targets[id]; ok && t.ID != 0 {
+		return t
+	}
+	if resolved := groupNames[id]; resolved != "" {
+		return targets[resolved]
+	}
+	return inochiTarget{}
+}
+
+func (rig InochiRig) compile(targets map[string]inochiTarget, groupNames map[string]string) ([]inochiParameter, []inochiSessionBinding, map[string]inochiAnimation, error) {
 	result := make([]inochiParameter, 0, len(rig.Parameters))
 	var tracking []inochiSessionBinding
 	names := make(map[string]bool, len(rig.Parameters))
@@ -193,39 +316,72 @@ func (rig InochiRig) compile(targets map[string]inochiTarget) ([]inochiParameter
 	for index, source := range rig.Parameters {
 		name := strings.TrimSpace(source.Name)
 		if name == "" || name != source.Name || strings.ContainsRune(name, 0) || names[name] {
-			return nil, nil, fmt.Errorf("E_INOCHI_RIG: parameter %q needs a unique nonempty name", source.Name)
+			return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: parameter %q needs a unique nonempty name", source.Name)
 		}
 		names[name] = true
 		id := 1<<31 + uint32(index)
 		if source.ID != "" {
 			if strings.TrimSpace(source.ID) != source.ID || strings.ContainsRune(source.ID, 0) {
-				return nil, nil, fmt.Errorf("E_INOCHI_RIG: invalid parameter id %q", source.ID)
+				return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: invalid parameter id %q", source.ID)
 			}
 			id = 1<<31 | psdFileID("inochi-parameter", source.ID)
 		}
 		if ids[id] || id >= inochiUnsetID-2 {
-			return nil, nil, fmt.Errorf("E_INOCHI_RIG: duplicate or reserved parameter ID for %q", name)
+			return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: duplicate or reserved parameter ID for %q", name)
 		}
 		ids[id] = true
-		parameter, err := source.compile(id, targets)
+		parameter, err := source.compile(id, targets, groupNames)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		result = append(result, parameter)
 		if input := source.Tracking; input != nil {
 			kind := inochiSessionSource(input.Kind)
+			if input.Axis < 0 || input.Axis > 1 || (input.Axis == 1 && !parameter.Vector) {
+				return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: %q tracking axis %d is invalid", name, input.Axis)
+			}
+			if input.DampenLevel < 0 || input.DampenLevel > 10 {
+				return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: %q tracking dampen_level %d must be in [0, 10]", name, input.DampenLevel)
+			}
+			var inRange []float32
+			switch {
+			case len(input.InputRange) == 2:
+				inRange = []float32{input.InputRange[0], input.InputRange[1]}
+				if input.InMin != nil {
+					inRange[0] = *input.InMin
+				}
+				if input.InMax != nil {
+					inRange[1] = *input.InMax
+				}
+			case len(input.InputRange) == 0 && input.InMin != nil && input.InMax != nil:
+				inRange = []float32{*input.InMin, *input.InMax}
+			}
 			if strings.TrimSpace(input.Source) != input.Source || input.Source == "" || strings.ContainsRune(input.Source, 0) ||
-				len(input.InputRange) != 2 || !finiteInochi(input.InputRange[0]) || !finiteInochi(input.InputRange[1]) ||
-				input.InputRange[0] >= input.InputRange[1] || !finiteInochi(input.InputRange[1]-input.InputRange[0]) {
-				return nil, nil, fmt.Errorf("E_INOCHI_RIG: %q needs a tracker source and an increasing input range", name)
+				len(inRange) != 2 || !finiteInochi(inRange[0]) || !finiteInochi(inRange[1]) ||
+				inRange[0] >= inRange[1] || !finiteInochi(inRange[1]-inRange[0]) {
+				return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: %q needs a tracker source and an increasing input range", name)
 			}
 			if kind == "" {
-				return nil, nil, fmt.Errorf("E_INOCHI_RIG: %q has an unknown tracker kind %q", name, input.Kind)
+				return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: %q has an unknown tracker kind %q", name, input.Kind)
+			}
+			outRange := [2]float32{parameter.Min[input.Axis], parameter.Max[input.Axis]}
+			if input.OutMin != nil || input.OutMax != nil {
+				if input.OutMin == nil || input.OutMax == nil || !finiteInochi(*input.OutMin) || !finiteInochi(*input.OutMax) || *input.OutMin >= *input.OutMax {
+					return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: %q tracking out_min/out_max must be finite and increasing", name)
+				}
+				outRange = [2]float32{*input.OutMin, *input.OutMax}
 			}
 			tracking = append(tracking, inochiSessionBinding{
-				Name: name, Source: input.Source, SourceType: kind, Type: "RatioBinding",
-				ParameterID: parameter.ID, InputRange: input.InputRange,
-				OutputRange: [2]float32{parameter.Min[0], parameter.Max[0]}, Inverse: input.Inverse,
+				Name:        name,
+				Source:      input.Source,
+				SourceType:  kind,
+				Type:        "RatioBinding",
+				ParameterID: parameter.ID,
+				Axis:        input.Axis,
+				InputRange:  inRange,
+				OutputRange: outRange,
+				Inverse:     input.Inverse || input.Invert,
+				DampenLevel: input.DampenLevel,
 			})
 		}
 	}
@@ -246,7 +402,7 @@ func (rig InochiRig) compile(targets map[string]inochiTarget) ([]inochiParameter
 	for _, a := range rig.Actions {
 		for _, id := range a.HitParts {
 			if t, ok := targets[id]; !ok || t.Group {
-				return nil, nil, fmt.Errorf("E_INOCHI_RIG: action %q needs an enabled hit part %q", a.ID, id)
+				return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: action %q needs an enabled hit part %q", a.ID, id)
 			}
 		}
 	}
@@ -255,15 +411,25 @@ func (rig InochiRig) compile(targets map[string]inochiTarget) ([]inochiParameter
 		err = player.Bind(rig.Correctives)
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("E_INOCHI_RIG: %w", err)
+		return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: %w", err)
 	}
 	if err := rig.checkAttachments(targets); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return result, tracking, nil
+	animations, err := compileInochiAnimations(rig.Animations, rig.Parameters, result)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return result, tracking, animations, nil
 }
 
-func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget) (inochiParameter, error) {
+func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget, groupNames map[string]string) (inochiParameter, error) {
+	if !validInochiMergeMode(source.MergeMode, false) {
+		return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q has unknown merge_mode %q", source.Name, source.MergeMode)
+	}
+	if !validInochiInterpolateMode(source.InterpolateMode, false) {
+		return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q has unknown interpolate_mode %q", source.Name, source.InterpolateMode)
+	}
 	keys := source.Keys
 	if len(keys) == 0 {
 		keys = []float32{-1, 0, 1}
@@ -271,13 +437,19 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 	if len(keys) < 2 {
 		return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q needs at least two keys", source.Name)
 	}
-	parameter := inochiParameter{ID: id, Name: source.Name, Max: [2]float32{1, 1}, Axes: [2][]float32{nil, {0}}}
+	parameter := inochiParameter{
+		ID:        id,
+		Name:      source.Name,
+		Max:       [2]float32{1, 1},
+		Axes:      [2][]float32{nil, {0}},
+		MergeMode: source.MergeMode,
+	}
 	if len(source.KeysY) == 0 && source.DefaultY != nil {
 		return parameter, fmt.Errorf("E_INOCHI_RIG: %q default_y requires keys_y", source.Name)
 	}
 	parameter.Vector = len(source.KeysY) > 0
-	if parameter.Vector && (len(source.KeysY) < 2 || source.Tracking != nil || len(source.Translations) > 0) {
-		return parameter, fmt.Errorf("E_INOCHI_RIG: %q needs at least two Y keys and explicit channels without scalar tracking", source.Name)
+	if parameter.Vector && (len(source.KeysY) < 2 || len(source.Translations) > 0) {
+		return parameter, fmt.Errorf("E_INOCHI_RIG: %q needs at least two Y keys and explicit channels", source.Name)
 	}
 	if len(source.Translations) > 0 && (len(source.Keys) > 0 || source.Default != nil && *source.Default != 0) {
 		return parameter, fmt.Errorf("E_INOCHI_RIG: %q endpoint translations require default keys and neutral value", source.Name)
@@ -309,30 +481,42 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 		return parameter, fmt.Errorf("E_RESOURCE_LIMIT: too many keys for %q", source.Name)
 	}
 	channels := append([]InochiChannel(nil), source.Channels...)
-	translations := make(map[string]bool)
+	translations := make(map[uint32]bool)
 	for _, translation := range source.Translations {
-		if targets[translation.PartID].ID == 0 || translations[translation.PartID] ||
+		target := resolveInochiTarget(translation.PartID, targets, groupNames)
+		if target.ID == 0 || translations[target.ID] ||
 			len(translation.Negative) != 2 || len(translation.Positive) != 2 {
 			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q needs two endpoint offsets for unique enabled part %q", source.Name, translation.PartID)
 		}
-		translations[translation.PartID] = true
+		translations[target.ID] = true
 		for index, property := range []string{"translate_x", "translate_y"} {
 			n, p := translation.Negative[index], translation.Positive[index]
 			if n != 0 || p != 0 {
-				channels = append(channels, InochiChannel{translation.PartID, property, []float32{n, 0, p}})
+				channels = append(channels, InochiChannel{PartID: translation.PartID, Property: property, Values: []float32{n, 0, p}})
 			}
 		}
 	}
-	seen := make(map[[2]string]bool, len(channels))
+	type channelKey struct {
+		node uint32
+		prop string
+	}
+	seen := make(map[channelKey]bool, len(channels))
 	for _, channel := range channels {
-		target := targets[channel.PartID]
-		key := [2]string{channel.PartID, channel.Property}
+		target := resolveInochiTarget(channel.PartID, targets, groupNames)
 		property, low, high := inochiChannelProperty(channel.Property)
-		if target.ID == 0 || property == "" || (target.Group && property == "opacity") || seen[key] || len(channel.Values) != count {
+		key := channelKey{node: target.ID, prop: property}
+		if target.ID == 0 || property == "" || !inochiChannelAllowedForTarget(property, target) || seen[key] || len(channel.Values) != count {
 			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q has an invalid or repeated %q channel for %q", source.Name, channel.Property, channel.PartID)
 		}
+		interp := channel.InterpolateMode
+		if interp == "" {
+			interp = source.InterpolateMode
+		}
+		if !validInochiInterpolateMode(interp, false) {
+			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q channel %q has unknown interpolate_mode %q", source.Name, channel.Property, interp)
+		}
 		seen[key] = true
-		binding := inochiBinding{NodeID: target.ID, Name: property}
+		binding := inochiBinding{NodeID: target.ID, Name: property, InterpolateMode: interp}
 		for i, value := range channel.Values {
 			if !(value >= low && value <= high) {
 				return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q channel %q value is outside [%g, %g]", source.Name, channel.Property, low, high)
@@ -347,14 +531,21 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 		}
 		parameter.Bindings = append(parameter.Bindings, binding)
 	}
-	deformed := make(map[string]bool, len(source.Deformations))
+	deformed := make(map[uint32]bool, len(source.Deformations))
 	for _, deform := range source.Deformations {
-		target := targets[deform.PartID]
-		if target.MeshVertices == 0 || deformed[deform.PartID] || len(deform.Offsets) != count {
+		target := resolveInochiTarget(deform.PartID, targets, groupNames)
+		if target.MeshVertices == 0 || deformed[target.ID] || len(deform.Offsets) != count {
 			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q needs one deformation per key for a unique gridded part %q", source.Name, deform.PartID)
 		}
-		deformed[deform.PartID] = true
-		binding := inochiBinding{NodeID: target.ID, Name: "deform"}
+		interp := deform.InterpolateMode
+		if interp == "" {
+			interp = source.InterpolateMode
+		}
+		if !validInochiInterpolateMode(interp, false) {
+			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q deformation for %q has unknown interpolate_mode %q", source.Name, deform.PartID, interp)
+		}
+		deformed[target.ID] = true
+		binding := inochiBinding{NodeID: target.ID, Name: "deform", InterpolateMode: interp}
 		for i, frame := range deform.Offsets {
 			if len(frame) != target.MeshVertices {
 				return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: deformation for %q needs %d vertex offsets per key", deform.PartID, target.MeshVertices)
@@ -384,16 +575,33 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 	return parameter, nil
 }
 
+func inochiChannelAllowedForTarget(property string, target inochiTarget) bool {
+	switch property {
+	case "opacity", "tint.r", "tint.g", "tint.b", "screenTint.r", "screenTint.g", "screenTint.b":
+		return !target.Group || target.Kind == "Composite"
+	case "alphaThreshold", "emissionStrength":
+		return !target.Group
+	default:
+		return true
+	}
+}
+
 func inochiSessionSource(kind string) string {
 	switch kind {
-	case "", "blendshape":
+	case "", "blendshape", "Blendshape":
 		return "Blendshape"
-	case "bone_roll":
+	case "bone_roll", "BoneRotRoll":
 		return "BoneRotRoll"
-	case "bone_pitch":
+	case "bone_pitch", "BoneRotPitch":
 		return "BoneRotPitch"
-	case "bone_yaw":
+	case "bone_yaw", "BoneRotYaw":
 		return "BoneRotYaw"
+	case "bone_pos_x", "BonePosX":
+		return "BonePosX"
+	case "bone_pos_y", "BonePosY":
+		return "BonePosY"
+	case "bone_pos_z", "BonePosZ":
+		return "BonePosZ"
 	}
 	return ""
 }
@@ -404,18 +612,132 @@ func inochiChannelProperty(name string) (property string, min, max float32) {
 		return "transform.t.x", -MaxCanvasDimension, MaxCanvasDimension
 	case "translate_y":
 		return "transform.t.y", -MaxCanvasDimension, MaxCanvasDimension
+	case "translate_z":
+		return "transform.t.z", -MaxCanvasDimension, MaxCanvasDimension
 	case "scale_x":
 		return "transform.s.x", 0.001, 8
 	case "scale_y":
 		return "transform.s.y", 0.001, 8
+	case "rotate_x":
+		return "transform.r.x", -math.Pi, math.Pi
+	case "rotate_y":
+		return "transform.r.y", -math.Pi, math.Pi
 	case "rotate_z":
 		return "transform.r.z", -math.Pi, math.Pi
+	case "z_sort":
+		return "zSort", -10000, 10000
 	case "opacity":
 		return "opacity", 0, 1
+	case "tint_r":
+		return "tint.r", 0, 1
+	case "tint_g":
+		return "tint.g", 0, 1
+	case "tint_b":
+		return "tint.b", 0, 1
+	case "screen_tint_r":
+		return "screenTint.r", 0, 1
+	case "screen_tint_g":
+		return "screenTint.g", 0, 1
+	case "screen_tint_b":
+		return "screenTint.b", 0, 1
+	case "emission_strength":
+		return "emissionStrength", 0, 100
+	case "alpha_threshold":
+		return "alphaThreshold", 0, 1
 	}
 	return "", 0, 0
 }
 
 func finiteInochi(v float32) bool {
 	return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+}
+
+func finiteInochi64(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+// ARKit52TrackingPresets returns Inochi Session tracking presets for all 52
+// standard Apple ARKit facial blendshapes.
+func ARKit52TrackingPresets() map[string]InochiTracking {
+	type spec struct {
+		name   string
+		dampen int
+	}
+	specs := []spec{
+		// Eyes (14)
+		{"eyeBlinkLeft", 1},
+		{"eyeBlinkRight", 1},
+		{"eyeLookDownLeft", 2},
+		{"eyeLookDownRight", 2},
+		{"eyeLookInLeft", 2},
+		{"eyeLookInRight", 2},
+		{"eyeLookOutLeft", 2},
+		{"eyeLookOutRight", 2},
+		{"eyeLookUpLeft", 2},
+		{"eyeLookUpRight", 2},
+		{"eyeSquintLeft", 2},
+		{"eyeSquintRight", 2},
+		{"eyeWideLeft", 2},
+		{"eyeWideRight", 2},
+		// Jaw (4)
+		{"jawForward", 2},
+		{"jawLeft", 2},
+		{"jawRight", 2},
+		{"jawOpen", 1},
+		// Mouth (23)
+		{"mouthClose", 2},
+		{"mouthFunnel", 2},
+		{"mouthPucker", 2},
+		{"mouthLeft", 2},
+		{"mouthRight", 2},
+		{"mouthSmileLeft", 2},
+		{"mouthSmileRight", 2},
+		{"mouthFrownLeft", 2},
+		{"mouthFrownRight", 2},
+		{"mouthDimpleLeft", 2},
+		{"mouthDimpleRight", 2},
+		{"mouthStretchLeft", 2},
+		{"mouthStretchRight", 2},
+		{"mouthRollLower", 2},
+		{"mouthRollUpper", 2},
+		{"mouthShrugLower", 2},
+		{"mouthShrugUpper", 2},
+		{"mouthPressLeft", 2},
+		{"mouthPressRight", 2},
+		{"mouthLowerDownLeft", 2},
+		{"mouthLowerDownRight", 2},
+		{"mouthUpperUpLeft", 2},
+		{"mouthUpperUpRight", 2},
+		// Brow (5)
+		{"browDownLeft", 2},
+		{"browDownRight", 2},
+		{"browInnerUp", 2},
+		{"browOuterUpLeft", 2},
+		{"browOuterUpRight", 2},
+		// Cheek (3)
+		{"cheekPuff", 2},
+		{"cheekSquintLeft", 2},
+		{"cheekSquintRight", 2},
+		// Nose (2)
+		{"noseSneerLeft", 2},
+		{"noseSneerRight", 2},
+		// Tongue (1)
+		{"tongueOut", 1},
+	}
+	presets := make(map[string]InochiTracking, len(specs))
+	for _, s := range specs {
+		inMin, inMax := float32(0), float32(1)
+		outMin, outMax := float32(0), float32(1)
+		presets[s.name] = InochiTracking{
+			Source:      s.name,
+			Kind:        "blendshape",
+			InputRange:  []float32{0, 1},
+			DampenLevel: s.dampen,
+			InMin:       &inMin,
+			InMax:       &inMax,
+			OutMin:      &outMin,
+			OutMax:      &outMax,
+		}
+	}
+	return presets
 }

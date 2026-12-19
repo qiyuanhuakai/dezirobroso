@@ -1,21 +1,26 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
+	"dezirobroso/internal/autorig"
 	"dezirobroso/internal/inoverify"
 	"dezirobroso/internal/pettool"
+	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/refdiag"
+	"dezirobroso/internal/workspace"
 )
 
 // =========================================================================
-// 6. Inochi2D & Desktop Pet (14 tools)
+// 6. Inochi2D & Desktop Pet (16 tools)
 // =========================================================================
 
 func (s *Server) handleInspectInochi(args map[string]any) (map[string]any, error) {
@@ -241,6 +246,27 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 	if !validateEnum(target, "bundle", "inp", "dzpet") {
 		return nil, fmt.Errorf("Unsupported Inochi export target: %q", target)
 	}
+	formatArg, hasFormat, err := optString(args, "format", "")
+	if err != nil {
+		return nil, err
+	}
+	if hasFormat && formatArg != "" && !validateEnum(formatArg, "inp", "zip", "dzpet", "spine", "godot") {
+		return nil, fmt.Errorf("Unsupported Inochi export format: %q", formatArg)
+	}
+	profile, hasProfile, err := optString(args, "profile", "")
+	if err != nil {
+		return nil, err
+	}
+	if hasProfile && profile != "" && !validateEnum(profile, "stock-inochi-0.8", "inochi2d-0.8", "nijilive-ext") {
+		return nil, fmt.Errorf("Unsupported Inochi export profile: %q", profile)
+	}
+
+	effFormat := formatArg
+	if effFormat == "" {
+		fmtMap := map[string]string{"bundle": "zip", "inp": "inp", "dzpet": "dzpet"}
+		effFormat = fmtMap[target]
+	}
+
 	revision, _, err := optString(args, "revision", "")
 	if err != nil {
 		return nil, err
@@ -280,28 +306,47 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 	if revision != "" && proposal != "" {
 		return nil, errors.New("Choose either a saved revision or a frozen proposal")
 	}
-	if render && target == "bundle" {
-		return nil, errors.New("render applies only to target='inp' or target='dzpet'")
+	if render && effFormat != "inp" && effFormat != "dzpet" {
+		return nil, errors.New("render applies only to target/format 'inp' or 'dzpet'")
+	}
+	if hasProfile && profile != "" && effFormat != "inp" {
+		return nil, errors.New("profile applies only to format='inp'")
 	}
 
 	projPath, err := s.Workspace.Path(project)
 	if err != nil {
 		return nil, err
 	}
-	fmtMap := map[string]string{"bundle": "zip", "inp": "inp", "dzpet": "dzpet"}
-	fileMap := map[string]string{"bundle": "model.zip", "inp": "model.inp", "dzpet": "character.dzpet"}
+	fileMap := map[string]string{
+		"zip":   "model.zip",
+		"inp":   "model.inp",
+		"dzpet": "character.dzpet",
+		"spine": "spine",
+		"godot": "godot",
+	}
 	outAction := "inochi"
-	if target == "dzpet" {
+	switch effFormat {
+	case "dzpet":
 		outAction = "desktop-pet"
+	case "spine":
+		outAction = "spine-export"
+	case "godot":
+		outAction = "godot-export"
 	}
 	out, err := s.Workspace.Output(outAction)
 	if err != nil {
 		return nil, err
 	}
 
-	flags := []string{"export", "-format", fmtMap[target], "-timeout", "3m", "-scale", strconv.Itoa(scale)}
-	if target != "dzpet" {
+	flags := []string{"export", "-format", effFormat, "-timeout", "3m"}
+	if effFormat == "inp" || effFormat == "zip" || effFormat == "dzpet" {
+		flags = append(flags, "-scale", strconv.Itoa(scale))
+	}
+	if effFormat == "inp" || effFormat == "zip" {
 		flags = append(flags, "-inochi-stage-zoom", strconv.Itoa(stageZoom))
+	}
+	if hasProfile && profile != "" && effFormat == "inp" {
+		flags = append(flags, "-profile", profile)
 	}
 	if proposal != "" {
 		pp, err := s.Workspace.Path(proposal)
@@ -309,7 +354,7 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 			return nil, err
 		}
 		flags = append(flags, "-proposal", pp)
-		if target == "inp" {
+		if effFormat == "inp" {
 			allowLoss = true
 		}
 	} else {
@@ -322,10 +367,10 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 		}
 		flags = append(flags, "-inochi-rig", rp)
 	}
-	if allowLoss && target != "dzpet" {
+	if allowLoss && (effFormat == "inp" || effFormat == "zip") {
 		flags = append(flags, "-allow-controller-loss")
 	}
-	flags = append(flags, "-out", filepath.Join(out, fileMap[target]), projPath)
+	flags = append(flags, "-out", filepath.Join(out, fileMap[effFormat]), projPath)
 	result, err := s.Workspace.Run(flags...)
 	if err != nil {
 		return nil, err
@@ -335,7 +380,7 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 		return nil, err
 	}
 	resp := mergeMaps(
-		map[string]any{"report": report},
+		map[string]any{"report": report, "format": effFormat},
 		fieldsMap(result, "path", "profile", "project_id", "base", "candidate_digest",
 			"revision", "revision_id", "blob_sha256"),
 	)
@@ -343,7 +388,7 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 		mergeMaps(resp, fieldsMap(ino, "canvas_px", "raster_scale", "stage_zoom",
 			"parameter_count", "tracking_binding_count"))
 	}
-	if render && target != "bundle" {
+	if render && (effFormat == "inp" || effFormat == "dzpet") {
 		renderArgs := map[string]any{
 			"artifact": asStr(result["path"]),
 			"width":    width,
@@ -1564,4 +1609,335 @@ func (s *Server) handleSweepInochi(args map[string]any) (map[string]any, error) 
 			"exhaustive":   false,
 		},
 	}, nil
+}
+
+func parseAutoRigRoleOverrides(args map[string]any) (map[string]autorig.Role, error) {
+	raw, has, err := optStringMap(args, "role_overrides")
+	if err != nil || !has || len(raw) == 0 {
+		return nil, err
+	}
+	out := make(map[string]autorig.Role, len(raw))
+	for k, v := range raw {
+		role := autorig.Role(strings.TrimSpace(v))
+		if !role.IsValid() {
+			return nil, fmt.Errorf("Unknown autorig role %q for layer %q", v, k)
+		}
+		out[k] = role
+	}
+	return out, nil
+}
+
+func (s *Server) handleMeasureLayers(args map[string]any) (map[string]any, error) {
+	psdPath, _, err := optString(args, "psd_path", "")
+	if err != nil {
+		return nil, err
+	}
+	project, _, err := optString(args, "project", "")
+	if err != nil {
+		return nil, err
+	}
+	revision, _, err := optString(args, "revision", "")
+	if err != nil {
+		return nil, err
+	}
+	alphaThreshold, _, err := optInt(args, "alpha_threshold", 8)
+	if err != nil {
+		return nil, err
+	}
+	if alphaThreshold < 0 || alphaThreshold > 255 {
+		return nil, errors.New("alpha_threshold must be in [0, 255]")
+	}
+	roleOverrides, err := parseAutoRigRoleOverrides(args)
+	if err != nil {
+		return nil, err
+	}
+	if (psdPath == "" && project == "") || (psdPath != "" && project != "") {
+		return nil, errors.New("Provide exactly one of psd_path or project")
+	}
+
+	opts := autorig.MeasureOptions{
+		AlphaThreshold: uint8(alphaThreshold),
+		RoleOverrides:  roleOverrides,
+	}
+
+	var report *autorig.MeasureReport
+	sourceKind := "psd"
+	if psdPath != "" {
+		resolved, err := s.Workspace.Path(psdPath)
+		if err != nil {
+			return nil, err
+		}
+		report, err = pilot.MeasurePSD(resolved, opts)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		sourceKind = "project"
+		projPath, err := s.Workspace.Path(project)
+		if err != nil {
+			return nil, err
+		}
+		info, err := os.Stat(projPath)
+		if err != nil {
+			return nil, err
+		}
+		ctx := context.Background()
+		var rev pilot.Revision
+		if info.IsDir() {
+			_, snaps, err := (workspace.Store{Dir: projPath}).ReadSnapshots(ctx, revision)
+			if err != nil {
+				return nil, err
+			}
+			rev = snaps[0].Revision
+		} else {
+			proj, err := pilot.Load(projPath)
+			if err != nil {
+				return nil, err
+			}
+			rev, err = proj.Find(revision)
+			if err != nil {
+				return nil, err
+			}
+		}
+		inputs := make([]autorig.LayerInput, 0, len(rev.MotionParts))
+		for i, part := range rev.MotionParts {
+			if !part.ExportEnabled {
+				continue
+			}
+			img, _, err := pilot.RenderMotionPartAtScale(ctx, rev, part.ID, 1)
+			if err != nil {
+				return nil, err
+			}
+			inputs = append(inputs, autorig.LayerInput{
+				ID:      part.ID,
+				Name:    part.Name,
+				Image:   img,
+				OffsetX: 0,
+				OffsetY: 0,
+				Opacity: 1.0,
+				ZOrder:  i,
+			})
+		}
+		if len(inputs) == 0 {
+			return nil, errors.New("Project has no enabled motion parts to measure")
+		}
+		opts.CanvasWidth = rev.Width
+		opts.CanvasHeight = rev.Height
+		report, err = autorig.MeasureLayers(inputs, opts)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	outDir, err := s.Workspace.Output("measure-layers")
+	if err != nil {
+		return nil, err
+	}
+	reportPath := filepath.Join(outDir, "measure-report.json")
+	if err := writeJSONFile(reportPath, report); err != nil {
+		return nil, err
+	}
+
+	// Marshal through JSON so nested structs render cleanly as map/slice primitives.
+	raw, err := json.Marshal(report)
+	if err != nil {
+		return nil, err
+	}
+	var reportMap map[string]any
+	if err := json.Unmarshal(raw, &reportMap); err != nil {
+		return nil, err
+	}
+	return mergeMaps(map[string]any{
+		"source_kind":   sourceKind,
+		"report":        reportPath,
+		"layer_count":   len(report.Layers),
+		"warning_count": len(report.Warnings),
+	}, reportMap), nil
+}
+
+func (s *Server) handleAutoRigInochi(args map[string]any) (map[string]any, error) {
+	psdPath, _, err := optString(args, "psd_path", "")
+	if err != nil {
+		return nil, err
+	}
+	project, _, err := optString(args, "project", "")
+	if err != nil {
+		return nil, err
+	}
+	revision, _, err := optString(args, "revision", "")
+	if err != nil {
+		return nil, err
+	}
+	enableARKit52, _, err := optBool(args, "enable_arkit52", false)
+	if err != nil {
+		return nil, err
+	}
+	enableVBridger, _, err := optBool(args, "enable_vbridger", false)
+	if err != nil {
+		return nil, err
+	}
+	enableSkeleton, _, err := optBool(args, "enable_skeleton", false)
+	if err != nil {
+		return nil, err
+	}
+	disablePhysics, _, err := optBool(args, "disable_physics", false)
+	if err != nil {
+		return nil, err
+	}
+	meshMode, _, err := optString(args, "mesh_mode", "")
+	if err != nil {
+		return nil, err
+	}
+	if meshMode != "" && meshMode != string(autorig.MeshModeGrid) {
+		return nil, fmt.Errorf("Unsupported mesh_mode: %q (expected \"\" or \"grid\")", meshMode)
+	}
+	commit, _, err := optBool(args, "commit", true)
+	if err != nil {
+		return nil, err
+	}
+	roleOverrides, err := parseAutoRigRoleOverrides(args)
+	if err != nil {
+		return nil, err
+	}
+	if (psdPath == "" && project == "") || (psdPath != "" && project != "") {
+		return nil, errors.New("Provide exactly one of psd_path or project")
+	}
+
+	rigOpts := autorig.RigOptions{
+		MeshMode:       autorig.MeshMode(meshMode),
+		DisablePhysics: disablePhysics,
+		EnableARKit52:  enableARKit52,
+		EnableVBridger: enableVBridger,
+		EnableSkeleton: enableSkeleton,
+		RoleOverrides:  roleOverrides,
+	}
+
+	outDir, err := s.Workspace.Output("auto-rig")
+	if err != nil {
+		return nil, err
+	}
+
+	if psdPath != "" {
+		resolvedPSD, err := s.Workspace.Path(psdPath)
+		if err != nil {
+			return nil, err
+		}
+		outINP := filepath.Join(outDir, "model.inp")
+		plan, report, err := pilot.AutoRigPSDToINP(resolvedPSD, outINP, rigOpts)
+		if err != nil {
+			return nil, err
+		}
+		planPath := filepath.Join(outDir, "rig-plan.json")
+		if err := writeJSONFile(planPath, plan); err != nil {
+			return nil, err
+		}
+		measurePath := filepath.Join(outDir, "measure-report.json")
+		if err := writeJSONFile(measurePath, report); err != nil {
+			return nil, err
+		}
+		inpBytes, err := os.ReadFile(outINP)
+		if err != nil {
+			return nil, err
+		}
+		verifyReport, err := inoverify.VerifyINPBytes(inpBytes)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"status":              "ok",
+			"mode":                "psd_to_inp",
+			"path":                outINP,
+			"plan_path":           planPath,
+			"measure_path":        measurePath,
+			"canvas_width":        report.CanvasWidth,
+			"canvas_height":       report.CanvasHeight,
+			"part_count":          len(plan.Parts),
+			"group_count":         len(plan.Groups),
+			"parameter_count":     len(plan.Parameters),
+			"pendulum_count":      len(plan.Pendulums),
+			"skeleton_bone_count": len(plan.Skeleton),
+			"warnings":            report.Warnings,
+			"verify":              verifyReport,
+		}, nil
+	}
+
+	// Open project mode: run AutoRigRevision + transactional set_inochi_rig.
+	projPath, err := s.Workspace.Path(project)
+	if err != nil {
+		return nil, err
+	}
+	ctx := context.Background()
+	head, snaps, err := (workspace.Store{Dir: projPath}).ReadSnapshots(ctx, revision)
+	if err != nil {
+		return nil, err
+	}
+	snap := snaps[0]
+	rev := snap.Revision
+
+	rig, report, err := pilot.AutoRigRevision(&rev, rigOpts)
+	if err != nil {
+		return nil, err
+	}
+	rigPath := filepath.Join(outDir, "inochi-rig.json")
+	if err := writeJSONFile(rigPath, rig); err != nil {
+		return nil, err
+	}
+	measurePath := filepath.Join(outDir, "measure-report.json")
+	if err := writeJSONFile(measurePath, report); err != nil {
+		return nil, err
+	}
+
+	// Convert rig struct to generic map for handlePreviewEdit JSON payload.
+	rigBytes, err := json.Marshal(rig)
+	if err != nil {
+		return nil, err
+	}
+	var rigMap map[string]any
+	if err := json.Unmarshal(rigBytes, &rigMap); err != nil {
+		return nil, err
+	}
+
+	proposal, err := s.handlePreviewEdit(map[string]any{
+		"project": projPath,
+		"request": map[string]any{
+			"protocol_version":  "0.1",
+			"project_id":        head.ProjectID,
+			"request_id":        randomHex16(),
+			"base_revision":     snap.Ref.Number,
+			"allowed_write_ids": []string{workspace.RigMappingID},
+			"ops": []map[string]any{
+				{"op": "set_inochi_rig", "part_id": workspace.RigMappingID, "inochi_rig": rigMap},
+			},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	resp := map[string]any{
+		"status":          "ok",
+		"mode":            "project_auto_rig",
+		"project":         projPath,
+		"rig_path":        rigPath,
+		"measure_path":    measurePath,
+		"proposal_path":   proposal["proposal_path"],
+		"committed":       false,
+		"parameter_count": len(rig.Parameters),
+		"group_count":     len(rig.Groups),
+		"pendulum_count":  len(rig.Pendulums),
+		"has_skeleton":    rig.Skeleton != nil,
+		"warnings":        report.Warnings,
+	}
+	if commit {
+		committed, err := s.handleCommit(map[string]any{
+			"project":  projPath,
+			"proposal": asStr(proposal["proposal_path"]),
+		})
+		if err != nil {
+			return nil, err
+		}
+		resp["committed"] = true
+		resp["commit"] = committed
+	}
+	return resp, nil
 }
