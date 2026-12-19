@@ -1,4 +1,4 @@
-Dezirobroso v0.4.2 | Windows x64
+Dezirobroso v0.4.3 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -57,7 +57,7 @@ Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 在 MCP 客户端添加 stdio 服务。command 填入安装目录下
 dezirobroso-mcp\dezirobroso-mcp.exe 的完整路径。
 args 填入两个参数：--workspace 和画稿工作区的完整路径。
-MCP 会自动找到同一安装中的 CLI，提供 44 个整合工具覆盖分层绘画、参考与差分审计、像素动画、回放配乐和 Inochi2D/桌宠验证。运行时和 Inochi2D 验证组件随安装包分发。
+MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 44 个整合工具覆盖分层绘画、参考与差分审计、像素动画、回放配乐和 Inochi2D/桌宠验证。Inochi2D 验证组件随安装包分发。
 从 v0.1.0 升级时，把命令和参数替换为以上配置。
 工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
 布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置

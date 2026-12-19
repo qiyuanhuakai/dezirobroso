@@ -1,0 +1,732 @@
+package mcpserver
+
+func objSchema(props map[string]any, required ...string) map[string]any {
+	s := map[string]any{
+		"type":       "object",
+		"properties": props,
+	}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func strProp(def ...string) map[string]any {
+	p := map[string]any{"type": "string"}
+	if len(def) > 0 {
+		p["default"] = def[0]
+	}
+	return p
+}
+
+func enumProp(def string, values ...string) map[string]any {
+	p := map[string]any{"type": "string", "enum": values}
+	if def != "" {
+		p["default"] = def
+	}
+	return p
+}
+
+func boolProp(def ...bool) map[string]any {
+	p := map[string]any{"type": "boolean"}
+	if len(def) > 0 {
+		p["default"] = def[0]
+	}
+	return p
+}
+
+func intProp(def ...int) map[string]any {
+	p := map[string]any{"type": "integer"}
+	if len(def) > 0 {
+		p["default"] = def[0]
+	}
+	return p
+}
+
+func numProp(def ...float64) map[string]any {
+	p := map[string]any{"type": "number"}
+	if len(def) > 0 {
+		p["default"] = def[0]
+	}
+	return p
+}
+
+func arrProp(itemType string) map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": itemType}}
+}
+
+func tupleIntProp(n int) map[string]any {
+	return map[string]any{
+		"type":     "array",
+		"items":    map[string]any{"type": "integer"},
+		"minItems": n,
+		"maxItems": n,
+	}
+}
+
+func mapProp(valSchema map[string]any) map[string]any {
+	if valSchema == nil {
+		return map[string]any{"type": "object"}
+	}
+	return map[string]any{"type": "object", "additionalProperties": valSchema}
+}
+
+func anyProp() map[string]any { return map[string]any{} }
+
+func replaySharedProps() map[string]any {
+	return map[string]any{
+		"explode":            strProp(""),
+		"explode_style":      strProp(""),
+		"explode_reassemble": boolProp(),
+		"explode_frames":     boolProp(),
+		"explode_max_layers": intProp(0),
+		"cursor":             boolProp(),
+		"cursor_style":       strProp(""),
+		"cursor_scale":       numProp(),
+		"cursor_trail":       boolProp(),
+		"include_variants":   boolProp(),
+	}
+}
+
+func withProps(base map[string]any, extra map[string]any) map[string]any {
+	out := make(map[string]any, len(base)+len(extra))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
+}
+
+// NewServer creates a Server with all 44 Dezirobroso workbench MCP tools registered.
+func NewServer(ws *Workspace) *Server {
+	s := &Server{Workspace: ws}
+
+	// =========================================================================
+	// 1. Core Workspace & Drawing Editing (11 tools)
+	// =========================================================================
+
+	s.Register(Tool{
+		Name:        "workbench_capabilities",
+		Description: "Discover drawing engine features, edit operations, export formats, and available Inochi2D validation.",
+		InputSchema: objSchema(map[string]any{}),
+		Handler:     s.handleCapabilities,
+	})
+	s.Register(Tool{
+		Name:        "workbench_init",
+		Description: "Create an editable drawing project from a plan JSON. For staged reference studies (brief.paint_study present) or when preview=True, also exports an initial r001 preview PNG.",
+		InputSchema: objSchema(map[string]any{
+			"source_plan": strProp(),
+			"preview":     boolProp(false),
+		}, "source_plan"),
+		Handler: s.handleInit,
+	})
+	s.Register(Tool{
+		Name:        "workbench_init_reference_ink",
+		Description: "Extract reference tone contours into an editable project for material/ink analysis.",
+		InputSchema: objSchema(map[string]any{
+			"reference": strProp(),
+			"guides":    mapProp(nil),
+		}, "reference", "guides"),
+		Handler: s.handleInitReferenceInk,
+	})
+	s.Register(Tool{
+		Name:        "workbench_fork_drawing",
+		Description: "Start an independent editable drawing from one saved revision with the same frozen operations.",
+		InputSchema: objSchema(map[string]any{
+			"project":  strProp(),
+			"revision": strProp(),
+		}, "project"),
+		Handler: s.handleForkDrawing,
+	})
+	s.Register(Tool{
+		Name:        "workbench_inspect",
+		Description: "Inspect a saved revision, its drawing readiness, ordered motion parts, and optional motion coverage.",
+		InputSchema: objSchema(map[string]any{
+			"project":                  strProp(),
+			"revision":                 strProp(),
+			"include_motion_coverage":  boolProp(false),
+			"expected_omission_layers": arrProp("string"),
+		}, "project"),
+		Handler: s.handleInspect,
+	})
+	s.Register(Tool{
+		Name:        "workbench_pick",
+		Description: "Find drawing marks visible (or occluded) at output pixels, and optionally act as an eyedropper to sample exact/neighborhood RGBA and hex colors.",
+		InputSchema: objSchema(map[string]any{
+			"project":          strProp(),
+			"points":           map[string]any{"type": "array", "items": tupleIntProp(2)},
+			"revision":         strProp(),
+			"proposal":         strProp(),
+			"mode":             enumProp("full", "full", "lineart", "base"),
+			"scale":            intProp(1),
+			"limit":            intProp(8),
+			"include_occluded": boolProp(false),
+			"sample_color":     boolProp(false),
+			"sample_radius":    intProp(0),
+		}, "project", "points"),
+		Handler: s.handlePick,
+	})
+	s.Register(Tool{
+		Name:        "workbench_plan_edit",
+		Description: "Dry-run an edit request against the current revision to verify write scope and stage impact.",
+		InputSchema: objSchema(map[string]any{
+			"project": strProp(),
+			"request": mapProp(nil),
+		}, "project", "request"),
+		Handler: s.handlePlanEdit,
+	})
+	s.Register(Tool{
+		Name:        "workbench_preview_edit",
+		Description: "Preview an explicit workbench edit request, returning the frozen proposal and rendered preview PNG.",
+		InputSchema: objSchema(map[string]any{
+			"project": strProp(),
+			"request": mapProp(nil),
+		}, "project", "request"),
+		Handler: s.handlePreviewEdit,
+	})
+	s.Register(Tool{
+		Name:        "workbench_commit",
+		Description: "Commit an explicitly reviewed preview proposal using the workbench transaction.",
+		InputSchema: objSchema(map[string]any{
+			"project":  strProp(),
+			"proposal": strProp(),
+		}, "project", "proposal"),
+		Handler: s.handleCommit,
+	})
+	s.Register(Tool{
+		Name:        "workbench_restore_revision",
+		Description: "Append a restored revision after explicit selection. Base and source are exact inspect revision objects.",
+		InputSchema: objSchema(map[string]any{
+			"project":    strProp(),
+			"project_id": strProp(),
+			"base":       mapProp(nil),
+			"source":     mapProp(nil),
+			"request_id": strProp(),
+		}, "project", "project_id", "base", "source", "request_id"),
+		Handler: s.handleRestoreRevision,
+	})
+	s.Register(Tool{
+		Name:        "workbench_export_drawing",
+		Description: "Render PNG, layered ORA or PSD at 1–4x, or SVG (strict-vector or hybrid). Supports optional layer isolation, variant swap selection (GROUP -> NAME), and render mode (full/lineart/base/layout for PNG).",
+		InputSchema: objSchema(map[string]any{
+			"project":     strProp(),
+			"format":      enumProp("png", "png", "ora", "psd", "svg"),
+			"revision":    strProp(),
+			"scale":       intProp(1),
+			"layer":       strProp(),
+			"variant":     mapProp(strProp()),
+			"mode":        enumProp("full", "full", "lineart", "base", "layout"),
+			"svg_profile": enumProp("", "strict-vector", "hybrid"),
+		}, "project"),
+		Handler: s.handleExportDrawing,
+	})
+
+	// =========================================================================
+	// 2. Reference Alignment, Diagnostics & Audits (6 tools)
+	// =========================================================================
+
+	s.Register(Tool{
+		Name:        "workbench_ref_audit",
+		Description: "Run fast native Go occlusion-aware reference audit against an aligned reference PNG.",
+		InputSchema: objSchema(map[string]any{
+			"project":             strProp(),
+			"reference":           strProp(),
+			"revision":            strProp(),
+			"layers":              arrProp("string"),
+			"propose_calibration": boolProp(false),
+			"max_delta":           numProp(18.0),
+		}, "project", "reference"),
+		Handler: s.handleRefAudit,
+	})
+	s.Register(Tool{
+		Name:        "workbench_variant",
+		Description: "List, render contact sheets for, or audit pose/expression swap layer variants.",
+		InputSchema: objSchema(map[string]any{
+			"project":  strProp(),
+			"action":   enumProp("audit", "list", "sheet", "audit"),
+			"revision": strProp(),
+			"group":    strProp(),
+			"scale":    intProp(1),
+		}, "project"),
+		Handler: s.handleVariant,
+	})
+	s.Register(Tool{
+		Name:        "workbench_align_reference",
+		Description: "Align a reference image to the project canvas using named landmark pairs (canvas_xy & source_xy).",
+		InputSchema: objSchema(map[string]any{
+			"reference":          strProp(),
+			"aligned_to":         strProp(),
+			"landmarks":          mapProp(mapProp(arrProp("number"))),
+			"sample_scale":       intProp(1),
+			"source_artwork_box": tupleIntProp(4),
+			"canvas_box":         tupleIntProp(4),
+		}, "reference", "aligned_to", "landmarks"),
+		Handler: s.handleAlignReference,
+	})
+	s.Register(Tool{
+		Name:        "workbench_review_likeness",
+		Description: "Review aligned artwork per region for silhouette, missed/extra strokes, and interior color.",
+		InputSchema: objSchema(map[string]any{
+			"reference":         strProp(),
+			"draft":             strProp(),
+			"regions":           mapProp(tupleIntProp(4)),
+			"previous":          strProp(),
+			"line_tolerance_px": numProp(2.0),
+		}, "reference", "draft", "regions"),
+		Handler: s.handleReviewLikeness,
+	})
+	s.Register(Tool{
+		Name:        "workbench_diagnose_reference",
+		Description: "Compare an aligned reference image to a saved revision OR a frozen edit proposal before commit.",
+		InputSchema: objSchema(map[string]any{
+			"project":       strProp(),
+			"reference":     strProp(),
+			"revision":      strProp(),
+			"proposal":      strProp(),
+			"regions":       mapProp(tupleIntProp(4)),
+			"color_probes":  mapProp(mapProp(nil)),
+			"alpha_mode":    enumProp("composite", "composite", "stored-rgb"),
+			"focus":         strProp(),
+			"focus_mask":    strProp(),
+			"style_regions": mapProp(tupleIntProp(4)),
+			"line_detail":   boolProp(false),
+		}, "project", "reference"),
+		Handler: s.handleDiagnoseReference,
+	})
+	s.Register(Tool{
+		Name:        "workbench_diagnose_region",
+		Description: "Diagnose a cropped aligned reference region for dark line accuracy (kind='line') or value/contrast/material style (kind='style').",
+		InputSchema: objSchema(map[string]any{
+			"project":                strProp(),
+			"reference":              strProp(),
+			"canvas_box":             tupleIntProp(4),
+			"kind":                   enumProp("line", "line", "style"),
+			"revision":               strProp(),
+			"regions":                mapProp(tupleIntProp(4)),
+			"background":             strProp("#ffffff"),
+			"sample_scale":           intProp(1),
+			"baseline_project":       strProp(),
+			"baseline_revision":      strProp(),
+			"render_mode":            enumProp("full", "full", "lineart"),
+			"focus_mask":             strProp(),
+			"link_extra_lines":       boolProp(false),
+			"centerline":             boolProp(false),
+			"audit_paint_occlusion":  boolProp(false),
+			"supporting_reference":   strProp(),
+			"compare_paint_stages":   boolProp(false),
+			"guided_paths":           mapProp(map[string]any{"type": "array", "items": arrProp("number")}),
+			"link_guided_lines":      boolProp(false),
+			"nearby_radius_canvas_px": intProp(),
+		}, "project", "reference", "canvas_box"),
+		Handler: s.handleDiagnoseRegion,
+	})
+
+	// =========================================================================
+	// 3. OpenRaster Tools (2 tools)
+	// =========================================================================
+
+	s.Register(Tool{
+		Name:        "workbench_inspect_ora",
+		Description: "List layer IDs, groups, offsets and visibility from a standalone ORA file.",
+		InputSchema: objSchema(map[string]any{
+			"source": strProp(),
+		}, "source"),
+		Handler: s.handleInspectORA,
+	})
+	s.Register(Tool{
+		Name:        "workbench_split_ora_layer",
+		Description: "Move selected pixels into a new layer directly above a normal ORA layer (supply rect, mask, or polygon).",
+		InputSchema: objSchema(map[string]any{
+			"source":  strProp(),
+			"layer":   intProp(),
+			"name":    strProp("选区"),
+			"rect":    tupleIntProp(4),
+			"mask":    strProp(),
+			"polygon": map[string]any{"type": "array", "items": tupleIntProp(2)},
+		}, "source", "layer"),
+		Handler: s.handleSplitORALayer,
+	})
+
+	// =========================================================================
+	// 4. Pixel Art & Frame Animation (7 tools)
+	// =========================================================================
+
+	s.Register(Tool{
+		Name:        "workbench_import_pixel",
+		Description: "Import a layered pixel grid JSON, PNG, ORA, Aseprite/timeline frame, or reference PNG into a pixel project.",
+		InputSchema: objSchema(map[string]any{
+			"source":           strProp(),
+			"kind":             enumProp("auto", "auto", "grid", "png", "ora", "frame", "reference"),
+			"cell_size":        intProp(1),
+			"source_cell_size": intProp(1),
+			"frame":            intProp(),
+			"x_edges":          arrProp("integer"),
+			"y_edges":          arrProp("integer"),
+			"colors":           intProp(56),
+			"alpha_threshold":  intProp(150),
+		}, "source"),
+		Handler: s.handleImportPixel,
+	})
+	s.Register(Tool{
+		Name:        "workbench_edit_pixel",
+		Description: "Preview pixel edits on one layer: paint/erase cells (action='paint') or extract cells to a new layer (action='split_layer').",
+		InputSchema: objSchema(map[string]any{
+			"project":        strProp(),
+			"layer_id":       strProp(),
+			"cells":          arrProp("object"),
+			"action":         enumProp("paint", "paint", "split_layer"),
+			"new_layer_name": strProp(),
+			"cell_size":      intProp(),
+		}, "project", "layer_id", "cells"),
+		Handler: s.handleEditPixel,
+	})
+	s.Register(Tool{
+		Name:        "workbench_replace_pixel_frame",
+		Description: "Write a saved pixel project to one one-based Aseprite frame in a new animation copy.",
+		InputSchema: objSchema(map[string]any{
+			"source_animation": strProp(),
+			"frame":            intProp(),
+			"project":          strProp(),
+			"revision":         strProp(),
+		}, "source_animation", "frame", "project"),
+		Handler: s.handleReplacePixelFrame,
+	})
+	s.Register(Tool{
+		Name:        "workbench_pixel_animation",
+		Description: "Build a layered pixel timeline from saved pose projects (action='build') or join actions/ranges into Aseprite (action='join').",
+		InputSchema: objSchema(map[string]any{
+			"action":   enumProp("build", "build", "join"),
+			"poses":    mapProp(mapProp(strProp())),
+			"actions":  arrProp("object"),
+			"source":   strProp(),
+			"name":     strProp(),
+			"segments": arrProp("object"),
+		}),
+		Handler: s.handlePixelAnimation,
+	})
+	s.Register(Tool{
+		Name:        "workbench_export_pixel",
+		Description: "Export a pixel project or animation to Aseprite, PNG spritesheet, MP4 video, or logical palette grid JSON.",
+		InputSchema: objSchema(map[string]any{
+			"source":        strProp(),
+			"format":        enumProp("aseprite", "aseprite", "spritesheet", "mp4", "grid"),
+			"revision":      strProp(),
+			"cell_size":     intProp(),
+			"action":        strProp(),
+			"frame_timings": arrProp("object"),
+			"all_frames":    boolProp(false),
+			"frame_range":   tupleIntProp(2),
+		}, "source"),
+		Handler: s.handleExportPixel,
+	})
+	s.Register(Tool{
+		Name:        "workbench_compare_pixel_frames",
+		Description: "Compare two one-based source frames in an Aseprite file or pixel timeline.",
+		InputSchema: objSchema(map[string]any{
+			"source":          strProp(),
+			"reference_frame": intProp(),
+			"current_frame":   intProp(),
+		}, "source", "reference_frame", "current_frame"),
+		Handler: s.handleComparePixelFrames,
+	})
+	s.Register(Tool{
+		Name:        "workbench_pixel_review",
+		Description: "Run native pixel motion health checks (contact, contour, area, or continuity) on an Aseprite or pixel timeline.",
+		InputSchema: objSchema(map[string]any{
+			"source": strProp(),
+			"rule":   mapProp(nil),
+		}, "source", "rule"),
+		Handler: s.handlePixelReview,
+	})
+
+	// =========================================================================
+	// 5. Painting Replay & Soundtrack (4 tools)
+	// =========================================================================
+
+	s.Register(Tool{
+		Name:        "workbench_replay_timeline",
+		Description: "Generate a painting replay timeline JSON (composed/revision/history) or inspect raw history (raw_history=True).",
+		InputSchema: objSchema(withProps(map[string]any{
+			"project":         strProp(),
+			"mode":            enumProp("composed", "composed", "revision", "history"),
+			"raw_history":     boolProp(false),
+			"revision":        strProp(),
+			"from_revision":   strProp(),
+			"to_revision":     strProp(),
+			"duration":        strProp(),
+			"hold_final":      strProp(),
+			"overlap":         numProp(),
+			"guides":          boolProp(true),
+			"layers":          arrProp("string"),
+			"include_cues":    boolProp(false),
+			"phase_durations": mapProp(strProp()),
+			"phase_merges":    arrProp("string"),
+			"auto_compress":   boolProp(false),
+		}, replaySharedProps()), "project"),
+		Handler: s.handleReplayTimeline,
+	})
+	s.Register(Tool{
+		Name:        "workbench_replay_frame",
+		Description: "Render a single painting replay scrub PNG frame at normalized progress [0, 1] or timestamp (e.g. '3s').",
+		InputSchema: objSchema(withProps(map[string]any{
+			"project":       strProp(),
+			"progress":      numProp(),
+			"at":            strProp(),
+			"mode":          enumProp("composed", "composed", "revision", "history"),
+			"timeline":      strProp(),
+			"revision":      strProp(),
+			"from_revision": strProp(),
+			"to_revision":   strProp(),
+			"layers":        arrProp("string"),
+			"guides":        boolProp(),
+			"resolution":    strProp(""),
+			"scale":         intProp(1),
+			"matte":         strProp(),
+		}, replaySharedProps()), "project"),
+		Handler: s.handleReplayFrame,
+	})
+	s.Register(Tool{
+		Name:        "workbench_replay_export",
+		Description: "Export a painting replay MP4 video (requires FFmpeg on PATH), with optional music track and 2.5D explode.",
+		InputSchema: objSchema(withProps(map[string]any{
+			"project":       strProp(),
+			"mode":          enumProp("composed", "composed", "revision", "history"),
+			"timeline":      strProp(),
+			"revision":      strProp(),
+			"from_revision": strProp(),
+			"to_revision":   strProp(),
+			"layers":        arrProp("string"),
+			"guides":        boolProp(),
+			"duration":      strProp(),
+			"fps":           intProp(30),
+			"resolution":    strProp("native"),
+			"scale":         intProp(0),
+			"matte":         strProp(),
+			"crf":           intProp(15),
+			"music":         strProp(),
+			"music_gain":    numProp(),
+		}, replaySharedProps()), "project"),
+		Handler: s.handleReplayExport,
+	})
+	s.Register(Tool{
+		Name:        "workbench_soundtrack",
+		Description: "Synthesize a deterministic painting soundtrack WAV aligned to a timeline (action='synth') or mux audio into MP4 (action='mux').",
+		InputSchema: objSchema(map[string]any{
+			"action":     enumProp("synth", "synth", "mux"),
+			"timeline":   strProp(),
+			"style":      enumProp("ambient", "ambient", "sketch"),
+			"key":        strProp("D"),
+			"minor":      boolProp(false),
+			"seed":       intProp(7),
+			"gain":       numProp(),
+			"brush":      boolProp(true),
+			"brush_gain": numProp(),
+			"tempo":      numProp(),
+			"video":      strProp(),
+			"audio":      strProp(),
+			"fade_in":    strProp(),
+			"fade_out":   strProp(),
+		}),
+		Handler: s.handleSoundtrack,
+	})
+
+	// =========================================================================
+	// 6. Inochi2D & Desktop Pet (14 tools)
+	// =========================================================================
+
+	s.Register(Tool{
+		Name:        "workbench_inspect_inochi",
+		Description: "Inspect an INP/DZPET model's hash, parameters, Session bindings, and optional node tree/mesh details.",
+		InputSchema: objSchema(map[string]any{
+			"artifact":      strProp(),
+			"include_nodes": boolProp(false),
+			"node":          intProp(),
+		}, "artifact"),
+		Handler: s.handleInspectInochi,
+	})
+	s.Register(Tool{
+		Name:        "workbench_render_inochi",
+		Description: "Render transparent PNGs or a 9-frame contact strip (strip_frame) with the local Inochi2D SDK.",
+		InputSchema: objSchema(map[string]any{
+			"artifact":    strProp(),
+			"pose":        mapProp(arrProp("number")),
+			"timeline":    strProp(),
+			"compare":     strProp(),
+			"width":       intProp(1280),
+			"height":      intProp(1440),
+			"zoom":        numProp(1.0),
+			"half":        boolProp(false),
+			"physics":     boolProp(true),
+			"pet_demo":    boolProp(false),
+			"strip_frame": intProp(),
+			"crop":        arrProp("integer"),
+		}, "artifact"),
+		Handler: s.handleRenderInochi,
+	})
+	s.Register(Tool{
+		Name:        "workbench_export_inochi",
+		Description: "Export a saved revision or frozen proposal as an Inochi2D stream bundle (.zip), .inp, or desktop pet (.dzpet).",
+		InputSchema: objSchema(map[string]any{
+			"project":               strProp(),
+			"target":                enumProp("bundle", "bundle", "inp", "dzpet"),
+			"revision":              strProp(),
+			"proposal":              strProp(),
+			"rig":                   strProp(),
+			"scale":                 intProp(1),
+			"stage_zoom":            intProp(1),
+			"allow_controller_loss": boolProp(false),
+			"render":                boolProp(false),
+			"pose":                  mapProp(arrProp("number")),
+			"timeline":              strProp(),
+			"width":                 intProp(640),
+			"height":                intProp(800),
+		}, "project"),
+		Handler: s.handleExportInochi,
+	})
+	s.Register(Tool{
+		Name:        "workbench_import_pet",
+		Description: "Check a trusted INP or Creator INX at seven poses and wrap it unchanged in a .dzpet desktop package.",
+		InputSchema: objSchema(map[string]any{
+			"artifact": strProp(),
+			"roles":    mapProp(strProp()),
+		}, "artifact"),
+		Handler: s.handleImportPet,
+	})
+	s.Register(Tool{
+		Name:        "workbench_edit_inochi",
+		Description: "Create a separate edited INP candidate (opacity/zsort/physics/anchor/vertex/deform/masks/grid) and run rig-audit.",
+		InputSchema: objSchema(map[string]any{
+			"artifact":     strProp(),
+			"model_sha256": strProp(),
+			"changes":      arrProp("object"),
+		}, "artifact", "model_sha256", "changes"),
+		Handler: s.handleEditInochi,
+	})
+	s.Register(Tool{
+		Name:        "workbench_sync_inochi_texture",
+		Description: "Replace one dedicated INP Part texture from a same-sized PNG or registered SVG group.",
+		InputSchema: objSchema(map[string]any{
+			"artifact":     strProp(),
+			"model_sha256": strProp(),
+			"node":         intProp(),
+			"source":       strProp(),
+			"group":        strProp(""),
+			"canvas_width": intProp(0),
+			"crop":         tupleIntProp(4),
+		}, "artifact", "model_sha256", "node", "source"),
+		Handler: s.handleSyncInochiTexture,
+	})
+	s.Register(Tool{
+		Name:        "workbench_edit_pet_rig",
+		Description: "Preview a reversible desktop-pet rig edit: mesh, attachment, shape transfer, accessory swing, or fold repair.",
+		InputSchema: objSchema(map[string]any{
+			"project":       strProp(),
+			"action":        enumProp("", "mesh", "attachment", "shape", "accessory", "repair"),
+			"part_id":       strProp(),
+			"source_part":   strProp(),
+			"target_part":   strProp(),
+			"parts":         mapProp(strProp()),
+			"parameter":     strProp(),
+			"point":         arrProp("number"),
+			"anchor":        anyProp(),
+			"triangles":     arrProp("integer"),
+			"free_vertices": arrProp("integer"),
+			"contour":       map[string]any{"type": "array", "items": arrProp("number")},
+			"vertices":      arrProp("integer"),
+			"center":        arrProp("number"),
+			"radius":        numProp(1.0),
+			"strength":      numProp(1.0),
+			"travel":        numProp(5.0),
+			"mirror":        boolProp(false),
+			"minimum_ratio": numProp(0.08),
+			"pose":          mapProp(arrProp("number")),
+		}, "project", "action"),
+		Handler: s.handleEditPetRig,
+	})
+	s.Register(Tool{
+		Name:        "workbench_prepare_live_cloth",
+		Description: "Prepare a live cloth Inochi rig for one or more enabled motion parts.",
+		InputSchema: objSchema(map[string]any{
+			"project":       strProp(),
+			"source_bundle": strProp(),
+			"rig":           strProp(),
+			"pieces":        arrProp("object"),
+		}, "project", "source_bundle", "rig", "pieces"),
+		Handler: s.handlePrepareLiveCloth,
+	})
+	s.Register(Tool{
+		Name:        "workbench_audit_inochi_rig",
+		Description: "Audit an INP/INX/DZPET rig for mesh folds, collapse, and travel; set sdk=True with timeline for SDK physics audit.",
+		InputSchema: objSchema(map[string]any{
+			"artifact": strProp(),
+			"timeline": strProp(),
+			"sdk":      boolProp(false),
+		}, "artifact"),
+		Handler: s.handleAuditInochiRig,
+	})
+	s.Register(Tool{
+		Name:        "workbench_transition_audit",
+		Description: "Audit gesture/variant transition smoothness (pop_ratio, peak_edge_inflation, min_alpha_ratio, and 8-frame strip).",
+		InputSchema: objSchema(map[string]any{
+			"artifact":   strProp(),
+			"timeline":   strProp(),
+			"frames_dir": strProp(),
+			"width":      intProp(1024),
+			"height":     intProp(1536),
+			"zoom":       numProp(1.0),
+			"crop":       tupleIntProp(4),
+		}),
+		Handler: s.handleTransitionAudit,
+	})
+	s.Register(Tool{
+		Name:        "workbench_check_inochi_capture",
+		Description: "Check model/timeline hashes, feed samples, and dropped frame counters in a capture receipt JSON.",
+		InputSchema: objSchema(map[string]any{
+			"artifact": strProp(),
+			"receipt":  strProp(),
+			"timeline": strProp(),
+		}, "artifact", "receipt"),
+		Handler: s.handleCheckInochiCapture,
+	})
+	s.Register(Tool{
+		Name:        "workbench_verify_inochi",
+		Description: "Verify an INP or stream bundle natively in Go; pass source_project to also check textures against saved art.",
+		InputSchema: objSchema(map[string]any{
+			"artifact":       strProp(),
+			"source_project": strProp(),
+		}, "artifact"),
+		Handler: s.handleVerifyInochi,
+	})
+	s.Register(Tool{
+		Name:        "workbench_review_motion",
+		Description: "Review transparent runtime captures for silhouette-interior seams and detached moving details.",
+		InputSchema: objSchema(map[string]any{
+			"neutral":     strProp(),
+			"poses":       mapProp(strProp()),
+			"regions":     mapProp(tupleIntProp(4)),
+			"attachments": mapProp(mapProp(nil)),
+			"margin_px":   intProp(16),
+			"alpha_floor": intProp(240),
+		}, "neutral", "poses", "regions"),
+		Handler: s.handleReviewMotion,
+	})
+	s.Register(Tool{
+		Name:        "workbench_sweep_inochi",
+		Description: "Sweep 1..6 parameters from neutral to extremes and 2D cell centers, then run seam/attachment motion review.",
+		InputSchema: objSchema(map[string]any{
+			"artifact":     strProp(),
+			"parameters":   arrProp("string"),
+			"regions":      mapProp(tupleIntProp(4)),
+			"attachments":  mapProp(mapProp(nil)),
+			"width":        intProp(720),
+			"height":       intProp(780),
+			"half":         boolProp(true),
+			"combinations": arrProp("object"),
+		}, "artifact", "parameters", "regions"),
+		Handler: s.handleSweepInochi,
+	})
+
+	return s
+}

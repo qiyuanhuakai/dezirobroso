@@ -10,10 +10,10 @@ description: 为 dezirobroso 或同类 MyGo 应用制作宣传片（发布片、
 ## 流程
 
 1. **事实与素材**：以发布说明、README、CHANGELOG 和界面源码为准。片中引用的数字要写明出处，例如后台内存数值来自 `docs/windows-idle-memory.md`。截图和图标用仓库里的真实文件。
-2. **精灵动作**：在 `pilot/development/pixel` 的骨架与原稿基础上生成新动作，交给工作台导出并复核（见下）。
+2. **精灵动作**：在 `pilot/development/pixel`（纯 Go 包 `pilot/development/pixel/*.go`）的骨架与原稿基础上生成新动作，交给工作台导出并复核（见下）。
 3. **界面演示**：应用本身用 MyGo 和 deziro-ui 写的，直接移植它的绘制代码并使用同一套 `uikit` 与 `presets`，不要手绘近似界面。
 4. **影片程序**：从 `egoist/mygo-render-skill` 的模板起步，场景时间表、布局与样式各自成文件。
-5. **声音**：由影片自己导出音效时间点，再用 NumPy 合成配乐与音效。
+5. **声音**：由影片自己导出音效时间点，再用纯 Go（如 `internal/soundtrack` 或 `painting-soundtrack`）合成配乐与音效。
 6. **验收**：在成片上验证，不在静帧上验证（见下）。
 
 ## 精灵动作
@@ -45,7 +45,7 @@ description: 为 dezirobroso 或同类 MyGo 应用制作宣传片（发布片、
 ## 声音
 
 - 用环境变量让影片在构建视图时把音效时间点写成 JSON，音频脚本读同一份时间表，不要手写第二份。
-- 配乐与音效用 NumPy 合成；片长变化时同步修改音频脚本里的时长与段落边界。
+- 配乐与音效用纯 Go 合成（可复用 `internal/soundtrack`）；片长变化时同步修改音频生成代码里的时长与段落边界。
 
 ## 验收
 

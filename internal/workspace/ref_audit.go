@@ -176,6 +176,9 @@ func RunRefAudit(ctx context.Context, projectPath string, opts RefAuditOptions) 
 	occludedCounts := make([]int, len(rev.Layers))
 
 	for li := len(rev.Layers) - 1; li >= 0; li-- {
+		if rev.Layers[li].Alternate {
+			continue
+		}
 		pix := layerImgs[li].Pix
 		for p := range nPx {
 			a := float32(pix[p*4+3]) / 255.0
@@ -211,6 +214,24 @@ func RunRefAudit(ctx context.Context, projectPath string, opts RefAuditOptions) 
 	layerCurR := make([][]uint8, len(rev.Layers))
 	layerCurG := make([][]uint8, len(rev.Layers))
 	layerCurB := make([][]uint8, len(rev.Layers))
+	layerOverflow := make([]int, len(rev.Layers))
+	// Row luminance profiles for horizontal seam-band detection (per layer, per row)
+	layerRowCurSum := make([][]float64, len(rev.Layers))
+	layerRowRefSum := make([][]float64, len(rev.Layers))
+	layerRowCnt := make([][]int, len(rev.Layers))
+	layerCurGradSum := make([]float64, len(rev.Layers))
+	layerRefGradSum := make([]float64, len(rev.Layers))
+	layerGradCnt := make([]int, len(rev.Layers))
+
+	// Precompute grayscale luminance grids for fast Sobel edge clarity comparison
+	refLum := make([]float32, nPx)
+	curLum := make([]float32, nPx)
+	for p := range nPx {
+		rr, rg, rb := compositeWhite(refImg.Pix[p*4 : p*4+4])
+		cr, cg, cb := compositeWhite(compImg.Pix[p*4 : p*4+4])
+		refLum[p] = 0.299*float32(rr) + 0.587*float32(rg) + 0.114*float32(rb)
+		curLum[p] = 0.299*float32(cr) + 0.587*float32(cg) + 0.114*float32(cb)
+	}
 
 	deMap := make([]float32, nPx)
 	for p := range nPx {
@@ -245,6 +266,28 @@ func RunRefAudit(ctx context.Context, projectPath string, opts RefAuditOptions) 
 			layerCurR[li] = append(layerCurR[li], cr)
 			layerCurG[li] = append(layerCurG[li], cg)
 			layerCurB[li] = append(layerCurB[li], cb)
+			if cFg && !rFg {
+				layerOverflow[li]++
+			}
+			y := p / w
+			x := p - y*w
+			if layerRowCnt[li] == nil {
+				layerRowCurSum[li] = make([]float64, h)
+				layerRowRefSum[li] = make([]float64, h)
+				layerRowCnt[li] = make([]int, h)
+			}
+			layerRowCurSum[li][y] += float64(curLum[p])
+			layerRowRefSum[li][y] += float64(refLum[p])
+			layerRowCnt[li][y]++
+			if x > 0 && x < w-1 && y > 0 && y < h-1 {
+				cgx := float64(curLum[p+1] - curLum[p-1])
+				cgy := float64(curLum[p+w] - curLum[p-w])
+				rgx := float64(refLum[p+1] - refLum[p-1])
+				rgy := float64(refLum[p+w] - refLum[p-w])
+				layerCurGradSum[li] += math.Hypot(cgx, cgy)
+				layerRefGradSum[li] += math.Hypot(rgx, rgy)
+				layerGradCnt[li]++
+			}
 		}
 	}
 
@@ -298,6 +341,63 @@ func RunRefAudit(ctx context.Context, projectPath string, opts RefAuditOptions) 
 
 		// Automated hygiene checks on this layer:
 		findings = append(findings, detectLayerFindings(rev, layer, rm, vis)...)
+		// 5. Silhouette overflow detector (protruding excess geometry outside reference foreground!)
+		if vis >= 400 {
+			ovRatio := float64(layerOverflow[li]) / float64(vis)
+			if ovRatio >= 0.30 {
+				findings = append(findings, RefAuditFinding{
+					Kind:     "silhouette_overflow",
+					Severity: "high",
+					LayerID:  layer.ID,
+					PartID:   layer.ID,
+					Metric:   round2(ovRatio * 100.0),
+					Message:  fmt.Sprintf("layer %s has %.1f%% of its visible pixels (%d/%d) protruding outside reference silhouette", layer.ID, ovRatio*100.0, layerOverflow[li], vis),
+				})
+			}
+		}
+		// 6. Horizontal seam / shading cutoff band detector inside large layers
+		if vis >= 2500 && layerRowCnt[li] != nil {
+			maxJump, maxJumpRef, maxJumpY := 0.0, 0.0, -1
+			for y := 4; y < h-4; y++ {
+				if layerRowCnt[li][y-2] < 24 || layerRowCnt[li][y+2] < 24 {
+					continue
+				}
+				cUp := layerRowCurSum[li][y-2] / float64(layerRowCnt[li][y-2])
+				cDn := layerRowCurSum[li][y+2] / float64(layerRowCnt[li][y+2])
+				rUp := layerRowRefSum[li][y-2] / float64(layerRowCnt[li][y-2])
+				rDn := layerRowRefSum[li][y+2] / float64(layerRowCnt[li][y+2])
+				cj := math.Abs(cDn - cUp)
+				rj := math.Abs(rDn - rUp)
+				if cj > maxJump && cj >= 12.0 && cj >= rj*2.1+4.0 {
+					maxJump, maxJumpRef, maxJumpY = cj, rj, y
+				}
+			}
+			if maxJumpY >= 0 {
+				findings = append(findings, RefAuditFinding{
+					Kind:     "horizontal_seam_band",
+					Severity: "high",
+					LayerID:  layer.ID,
+					PartID:   layer.ID,
+					Metric:   round2(maxJump),
+					Message:  fmt.Sprintf("layer %s has an abrupt horizontal luminance seam at y=%d (step=%.1f vs ref %.1f)", layer.ID, maxJumpY, maxJump, maxJumpRef),
+				})
+			}
+		}
+		// 7. Edge clarity deficit detector (blurry / muddy hair tips or locks vs crisp reference!)
+		if layerGradCnt[li] >= 1800 {
+			curSharp := layerCurGradSum[li] / float64(layerGradCnt[li])
+			refSharp := layerRefGradSum[li] / float64(layerGradCnt[li])
+			if refSharp >= 10.0 && curSharp/refSharp < 0.65 {
+				findings = append(findings, RefAuditFinding{
+					Kind:     "edge_clarity_deficit",
+					Severity: "medium",
+					LayerID:  layer.ID,
+					PartID:   layer.ID,
+					Metric:   round2(curSharp / refSharp),
+					Message:  fmt.Sprintf("layer %s edge clarity is %.0f%% of reference (grad %.1f vs ref %.1f — looks blurry/muddy)", layer.ID, 100.0*curSharp/refSharp, curSharp, refSharp),
+				})
+			}
+		}
 	}
 
 	sort.Slice(layerReports, func(i, j int) bool {

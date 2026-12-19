@@ -184,7 +184,7 @@ dezirobroso capture-check shell-notes.dzpet frames/capture.json demo.json
 
 Windows 上通过 `DEZIROBROSO_PET_PROFILE_MODEL` 指定桌宠包，`DEZIROBROSO_INOCHI_RUNTIME` 指定绝对 SDK 路径，`DEZIROBROSO_PET_PROFILE_TRACE` 指向尚不存在的结果文件。运行 `go test -count=1 -run TestPetResources -v ./cmd/dezirobroso-pet`。测试在独立 Win32 桌面上显示 324×360 分层窗口，每 850 毫秒触发一次招呼，合计测试宿主和 SDK 子进程。待机、互动、隐藏各 4 秒，恢复 1 秒。此开发机三次实测的初步回归预算为可见至少 28 帧/秒、隐藏零帧、可见 CPU 低于单逻辑核的 15%、隐藏低于 1%。拾贝和潮汐灯的阶段结束专用内存分别以 260 MiB 和 190 MiB 为参考上限。更换设备、尺寸或角色后应重新测量。
 
-拾贝标准模型在 Inochi Session 0.8.7 中使用本机 VMC 输入，OBS 33.0.1 从 Spout 接收透明画面。`pilot/check_inochi_tracking.py --head --settle-samples 100` 在每个姿势等待约 2.5 秒，让摆锤稳定后检查眼睛、口型、头部和复位。只对隔离的测试 OBS 配置使用此脚本，它会切换场景。四个方向的视线信号会临时接管相应鼠标轴。
+拾贝标准模型在 Inochi Session 0.8.7 中使用本机 VMC 输入，OBS 33.0.1 从 Spout 接收透明画面。`internal/pilotcheck`（`check_inochi_tracking.go`）在每个姿势等待约 2.5 秒（100 个采样），让摆锤稳定后检查眼睛、口型、头部和复位。只对隔离的测试 OBS 配置使用该检查，它会切换场景。四个方向的视线信号会临时接管相应鼠标轴。
 
 Linux x86_64 实验包用 `bash packaging/build-pets-linux.sh out/pets-x11` 构建。准备 Go、GCC、LDC 1.43.0、DUB、Git、Python 3、X11、Xext、XRender、Xtst、GLX、Mesa、Xvfb 和 xauth。可用 `DZ_TEST_WM=1` 启动 Openbox，安装 xcompmgr 后另测透明合成。测试在独立 Xvfb 上执行。该包未验证原生 Wayland、macOS 或实体 Linux 多屏。
 
@@ -204,11 +204,7 @@ dezirobroso rig-audit -sdk -timeline take.json actor.dzpet
 
 在工作台载入回放后点「审核回放网格」，或运行上面的 `-sdk` 命令，也可以调用 `workbench_audit_inochi_rig(artifact, timeline, sdk=True)`。需要 DZI4 渲染器。检查器以固定时间步重新播放，读取每个 Part 在 SDK 求值后的局部顶点，包含稀疏键、三次插值、物理驱动产生的局部变形和隐藏部件。静止三角形的有向面积为分母，比例不超过 0.000001 的采样计入风险。静止时已退化的三角形另计。报告按部件汇总受影响的帧数、不同三角形数和最低面积比例。帧号从 1 开始，三角形序号从 0 开始。检查不涵盖世界空间父变换、遮挡可见性或帧间插值。仅有局部翻折记录无法判定画面一定破损。
 
-外部回归使用 [Inochi2D 官方示例](https://github.com/Inochi2D/example-models/tree/cd95dd00ddff63b1f7d2b84a19914c3c70d05945) 的 Aka 和 Midori。设计与绑定均为 seagetch，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。脚本校验固定的 LFS 对象摘要，保留原件，发布包不附带这些模型。首次缺少样本时可加 `--fetch`。
-
-```powershell
-python pilot/check_pet_external.py out/inochi-external --fetch --runtime out/pets-build/Dezirobroso-Pets/dezirobroso-inochi.exe
-```
+外部回归使用 [Inochi2D 官方示例](https://github.com/Inochi2D/example-models/tree/cd95dd00ddff63b1f7d2b84a19914c3c70d05945) 的 Aka 和 Midori。设计与绑定均为 seagetch，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。`internal/pilotcheck`（`check_pet_external.go`）固定了两个上游 LFS 对象的提交、大小与 SHA-256 摘要，保留原件，发布包不附带这些模型。
 
 回归分别启动两个 SDK 实例，对比原件与重新打开的桌宠包。每份工程对照 180 个连续物理帧、中性姿势和四个头部端点。Linux 可在独立 Xvfb 下执行同一回归。逐像素一致只针对同一环境内原件与导入件，跨显卡和操作系统可能产生像素差异。
 

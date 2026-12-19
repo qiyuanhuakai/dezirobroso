@@ -3,29 +3,62 @@ package inochi
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 )
+
+// SDKMotionFinding flags non-smooth physics/deform behavior such as SimplePhysics
+// hitting its hard [-1, 1] clamp wall (freezing flat then snapping off) or sudden jerk spikes.
+type SDKMotionFinding struct {
+	Severity      string  `json:"severity"` // "warn" or "fail"
+	Code          string  `json:"code"`
+	Node          uint32  `json:"node_id"`
+	Part          string  `json:"part"`
+	Frame         int     `json:"frame,omitempty"`
+	Metric        float64 `json:"metric"`
+	PlateauFrames int     `json:"plateau_frames,omitempty"`
+	Message       string  `json:"message"`
+}
+
+// SDKSwapFinding flags structural rig defects in opacity-driven sprite/limb swaps:
+// e.g., an activated forearm/limb swap colliding with an unhidden hanging sleeve/arm on the same side,
+// or a wide crossfade window across a large limb displacement that creates X-shaped dual-limb ghosting.
+type SDKSwapFinding struct {
+	Severity  string  `json:"severity"` // "warn" or "fail"
+	Code      string  `json:"code"`
+	Parameter string  `json:"parameter"`
+	Part      string  `json:"part"`
+	Conflict  string  `json:"conflict_part,omitempty"`
+	Metric    float64 `json:"metric"`
+	Message   string  `json:"message"`
+}
 
 // SDKAudit reads all Part meshes after the native SDK evaluates each frame,
 // including nodes inside composites. Coordinates remain in the part's local
 // space. A zero-area source triangle has no meaningful signed area ratio.
 type SDKAudit struct {
-	Model      string        `json:"model_sha256"`
-	Controls   string        `json:"desktop_controls_sha256,omitempty"`
-	Timeline   string        `json:"timeline_sha256,omitempty"`
-	Frames     int           `json:"frames"`
-	Parts      int           `json:"drawable_parts"`
-	Triangles  int64         `json:"triangle_samples"`
-	Degenerate int           `json:"degenerate_rest_triangles"`
-	Risks      int           `json:"at_risk_samples"`
-	Affected   []SDKPartRisk `json:"affected_parts,omitempty"`
-	Worst      *PoseFinding  `json:"minimum,omitempty"`
-	Examples   []PoseFinding `json:"examples,omitempty"`
-	Scope      string        `json:"scope"`
+	Model          string             `json:"model_sha256"`
+	Controls       string             `json:"desktop_controls_sha256,omitempty"`
+	Timeline       string             `json:"timeline_sha256,omitempty"`
+	Frames         int                `json:"frames"`
+	Parts          int                `json:"drawable_parts"`
+	Triangles      int64              `json:"triangle_samples"`
+	Degenerate     int                `json:"degenerate_rest_triangles"`
+	Risks          int                `json:"at_risk_samples"`
+	MotionFailures int                `json:"motion_failures,omitempty"`
+	SwapFailures   int                `json:"swap_failures,omitempty"`
+	Affected       []SDKPartRisk      `json:"affected_parts,omitempty"`
+	MotionFindings []SDKMotionFinding `json:"motion_findings,omitempty"`
+	SwapFindings   []SDKSwapFinding   `json:"swap_findings,omitempty"`
+	Worst          *PoseFinding       `json:"minimum,omitempty"`
+	Examples       []PoseFinding      `json:"examples,omitempty"`
+	Scope          string             `json:"scope"`
 }
 
 // Each repeated fold is counted once per affected triangle and once per
@@ -42,12 +75,17 @@ type SDKPartRisk struct {
 }
 
 type sampledPart struct {
-	node    *Node
-	risk    SDKPartRisk
-	flagged map[int]bool
-	areas   []float64
-	coords  []float32
-	seen    int
+	node      *Node
+	risk      SDKPartRisk
+	flagged   map[int]bool
+	areas     []float64
+	coords    []float32
+	seen      int
+	tipIdx    int // vertex index tracked for motion smoothness / clamp-plateau checks (farthest from rest top/root)
+	tipRestX  float64
+	tipRestY  float64
+	tipDX     []float64
+	tipDY     []float64
 }
 
 func twiceArea[T float64 | float32](xy []T, ids []int) float64 {
@@ -79,7 +117,27 @@ func (m *Model) AuditSDK(ctx context.Context, t Timeline) (SDKAudit, error) {
 		if budget < 0 {
 			return report, errors.New("SDK geometry budget exceeded, split the timeline")
 		}
-		p := &sampledPart{node: n, coords: make([]float32, len(mesh.Verts))}
+		p := &sampledPart{
+			node:   n,
+			coords: make([]float32, len(mesh.Verts)),
+			tipDX:  make([]float64, 0, len(t.Frames)),
+			tipDY:  make([]float64, 0, len(t.Frames)),
+		}
+		// Pick the lowest/distal vertex (max Y, breaking ties by farthest X from center) to track tip swing smoothly.
+		if len(mesh.Verts) >= 2 {
+			bestIdx := 0
+			bestY := float64(mesh.Verts[1])
+			for vi := 1; vi < len(mesh.Verts)/2; vi++ {
+				vy := float64(mesh.Verts[2*vi+1])
+				if vy > bestY {
+					bestY = vy
+					bestIdx = vi
+				}
+			}
+			p.tipIdx = bestIdx
+			p.tipRestX = float64(mesh.Verts[2*bestIdx])
+			p.tipRestY = float64(mesh.Verts[2*bestIdx+1])
+		}
 		for j := 0; j < len(mesh.Triangles); j += 3 {
 			ids := mesh.Triangles[j : j+3]
 			for _, k := range ids {
@@ -138,6 +196,18 @@ func (m *Model) AuditSDK(ctx context.Context, t Timeline) (SDKAudit, error) {
 		}
 		return a.Worst.Ratio < b.Worst.Ratio
 	})
+	report.MotionFindings = auditSDKMotionTrajectories(parts, poses)
+	for _, mf := range report.MotionFindings {
+		if mf.Severity == "fail" {
+			report.MotionFailures++
+		}
+	}
+	report.SwapFindings = m.auditRigSwaps()
+	for _, sf := range report.SwapFindings {
+		if sf.Severity == "fail" {
+			report.SwapFailures++
+		}
+	}
 	return report, nil
 }
 
@@ -168,6 +238,10 @@ func (r *Renderer) sampleGeometry(parts map[uint32]*sampledPart, report *SDKAudi
 		p.seen = frame
 		if err := read(p.coords); err != nil {
 			return r.fail(err)
+		}
+		if len(p.coords) >= 2*(p.tipIdx+1) {
+			p.tipDX = append(p.tipDX, float64(p.coords[2*p.tipIdx])-p.tipRestX)
+			p.tipDY = append(p.tipDY, float64(p.coords[2*p.tipIdx+1])-p.tipRestY)
 		}
 		for j, base := range p.areas {
 			if base == 0 {
@@ -207,4 +281,442 @@ func (r *Renderer) sampleGeometry(parts map[uint32]*sampledPart, report *SDKAudi
 		}
 	}
 	return nil
+}
+
+func auditSDKMotionTrajectories(parts map[uint32]*sampledPart, poses []Pose) []SDKMotionFinding {
+	n := len(poses)
+	if n < 12 {
+		return nil
+	}
+	// Determine which frames have active smooth driver input (not static holds or teleport resets).
+	poseMoving := make([]bool, n)
+	poseJump := make([]bool, n)
+	for i := 1; i < n; i++ {
+		maxDelta := 0.0
+		for k, v := range poses[i] {
+			prev := poses[i-1][k]
+			d0 := math.Abs(float64(v[0] - prev[0]))
+			d1 := math.Abs(float64(v[1] - prev[1]))
+			if d0 > maxDelta {
+				maxDelta = d0
+			}
+			if d1 > maxDelta {
+				maxDelta = d1
+			}
+		}
+		for k, prev := range poses[i-1] {
+			if _, ok := poses[i][k]; !ok {
+				d := math.Max(math.Abs(float64(prev[0])), math.Abs(float64(prev[1])))
+				if d > maxDelta {
+					maxDelta = d
+				}
+			}
+		}
+		poseMoving[i] = maxDelta > 1e-4
+		poseJump[i] = maxDelta > 0.30
+	}
+
+	var findings []SDKMotionFinding
+	ids := make([]uint32, 0, len(parts))
+	for id := range parts {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+
+	for _, id := range ids {
+		p := parts[id]
+		if len(p.tipDX) != n {
+			continue
+		}
+		// Find peak displacement vector to define principal excursion axis.
+		peakDist := 0.0
+		axisX, axisY := 1.0, 0.0
+		for i := 0; i < n; i++ {
+			d := math.Hypot(p.tipDX[i], p.tipDY[i])
+			if d > peakDist {
+				peakDist = d
+				if d > 1e-6 {
+					axisX, axisY = p.tipDX[i]/d, p.tipDY[i]/d
+				}
+			}
+		}
+		if peakDist < 12.0 {
+			continue
+		}
+		// Project tip displacement onto principal axis and inspect clamp plateaus.
+		proj := make([]float64, n)
+		peakAbs := 0.0
+		for i := 0; i < n; i++ {
+			proj[i] = p.tipDX[i]*axisX + p.tipDY[i]*axisY
+			if math.Abs(proj[i]) > peakAbs {
+				peakAbs = math.Abs(proj[i])
+			}
+		}
+		curRun, maxRun, maxRunFrame, totalClamped := 0, 0, 0, 0
+		movingFrames := 0
+		for i := 2; i < n; i++ {
+			if poseMoving[i] {
+				movingFrames++
+			}
+			// True hard-clamp wall freeze: stuck within 98.5% of peak excursion with near-zero velocity (<0.015px/f)
+			// (distinct from smooth sinusoidal turnarounds, which maintain curvature and move >0.05px/f).
+			if poseMoving[i] && math.Abs(proj[i]) >= 0.985*peakAbs && math.Abs(proj[i]-proj[i-1]) < 0.015 {
+				curRun++
+				totalClamped++
+				if curRun > maxRun {
+					maxRun = curRun
+					maxRunFrame = i + 1
+				}
+			} else {
+				curRun = 0
+			}
+		}
+		clampRatio := 0.0
+		if movingFrames > 0 {
+			clampRatio = float64(totalClamped) / float64(movingFrames)
+		}
+		if maxRun >= 6 || (totalClamped >= 12 && clampRatio >= 0.08) {
+			findings = append(findings, SDKMotionFinding{
+				Severity:      "fail",
+				Code:          "FAIL_PHYSICS_CLAMP_PLATEAU",
+				Node:          p.node.ID,
+				Part:          p.node.Name,
+				Frame:         maxRunFrame,
+				Metric:        math.Round(clampRatio*1000) / 1000,
+				PlateauFrames: maxRun,
+				Message:       fmt.Sprintf("part %s stalls at extreme displacement (%.1fpx) for %d consecutive frames (%.1f%% of moving frames) — likely SimplePhysics hitting ±1.0 clamp wall (causes stutter)", p.node.Name, peakAbs, maxRun, clampRatio*100),
+			})
+		}
+
+		// Second-difference acceleration spike detector (excluding intentional timeline jumps).
+		accels := make([]float64, 0, n)
+		maxAcc, maxAccFrame := 0.0, 0
+		for i := 3; i < n; i++ {
+			if poseJump[i] || poseJump[i-1] || poseJump[i-2] {
+				continue
+			}
+			ax := p.tipDX[i] - 2*p.tipDX[i-1] + p.tipDX[i-2]
+			ay := p.tipDY[i] - 2*p.tipDY[i-1] + p.tipDY[i-2]
+			a := math.Hypot(ax, ay)
+			accels = append(accels, a)
+			if a > maxAcc {
+				maxAcc = a
+				maxAccFrame = i + 1
+			}
+		}
+		if len(accels) >= 10 {
+			slices.Sort(accels)
+			p90 := accels[(len(accels)*9)/10]
+			if p90 > 0.05 && maxAcc >= 4.5 {
+				ratio := maxAcc / p90
+				if maxAcc >= 9.0 && ratio >= 15.0 {
+					findings = append(findings, SDKMotionFinding{
+						Severity: "fail",
+						Code:     "FAIL_MOTION_JERK_SPIKE",
+						Node:     p.node.ID,
+						Part:     p.node.Name,
+						Frame:    maxAccFrame,
+						Metric:   math.Round(ratio*100) / 100,
+						Message:  fmt.Sprintf("part %s has severe motion snap/jerk at frame %d: accel %.2fpx/f^2 is %.1fx p90 %.2f", p.node.Name, maxAccFrame, maxAcc, ratio, p90),
+					})
+				} else if ratio >= 9.5 {
+					findings = append(findings, SDKMotionFinding{
+						Severity: "warn",
+						Code:     "WARN_MOTION_JERK_SPIKE",
+						Node:     p.node.ID,
+						Part:     p.node.Name,
+						Frame:    maxAccFrame,
+						Metric:   math.Round(ratio*100) / 100,
+						Message:  fmt.Sprintf("part %s has noticeable motion jerk at frame %d: accel %.2fpx/f^2 is %.1fx p90 %.2f", p.node.Name, maxAccFrame, maxAcc, ratio, p90),
+					})
+				}
+			}
+		}
+	}
+	return findings
+}
+
+func evalScalarBinding1D(axes []float32, vals []float64, u float64) float64 {
+	if len(vals) == 0 {
+		return 1.0
+	}
+	if len(vals) == 1 || len(axes) != len(vals) {
+		return vals[0]
+	}
+	if u <= float64(axes[0]) {
+		return vals[0]
+	}
+	if u >= float64(axes[len(axes)-1]) {
+		return vals[len(vals)-1]
+	}
+	for i := 0; i < len(axes)-1; i++ {
+		a0, a1 := float64(axes[i]), float64(axes[i+1])
+		if u >= a0 && u <= a1 {
+			if a1 <= a0 {
+				return vals[i]
+			}
+			t := (u - a0) / (a1 - a0)
+			return vals[i]*(1-t) + vals[i+1]*t
+		}
+	}
+	return vals[len(vals)-1]
+}
+
+func partSide(name string) string {
+	low := strings.ToLower(name)
+	hasL := strings.Contains(low, "left") || strings.HasSuffix(low, "_l") || strings.Contains(low, "-l-")
+	hasR := strings.Contains(low, "right") || strings.HasSuffix(low, "_r") || strings.Contains(low, "-r-")
+	if hasL && !hasR {
+		return "left"
+	}
+	if hasR && !hasL {
+		return "right"
+	}
+	return ""
+}
+
+func isLimbSwapPart(name string) bool {
+	low := strings.ToLower(name)
+	if strings.Contains(low, "upper-arm") || strings.Contains(low, "upper_arm") || strings.Contains(low, "bridge") {
+		return false
+	}
+	return strings.Contains(low, "forearm") || strings.Contains(low, "arm-") || strings.Contains(low, "sleeve-")
+}
+
+func isSiblingSleeveOrArm(name string) bool {
+	low := strings.ToLower(name)
+	if strings.Contains(low, "upper-arm") || strings.Contains(low, "upper_arm") || strings.Contains(low, "bridge") ||
+		strings.Contains(low, "cape") || strings.Contains(low, "shoulder") || strings.Contains(low, "bodice") ||
+		strings.Contains(low, "hair") || strings.Contains(low, "skirt") {
+		return false
+	}
+	return strings.Contains(low, "sleeve") || strings.Contains(low, "cuff") || strings.Contains(low, "forearm") ||
+		strings.HasSuffix(low, "-arm") || strings.HasSuffix(low, "_arm")
+}
+
+func (m *Model) auditRigSwaps() []SDKSwapFinding {
+	end, err := sections(m.data)
+	if err != nil {
+		return nil
+	}
+	type rawNode struct {
+		ID        uint32 `json:"uuid"`
+		Name      string `json:"name"`
+		Type      string `json:"type"`
+		Transform struct {
+			Trans [3]float64 `json:"trans"`
+		} `json:"transform"`
+		Mesh struct {
+			Verts []float64 `json:"verts"`
+		} `json:"mesh"`
+		Children []*rawNode `json:"children"`
+	}
+	var doc struct {
+		Nodes *rawNode     `json:"nodes"`
+		Param []clothParam `json:"param"`
+	}
+	if err := json.Unmarshal(m.data[12:end], &doc); err != nil || doc.Nodes == nil {
+		return nil
+	}
+
+	type partBox struct {
+		id         uint32
+		name       string
+		minX, maxX float64
+		minY, maxY float64
+		cx, cy     float64
+		valid      bool
+	}
+	boxes := map[uint32]partBox{}
+	var walk func(n *rawNode, ox, oy float64)
+	walk = func(n *rawNode, ox, oy float64) {
+		wx := ox + n.Transform.Trans[0]
+		wy := oy + n.Transform.Trans[1]
+		if n.Type == "Part" && len(n.Mesh.Verts) >= 6 {
+			minX, minY := math.MaxFloat64, math.MaxFloat64
+			maxX, maxY := -math.MaxFloat64, -math.MaxFloat64
+			for i := 0; i+1 < len(n.Mesh.Verts); i += 2 {
+				x, y := wx+n.Mesh.Verts[i], wy+n.Mesh.Verts[i+1]
+				if x < minX {
+					minX = x
+				}
+				if x > maxX {
+					maxX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if y > maxY {
+					maxY = y
+				}
+			}
+			boxes[n.ID] = partBox{
+				id: n.ID, name: n.Name,
+				minX: minX, maxX: maxX, minY: minY, maxY: maxY,
+				cx: 0.5 * (minX + maxX), cy: 0.5 * (minY + maxY),
+				valid: true,
+			}
+		}
+		for _, ch := range n.Children {
+			if ch != nil {
+				walk(ch, wx, wy)
+			}
+		}
+	}
+	walk(doc.Nodes, 0, 0)
+
+	// Extract opacity curves per parameter: paramName -> nodeID -> []float64 along axis 0
+	type opCurve struct {
+		axes []float32
+		vals []float64
+		defU float64
+		actU float64
+	}
+	// Track which parts are hidden at default across ANY parameter (i.e. alternate variant parts)
+	defaultHidden := map[uint32]bool{}
+	paramCurves := map[string]map[uint32]opCurve{}
+
+	for _, p := range doc.Param {
+		if len(p.Axes) == 0 || len(p.Axes[0]) < 2 {
+			continue
+		}
+		axes0 := p.Axes[0]
+		span := float64(p.Max[0] - p.Min[0])
+		defU := 0.0
+		if span > 1e-6 {
+			defU = (float64(p.Defaults[0]) - float64(p.Min[0])) / span
+		}
+		actU := 1.0
+		if defU > 0.5 {
+			actU = 0.0
+		}
+		for _, b := range p.Bindings {
+			if b.Kind != "opacity" {
+				continue
+			}
+			var grid [][]float64
+			if err := json.Unmarshal(b.Values, &grid); err != nil || len(grid) != len(axes0) {
+				continue
+			}
+			vals := make([]float64, len(axes0))
+			for i := range axes0 {
+				if len(grid[i]) > 0 {
+					vals[i] = grid[i][0]
+				}
+			}
+			if paramCurves[p.Name] == nil {
+				paramCurves[p.Name] = map[uint32]opCurve{}
+			}
+			c := opCurve{axes: axes0, vals: vals, defU: defU, actU: actU}
+			paramCurves[p.Name][b.Node] = c
+			if evalScalarBinding1D(axes0, vals, defU) <= 0.05 {
+				defaultHidden[b.Node] = true
+			}
+		}
+	}
+
+	var findings []SDKSwapFinding
+	pNames := make([]string, 0, len(paramCurves))
+	for k := range paramCurves {
+		pNames = append(pNames, k)
+	}
+	slices.Sort(pNames)
+
+	for _, pname := range pNames {
+		curves := paramCurves[pname]
+		var incoming []uint32
+		var outgoing []uint32
+		for nid, c := range curves {
+			opDef := evalScalarBinding1D(c.axes, c.vals, c.defU)
+			opAct := evalScalarBinding1D(c.axes, c.vals, c.actU)
+			if opDef <= 0.05 && opAct >= 0.85 {
+				incoming = append(incoming, nid)
+			} else if opDef >= 0.85 && opAct <= 0.05 {
+				outgoing = append(outgoing, nid)
+			}
+		}
+		slices.Sort(incoming)
+		slices.Sort(outgoing)
+
+		// Check 1: Does an activated limb/forearm swap collide with an unhidden default sleeve/arm on the same side?
+		for _, inID := range incoming {
+			inBox, ok := boxes[inID]
+			if !ok || !isLimbSwapPart(inBox.name) {
+				continue
+			}
+			side := partSide(inBox.name)
+			if side == "" {
+				continue
+			}
+			for bID, bBox := range boxes {
+				if bID == inID || defaultHidden[bID] {
+					continue
+				}
+				if partSide(bBox.name) != side || !isSiblingSleeveOrArm(bBox.name) {
+					continue
+				}
+				opAtActive := 1.0
+				if c, has := curves[bID]; has {
+					opAtActive = evalScalarBinding1D(c.axes, c.vals, c.actU)
+				}
+				if opAtActive > 0.20 {
+					// Check bbox proximity (overlap or sibling extending into lower arm zone)
+					xOverlap := math.Min(inBox.maxX, bBox.maxX) - math.Max(inBox.minX, bBox.minX)
+					yOverlap := math.Min(inBox.maxY, bBox.maxY) - math.Max(inBox.minY, bBox.minY)
+					if xOverlap > -40 && yOverlap > -40 {
+						findings = append(findings, SDKSwapFinding{
+							Severity:  "fail",
+							Code:      "FAIL_UNHIDDEN_SIBLING_LIMB",
+							Parameter: pname,
+							Part:      inBox.name,
+							Conflict:  bBox.name,
+							Metric:    math.Round(opAtActive*1000) / 1000,
+							Message:   fmt.Sprintf("activating %s reveals %s while sibling %s remains opaque (opacity=%.2f) — causes double-limb/sleeve clipping", pname, inBox.name, bBox.name, opAtActive),
+						})
+					}
+				}
+			}
+		}
+
+		// Check 2: Wide dual-limb crossfade ghosting across large centroid displacement!
+		for _, inID := range incoming {
+			inBox, ok1 := boxes[inID]
+			if !ok1 || !isLimbSwapPart(inBox.name) {
+				continue
+			}
+			cIn := curves[inID]
+			for _, outID := range outgoing {
+				outBox, ok2 := boxes[outID]
+				if !ok2 || partSide(outBox.name) != partSide(inBox.name) {
+					continue
+				}
+				dist := math.Hypot(inBox.cx-outBox.cx, inBox.cy-outBox.cy)
+				if dist < 45.0 {
+					continue
+				}
+				cOut := curves[outID]
+				bothVis := 0
+				const steps = 100
+				for s := 0; s <= steps; s++ {
+					u := float64(s) / float64(steps)
+					if evalScalarBinding1D(cIn.axes, cIn.vals, u) > 0.15 && evalScalarBinding1D(cOut.axes, cOut.vals, u) > 0.15 {
+						bothVis++
+					}
+				}
+				overlapFrac := float64(bothVis) / float64(steps)
+				if overlapFrac > 0.22 {
+					findings = append(findings, SDKSwapFinding{
+						Severity:  "fail",
+						Code:      "FAIL_WIDE_GHOST_CROSSFADE",
+						Parameter: pname,
+						Part:      inBox.name,
+						Conflict:  outBox.name,
+						Metric:    math.Round(overlapFrac*1000) / 1000,
+						Message:   fmt.Sprintf("%s crossfades %s <-> %s (centroid shift %.0fpx) over %.0f%% of parameter range (>22%%) — produces translucent X-limb ghosting", pname, outBox.name, inBox.name, dist, overlapFrac*100),
+					})
+				}
+			}
+		}
+	}
+	return findings
 }

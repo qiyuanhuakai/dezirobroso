@@ -1,0 +1,2832 @@
+{
+  "assets": [
+    "ref_64.png",
+    "draft_64.png",
+    "base_64.png",
+    "motion_neutral_96.png",
+    "motion_turn_96.png",
+    "ink_ref_64.png",
+    "reg_source_32x24.png",
+    "reg_canvas_16x12.png",
+    "focus_mask.ora",
+    "line_ref_96x64.png",
+    "line_bend_96x64.png"
+  ],
+  "expected": {
+    "analyze_reference": {
+      "appearance_hotspots": [
+        {
+          "appearance": {
+            "draft_minus_reference_rgb_on_color_errors": [
+              40.0,
+              -5.0,
+              -10.0
+            ],
+            "interior_color_error_bounds_xyxy": [
+              42,
+              18,
+              49,
+              25
+            ],
+            "interior_color_error_pixels": 49,
+            "interior_mean_rgb_absolute_error": 18.333,
+            "interior_pixels": 49
+          },
+          "box_xyxy": [
+            36,
+            12,
+            55,
+            30
+          ],
+          "contours": {
+            "draft_edge_precision": 1.0,
+            "draft_pixels": 120,
+            "draft_unmatched_bounds_xyxy": null,
+            "draft_unmatched_pixels": 0,
+            "reference_edge_recall": 1.0,
+            "reference_pixels": 120,
+            "reference_unmatched_bounds_xyxy": null,
+            "reference_unmatched_pixels": 0
+          },
+          "mean_rgb_absolute_error": 12.061
+        }
+      ],
+      "canvas_size": [
+        64,
+        64
+      ],
+      "color_probes": {
+        "match_rule": "every RGB channel within max_channel_delta of the chosen swatch, inclusive",
+        "preview_colors": {
+          "draft_only": "#ff537b",
+          "reference_only": "#31dbca"
+        },
+        "probes": {
+          "blue": {
+            "baseline": {
+              "candidate_match_pixels": 0,
+              "candidate_match_pixels_near_contours": 0,
+              "candidate_mean_rgb_at_reference_matches": [
+                160.0,
+                160.0,
+                200.0
+              ],
+              "candidate_minus_reference_rgb_at_reference_matches": [
+                20.0,
+                0.0,
+                0.0
+              ],
+              "extra_bounds_xyxy": null,
+              "extra_match_pixels": 0,
+              "match_iou": 0.0,
+              "mean_rgb_absolute_error_at_reference_matches": 6.667,
+              "missing_bounds_xyxy": [
+                38,
+                14,
+                53,
+                29
+              ],
+              "missing_match_pixels": 225,
+              "reference_match_pixels": 225,
+              "reference_match_pixels_near_contours": 176,
+              "reference_mean_rgb": [
+                140.0,
+                160.0,
+                200.0
+              ],
+              "shared_match_pixels": 0
+            },
+            "box_xyxy": [
+              36,
+              12,
+              55,
+              30
+            ],
+            "draft": {
+              "candidate_match_pixels": 0,
+              "candidate_match_pixels_near_contours": 0,
+              "candidate_mean_rgb_at_reference_matches": [
+                180.0,
+                155.0,
+                190.0
+              ],
+              "candidate_minus_reference_rgb_at_reference_matches": [
+                40.0,
+                -5.0,
+                -10.0
+              ],
+              "extra_bounds_xyxy": null,
+              "extra_match_pixels": 0,
+              "match_iou": 0.0,
+              "mean_rgb_absolute_error_at_reference_matches": 18.333,
+              "missing_bounds_xyxy": [
+                38,
+                14,
+                53,
+                29
+              ],
+              "missing_match_pixels": 225,
+              "reference_match_pixels": 225,
+              "reference_match_pixels_near_contours": 176,
+              "reference_mean_rgb": [
+                140.0,
+                160.0,
+                200.0
+              ],
+              "shared_match_pixels": 0
+            },
+            "draft_minus_baseline": {
+              "extra_match_pixels": 0,
+              "match_iou": 0.0,
+              "mean_rgb_absolute_error_at_reference_matches": 11.666,
+              "missing_match_pixels": 0
+            },
+            "max_channel_delta": 12,
+            "swatch_rgb": [
+              140,
+              160,
+              200
+            ]
+          }
+        },
+        "source": {
+          "path": "probes.json",
+          "sha256": "a6432ee4f469237413d29ddfe5c8512387ee9182c7408baaa2ffbbab79f5e8a4"
+        }
+      },
+      "contour_hotspots": [],
+      "format": "dezirobroso-reference-diagnostics-v1",
+      "regions": {
+        "stroke": {
+          "appearance": {
+            "draft_minus_reference_rgb_on_color_errors": null,
+            "interior_color_error_bounds_xyxy": null,
+            "interior_color_error_pixels": 0,
+            "interior_mean_rgb_absolute_error": 0.0,
+            "interior_pixels": 304
+          },
+          "box_xyxy": [
+            18,
+            10,
+            42,
+            54
+          ],
+          "contours": {
+            "draft_edge_precision": 0.9054,
+            "draft_pixels": 222,
+            "draft_unmatched_bounds_xyxy": [
+              34,
+              33,
+              35,
+              54
+            ],
+            "draft_unmatched_pixels": 21,
+            "reference_edge_recall": 0.8063,
+            "reference_pixels": 222,
+            "reference_unmatched_bounds_xyxy": [
+              26,
+              11,
+              27,
+              54
+            ],
+            "reference_unmatched_pixels": 43
+          },
+          "mean_rgb_absolute_error": 37.227
+        },
+        "swatch": {
+          "appearance": {
+            "draft_minus_reference_rgb_on_color_errors": [
+              40.0,
+              -5.0,
+              -10.0
+            ],
+            "interior_color_error_bounds_xyxy": [
+              42,
+              18,
+              49,
+              25
+            ],
+            "interior_color_error_pixels": 49,
+            "interior_mean_rgb_absolute_error": 18.333,
+            "interior_pixels": 49
+          },
+          "box_xyxy": [
+            36,
+            12,
+            55,
+            30
+          ],
+          "contours": {
+            "draft_edge_precision": 1.0,
+            "draft_pixels": 120,
+            "draft_unmatched_bounds_xyxy": null,
+            "draft_unmatched_pixels": 0,
+            "reference_edge_recall": 1.0,
+            "reference_pixels": 120,
+            "reference_unmatched_bounds_xyxy": null,
+            "reference_unmatched_pixels": 0
+          },
+          "mean_rgb_absolute_error": 12.061
+        }
+      },
+      "settings": {
+        "alpha_mode": "composite",
+        "background_rgb": [
+          255,
+          255,
+          255
+        ],
+        "cell_size_pixels": 32,
+        "edge_match_radius_pixels": 3,
+        "edge_threshold_luminance": 24,
+        "hotspot_limit_per_kind": 8,
+        "interior_color_max_channel_threshold": 24
+      }
+    },
+    "build_focus_mask": {
+      "nonzero_xy": [
+        [
+          2,
+          1
+        ],
+        [
+          3,
+          1
+        ],
+        [
+          4,
+          1
+        ],
+        [
+          5,
+          1
+        ],
+        [
+          6,
+          1
+        ],
+        [
+          7,
+          1
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          6,
+          2
+        ],
+        [
+          7,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          6,
+          3
+        ],
+        [
+          7,
+          3
+        ],
+        [
+          2,
+          4
+        ],
+        [
+          6,
+          4
+        ],
+        [
+          7,
+          4
+        ],
+        [
+          2,
+          5
+        ],
+        [
+          3,
+          5
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          5,
+          5
+        ],
+        [
+          6,
+          5
+        ],
+        [
+          7,
+          5
+        ],
+        [
+          2,
+          6
+        ],
+        [
+          3,
+          6
+        ],
+        [
+          4,
+          6
+        ],
+        [
+          5,
+          6
+        ],
+        [
+          6,
+          6
+        ],
+        [
+          7,
+          6
+        ]
+      ],
+      "report": {
+        "canvas_size": [
+          12,
+          9
+        ],
+        "excluded_higher_layers": [
+          "sleeve"
+        ],
+        "format": "dezirobroso-ora-focus-mask-v1",
+        "layer": {
+          "name": "hair",
+          "source": "data/3.png"
+        },
+        "occlusion_margin_pixels": 1,
+        "search_margin_pixels": 1,
+        "selected_bounds_xyxy": [
+          2,
+          1,
+          8,
+          7
+        ],
+        "selected_pixels": 27,
+        "source_ora": {
+          "path": "focus_mask.ora",
+          "sha256": "603bd6479bae1d410ad565826d52f3eab395c817a2a0f8a1a3fbe2f8f9107a0f"
+        }
+      }
+    },
+    "diagnose_line_region": {
+      "hotspots": [
+        {
+          "box_xyxy": [
+            0,
+            32,
+            32,
+            64
+          ],
+          "directions": [
+            {
+              "direction_deg": 0.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 22.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 45.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 67.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 20,
+              "reference_unmatched_pixels": 20
+            },
+            {
+              "direction_deg": 90.0,
+              "draft_pixels": 19,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 58,
+              "reference_unmatched_pixels": 39
+            },
+            {
+              "direction_deg": 112.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 20,
+              "reference_unmatched_pixels": 20
+            },
+            {
+              "direction_deg": 135.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 157.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            }
+          ],
+          "draft_pixels": 19,
+          "draft_unmatched_pixels": 0,
+          "reference_pixels": 58,
+          "reference_unmatched_pixels": 39
+        },
+        {
+          "box_xyxy": [
+            32,
+            32,
+            64,
+            64
+          ],
+          "directions": [
+            {
+              "direction_deg": 0.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 22.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 45.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 67.5,
+              "draft_pixels": 20,
+              "draft_unmatched_pixels": 20,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 90.0,
+              "draft_pixels": 39,
+              "draft_unmatched_pixels": 39,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 112.5,
+              "draft_pixels": 20,
+              "draft_unmatched_pixels": 20,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 135.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 157.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            }
+          ],
+          "draft_pixels": 39,
+          "draft_unmatched_pixels": 39,
+          "reference_pixels": 0,
+          "reference_unmatched_pixels": 0
+        },
+        {
+          "box_xyxy": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "directions": [
+            {
+              "direction_deg": 0.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 22.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 45.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 67.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 19,
+              "reference_unmatched_pixels": 19
+            },
+            {
+              "direction_deg": 90.0,
+              "draft_pixels": 18,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 55,
+              "reference_unmatched_pixels": 37
+            },
+            {
+              "direction_deg": 112.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 19,
+              "reference_unmatched_pixels": 19
+            },
+            {
+              "direction_deg": 135.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 157.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            }
+          ],
+          "draft_pixels": 18,
+          "draft_unmatched_pixels": 0,
+          "reference_pixels": 55,
+          "reference_unmatched_pixels": 37
+        },
+        {
+          "box_xyxy": [
+            32,
+            0,
+            64,
+            32
+          ],
+          "directions": [
+            {
+              "direction_deg": 0.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 22.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 45.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 67.5,
+              "draft_pixels": 19,
+              "draft_unmatched_pixels": 19,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 90.0,
+              "draft_pixels": 37,
+              "draft_unmatched_pixels": 37,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 112.5,
+              "draft_pixels": 19,
+              "draft_unmatched_pixels": 19,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 135.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 157.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            }
+          ],
+          "draft_pixels": 37,
+          "draft_unmatched_pixels": 37,
+          "reference_pixels": 0,
+          "reference_unmatched_pixels": 0
+        }
+      ],
+      "overview": {
+        "box_xyxy": [
+          0,
+          0,
+          64,
+          64
+        ],
+        "directions": [
+          {
+            "direction_deg": 0.0,
+            "draft_pixels": 0,
+            "draft_unmatched_pixels": 0,
+            "reference_pixels": 0,
+            "reference_unmatched_pixels": 0
+          },
+          {
+            "direction_deg": 22.5,
+            "draft_pixels": 0,
+            "draft_unmatched_pixels": 0,
+            "reference_pixels": 0,
+            "reference_unmatched_pixels": 0
+          },
+          {
+            "direction_deg": 45.0,
+            "draft_pixels": 0,
+            "draft_unmatched_pixels": 0,
+            "reference_pixels": 0,
+            "reference_unmatched_pixels": 0
+          },
+          {
+            "direction_deg": 67.5,
+            "draft_pixels": 39,
+            "draft_unmatched_pixels": 39,
+            "reference_pixels": 39,
+            "reference_unmatched_pixels": 39
+          },
+          {
+            "direction_deg": 90.0,
+            "draft_pixels": 113,
+            "draft_unmatched_pixels": 76,
+            "reference_pixels": 113,
+            "reference_unmatched_pixels": 76
+          },
+          {
+            "direction_deg": 112.5,
+            "draft_pixels": 39,
+            "draft_unmatched_pixels": 39,
+            "reference_pixels": 39,
+            "reference_unmatched_pixels": 39
+          },
+          {
+            "direction_deg": 135.0,
+            "draft_pixels": 0,
+            "draft_unmatched_pixels": 0,
+            "reference_pixels": 0,
+            "reference_unmatched_pixels": 0
+          },
+          {
+            "direction_deg": 157.5,
+            "draft_pixels": 0,
+            "draft_unmatched_pixels": 0,
+            "reference_pixels": 0,
+            "reference_unmatched_pixels": 0
+          }
+        ],
+        "draft_pixels": 113,
+        "draft_unmatched_pixels": 76,
+        "reference_pixels": 113,
+        "reference_unmatched_pixels": 76
+      },
+      "regions": {
+        "stroke": {
+          "box_xyxy": [
+            18,
+            10,
+            42,
+            54
+          ],
+          "directions": [
+            {
+              "direction_deg": 0.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 22.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 45.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 67.5,
+              "draft_pixels": 39,
+              "draft_unmatched_pixels": 39,
+              "reference_pixels": 39,
+              "reference_unmatched_pixels": 39
+            },
+            {
+              "direction_deg": 90.0,
+              "draft_pixels": 113,
+              "draft_unmatched_pixels": 76,
+              "reference_pixels": 113,
+              "reference_unmatched_pixels": 76
+            },
+            {
+              "direction_deg": 112.5,
+              "draft_pixels": 39,
+              "draft_unmatched_pixels": 39,
+              "reference_pixels": 39,
+              "reference_unmatched_pixels": 39
+            },
+            {
+              "direction_deg": 135.0,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            },
+            {
+              "direction_deg": 157.5,
+              "draft_pixels": 0,
+              "draft_unmatched_pixels": 0,
+              "reference_pixels": 0,
+              "reference_unmatched_pixels": 0
+            }
+          ],
+          "draft_pixels": 113,
+          "draft_unmatched_pixels": 76,
+          "reference_pixels": 113,
+          "reference_unmatched_pixels": 76
+        }
+      },
+      "settings": {
+        "continuity_span_px": 5.0,
+        "direction_tolerance_deg": 22.5,
+        "directions_clockwise_deg": [
+          0.0,
+          22.5,
+          45.0,
+          67.5,
+          90.0,
+          112.5,
+          135.0,
+          157.5
+        ],
+        "excluded_border_px": 5,
+        "flank_distance_px": 2.5,
+        "match_radius_canvas_px": 2.0,
+        "match_radius_px": 2,
+        "min_contrast_luminance": 8,
+        "sample_px_per_canvas_px": 1,
+        "smoothing_radius_px": 0.65
+      }
+    },
+    "likeness_review": {
+      "mask_counts": {
+        "delta_e": 18835,
+        "extra_lines": 84,
+        "extra_shape": 0,
+        "interior": 2304,
+        "missing_lines": 84,
+        "missing_shape": 0
+      },
+      "regions": {
+        "stroke": {
+          "box_xyxy": [
+            18,
+            10,
+            42,
+            54
+          ],
+          "color": {
+            "delta_e00_p50": 0.0,
+            "delta_e00_p95": 62.212,
+            "lightness_bias_p50": 0.0,
+            "sample_px": 1056
+          },
+          "silhouette": {
+            "boundary_distance_p95_px": null,
+            "extra_px": 0,
+            "iou": 1.0,
+            "missing_px": 0
+          },
+          "structure": {
+            "draft_edges": 105,
+            "precision": 0.2,
+            "recall": 0.2222,
+            "reference_edges": 108
+          }
+        },
+        "swatch": {
+          "box_xyxy": [
+            36,
+            12,
+            55,
+            30
+          ],
+          "color": {
+            "delta_e00_p50": 15.696,
+            "delta_e00_p95": 15.696,
+            "lightness_bias_p50": 1.515,
+            "sample_px": 342
+          },
+          "silhouette": {
+            "boundary_distance_p95_px": null,
+            "extra_px": 0,
+            "iou": 1.0,
+            "missing_px": 0
+          },
+          "structure": {
+            "draft_edges": 59,
+            "precision": 1.0,
+            "recall": 1.0,
+            "reference_edges": 62
+          }
+        }
+      },
+      "whole": {
+        "box_xyxy": [
+          0,
+          0,
+          64,
+          64
+        ],
+        "color": {
+          "delta_e00_p50": 0.0,
+          "delta_e00_p95": 62.212,
+          "lightness_bias_p50": 0.0,
+          "sample_px": 2304
+        },
+        "silhouette": {
+          "boundary_distance_p95_px": 0.0,
+          "extra_px": 0,
+          "iou": 1.0,
+          "missing_px": 0
+        },
+        "structure": {
+          "draft_edges": 143,
+          "precision": 0.4126,
+          "recall": 0.4247,
+          "reference_edges": 146
+        }
+      }
+    },
+    "motion_review": {
+      "changed_dark_stroke_px_across_samples": 55,
+      "changed_thinning_px_across_samples": 46,
+      "frames": {
+        "reset": {
+          "attachments": {
+            "lock": {
+              "driver": {
+                "correlation": 1.0,
+                "offset_xy_px": [
+                  0,
+                  0
+                ],
+                "reliable": true
+              },
+              "follower": {
+                "correlation": 1.0,
+                "offset_xy_px": [
+                  0,
+                  0
+                ],
+                "reliable": true
+              },
+              "status": "driver_motion_too_small"
+            }
+          },
+          "regions": {
+            "shoulder": {
+              "gap_px": 0,
+              "largest_dark_stroke_component_px": 0,
+              "largest_thinned_component_px": 0,
+              "new_dark_stroke_px": 0,
+              "protected_px": 2280,
+              "thinned_px": 0
+            }
+          },
+          "whole": {
+            "gap_px": 0,
+            "largest_dark_stroke_component_px": 0,
+            "largest_thinned_component_px": 0,
+            "new_dark_stroke_px": 0,
+            "protected_px": 4900,
+            "thinned_px": 0
+          }
+        },
+        "turn": {
+          "attachments": {
+            "lock": {
+              "driver": {
+                "correlation": 0.9042,
+                "offset_xy_px": [
+                  4,
+                  0
+                ],
+                "reliable": true
+              },
+              "follower": {
+                "correlation": 1.0,
+                "offset_xy_px": [
+                  4,
+                  0
+                ],
+                "reliable": true
+              },
+              "status": "both_moved"
+            }
+          },
+          "regions": {
+            "shoulder": {
+              "gap_px": 46,
+              "largest_dark_stroke_component_px": 55,
+              "largest_thinned_component_px": 46,
+              "new_dark_stroke_px": 55,
+              "protected_px": 2280,
+              "thinned_px": 46
+            }
+          },
+          "whole": {
+            "gap_px": 46,
+            "largest_dark_stroke_component_px": 55,
+            "largest_thinned_component_px": 46,
+            "new_dark_stroke_px": 55,
+            "protected_px": 4620,
+            "thinned_px": 46
+          }
+        }
+      },
+      "mask_sums": {
+        "dark": 55,
+        "seams": 46
+      },
+      "regions": {
+        "shoulder": [
+          25,
+          25,
+          65,
+          82
+        ]
+      },
+      "sample_transitions": 1,
+      "settings": {
+        "alpha_floor": 240,
+        "margin_px": 7
+      },
+      "variable_dark_stroke_px": 55,
+      "variable_thinning_px": 46,
+      "worst_pose": "turn"
+    },
+    "probe_path": {
+      "evidence_sources": [
+        "reference"
+      ],
+      "fit_evidence": "reference",
+      "flank_distance_canvas_px": 1.8,
+      "guide_canvas_xy": [
+        [
+          14,
+          30
+        ],
+        [
+          38,
+          30
+        ],
+        [
+          66,
+          20
+        ],
+        [
+          88,
+          20
+        ]
+      ],
+      "min_contrast_luminance": 8,
+      "minimum_supported_samples": 11,
+      "normal_offsets_canvas_px": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sample_px_per_canvas_px": 1,
+      "samples_per_span": 21,
+      "search_radius_canvas_px": 4,
+      "spans": [
+        {
+          "evidence_runs": [
+            {
+              "canvas_xy": [
+                [
+                  14.0,
+                  30.0
+                ],
+                [
+                  38.0,
+                  30.0
+                ]
+              ],
+              "ink_support": [
+                false
+              ],
+              "samples": 24
+            }
+          ],
+          "from_point": 0,
+          "guide_support": {
+            "mean_flank_contrast": -2.1,
+            "supported_samples": 0
+          },
+          "has_ink_support": false,
+          "suggested_support": {
+            "mean_flank_contrast": -2.1,
+            "supported_samples": 0
+          },
+          "to_point": 1
+        },
+        {
+          "evidence_runs": [
+            {
+              "canvas_xy": [
+                [
+                  38.0,
+                  30.0
+                ],
+                [
+                  66.0,
+                  20.0
+                ]
+              ],
+              "ink_support": [
+                false
+              ],
+              "samples": 30
+            }
+          ],
+          "from_point": 1,
+          "guide_support": {
+            "mean_flank_contrast": -0.093,
+            "supported_samples": 0
+          },
+          "has_ink_support": false,
+          "suggested_support": {
+            "mean_flank_contrast": -0.093,
+            "supported_samples": 0
+          },
+          "to_point": 2
+        },
+        {
+          "evidence_runs": [
+            {
+              "canvas_xy": [
+                [
+                  66.0,
+                  20.0
+                ],
+                [
+                  88.0,
+                  20.0
+                ]
+              ],
+              "ink_support": [
+                false
+              ],
+              "samples": 22
+            }
+          ],
+          "from_point": 2,
+          "guide_support": {
+            "mean_flank_contrast": 0.0,
+            "supported_samples": 0
+          },
+          "has_ink_support": false,
+          "suggested_support": {
+            "mean_flank_contrast": 0.0,
+            "supported_samples": 0
+          },
+          "to_point": 3
+        }
+      ],
+      "suggested_canvas_xy": [
+        [
+          14.0,
+          30.0
+        ],
+        [
+          38.0,
+          30.0
+        ],
+        [
+          66.0,
+          20.0
+        ],
+        [
+          88.0,
+          20.0
+        ]
+      ]
+    },
+    "probe_segments": {
+      "flank_distance_canvas_px": 1.8,
+      "min_contrast_luminance": 8,
+      "sample_px_per_canvas_px": 1,
+      "samples_per_segment": 21,
+      "search_radius_canvas_px": 4,
+      "segments": {
+        "bar": {
+          "guide_canvas_xy": [
+            [
+              16,
+              35
+            ],
+            [
+              80,
+              35
+            ]
+          ],
+          "guide_support": {
+            "mean_flank_contrast": -91.0,
+            "supported_samples": 0
+          },
+          "normal_endpoint_offsets_px": [
+            -2.0,
+            -2.0
+          ],
+          "suggested_canvas_xy": [
+            [
+              16.0,
+              33.0
+            ],
+            [
+              80.0,
+              33.0
+            ]
+          ],
+          "suggested_support": {
+            "mean_flank_contrast": 83.4,
+            "supported_samples": 21
+          }
+        },
+        "empty": {
+          "guide_canvas_xy": [
+            [
+              16,
+              12
+            ],
+            [
+              80,
+              12
+            ]
+          ],
+          "guide_support": {
+            "mean_flank_contrast": 0.0,
+            "supported_samples": 0
+          },
+          "normal_endpoint_offsets_px": [
+            0.0,
+            0.0
+          ],
+          "suggested_canvas_xy": [
+            [
+              16.0,
+              12.0
+            ],
+            [
+              80.0,
+              12.0
+            ]
+          ],
+          "suggested_support": {
+            "mean_flank_contrast": 0.0,
+            "supported_samples": 0
+          }
+        }
+      }
+    },
+    "rank_reference_previews": {
+      "candidates": [
+        {
+          "changed_inside_focus": {
+            "equal_error": 0,
+            "higher_error": 0,
+            "lower_error": 2,
+            "mean_rgb_absolute_error": {
+              "baseline": 15.0,
+              "delta": -15.0,
+              "draft": 0.0
+            }
+          },
+          "changed_outside_focus": {
+            "bounds_xyxy": [
+              5,
+              7,
+              6,
+              8
+            ],
+            "pixels": 1
+          },
+          "name": "spill",
+          "status": "outside_focus",
+          "total_channel_error_delta": -90
+        },
+        {
+          "changed_inside_focus": {
+            "equal_error": 0,
+            "higher_error": 0,
+            "lower_error": 1,
+            "mean_rgb_absolute_error": {
+              "baseline": 20.0,
+              "delta": -10.0,
+              "draft": 10.0
+            }
+          },
+          "changed_outside_focus": {
+            "bounds_xyxy": null,
+            "pixels": 0
+          },
+          "name": "weak",
+          "status": "improved",
+          "total_channel_error_delta": -30
+        },
+        {
+          "changed_inside_focus": {
+            "equal_error": 0,
+            "higher_error": 0,
+            "lower_error": 2,
+            "mean_rgb_absolute_error": {
+              "baseline": 15.0,
+              "delta": -15.0,
+              "draft": 0.0
+            }
+          },
+          "changed_outside_focus": {
+            "bounds_xyxy": null,
+            "pixels": 0
+          },
+          "name": "best",
+          "status": "improved",
+          "total_channel_error_delta": -90
+        }
+      ],
+      "ranked_names": [
+        "best",
+        "weak"
+      ],
+      "selected_name": "best",
+      "status": "improved"
+    },
+    "reference_ink": {
+      "canvas": [
+        64,
+        64
+      ],
+      "format": "dezirobroso-plan-p0b-v1",
+      "layer_names": [
+        "墨色底子",
+        "core · 深色线纹",
+        "core · 浅色纹理",
+        "余区 · 深色线纹",
+        "余区 · 浅色纹理"
+      ],
+      "mark_counts": [
+        5,
+        14,
+        7,
+        20,
+        11
+      ],
+      "plan": {
+        "brief": {
+          "anchors": {},
+          "prompt": "从参考局部提取墨色底子、深色线纹和浅色纹理，保留分区编辑。",
+          "title": "InkSample"
+        },
+        "canvas": [
+          64,
+          64
+        ],
+        "format": "dezirobroso-plan-p0b-v1",
+        "layers": [
+          {
+            "id": "value-wash",
+            "marks": [
+              {
+                "color": "#f0e8dc",
+                "id": "value-wash-20",
+                "path": "M 0 0 L 64 0 L 64 64 L 0 64 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "value-wash-04",
+                "path": "M 37.5 43 L 25.5 43 L 21 40.5 L 19 36.5 L 19 29.5 L 20 28.5 L 20 24.5 L 23.5 21 L 25.5 20 L 37.5 20 L 43 24.5 L 44 36.5 L 41.5 41 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "value-wash-08",
+                "path": "M 40.5 46 L 22.5 46 L 18 42.5 L 15 35.5 L 15 30.5 L 17 22.5 L 20.5 18 L 22.5 17 L 40.5 17 L 45 20.5 L 48 30.5 L 48 35.5 L 45 42.5 Z M 38 42.5 L 40.5 42 L 44 36.5 L 43 24.5 L 37.5 20 L 25.5 20 L 23.5 21 L 20 24.5 L 20 28.5 L 19 29.5 L 19 36.5 L 21 40.5 L 25.5 43 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "value-wash-12",
+                "path": "M 43.5 49 L 19.5 49 L 15 45.5 L 11 35.5 L 11 30.5 L 13 27.5 L 14 19.5 L 17.5 15 L 19.5 14 L 43.5 14 L 48 17.5 L 49 23.5 L 52 29.5 L 52 36.5 L 48 45.5 Z M 41 45.5 L 45 42.5 L 48 35.5 L 48 30.5 L 45 20.5 L 40.5 17 L 22.5 17 L 20.5 18 L 17 22.5 L 15 30.5 L 15 35.5 L 18 42.5 L 22.5 46 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "value-wash-16",
+                "path": "M 47.5 54 L 15.5 54 L 10 49.5 L 9 42.5 L 6 36.5 L 6 29.5 L 9 23.5 L 9 15.5 L 13.5 10 L 15.5 9 L 47.5 9 L 53 13.5 L 54 15.5 L 54 23.5 L 58 30.5 L 58 35.5 L 54 42.5 L 53 49.5 Z M 44 48.5 L 48 45.5 L 52 36.5 L 52 29.5 L 50 26.5 L 48 17.5 L 43.5 14 L 19.5 14 L 17.5 15 L 14 19.5 L 13 27.5 L 11 30.5 L 11 35.5 L 15 45.5 L 19.5 49 Z",
+                "stage": "base"
+              }
+            ],
+            "name": "墨色底子"
+          },
+          {
+            "id": "reference-ink-1-ink",
+            "marks": [
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-ink-15",
+                "path": "M 48.5 19 L 48 18.5 L 48 17.5 L 47 16.5 L 47.5 16 L 48.5 16 L 49 16.5 L 49 18.5 Z M 48.5 49 L 44.5 49 L 44 48.5 L 44.5 48 L 45.5 48 L 48 45.5 L 48 44.5 L 48.5 44 L 49 44.5 L 49 48.5 Z M 18.5 49 L 16.5 49 L 16 48.5 L 16 47.5 L 16.5 47 L 17.5 48 L 18.5 48 L 19 48.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-ink-14",
+                "path": "M 48.5 19 L 48 18.5 L 48 17.5 L 47 16.5 L 47.5 16 L 48.5 16 L 49 16.5 L 49 18.5 Z M 48.5 49 L 44.5 49 L 44 48.5 L 44.5 48 L 45.5 48 L 48 45.5 L 48 44.5 L 48.5 44 L 49 44.5 L 49 48.5 Z M 18.5 49 L 16.5 49 L 16 48.5 L 16 47.5 L 16.5 47 L 17.5 48 L 18.5 48 L 19 48.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-ink-11",
+                "path": "M 18.5 20 L 18 19.5 L 18 18.5 L 18.5 18 L 19.5 18 L 20 18.5 Z M 44.5 20 L 43 18.5 L 43.5 18 L 44.5 18 L 45 18.5 L 45 19.5 Z M 48.5 34 L 48 33.5 L 48 32.5 L 48.5 32 L 49 32.5 L 49 33.5 Z M 19.5 45 L 18.5 45 L 18 44.5 L 18 43.5 L 18.5 43 L 20 44.5 Z M 44.5 45 L 43.5 45 L 43 44.5 L 44.5 43 L 45 43.5 L 45 44.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-ink-10",
+                "path": "M 18.5 20 L 18 19.5 L 18 18.5 L 18.5 18 L 19.5 18 L 20 18.5 Z M 44.5 20 L 43 18.5 L 43.5 18 L 44.5 18 L 45 18.5 L 45 19.5 Z M 48.5 34 L 48 33.5 L 48 32.5 L 48.5 32 L 49 32.5 L 49 33.5 Z M 19.5 45 L 18.5 45 L 18 44.5 L 18 43.5 L 18.5 43 L 20 44.5 Z M 44.5 45 L 43.5 45 L 43 44.5 L 44.5 43 L 45 43.5 L 45 44.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-ink-09",
+                "path": "M 18.5 20 L 18 19.5 L 18 18.5 L 18.5 18 L 19.5 18 L 20 18.5 Z M 44.5 20 L 43 18.5 L 43.5 18 L 44.5 18 L 45 18.5 L 45 19.5 Z M 48.5 34 L 48 33.5 L 48 32.5 L 48.5 32 L 49 32.5 L 49 33.5 Z M 19.5 45 L 18.5 45 L 18 44.5 L 18 43.5 L 18.5 43 L 20 44.5 Z M 44.5 45 L 43.5 45 L 43 44.5 L 44.5 43 L 45 43.5 L 45 44.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-ink-08",
+                "path": "M 18.5 20 L 18 19.5 L 18 18.5 L 18.5 18 L 19.5 18 L 20 18.5 Z M 44.5 20 L 43 18.5 L 43.5 18 L 44.5 18 L 45 18.5 L 45 19.5 Z M 48.5 34 L 48 33.5 L 48 32.5 L 48.5 32 L 49 32.5 L 49 33.5 Z M 19.5 45 L 18.5 45 L 18 44.5 L 18 43.5 L 18.5 43 L 20 44.5 Z M 44.5 45 L 43.5 45 L 43 44.5 L 44.5 43 L 45 43.5 L 45 44.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-1-ink-07",
+                "path": "M 44.5 45 L 18.5 45 L 18 44.5 L 18 34.5 L 16 33.5 L 16 32.5 L 18 31.5 L 18 18.5 L 18.5 18 L 44.5 18 L 45 18.5 L 45 31.5 L 45.5 32 L 48.5 32 L 49 32.5 L 49 33.5 L 48.5 34 L 45.5 34 L 45 34.5 L 45 44.5 Z M 38 42.5 L 38.5 42 L 40.5 42 L 42 40.5 L 42 39.5 L 43 38.5 L 43 37.5 L 44 36.5 L 44 29.5 L 43 28.5 L 43 24.5 L 39.5 21 L 38.5 21 L 37.5 20 L 25.5 20 L 24.5 21 L 23.5 21 L 20 24.5 L 20 28.5 L 19 29.5 L 19 36.5 L 20 37.5 L 20 38.5 L 21 39.5 L 21 40.5 L 22.5 42 L 24.5 42 L 25.5 43 L 37.5 43 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-1-ink-06",
+                "path": "M 44.5 45 L 18.5 45 L 18 44.5 L 18 34.5 L 16 33.5 L 16 32.5 L 18 31.5 L 18 18.5 L 18.5 18 L 44.5 18 L 45 18.5 L 45 31.5 L 45.5 32 L 48.5 32 L 49 32.5 L 49 33.5 L 48.5 34 L 45.5 34 L 45 34.5 L 45 44.5 Z M 38 42.5 L 38.5 42 L 40.5 42 L 42 40.5 L 42 39.5 L 43 38.5 L 43 37.5 L 44 36.5 L 44 29.5 L 43 28.5 L 43 24.5 L 39.5 21 L 38.5 21 L 37.5 20 L 25.5 20 L 24.5 21 L 23.5 21 L 20 24.5 L 20 28.5 L 19 29.5 L 19 36.5 L 20 37.5 L 20 38.5 L 21 39.5 L 21 40.5 L 22.5 42 L 24.5 42 L 25.5 43 L 37.5 43 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-1-ink-05",
+                "path": "M 44.5 45 L 18.5 45 L 18 44.5 L 18 34.5 L 16 33.5 L 16 32.5 L 18 31.5 L 18 18.5 L 18.5 18 L 44.5 18 L 45 18.5 L 45 31.5 L 45.5 32 L 48.5 32 L 49 32.5 L 49 33.5 L 48.5 34 L 45.5 34 L 45 34.5 L 45 44.5 Z M 38 42.5 L 38.5 42 L 40.5 42 L 42 40.5 L 42 39.5 L 43 38.5 L 43 37.5 L 44 36.5 L 44 29.5 L 43 28.5 L 43 24.5 L 39.5 21 L 38.5 21 L 37.5 20 L 25.5 20 L 24.5 21 L 23.5 21 L 20 24.5 L 20 28.5 L 19 29.5 L 19 36.5 L 20 37.5 L 20 38.5 L 21 39.5 L 21 40.5 L 22.5 42 L 24.5 42 L 25.5 43 L 37.5 43 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-1-ink-04",
+                "path": "M 44.5 45 L 18.5 45 L 18 44.5 L 18 34.5 L 16 33.5 L 16 32.5 L 18 31.5 L 18 18.5 L 18.5 18 L 44.5 18 L 45 18.5 L 45 31.5 L 45.5 32 L 48.5 32 L 49 32.5 L 49 33.5 L 48.5 34 L 45.5 34 L 45 34.5 L 45 44.5 Z M 38 42.5 L 38.5 42 L 40.5 42 L 42 40.5 L 42 39.5 L 43 38.5 L 43 37.5 L 44 36.5 L 44 29.5 L 43 28.5 L 43 24.5 L 39.5 21 L 38.5 21 L 37.5 20 L 25.5 20 L 24.5 21 L 23.5 21 L 20 24.5 L 20 28.5 L 19 29.5 L 19 36.5 L 20 37.5 L 20 38.5 L 21 39.5 L 21 40.5 L 22.5 42 L 24.5 42 L 25.5 43 L 37.5 43 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-1-ink-03",
+                "path": "M 44.5 45 L 18.5 45 L 18 44.5 L 18 34.5 L 16 33.5 L 16 32.5 L 18 31.5 L 18 18.5 L 18.5 18 L 44.5 18 L 45 18.5 L 45 31.5 L 45.5 32 L 48.5 32 L 49 32.5 L 49 33.5 L 48.5 34 L 45.5 34 L 45 34.5 L 45 44.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-1-ink-02",
+                "path": "M 44.5 45 L 18.5 45 L 18 44.5 L 18 34.5 L 16 33.5 L 16 32.5 L 18 31.5 L 18 18.5 L 18.5 18 L 44.5 18 L 45 18.5 L 45 31.5 L 45.5 32 L 48.5 32 L 49 32.5 L 49 33.5 L 48.5 34 L 45.5 34 L 45 34.5 L 45 44.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-1-ink-01",
+                "path": "M 44.5 31 L 44 30.5 L 44 19.5 L 43.5 19 L 42.5 19 L 19.5 19 L 19 19.5 L 19 30.5 L 18.5 31 L 18 30.5 L 18 18.5 L 18.5 18 L 44.5 18 L 45 18.5 L 45 30.5 Z M 48.5 34 L 16.5 34 L 16 33.5 L 16 32.5 L 16.5 32 L 48.5 32 L 49 32.5 L 49 33.5 Z M 44.5 45 L 18.5 45 L 18 44.5 L 18 35.5 L 18.5 35 L 19 35.5 L 19 43.5 L 19.5 44 L 43.5 44 L 44 43.5 L 44 35.5 L 44.5 35 L 45 35.5 L 45 44.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#1e1c23",
+                "id": "reference-ink-1-ink-00",
+                "path": "M 48.5 34 L 16.5 34 L 16 33.5 L 16 32.5 L 16.5 32 L 48.5 32 L 49 32.5 L 49 33.5 Z",
+                "stage": "base"
+              }
+            ],
+            "name": "core · 深色线纹"
+          },
+          {
+            "id": "reference-ink-1-highlights",
+            "marks": [
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-highlights-09",
+                "path": "M 40.5 18 L 22.5 18 L 22 17.5 L 22.5 17 L 40.5 17 L 41 17.5 Z M 17.5 32 L 16.5 32 L 16 31.5 L 16 28.5 L 16 26.5 L 17 25.5 L 17 22.5 L 17.5 22 L 18 22.5 L 18 31.5 Z M 47.5 32 L 45.5 32 L 45 31.5 L 45 22.5 L 45.5 22 L 46 22.5 L 46 25.5 L 47 26.5 L 47 29.5 L 48 30.5 L 48 31.5 Z M 17.5 41 L 17 40.5 L 17 39.5 L 16 38.5 L 16 34.5 L 16.5 34 L 17.5 34 L 18 34.5 L 18 40.5 Z M 45.5 41 L 45 40.5 L 45 34.5 L 45.5 34 L 47.5 34 L 48 34.5 L 48 35.5 L 47 36.5 L 47 38.5 L 46 39.5 L 46 40.5 Z M 40.5 46 L 22.5 46 L 22 45.5 L 22.5 45 L 40.5 45 L 41 45.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-highlights-10",
+                "path": "M 40.5 18 L 22.5 18 L 22 17.5 L 22.5 17 L 40.5 17 L 41 17.5 Z M 17.5 32 L 16.5 32 L 16 31.5 L 16 28.5 L 16 26.5 L 17 25.5 L 17 22.5 L 17.5 22 L 18 22.5 L 18 31.5 Z M 47.5 32 L 45.5 32 L 45 31.5 L 45 22.5 L 45.5 22 L 46 22.5 L 46 25.5 L 47 26.5 L 47 29.5 L 48 30.5 L 48 31.5 Z M 17.5 41 L 17 40.5 L 17 39.5 L 16 38.5 L 16 34.5 L 16.5 34 L 17.5 34 L 18 34.5 L 18 40.5 Z M 45.5 41 L 45 40.5 L 45 34.5 L 45.5 34 L 47.5 34 L 48 34.5 L 48 35.5 L 47 36.5 L 47 38.5 L 46 39.5 L 46 40.5 Z M 40.5 46 L 22.5 46 L 22 45.5 L 22.5 45 L 40.5 45 L 41 45.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-highlights-11",
+                "path": "M 40.5 18 L 22.5 18 L 22 17.5 L 22.5 17 L 40.5 17 L 41 17.5 Z M 17.5 32 L 16.5 32 L 16 31.5 L 16 28.5 L 16 26.5 L 17 25.5 L 17 22.5 L 17.5 22 L 18 22.5 L 18 31.5 Z M 47.5 32 L 45.5 32 L 45 31.5 L 45 22.5 L 45.5 22 L 46 22.5 L 46 25.5 L 47 26.5 L 47 29.5 L 48 30.5 L 48 31.5 Z M 17.5 41 L 17 40.5 L 17 39.5 L 16 38.5 L 16 34.5 L 16.5 34 L 17.5 34 L 18 34.5 L 18 40.5 Z M 45.5 41 L 45 40.5 L 45 34.5 L 45.5 34 L 47.5 34 L 48 34.5 L 48 35.5 L 47 36.5 L 47 38.5 L 46 39.5 L 46 40.5 Z M 40.5 46 L 22.5 46 L 22 45.5 L 22.5 45 L 40.5 45 L 41 45.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-highlights-12",
+                "path": "M 40.5 18 L 22.5 18 L 22 17.5 L 22.5 17 L 40.5 17 L 41 17.5 Z M 17.5 32 L 16.5 32 L 16 31.5 L 16 28.5 L 16 26.5 L 17 25.5 L 17 22.5 L 17.5 22 L 18 22.5 L 18 31.5 Z M 47.5 32 L 45.5 32 L 45 31.5 L 45 22.5 L 45.5 22 L 46 22.5 L 46 25.5 L 47 26.5 L 47 29.5 L 48 30.5 L 48 31.5 Z M 17.5 41 L 17 40.5 L 17 39.5 L 16 38.5 L 16 34.5 L 16.5 34 L 17.5 34 L 18 34.5 L 18 40.5 Z M 45.5 41 L 45 40.5 L 45 34.5 L 45.5 34 L 47.5 34 L 48 34.5 L 48 35.5 L 47 36.5 L 47 38.5 L 46 39.5 L 46 40.5 Z M 40.5 46 L 22.5 46 L 22 45.5 L 22.5 45 L 40.5 45 L 41 45.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-highlights-13",
+                "path": "M 48.5 32 L 45.5 32 L 45 31.5 L 45 18.5 L 44.5 18 L 42.5 18 L 18.5 18 L 18 18.5 L 18 31.5 L 17.5 32 L 16.5 32 L 16 31.5 L 16 16.5 L 16.5 16 L 46.5 16 L 48 17.5 L 48 18.5 L 49 19.5 L 49 31.5 Z M 43.5 49 L 19.5 49 L 18.5 48 L 17.5 48 L 16 46.5 L 16 34.5 L 16.5 34 L 17.5 34 L 18 34.5 L 18 44.5 L 18.5 45 L 44.5 45 L 45 44.5 L 45 34.5 L 45.5 34 L 48.5 34 L 49 34.5 L 49 43.5 L 48 44.5 L 48 45.5 L 45.5 48 L 44.5 48 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-highlights-14",
+                "path": "M 48.5 32 L 45.5 32 L 45 31.5 L 45 18.5 L 44.5 18 L 42.5 18 L 18.5 18 L 18 18.5 L 18 31.5 L 17.5 32 L 16.5 32 L 16 31.5 L 16 16.5 L 16.5 16 L 46.5 16 L 48 17.5 L 48 18.5 L 49 19.5 L 49 31.5 Z M 43.5 49 L 19.5 49 L 18.5 48 L 17.5 48 L 16 46.5 L 16 34.5 L 16.5 34 L 17.5 34 L 18 34.5 L 18 44.5 L 18.5 45 L 44.5 45 L 45 44.5 L 45 34.5 L 45.5 34 L 48.5 34 L 49 34.5 L 49 43.5 L 48 44.5 L 48 45.5 L 45.5 48 L 44.5 48 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-1-highlights-15",
+                "path": "M 43.5 18 L 19.5 18 L 19 17.5 L 19.5 17 L 43.5 17 L 44 17.5 Z M 17.5 32 L 16.5 32 L 16 31.5 L 17 30.5 L 17 19.5 L 17.5 19 L 18 19.5 L 18 31.5 Z M 48.5 32 L 45.5 32 L 45 31.5 L 45 19.5 L 45.5 19 L 46 19.5 L 46 30.5 L 46.5 31 L 48.5 31 L 49 31.5 Z M 17.5 44 L 17 43.5 L 17 35.5 L 16 34.5 L 16.5 34 L 17.5 34 L 18 34.5 L 18 43.5 Z M 45.5 44 L 45 43.5 L 45 34.5 L 45.5 34 L 48.5 34 L 49 34.5 L 48.5 35 L 46.5 35 L 46 35.5 L 46 43.5 Z M 43.5 46 L 19.5 46 L 19 45.5 L 19.5 45 L 43.5 45 L 44 45.5 Z",
+                "stage": "base"
+              }
+            ],
+            "name": "core · 浅色纹理"
+          },
+          {
+            "id": "reference-ink-2-ink",
+            "marks": [
+              {
+                "color": "#f0e8dc",
+                "id": "reference-ink-2-ink-19",
+                "path": "M 10.5 13 L 10 12.5 L 10 10.5 L 10.5 10 L 12.5 10 L 13 10.5 Z M 52.5 13 L 50 10.5 L 50.5 10 L 52.5 10 L 53 10.5 L 53 12.5 Z M 58.5 34 L 58 33.5 L 58 32.5 L 58.5 32 L 59 32.5 L 59 33.5 Z M 12.5 53 L 10.5 53 L 10 52.5 L 10 50.5 L 10.5 50 L 13 52.5 Z M 52.5 53 L 50.5 53 L 50 52.5 L 52.5 50 L 53 50.5 L 53 52.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#f0e8dc",
+                "id": "reference-ink-2-ink-18",
+                "path": "M 10.5 13 L 10 12.5 L 10 10.5 L 10.5 10 L 12.5 10 L 13 10.5 Z M 52.5 13 L 50 10.5 L 50.5 10 L 52.5 10 L 53 10.5 L 53 12.5 Z M 58.5 34 L 58 33.5 L 58 32.5 L 58.5 32 L 59 32.5 L 59 33.5 Z M 12.5 53 L 10.5 53 L 10 52.5 L 10 50.5 L 10.5 50 L 13 52.5 Z M 52.5 53 L 50.5 53 L 50 52.5 L 52.5 50 L 53 50.5 L 53 52.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-ink-17",
+                "path": "M 10.5 13 L 10 12.5 L 10 10.5 L 10.5 10 L 12.5 10 L 13 10.5 Z M 52.5 13 L 50 10.5 L 50.5 10 L 52.5 10 L 53 10.5 L 53 12.5 Z M 58.5 34 L 58 33.5 L 58 32.5 L 58.5 32 L 59 32.5 L 59 33.5 Z M 12.5 53 L 10.5 53 L 10 52.5 L 10 50.5 L 10.5 50 L 13 52.5 Z M 52.5 53 L 50.5 53 L 50 52.5 L 52.5 50 L 53 50.5 L 53 52.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-ink-16",
+                "path": "M 10.5 13 L 10 12.5 L 10 10.5 L 10.5 10 L 12.5 10 L 13 10.5 Z M 52.5 13 L 50 10.5 L 50.5 10 L 52.5 10 L 53 10.5 L 53 12.5 Z M 58.5 34 L 58 33.5 L 58 32.5 L 58.5 32 L 59 32.5 L 59 33.5 Z M 12.5 53 L 10.5 53 L 10 52.5 L 10 50.5 L 10.5 50 L 13 52.5 Z M 52.5 53 L 50.5 53 L 50 52.5 L 52.5 50 L 53 50.5 L 53 52.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-ink-15",
+                "path": "M 52.5 53 L 10.5 53 L 10 52.5 L 10 34.5 L 9.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 9.5 32 L 10 31.5 L 10 10.5 L 10.5 10 L 52.5 10 L 53 10.5 L 53 31.5 L 53.5 32 L 58.5 32 L 59 32.5 L 59 33.5 L 58.5 34 L 53.5 34 L 53 34.5 L 53 52.5 Z M 49 48.5 L 49 41.5 L 50 40.5 L 50 39.5 L 51 38.5 L 51 37.5 L 52 36.5 L 52 29.5 L 51 28.5 L 51 27.5 L 50 26.5 L 50 24.5 L 49 23.5 L 49 16.5 L 48.5 16 L 46.5 16 L 45.5 15 L 44.5 15 L 43.5 14 L 19.5 14 L 18.5 15 L 17.5 15 L 15 17.5 L 15 18.5 L 14 19.5 L 14 23.5 L 13 24.5 L 13 27.5 L 12 28.5 L 12 29.5 L 11 30.5 L 11 35.5 L 12 36.5 L 12 37.5 L 13 38.5 L 13 40.5 L 14 41.5 L 14 43.5 L 15 44.5 L 15 45.5 L 16 46.5 L 16 48.5 L 16.5 49 L 48.5 49 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-ink-14",
+                "path": "M 52.5 31 L 52 30.5 L 52 29.5 L 51 28.5 L 51 27.5 L 50 26.5 L 50 24.5 L 49 23.5 L 49 16.5 L 48.5 16 L 46.5 16 L 45.5 15 L 44.5 15 L 43.5 14 L 20.5 14 L 19.5 14 L 18.5 15 L 17.5 15 L 15 17.5 L 15 18.5 L 14 19.5 L 14 23.5 L 13 24.5 L 13 27.5 L 12 28.5 L 12 29.5 L 10.5 31 L 10 30.5 L 10 10.5 L 10.5 10 L 52.5 10 L 53 10.5 L 53 30.5 Z M 10.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 10.5 32 L 11 32.5 L 11 33.5 Z M 58.5 34 L 52.5 34 L 52 33.5 L 52 32.5 L 52.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z M 52.5 53 L 10.5 53 L 10 52.5 L 10 35.5 L 10.5 35 L 11.5 36 L 12 36.5 L 12 37.5 L 13 38.5 L 13 40.5 L 14 41.5 L 14 43.5 L 15 44.5 L 15 45.5 L 16 46.5 L 16 48.5 L 16.5 49 L 48.5 49 L 49 48.5 L 49 41.5 L 50 40.5 L 50 39.5 L 51 38.5 L 51 37.5 L 52 36.5 L 52 35.5 L 52.5 35 L 53 35.5 L 53 52.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-ink-13",
+                "path": "M 10.5 11 L 10 10.5 L 10.5 10 L 11 10.5 Z M 52.5 11 L 52 10.5 L 52.5 10 L 53 10.5 Z M 10.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 10.5 32 L 11 32.5 L 11 33.5 Z M 58.5 34 L 52.5 34 L 52 33.5 L 52 32.5 L 52.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z M 10.5 53 L 10 52.5 L 10.5 52 L 11 52.5 Z M 52.5 53 L 52 52.5 L 52.5 52 L 53 52.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-ink-12",
+                "path": "M 10.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 10.5 32 L 11 32.5 L 11 33.5 Z M 58.5 34 L 52.5 34 L 52 33.5 L 52 32.5 L 52.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-ink-11",
+                "path": "M 14.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 14.5 32 L 15 32.5 L 15 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-ink-10",
+                "path": "M 14.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 14.5 32 L 15 32.5 L 15 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-ink-09",
+                "path": "M 14.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 14.5 32 L 15 32.5 L 15 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-ink-08",
+                "path": "M 14.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 14.5 32 L 15 32.5 L 15 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-2-ink-07",
+                "path": "M 15.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 15.5 32 L 16 32.5 L 16 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-2-ink-06",
+                "path": "M 15.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 15.5 32 L 16 32.5 L 16 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-2-ink-05",
+                "path": "M 15.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 15.5 32 L 16 32.5 L 16 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-2-ink-04",
+                "path": "M 15.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 15.5 32 L 16 32.5 L 16 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-2-ink-03",
+                "path": "M 15.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 15.5 32 L 16 32.5 L 16 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-2-ink-02",
+                "path": "M 15.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 15.5 32 L 16 32.5 L 16 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#372d30",
+                "id": "reference-ink-2-ink-01",
+                "path": "M 15.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 15.5 32 L 16 32.5 L 16 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#1e1c23",
+                "id": "reference-ink-2-ink-00",
+                "path": "M 15.5 34 L 6.5 34 L 6 33.5 L 6 32.5 L 6.5 32 L 15.5 32 L 16 32.5 L 16 33.5 Z M 58.5 34 L 49.5 34 L 49 33.5 L 49 32.5 L 49.5 32 L 58.5 32 L 59 32.5 L 59 33.5 Z",
+                "stage": "base"
+              }
+            ],
+            "name": "余区 · 深色线纹"
+          },
+          {
+            "id": "reference-ink-2-highlights",
+            "marks": [
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-highlights-09",
+                "path": "M 15.5 32 L 15 31.5 L 15 30.5 L 15.5 30 L 16 30.5 L 16 31.5 Z M 15.5 36 L 15 35.5 L 15 34.5 L 15.5 34 L 16 34.5 L 16 35.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-highlights-10",
+                "path": "M 15.5 32 L 15 31.5 L 15 30.5 L 15.5 30 L 16 30.5 L 16 31.5 Z M 15.5 36 L 15 35.5 L 15 34.5 L 15.5 34 L 16 34.5 L 16 35.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-highlights-11",
+                "path": "M 15.5 32 L 15 31.5 L 15 30.5 L 15.5 30 L 16 30.5 L 16 31.5 Z M 15.5 36 L 15 35.5 L 15 34.5 L 15.5 34 L 16 34.5 L 16 35.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-highlights-12",
+                "path": "M 15.5 32 L 15 31.5 L 15 30.5 L 15.5 30 L 16 30.5 L 16 31.5 Z M 15.5 36 L 15 35.5 L 15 34.5 L 15.5 34 L 16 34.5 L 16 35.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-highlights-13",
+                "path": "M 45.5 16 L 17.5 16 L 17 15.5 L 17.5 15 L 18.5 15 L 19.5 14 L 43.5 14 L 44.5 15 L 45.5 15 L 46 15.5 Z M 15.5 32 L 11.5 32 L 11 31.5 L 11 30.5 L 12 29.5 L 12 28.5 L 13 27.5 L 13 24.5 L 14 23.5 L 14 19.5 L 15 18.5 L 15 17.5 L 15.5 17 L 16 17.5 L 16 31.5 Z M 51.5 32 L 49.5 32 L 49 31.5 L 49 24.5 L 49.5 24 L 50 24.5 L 50 26.5 L 51 27.5 L 51 28.5 L 52 29.5 L 52 31.5 Z M 15.5 46 L 15 45.5 L 15 44.5 L 14 43.5 L 14 41.5 L 13 40.5 L 13 38.5 L 12 37.5 L 12 36.5 L 11 35.5 L 11 34.5 L 11.5 34 L 15.5 34 L 16 34.5 L 16 45.5 Z M 49.5 41 L 49 40.5 L 49 34.5 L 49.5 34 L 51.5 34 L 52 34.5 L 52 36.5 L 51 37.5 L 51 38.5 L 50 39.5 L 50 40.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-highlights-14",
+                "path": "M 45.5 16 L 17.5 16 L 17 15.5 L 17.5 15 L 18.5 15 L 19.5 14 L 43.5 14 L 44.5 15 L 45.5 15 L 46 15.5 Z M 15.5 32 L 11.5 32 L 11 31.5 L 11 30.5 L 12 29.5 L 12 28.5 L 13 27.5 L 13 24.5 L 14 23.5 L 14 19.5 L 15 18.5 L 15 17.5 L 15.5 17 L 16 17.5 L 16 31.5 Z M 51.5 32 L 49.5 32 L 49 31.5 L 49 24.5 L 49.5 24 L 50 24.5 L 50 26.5 L 51 27.5 L 51 28.5 L 52 29.5 L 52 31.5 Z M 15.5 46 L 15 45.5 L 15 44.5 L 14 43.5 L 14 41.5 L 13 40.5 L 13 38.5 L 12 37.5 L 12 36.5 L 11 35.5 L 11 34.5 L 11.5 34 L 15.5 34 L 16 34.5 L 16 45.5 Z M 49.5 41 L 49 40.5 L 49 34.5 L 49.5 34 L 51.5 34 L 52 34.5 L 52 36.5 L 51 37.5 L 51 38.5 L 50 39.5 L 50 40.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-highlights-15",
+                "path": "M 15.5 32 L 11.5 32 L 11 31.5 L 11.5 31 L 15.5 31 L 16 31.5 Z M 51.5 32 L 49.5 32 L 49 31.5 L 49.5 31 L 51.5 31 L 52 31.5 Z M 15.5 35 L 11.5 35 L 11 34.5 L 11.5 34 L 15.5 34 L 16 34.5 Z M 51.5 35 L 49.5 35 L 49 34.5 L 49.5 34 L 51.5 34 L 52 34.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#b4aaa0",
+                "id": "reference-ink-2-highlights-17",
+                "path": "M 47.5 10 L 15.5 10 L 15 9.5 L 15.5 9 L 47.5 9 L 48 9.5 Z M 9.5 32 L 6.5 32 L 6 31.5 L 6 29.5 L 7 28.5 L 7 27.5 L 8 26.5 L 8 24.5 L 9 23.5 L 9 15.5 L 9.5 15 L 10 15.5 L 10 31.5 Z M 57.5 32 L 53.5 32 L 53 31.5 L 53 15.5 L 53.5 15 L 54 15.5 L 54 23.5 L 55 24.5 L 55 25.5 L 56 26.5 L 56 27.5 L 57 28.5 L 57 29.5 L 58 30.5 L 58 31.5 Z M 9.5 48 L 9 47.5 L 9 42.5 L 8 41.5 L 8 39.5 L 7 38.5 L 7 37.5 L 6 36.5 L 6 34.5 L 6.5 34 L 9.5 34 L 10 34.5 L 10 47.5 Z M 53.5 48 L 53 47.5 L 53 34.5 L 53.5 34 L 57.5 34 L 58 34.5 L 58 35.5 L 57 36.5 L 57 37.5 L 56 38.5 L 56 39.5 L 55 40.5 L 55 41.5 L 54 42.5 L 54 47.5 Z M 47.5 54 L 15.5 54 L 15 53.5 L 15.5 53 L 47.5 53 L 48 53.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#f0e8dc",
+                "id": "reference-ink-2-highlights-18",
+                "path": "M 47.5 10 L 15.5 10 L 15 9.5 L 15.5 9 L 47.5 9 L 48 9.5 Z M 9.5 32 L 6.5 32 L 6 31.5 L 6 29.5 L 7 28.5 L 7 27.5 L 8 26.5 L 8 24.5 L 9 23.5 L 9 15.5 L 9.5 15 L 10 15.5 L 10 31.5 Z M 57.5 32 L 53.5 32 L 53 31.5 L 53 15.5 L 53.5 15 L 54 15.5 L 54 23.5 L 55 24.5 L 55 25.5 L 56 26.5 L 56 27.5 L 57 28.5 L 57 29.5 L 58 30.5 L 58 31.5 Z M 9.5 48 L 9 47.5 L 9 42.5 L 8 41.5 L 8 39.5 L 7 38.5 L 7 37.5 L 6 36.5 L 6 34.5 L 6.5 34 L 9.5 34 L 10 34.5 L 10 47.5 Z M 53.5 48 L 53 47.5 L 53 34.5 L 53.5 34 L 57.5 34 L 58 34.5 L 58 35.5 L 57 36.5 L 57 37.5 L 56 38.5 L 56 39.5 L 55 40.5 L 55 41.5 L 54 42.5 L 54 47.5 Z M 47.5 54 L 15.5 54 L 15 53.5 L 15.5 53 L 47.5 53 L 48 53.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#f0e8dc",
+                "id": "reference-ink-2-highlights-19",
+                "path": "M 47.5 10 L 15.5 10 L 15 9.5 L 15.5 9 L 47.5 9 L 48 9.5 Z M 9.5 32 L 6.5 32 L 6 31.5 L 6 29.5 L 7 28.5 L 7 27.5 L 8 26.5 L 8 24.5 L 9 23.5 L 9 15.5 L 9.5 15 L 10 15.5 L 10 31.5 Z M 57.5 32 L 53.5 32 L 53 31.5 L 53 15.5 L 53.5 15 L 54 15.5 L 54 23.5 L 55 24.5 L 55 25.5 L 56 26.5 L 56 27.5 L 57 28.5 L 57 29.5 L 58 30.5 L 58 31.5 Z M 9.5 48 L 9 47.5 L 9 42.5 L 8 41.5 L 8 39.5 L 7 38.5 L 7 37.5 L 6 36.5 L 6 34.5 L 6.5 34 L 9.5 34 L 10 34.5 L 10 47.5 Z M 53.5 48 L 53 47.5 L 53 34.5 L 53.5 34 L 57.5 34 L 58 34.5 L 58 35.5 L 57 36.5 L 57 37.5 L 56 38.5 L 56 39.5 L 55 40.5 L 55 41.5 L 54 42.5 L 54 47.5 Z M 47.5 54 L 15.5 54 L 15 53.5 L 15.5 53 L 47.5 53 L 48 53.5 Z",
+                "stage": "base"
+              },
+              {
+                "color": "#f0e8dc",
+                "id": "reference-ink-2-highlights-20",
+                "path": "M 47.5 10 L 15.5 10 L 15 9.5 L 15.5 9 L 47.5 9 L 48 9.5 Z M 9.5 32 L 6.5 32 L 6 31.5 L 6 29.5 L 7 28.5 L 7 27.5 L 8 26.5 L 8 24.5 L 9 23.5 L 9 15.5 L 9.5 15 L 10 15.5 L 10 31.5 Z M 57.5 32 L 53.5 32 L 53 31.5 L 53 15.5 L 53.5 15 L 54 15.5 L 54 23.5 L 55 24.5 L 55 25.5 L 56 26.5 L 56 27.5 L 57 28.5 L 57 29.5 L 58 30.5 L 58 31.5 Z M 9.5 48 L 9 47.5 L 9 42.5 L 8 41.5 L 8 39.5 L 7 38.5 L 7 37.5 L 6 36.5 L 6 34.5 L 6.5 34 L 9.5 34 L 10 34.5 L 10 47.5 Z M 53.5 48 L 53 47.5 L 53 34.5 L 53.5 34 L 57.5 34 L 58 34.5 L 58 35.5 L 57 36.5 L 57 37.5 L 56 38.5 L 56 39.5 L 55 40.5 L 55 41.5 L 54 42.5 L 54 47.5 Z M 47.5 54 L 15.5 54 L 15 53.5 L 15.5 53 L 47.5 53 L 48 53.5 Z",
+                "stage": "base"
+              }
+            ],
+            "name": "余区 · 浅色纹理"
+          }
+        ],
+        "shapes": {}
+      }
+    },
+    "reference_registration": {
+      "aligned_pixel_4_6": [
+        177,
+        25,
+        53,
+        255
+      ],
+      "aligned_sample_scale": 1,
+      "aligned_to": {
+        "path": "reg_canvas_16x12.png",
+        "sha256": "2d7bad51a5116b8baa8b654fce0080b44b71289bc75a95717dd905d6e8a2816c",
+        "size_px": [
+          16,
+          12
+        ]
+      },
+      "canvas_box_xyxy": [
+        0,
+        0,
+        16,
+        12
+      ],
+      "canvas_center_to_source_center": [
+        [
+          0.9999999999999999,
+          8.941393486914012e-18,
+          8.000000000000002
+        ],
+        [
+          -8.941393486914012e-18,
+          0.9999999999999999,
+          4.000000000000002
+        ]
+      ],
+      "fitted_landmark_rms_canvas_px": 2.051160198809135e-15,
+      "landmark_footprint": {
+        "area_canvas_px2": 35.0,
+        "canvas_area_fraction": 0.18229166666666666,
+        "hull_canvas_xy": [
+          [
+            2,
+            2
+          ],
+          [
+            12,
+            2
+          ],
+          [
+            2,
+            9
+          ]
+        ]
+      },
+      "landmarks": {
+        "post": {
+          "canvas_xy": [
+            2,
+            2
+          ],
+          "error_canvas_px": 2.5121479338940407e-15,
+          "predicted_source_xy": [
+            10.000000000000002,
+            6.000000000000002
+          ],
+          "source_xy": [
+            10,
+            6
+          ]
+        },
+        "rail": {
+          "canvas_xy": [
+            2,
+            9
+          ],
+          "error_canvas_px": 1.776356839400251e-15,
+          "predicted_source_xy": [
+            10.000000000000002,
+            13.0
+          ],
+          "source_xy": [
+            10,
+            13
+          ]
+        },
+        "rope": {
+          "canvas_xy": [
+            12,
+            2
+          ],
+          "error_canvas_px": 1.776356839400251e-15,
+          "predicted_source_xy": [
+            20.0,
+            6.000000000000002
+          ],
+          "source_xy": [
+            20,
+            6
+          ]
+        }
+      },
+      "native_box_xyxy": [
+        8,
+        4,
+        24,
+        16
+      ],
+      "source_pixels_per_canvas_pixel": 0.9999999999999999
+    },
+    "reference_style": {
+      "regions": {
+        "all": {
+          "baseline": {
+            "dark_detail_coverage": 0.0662,
+            "fine_contrast_mean": 10.057,
+            "median_rgb": [
+              224,
+              200,
+              199
+            ],
+            "mid_contrast_mean": 28.0,
+            "value_p10_p50_p90": [
+              125,
+              178,
+              205
+            ]
+          },
+          "box_xyxy": [
+            6,
+            6,
+            58,
+            58
+          ],
+          "coarse_value_differences": {
+            "baseline": {
+              "centered_rms_delta": 0.527,
+              "mean_absolute_delta": 0.395,
+              "mean_signed_delta": 0.395
+            },
+            "draft": {
+              "centered_rms_delta": 1.357,
+              "mean_absolute_delta": 1.134,
+              "mean_signed_delta": 0.376
+            }
+          },
+          "draft": {
+            "dark_detail_coverage": 0.0662,
+            "fine_contrast_mean": 10.017,
+            "median_rgb": [
+              224,
+              200,
+              199
+            ],
+            "mid_contrast_mean": 27.43,
+            "value_p10_p50_p90": [
+              125,
+              177,
+              206
+            ]
+          },
+          "reference": {
+            "dark_detail_coverage": 0.0662,
+            "fine_contrast_mean": 10.144,
+            "median_rgb": [
+              224,
+              200,
+              199
+            ],
+            "mid_contrast_mean": 28.288,
+            "value_p10_p50_p90": [
+              125,
+              177,
+              205
+            ]
+          }
+        },
+        "swatch": {
+          "baseline": {
+            "dark_detail_coverage": 0.1637,
+            "fine_contrast_mean": 5.032,
+            "median_rgb": [
+              160,
+              160,
+              200
+            ],
+            "mid_contrast_mean": 14.307,
+            "value_p10_p50_p90": [
+              167,
+              179,
+              189
+            ]
+          },
+          "box_xyxy": [
+            36,
+            12,
+            55,
+            30
+          ],
+          "coarse_value_differences": {
+            "baseline": {
+              "centered_rms_delta": 0.403,
+              "mean_absolute_delta": 1.102,
+              "mean_signed_delta": 1.102
+            },
+            "draft": {
+              "centered_rms_delta": 0.576,
+              "mean_absolute_delta": 0.538,
+              "mean_signed_delta": -0.503
+            }
+          },
+          "draft": {
+            "dark_detail_coverage": 0.1637,
+            "fine_contrast_mean": 4.801,
+            "median_rgb": [
+              180,
+              155,
+              190
+            ],
+            "mid_contrast_mean": 15.292,
+            "value_p10_p50_p90": [
+              165,
+              175,
+              183
+            ]
+          },
+          "reference": {
+            "dark_detail_coverage": 0.1637,
+            "fine_contrast_mean": 5.716,
+            "median_rgb": [
+              140,
+              160,
+              200
+            ],
+            "mid_contrast_mean": 15.675,
+            "value_p10_p50_p90": [
+              164,
+              176,
+              187
+            ]
+          }
+        }
+      },
+      "settings": {
+        "broad_blur_px": 4,
+        "coarse_blur_px": 12,
+        "dark_detail_threshold_luminance": 6,
+        "fine_blur_px": 1
+      }
+    },
+    "suggest_paint_color": {
+      "identify_missing_mark": {
+        "candidates": [
+          {
+            "can_recolor": true,
+            "id": "center",
+            "missing_sample_hits": 2
+          }
+        ],
+        "status": null
+      },
+      "sampling_grid": [
+        [
+          [
+            403,
+            711
+          ],
+          0
+        ],
+        [
+          [
+            404,
+            711
+          ],
+          1
+        ],
+        [
+          [
+            405,
+            711
+          ],
+          0
+        ],
+        [
+          [
+            406,
+            711
+          ],
+          1
+        ],
+        [
+          [
+            407,
+            711
+          ],
+          0
+        ],
+        [
+          [
+            408,
+            711
+          ],
+          1
+        ],
+        [
+          [
+            409,
+            711
+          ],
+          0
+        ],
+        [
+          [
+            410,
+            711
+          ],
+          1
+        ],
+        [
+          [
+            411,
+            711
+          ],
+          0
+        ],
+        [
+          [
+            403,
+            712
+          ],
+          1
+        ],
+        [
+          [
+            404,
+            712
+          ],
+          0
+        ],
+        [
+          [
+            405,
+            712
+          ],
+          1
+        ],
+        [
+          [
+            406,
+            712
+          ],
+          0
+        ],
+        [
+          [
+            407,
+            712
+          ],
+          1
+        ],
+        [
+          [
+            408,
+            712
+          ],
+          0
+        ],
+        [
+          [
+            409,
+            712
+          ],
+          1
+        ],
+        [
+          [
+            410,
+            712
+          ],
+          0
+        ],
+        [
+          [
+            411,
+            712
+          ],
+          1
+        ],
+        [
+          [
+            403,
+            713
+          ],
+          0
+        ],
+        [
+          [
+            404,
+            713
+          ],
+          1
+        ],
+        [
+          [
+            405,
+            713
+          ],
+          0
+        ],
+        [
+          [
+            406,
+            713
+          ],
+          1
+        ],
+        [
+          [
+            407,
+            713
+          ],
+          0
+        ],
+        [
+          [
+            408,
+            713
+          ],
+          1
+        ],
+        [
+          [
+            409,
+            713
+          ],
+          0
+        ],
+        [
+          [
+            410,
+            713
+          ],
+          1
+        ],
+        [
+          [
+            411,
+            713
+          ],
+          0
+        ],
+        [
+          [
+            403,
+            714
+          ],
+          1
+        ],
+        [
+          [
+            404,
+            714
+          ],
+          0
+        ],
+        [
+          [
+            405,
+            714
+          ],
+          1
+        ],
+        [
+          [
+            406,
+            714
+          ],
+          0
+        ],
+        [
+          [
+            407,
+            714
+          ],
+          1
+        ],
+        [
+          [
+            408,
+            714
+          ],
+          0
+        ],
+        [
+          [
+            409,
+            714
+          ],
+          1
+        ],
+        [
+          [
+            410,
+            714
+          ],
+          0
+        ],
+        [
+          [
+            411,
+            714
+          ],
+          1
+        ],
+        [
+          [
+            403,
+            715
+          ],
+          0
+        ],
+        [
+          [
+            404,
+            715
+          ],
+          1
+        ],
+        [
+          [
+            405,
+            715
+          ],
+          0
+        ],
+        [
+          [
+            406,
+            715
+          ],
+          1
+        ],
+        [
+          [
+            407,
+            715
+          ],
+          0
+        ],
+        [
+          [
+            408,
+            715
+          ],
+          1
+        ],
+        [
+          [
+            409,
+            715
+          ],
+          0
+        ],
+        [
+          [
+            410,
+            715
+          ],
+          1
+        ],
+        [
+          [
+            411,
+            715
+          ],
+          0
+        ],
+        [
+          [
+            403,
+            716
+          ],
+          1
+        ],
+        [
+          [
+            404,
+            716
+          ],
+          0
+        ],
+        [
+          [
+            405,
+            716
+          ],
+          1
+        ],
+        [
+          [
+            406,
+            716
+          ],
+          0
+        ],
+        [
+          [
+            407,
+            716
+          ],
+          1
+        ],
+        [
+          [
+            408,
+            716
+          ],
+          0
+        ],
+        [
+          [
+            409,
+            716
+          ],
+          1
+        ],
+        [
+          [
+            410,
+            716
+          ],
+          0
+        ],
+        [
+          [
+            411,
+            716
+          ],
+          1
+        ],
+        [
+          [
+            403,
+            717
+          ],
+          0
+        ],
+        [
+          [
+            404,
+            717
+          ],
+          1
+        ],
+        [
+          [
+            405,
+            717
+          ],
+          0
+        ],
+        [
+          [
+            406,
+            717
+          ],
+          1
+        ],
+        [
+          [
+            407,
+            717
+          ],
+          0
+        ],
+        [
+          [
+            408,
+            717
+          ],
+          1
+        ],
+        [
+          [
+            409,
+            717
+          ],
+          0
+        ],
+        [
+          [
+            410,
+            717
+          ],
+          1
+        ],
+        [
+          [
+            411,
+            717
+          ],
+          0
+        ],
+        [
+          [
+            403,
+            718
+          ],
+          1
+        ],
+        [
+          [
+            404,
+            718
+          ],
+          0
+        ],
+        [
+          [
+            405,
+            718
+          ],
+          1
+        ],
+        [
+          [
+            406,
+            718
+          ],
+          0
+        ],
+        [
+          [
+            407,
+            718
+          ],
+          1
+        ],
+        [
+          [
+            408,
+            718
+          ],
+          0
+        ],
+        [
+          [
+            409,
+            718
+          ],
+          1
+        ],
+        [
+          [
+            410,
+            718
+          ],
+          0
+        ],
+        [
+          [
+            411,
+            718
+          ],
+          1
+        ],
+        [
+          [
+            403,
+            719
+          ],
+          0
+        ],
+        [
+          [
+            404,
+            719
+          ],
+          1
+        ],
+        [
+          [
+            405,
+            719
+          ],
+          0
+        ],
+        [
+          [
+            406,
+            719
+          ],
+          1
+        ],
+        [
+          [
+            407,
+            719
+          ],
+          0
+        ],
+        [
+          [
+            408,
+            719
+          ],
+          1
+        ],
+        [
+          [
+            409,
+            719
+          ],
+          0
+        ],
+        [
+          [
+            410,
+            719
+          ],
+          1
+        ],
+        [
+          [
+            411,
+            719
+          ],
+          0
+        ],
+        [
+          [
+            403,
+            720
+          ],
+          1
+        ],
+        [
+          [
+            404,
+            720
+          ],
+          0
+        ],
+        [
+          [
+            405,
+            720
+          ],
+          1
+        ],
+        [
+          [
+            406,
+            720
+          ],
+          0
+        ],
+        [
+          [
+            407,
+            720
+          ],
+          1
+        ],
+        [
+          [
+            408,
+            720
+          ],
+          0
+        ],
+        [
+          [
+            409,
+            720
+          ],
+          1
+        ],
+        [
+          [
+            410,
+            720
+          ],
+          0
+        ],
+        [
+          [
+            411,
+            720
+          ],
+          1
+        ]
+      ],
+      "swatch_improves_better": true,
+      "swatch_improves_worse": false
+    },
+    "wardrobe_review": {
+      "canvas_px": [
+        16,
+        16
+      ],
+      "composite": {
+        "bounds_xyxy": [
+          2,
+          6,
+          13,
+          13
+        ],
+        "changed_pixels": 77
+      },
+      "garments": {
+        "base_layers": [
+          "dress"
+        ],
+        "bounds_xyxy": [
+          2,
+          6,
+          13,
+          13
+        ],
+        "candidate_layers": [
+          "dress"
+        ],
+        "changed_pixels": 77,
+        "shared_layer_ids": [
+          "dress"
+        ],
+        "silhouette": {
+          "base_only_pixels": 0,
+          "candidate_only_pixels": 14,
+          "iou": 0.8181818181818182,
+          "overlap_pixels": 63,
+          "threshold": 128,
+          "union_pixels": 77
+        }
+      },
+      "protected_layers": {
+        "face": {
+          "bounds_xyxy": null,
+          "changed_pixels": 0
+        }
+      }
+    }
+  },
+  "input": {
+    "ink_guides": {
+      "detail_contrast_boost": 0.18,
+      "regions": [
+        {
+          "name": "core",
+          "polygon_xy": [
+            [
+              16,
+              16
+            ],
+            [
+              48,
+              16
+            ],
+            [
+              48,
+              48
+            ],
+            [
+              16,
+              48
+            ]
+          ]
+        }
+      ],
+      "title": "InkSample"
+    },
+    "likeness_regions": {
+      "stroke": [
+        18,
+        10,
+        42,
+        54
+      ],
+      "swatch": [
+        36,
+        12,
+        55,
+        30
+      ]
+    },
+    "line_probe_path_guide": [
+      [
+        14,
+        30
+      ],
+      [
+        38,
+        30
+      ],
+      [
+        66,
+        20
+      ],
+      [
+        88,
+        20
+      ]
+    ],
+    "line_probe_segments": {
+      "bar": [
+        [
+          16,
+          35
+        ],
+        [
+          80,
+          35
+        ]
+      ],
+      "empty": [
+        [
+          16,
+          12
+        ],
+        [
+          80,
+          12
+        ]
+      ]
+    },
+    "motion_links": {
+      "lock": {
+        "driver": [
+          26,
+          28,
+          36,
+          38
+        ],
+        "follower": [
+          27,
+          60,
+          37,
+          70
+        ],
+        "search_px": 12
+      }
+    },
+    "motion_regions": {
+      "shoulder": [
+        25,
+        25,
+        65,
+        82
+      ]
+    },
+    "registration_anchors": {
+      "post": {
+        "canvas_xy": [
+          2,
+          2
+        ],
+        "source_xy": [
+          10,
+          6
+        ]
+      },
+      "rail": {
+        "canvas_xy": [
+          2,
+          9
+        ],
+        "source_xy": [
+          10,
+          13
+        ]
+      },
+      "rope": {
+        "canvas_xy": [
+          12,
+          2
+        ],
+        "source_xy": [
+          20,
+          6
+        ]
+      }
+    },
+    "style_regions": {
+      "all": [
+        6,
+        6,
+        58,
+        58
+      ],
+      "swatch": [
+        36,
+        12,
+        55,
+        30
+      ]
+    }
+  }
+}

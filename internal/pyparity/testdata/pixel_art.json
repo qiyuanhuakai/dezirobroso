@@ -1,0 +1,449 @@
+{
+  "expected": {
+    "edit_changed": [
+      [
+        1,
+        0
+      ],
+      [
+        3,
+        0
+      ]
+    ],
+    "edit_grid": {
+      "format": "dezirobroso-pixel-grid-v1",
+      "layers": [
+        {
+          "name": "Ink",
+          "rows": [
+            "C.CC",
+            ".AB.",
+            "..BB"
+          ]
+        },
+        {
+          "name": "Accent",
+          "rows": [
+            "....",
+            "...C",
+            "...."
+          ]
+        }
+      ],
+      "palette": {
+        "A": "#0000ff",
+        "B": "#00aa44",
+        "C": "#ff0000"
+      },
+      "title": "Sprite"
+    },
+    "edit_request": {
+      "allowed_write_ids": [
+        "pixel-1-0-0",
+        "pixel-1-2-0",
+        "pixel-layer-1"
+      ],
+      "base_revision": 3,
+      "ops": [
+        {
+          "op": "set_path",
+          "part_id": "pixel-1-0-0",
+          "path": {
+            "target": "paint",
+            "value": "M 0 0 L 4 0 L 4 4 L 0 4 Z"
+          }
+        },
+        {
+          "marks": [
+            {
+              "color": "#ff0000",
+              "id": "pixel-1-2-0",
+              "path": "M 8 0 L 16 0 L 16 4 L 8 4 Z",
+              "stage": "base"
+            }
+          ],
+          "op": "add_marks",
+          "part_id": "pixel-layer-1"
+        }
+      ],
+      "pixel_guard": {
+        "allowed_rect_xywh": [
+          4,
+          0,
+          12,
+          4
+        ],
+        "base_revision_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "render_profile": "p0b-vector-v1+srgb-src-over-v1"
+      },
+      "project_id": "sample-grid",
+      "protocol_version": "0.1",
+      "request_id": "pixel-edit-<uuid>"
+    },
+    "ora_grid": {
+      "format": "dezirobroso-pixel-grid-v1",
+      "layers": [
+        {
+          "name": "Bottom",
+          "rows": [
+            "BB..",
+            "....",
+            "...."
+          ]
+        },
+        {
+          "name": "Top",
+          "rows": [
+            "....",
+            ".AA.",
+            "...."
+          ]
+        }
+      ],
+      "palette": {
+        "A": "#00aa44",
+        "B": "#ff0000"
+      },
+      "title": "SampleORA"
+    },
+    "palette_document": {
+      "format": "dezirobroso-pixel-grid-v1",
+      "layers": [
+        {
+          "name": "Base",
+          "rows": [
+            "C.",
+            ".B"
+          ]
+        },
+        {
+          "name": "Detail",
+          "rows": [
+            ".A",
+            "C."
+          ]
+        }
+      ],
+      "palette": {
+        "A": "#0000ff",
+        "B": "#00ff00",
+        "C": "#ff0000"
+      },
+      "title": "PalDoc"
+    },
+    "plan": {
+      "brief": {
+        "anchors": {},
+        "pixel_cell_size": 4,
+        "prompt": "Editable palette-grid pixel art",
+        "title": "Sprite"
+      },
+      "canvas": [
+        16,
+        12
+      ],
+      "format": "dezirobroso-plan-p0b-v1",
+      "layers": [
+        {
+          "id": "pixel-layer-1",
+          "marks": [
+            {
+              "color": "#ff0000",
+              "id": "pixel-1-0-0",
+              "path": "M 0 0 L 12 0 L 12 4 L 0 4 Z",
+              "stage": "base"
+            },
+            {
+              "color": "#0000ff",
+              "id": "pixel-1-1-1",
+              "path": "M 4 4 L 8 4 L 8 8 L 4 8 Z",
+              "stage": "base"
+            },
+            {
+              "color": "#00aa44",
+              "id": "pixel-1-2-1",
+              "path": "M 8 4 L 12 4 L 12 8 L 8 8 Z",
+              "stage": "base"
+            },
+            {
+              "color": "#00aa44",
+              "id": "pixel-1-2-2",
+              "path": "M 8 8 L 16 8 L 16 12 L 8 12 Z",
+              "stage": "base"
+            }
+          ],
+          "name": "Ink"
+        },
+        {
+          "id": "pixel-layer-2",
+          "marks": [
+            {
+              "color": "#ff0000",
+              "id": "pixel-2-3-1",
+              "path": "M 12 4 L 16 4 L 16 8 L 12 8 Z",
+              "stage": "base"
+            }
+          ],
+          "name": "Accent"
+        }
+      ],
+      "shapes": {}
+    },
+    "png_grid": {
+      "format": "dezirobroso-pixel-grid-v1",
+      "layers": [
+        {
+          "name": "像素图",
+          "rows": [
+            "CC..",
+            "..A.",
+            "...B"
+          ]
+        }
+      ],
+      "palette": {
+        "A": "#0000ff",
+        "B": "#00aa44",
+        "C": "#ff0000"
+      },
+      "title": "ExactPNG"
+    },
+    "sampled_grid": {
+      "format": "dezirobroso-pixel-grid-v1",
+      "layers": [
+        {
+          "name": "角色",
+          "rows": [
+            "CCAA",
+            "CCAA",
+            "BB..",
+            "BB.."
+          ]
+        }
+      ],
+      "palette": {
+        "A": "#2878c8",
+        "B": "#3cb45a",
+        "C": "#dc503c"
+      },
+      "title": "SampledRef"
+    },
+    "split_extracted_id": "pixel-layer-3",
+    "split_grid": {
+      "format": "dezirobroso-pixel-grid-v1",
+      "layers": [
+        {
+          "name": "Ink",
+          "rows": [
+            ".CD.",
+            ".AB.",
+            "..BB"
+          ]
+        },
+        {
+          "name": "Eyes",
+          "rows": [
+            "DD..",
+            "....",
+            "...."
+          ]
+        },
+        {
+          "name": "Accent",
+          "rows": [
+            "....",
+            "...D",
+            "...."
+          ]
+        }
+      ],
+      "palette": {
+        "A": "#0000ff",
+        "B": "#00aa44",
+        "C": "#8a7059",
+        "D": "#ff0000"
+      },
+      "title": "Sprite"
+    },
+    "split_request": {
+      "allowed_write_ids": [
+        "pixel-1-0-0",
+        "pixel-1-1-0",
+        "pixel-1-2-0",
+        "pixel-3-0-0",
+        "pixel-layer-1",
+        "pixel-layer-3"
+      ],
+      "base_revision": 3,
+      "ops": [
+        {
+          "op": "remove_mark",
+          "part_id": "pixel-1-0-0"
+        },
+        {
+          "marks": [
+            {
+              "color": "#8a7059",
+              "id": "pixel-1-1-0",
+              "path": "M 4 0 L 8 0 L 8 4 L 4 4 Z",
+              "stage": "base"
+            },
+            {
+              "color": "#ff0000",
+              "id": "pixel-1-2-0",
+              "path": "M 8 0 L 12 0 L 12 4 L 8 4 Z",
+              "stage": "base"
+            }
+          ],
+          "op": "add_marks",
+          "part_id": "pixel-layer-1"
+        },
+        {
+          "layer": {
+            "after_layer_id": "pixel-layer-1",
+            "marks": [
+              {
+                "color": "#ff0000",
+                "id": "pixel-3-0-0",
+                "path": "M 0 0 L 8 0 L 8 4 L 0 4 Z",
+                "stage": "base"
+              }
+            ],
+            "name": "Eyes"
+          },
+          "op": "add_layer",
+          "part_id": "pixel-layer-3"
+        }
+      ],
+      "pixel_guard": {
+        "allowed_rect_xywh": [
+          0,
+          0,
+          8,
+          4
+        ],
+        "base_revision_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "render_profile": "p0b-vector-v1+srgb-src-over-v1"
+      },
+      "project_id": "sample-grid",
+      "protocol_version": "0.1",
+      "request_id": "pixel-edit-<uuid>"
+    }
+  },
+  "input": {
+    "cell_size": 4,
+    "edit_changes": [
+      {
+        "color": null,
+        "x": 1,
+        "y": 0
+      },
+      {
+        "color": "#ff0000",
+        "x": 3,
+        "y": 0
+      }
+    ],
+    "edit_layer_id": "pixel-layer-1",
+    "exact_ora": "pixel_exact.ora",
+    "exact_ora_cell_size": 2,
+    "exact_png": "pixel_exact.png",
+    "exact_png_cell_size": 2,
+    "grid": {
+      "format": "dezirobroso-pixel-grid-v1",
+      "layers": [
+        {
+          "name": "Ink",
+          "rows": [
+            "RRR.",
+            ".BG.",
+            "..GG"
+          ]
+        },
+        {
+          "name": "Accent",
+          "rows": [
+            "....",
+            "...R",
+            "...."
+          ]
+        }
+      ],
+      "palette": {
+        "B": "#0000FF",
+        "G": "#00AA44",
+        "R": "#FF0000"
+      },
+      "title": "Sprite"
+    },
+    "identity": {
+      "project_id": "sample-grid",
+      "render_profile": "p0b-vector-v1+srgb-src-over-v1",
+      "revision": {
+        "blob_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "number": 3
+      },
+      "revision_id": "r003"
+    },
+    "palette_doc_layers": [
+      {
+        "cells": [
+          [
+            "#ff0000",
+            null
+          ],
+          [
+            null,
+            "#00ff00"
+          ]
+        ],
+        "name": "Base"
+      },
+      {
+        "cells": [
+          [
+            null,
+            "#0000ff"
+          ],
+          [
+            "#ff0000",
+            null
+          ]
+        ],
+        "name": "Detail"
+      }
+    ],
+    "palette_doc_title": "PalDoc",
+    "sample_alpha_threshold": 150,
+    "sample_colors": 8,
+    "sample_png": "pixel_sample_ref.png",
+    "sample_x_edges": [
+      0,
+      6,
+      12,
+      18,
+      24
+    ],
+    "sample_y_edges": [
+      0,
+      6,
+      12,
+      18,
+      24
+    ],
+    "split_cells": [
+      {
+        "under_color": null,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "under_color": "#8A7059",
+        "x": 1,
+        "y": 0
+      }
+    ],
+    "split_layer_id": "pixel-layer-1",
+    "split_new_layer_name": "Eyes"
+  }
+}

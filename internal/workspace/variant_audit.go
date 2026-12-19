@@ -40,6 +40,7 @@ type VariantPairMetrics struct {
 	ActiveWidthRatio     float64               `json:"active_width_ratio"`
 	ActiveHeightRatio    float64               `json:"active_height_ratio"`
 	ActiveAreaRatio      float64               `json:"active_area_ratio"`
+	MedialThicknessRatio float64               `json:"medial_thickness_ratio,omitempty"`
 	CentroidShiftPx      float64               `json:"centroid_shift_px"`
 	BaseColorDeltaRGB    float64               `json:"base_color_delta_rgb"`
 	LuminanceP50Diff     float64               `json:"luminance_p50_diff"`
@@ -308,6 +309,87 @@ func absInt(v int) int {
 	return v
 }
 
+// variantMedialDiameter computes rotation-invariant limb/part shaft thickness via Chamfer 3-4 distance transform.
+func variantMedialDiameter(img *image.NRGBA, rect image.Rectangle) float64 {
+	b := rect.Intersect(img.Bounds())
+	w, h := b.Dx(), b.Dy()
+	if w < 6 || h < 6 {
+		return 0
+	}
+	const inf = 1 << 20
+	dist := make([]int, w*h)
+	for y := 0; y < h; y++ {
+		off := (b.Min.Y + y - img.Bounds().Min.Y) * img.Stride
+		for x := 0; x < w; x++ {
+			if img.Pix[off+(b.Min.X+x-img.Bounds().Min.X)*4+3] > 24 {
+				dist[y*w+x] = inf
+			}
+		}
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := y*w + x
+			v := dist[i]
+			if v == 0 {
+				continue
+			}
+			if x > 0 && dist[i-1]+3 < v {
+				v = dist[i-1] + 3
+			}
+			if y > 0 && dist[i-w]+3 < v {
+				v = dist[i-w] + 3
+			}
+			if x > 0 && y > 0 && dist[i-w-1]+4 < v {
+				v = dist[i-w-1] + 4
+			}
+			if x+1 < w && y > 0 && dist[i-w+1]+4 < v {
+				v = dist[i-w+1] + 4
+			}
+			dist[i] = v
+		}
+	}
+	for y := h - 1; y >= 0; y-- {
+		for x := w - 1; x >= 0; x-- {
+			i := y*w + x
+			v := dist[i]
+			if v == 0 {
+				continue
+			}
+			if x+1 < w && dist[i+1]+3 < v {
+				v = dist[i+1] + 3
+			}
+			if y+1 < h && dist[i+w]+3 < v {
+				v = dist[i+w] + 3
+			}
+			if x+1 < w && y+1 < h && dist[i+w+1]+4 < v {
+				v = dist[i+w+1] + 4
+			}
+			if x > 0 && y+1 < h && dist[i+w-1]+4 < v {
+				v = dist[i+w-1] + 4
+			}
+			dist[i] = v
+		}
+	}
+	var radii []float64
+	for y := 1; y < h-1; y++ {
+		for x := 1; x < w-1; x++ {
+			i := y*w + x
+			v := dist[i]
+			if v < 6 {
+				continue
+			}
+			if v >= dist[i-1] && v >= dist[i+1] && v >= dist[i-w] && v >= dist[i+w] {
+				radii = append(radii, float64(v)/3.0)
+			}
+		}
+	}
+	if len(radii) < 4 {
+		return 0
+	}
+	slices.Sort(radii)
+	return 2.0 * radii[len(radii)/2]
+}
+
 func regionStats(img *image.NRGBA, rect image.Rectangle) (area int, maxRowW float64, minX, maxX, minY, maxY int, cx, cy float64, meanRGB [3]float64, lumP50 float64, shadeRatio float64) {
 	b := rect.Intersect(img.Bounds())
 	minX, minY = b.Max.X, b.Max.Y
@@ -567,6 +649,20 @@ func RunVariantAudit(ctx context.Context, projectPath string, opts VariantAuditO
 	for _, grp := range groups {
 		defIdx := slices.IndexFunc(grp.Options, func(o pilot.VariantOption) bool { return o.Default })
 		if defIdx < 0 {
+			for _, opt := range grp.Options {
+				report.Pairs = append(report.Pairs, VariantPairMetrics{
+					Group:            grp.Group,
+					Default:          "(none)",
+					Variant:          opt.Name,
+					Status:           "fail",
+					ConsistencyScore: 0,
+					Findings: []VariantAuditFinding{{
+						Severity: "fail",
+						Code:     "FAIL_NO_DEFAULT_VARIANT",
+						Message:  fmt.Sprintf("variant group %q (%s) has no default layer bound to it — activating it overlays additively instead of replacing the base limb/part, bypassing consistency checks", grp.Group, opt.Name),
+					}},
+				})
+			}
 			continue
 		}
 		defOpt := grp.Options[defIdx]
@@ -626,6 +722,12 @@ func RunVariantAudit(ctx context.Context, projectPath string, opts VariantAuditO
 			dSolid, dIntDet, dBnd := anatomyShapeStats(defIso, defLine, activeRect)
 			vSolid, vIntDet, vBnd := anatomyShapeStats(varIso, varLine, activeRect)
 			cDistP90 := contourDistP90(vBnd, dBnd)
+			dMed := variantMedialDiameter(defIso, activeRect)
+			vMed := variantMedialDiameter(varIso, activeRect)
+			medRatio := 1.0
+			if dMed >= 6.0 && vMed >= 4.0 {
+				medRatio = vMed / dMed
+			}
 
 			wRatio := 1.0
 			if dRowW > 1 {
@@ -675,6 +777,11 @@ func RunVariantAudit(ctx context.Context, projectPath string, opts VariantAuditO
 				addFinding("fail", "FAIL_WIDTH_PROPORTION", fmt.Sprintf("active cross-section width ratio %.2fx outside [0.62, 1.22] (looks inflated/shrunken vs default)", wRatio), 24)
 			} else if wRatio > 1.12 || wRatio < 0.72 {
 				addFinding("warn", "WARN_WIDTH_PROPORTION", fmt.Sprintf("active cross-section width ratio %.2fx outside ideal [0.72, 1.12]", wRatio), 10)
+			}
+			if medRatio < 0.72 || medRatio > 1.40 {
+				addFinding("fail", "FAIL_MEDIAL_THICKNESS", fmt.Sprintf("rotation-invariant medial thickness ratio %.2fx outside [0.72, 1.40] (default %.1fpx vs variant %.1fpx)", medRatio, dMed, vMed), 24)
+			} else if medRatio < 0.80 || medRatio > 1.26 {
+				addFinding("warn", "WARN_MEDIAL_THICKNESS", fmt.Sprintf("rotation-invariant medial thickness ratio %.2fx outside ideal [0.80, 1.26] (default %.1fpx vs variant %.1fpx)", medRatio, dMed, vMed), 10)
 			}
 			if aRatio > 1.28 || aRatio < 0.52 {
 				addFinding("warn", "WARN_AREA_RATIO", fmt.Sprintf("active area ratio %.2fx outside [0.52, 1.28]", aRatio), 12)
@@ -730,10 +837,11 @@ func RunVariantAudit(ctx context.Context, projectPath string, opts VariantAuditO
 				ConsistencyScore:  math.Round(score*10) / 10,
 				SocketIoU:         math.Round(sockIoU*1000) / 1000,
 				SocketEdgeShiftPx: math.Round(sockShift*100) / 100,
-				ActiveWidthRatio:  math.Round(wRatio*1000) / 1000,
-				ActiveHeightRatio: math.Round(hRatio*1000) / 1000,
-				ActiveAreaRatio:   math.Round(aRatio*1000) / 1000,
-				CentroidShiftPx:   math.Round(cShift*100) / 100,
+				ActiveWidthRatio:     math.Round(wRatio*1000) / 1000,
+				ActiveHeightRatio:    math.Round(hRatio*1000) / 1000,
+				ActiveAreaRatio:      math.Round(aRatio*1000) / 1000,
+				MedialThicknessRatio: math.Round(medRatio*1000) / 1000,
+				CentroidShiftPx:      math.Round(cShift*100) / 100,
 				BaseColorDeltaRGB: math.Round(baseDelta*100) / 100,
 				LuminanceP50Diff:  math.Round(lumDiff*100) / 100,
 				ShadeAreaRatioDef: math.Round(dShade*1000) / 1000,
@@ -780,6 +888,16 @@ func RunVariantAudit(ctx context.Context, projectPath string, opts VariantAuditO
 					crop: sq,
 				})
 			}
+		}
+	}
+
+	for _, p := range report.Pairs {
+		if p.Status == "fail" {
+			report.Status = "fail"
+			break
+		}
+		if p.Status == "warn" && report.Status == "ok" {
+			report.Status = "warn"
 		}
 	}
 

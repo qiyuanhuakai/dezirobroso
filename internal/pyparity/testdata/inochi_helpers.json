@@ -1,0 +1,797 @@
+{
+  "expected": {
+    "build_collection": {
+      "collection": {
+        "canvases": [],
+        "current_program_scene": "半身聊天",
+        "current_scene": "半身聊天",
+        "groups": [],
+        "name": "TestModel · 直播",
+        "scene_order": [
+          {
+            "name": "半身聊天"
+          },
+          {
+            "name": "全身展示"
+          }
+        ],
+        "sources": [
+          {
+            "enabled": true,
+            "id": "spout_capture",
+            "name": "Inochi Session · Spout2",
+            "prev_ver": 553648129,
+            "settings": {
+              "compositemode": 4,
+              "spoutsenders": "Inochi Session"
+            },
+            "uuid": "c3d253db-498d-5595-8fe6-4695ad13b139",
+            "versioned_id": "spout_capture"
+          },
+          {
+            "enabled": true,
+            "id": "scene",
+            "name": "半身聊天",
+            "prev_ver": 553648129,
+            "settings": {
+              "custom_size": false,
+              "id_counter": 1,
+              "items": [
+                {
+                  "align": 5,
+                  "bounds": {
+                    "x": 0,
+                    "y": 0
+                  },
+                  "bounds_align": 0,
+                  "bounds_rel": {
+                    "x": 0,
+                    "y": 0
+                  },
+                  "bounds_type": 0,
+                  "id": 1,
+                  "name": "Inochi Session · Spout2",
+                  "pos": {
+                    "x": -5118.333333333334,
+                    "y": -3886.666666666667
+                  },
+                  "pos_rel": {
+                    "x": -15.995370370370372,
+                    "y": -11.796296296296298
+                  },
+                  "scale": {
+                    "x": 11.516666666666667,
+                    "y": 11.516666666666667
+                  },
+                  "scale_filter": "bicubic",
+                  "scale_ref": {
+                    "x": 1280,
+                    "y": 720
+                  },
+                  "scale_rel": {
+                    "x": 11.516666666666667,
+                    "y": 11.516666666666667
+                  },
+                  "source_uuid": "c3d253db-498d-5595-8fe6-4695ad13b139",
+                  "visible": true
+                }
+              ]
+            },
+            "uuid": "86b0e8ce-62b4-56aa-9edf-a292c27f6d5e",
+            "versioned_id": "scene"
+          },
+          {
+            "enabled": true,
+            "id": "scene",
+            "name": "全身展示",
+            "prev_ver": 553648129,
+            "settings": {
+              "custom_size": false,
+              "id_counter": 1,
+              "items": [
+                {
+                  "align": 5,
+                  "bounds": {
+                    "x": 0,
+                    "y": 0
+                  },
+                  "bounds_align": 0,
+                  "bounds_rel": {
+                    "x": 0,
+                    "y": 0
+                  },
+                  "bounds_type": 0,
+                  "id": 1,
+                  "name": "Inochi Session · Spout2",
+                  "pos": {
+                    "x": -2093.3333333333335,
+                    "y": -1826.6666666666667
+                  },
+                  "pos_rel": {
+                    "x": -7.5925925925925934,
+                    "y": -6.074074074074075
+                  },
+                  "scale": {
+                    "x": 5.466666666666667,
+                    "y": 5.466666666666667
+                  },
+                  "scale_filter": "bicubic",
+                  "scale_ref": {
+                    "x": 1280,
+                    "y": 720
+                  },
+                  "scale_rel": {
+                    "x": 5.466666666666667,
+                    "y": 5.466666666666667
+                  },
+                  "source_uuid": "c3d253db-498d-5595-8fe6-4695ad13b139",
+                  "visible": true
+                }
+              ]
+            },
+            "uuid": "84631e53-6767-513b-8b64-9d3e0ca14fdc",
+            "versioned_id": "scene"
+          }
+        ],
+        "transition_duration": 300,
+        "version": 2
+      },
+      "placements": {
+        "全身展示": {
+          "scale": 5.466666666666667,
+          "x": -2093.3333333333335,
+          "y": -1826.6666666666667
+        },
+        "半身聊天": {
+          "scale": 11.516666666666667,
+          "x": -5118.333333333334,
+          "y": -3886.666666666667
+        }
+      }
+    },
+    "capture_sizes": {
+      "hd": [
+        [
+          2176,
+          3200
+        ],
+        [
+          2560,
+          1440
+        ]
+      ],
+      "legacy": [
+        [
+          1000,
+          940
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "saved": [
+        [
+          1800,
+          3200
+        ],
+        [
+          2560,
+          1440
+        ]
+      ]
+    },
+    "cloth_launcher": "$ErrorActionPreference = 'Stop'\n$driver = Join-Path $PSScriptRoot 'dezirobroso-cloth.exe'\n$config = Join-Path $PSScriptRoot 'cloth.json'\n& $driver run -config $config -input-port 39550 -session-port 39549\nif ($LASTEXITCODE -ne 0) {\n    throw \"The cloth driver exited with code $LASTEXITCODE.\"\n}\n",
+    "cloth_ports": [
+      39550,
+      39549
+    ],
+    "measure_neutral": {
+      "first_frame": 0,
+      "last_frame": 14,
+      "max_deviation_degrees": {
+        "pitch": 0.0,
+        "roll": 0.0,
+        "yaw": 8.021
+      },
+      "neutral_degrees_roll_pitch_yaw": [
+        90.0,
+        0.0,
+        180.0
+      ],
+      "samples": 15,
+      "source_sha256": "9e77f280f74cb386d715ee4e90ce5d8716f637e73de3b327f68400cb039eb0b0"
+    },
+    "model_bounds": [
+      150.0,
+      140.0,
+      250.0,
+      260.0
+    ],
+    "portable_setup_files": {
+      "v2_obs_ini": "[General]\nName=Dezirobroso 2560x1440 60fps\n\n[Video]\nBaseCX=2560\nBaseCY=1440\nOutputCX=2560\nOutputCY=1440\nFPSType=2\nFPSNum=60\nFPSDen=1\nColorFormat=NV12\nColorSpace=709\nColorRange=Partial\n\n[Output]\nMode=Simple\n\n[SimpleOutput]\nRecQuality=HQ\nRecEncoder=x264_lowcpu\nRecFormat2=mkv\n",
+      "v2_record": {
+        "port": 39549,
+        "sha256": {
+          "Dezirobroso OBS Profile/basic.ini": "82e72d49efd8b22e82deae76c1d46c7d164c0aaf7c058c11c2a87b74d42f38f8",
+          "Start Session.ps1": "a5ce229d7731c971a54b7ebd7a90d1ea5db84c0267d1138468212f06a8cecaec",
+          "session-settings.json": "7e58c4ac51b5a8e53903ee80633574d582bfd5981b59e218a92f2d12e2063a5c"
+        },
+        "tracker": "vmc",
+        "version": 2
+      },
+      "v2_session_settings": "{\n  \"window\": {\n    \"width\": 1800,\n    \"height\": 3200\n  },\n  \"space\": {\n    \"zones\": [\n      {\n        \"name\": \"Live\",\n        \"sources\": [\n          {\n            \"type\": \"VMC Receiver\",\n            \"options\": {\n              \"port\": \"39549\",\n              \"address\": \"127.0.0.1\"\n            }\n          }\n        ]\n      }\n    ]\n  },\n  \"bgColor\": [\n    0,\n    0,\n    0,\n    0\n  ],\n  \"shouldPostProcess\": false\n}\n",
+      "v3_obs_ini": "[General]\nName=Dezirobroso 2560x1440 30fps\n\n[Video]\nBaseCX=2560\nBaseCY=1440\nOutputCX=2560\nOutputCY=1440\nFPSType=2\nFPSNum=30\nFPSDen=1\nColorFormat=NV12\nColorSpace=709\nColorRange=Partial\n\n[Output]\nMode=Simple\n\n[SimpleOutput]\nRecQuality=HQ\nRecEncoder=x264_lowcpu\nRecFormat2=mkv\n",
+      "v3_record": {
+        "fps": 30,
+        "port": 39549,
+        "sha256": {
+          "Dezirobroso OBS Profile/basic.ini": "0efa87129a4aa4f5a541617773507659c06ba150891f95d21967404f466a4b92",
+          "Start Session.ps1": "a5ce229d7731c971a54b7ebd7a90d1ea5db84c0267d1138468212f06a8cecaec",
+          "session-settings.json": "7e58c4ac51b5a8e53903ee80633574d582bfd5981b59e218a92f2d12e2063a5c"
+        },
+        "tracker": "vmc",
+        "version": 3
+      }
+    },
+    "recenter_rig": {
+      "changes": [
+        {
+          "input_range": [
+            -4.0,
+            16.0
+          ],
+          "kind": "bone_yaw",
+          "parameter": "Yaw",
+          "previous_input_range": [
+            -5,
+            15
+          ]
+        }
+      ],
+      "rig": {
+        "parameters": [
+          {
+            "default": 0.3,
+            "keys": [
+              0,
+              0.3,
+              2
+            ],
+            "name": "Yaw",
+            "tracking": {
+              "input_range": [
+                -4.0,
+                16.0
+              ],
+              "inverse": true,
+              "kind": "bone_yaw",
+              "source": "Head"
+            }
+          },
+          {
+            "name": "Blink",
+            "tracking": {
+              "input_range": [
+                0,
+                1
+              ],
+              "source": "ftEyeBlinkLeft"
+            }
+          }
+        ]
+      }
+    },
+    "retarget_rig": {
+      "groups": [
+        {
+          "id": "head",
+          "name": "Head",
+          "part_ids": [
+            "face",
+            "new-comb"
+          ],
+          "pivot_xy_px": [
+            512,
+            250
+          ]
+        }
+      ],
+      "meshes": {
+        "new-comb": {
+          "columns": 2,
+          "rows": 2
+        }
+      },
+      "parameters": [
+        {
+          "channels": [
+            {
+              "part_id": "head",
+              "property": "rotate_z",
+              "values": [
+                -0.2,
+                0,
+                0.2
+              ]
+            },
+            {
+              "part_id": "new-comb",
+              "property": "opacity",
+              "values": [
+                1,
+                1,
+                1
+              ]
+            }
+          ],
+          "keys": [
+            -1,
+            0,
+            1
+          ],
+          "name": "Tilt",
+          "tracking": {
+            "input_range": [
+              -25,
+              25
+            ],
+            "kind": "bone_roll",
+            "source": "Head"
+          }
+        },
+        {
+          "name": "Swing",
+          "translations": [
+            {
+              "at_negative_xy_px": [
+                -2,
+                0
+              ],
+              "at_positive_xy_px": [
+                3,
+                0
+              ],
+              "part_id": "new-comb"
+            }
+          ]
+        },
+        {
+          "deformations": [
+            {
+              "offsets_xy_px": [
+                [
+                  [
+                    0,
+                    0
+                  ],
+                  [
+                    0,
+                    0
+                  ],
+                  [
+                    0,
+                    0
+                  ],
+                  [
+                    0,
+                    0
+                  ]
+                ],
+                [
+                  [
+                    0,
+                    0
+                  ],
+                  [
+                    0,
+                    0
+                  ],
+                  [
+                    1,
+                    0
+                  ],
+                  [
+                    1,
+                    0
+                  ]
+                ]
+              ],
+              "part_id": "new-comb"
+            }
+          ],
+          "keys": [
+            0,
+            1
+          ],
+          "name": "Fabric"
+        }
+      ],
+      "pivots_xy_px": {
+        "new-comb": [
+          430,
+          150
+        ]
+      }
+    }
+  },
+  "input": {
+    "build_collection": {
+      "bounds": [
+        150.0,
+        140.0,
+        250.0,
+        260.0
+      ],
+      "manifest": {
+        "model_details": {
+          "canvas_px": [
+            600,
+            800
+          ],
+          "parts": [
+            {
+              "node_id": 10,
+              "texture_bounds_xywh": [
+                150,
+                140,
+                100,
+                120
+              ]
+            }
+          ],
+          "raster_scale": 2,
+          "stage_zoom": 2
+        },
+        "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "title": "TestModel"
+      },
+      "output": [
+        1280,
+        720
+      ],
+      "session_size": [
+        1200,
+        1200
+      ],
+      "waist_y": 100
+    },
+    "capture_sizes": {
+      "hd": {
+        "model_details": {
+          "canvas_px": [
+            2048,
+            3072
+          ],
+          "raster_scale": 2,
+          "stage_zoom": 2
+        }
+      },
+      "legacy": {
+        "model_details": {
+          "canvas_px": [
+            1024,
+            1536
+          ]
+        }
+      },
+      "saved": {
+        "model_details": {
+          "canvas_px": [
+            2048,
+            3072
+          ],
+          "raster_scale": 2,
+          "stage_zoom": 2
+        },
+        "obs_scene": {
+          "obs_size": [
+            2560,
+            1440
+          ],
+          "session_size": [
+            1800,
+            3200
+          ]
+        }
+      }
+    },
+    "cloth_ports": {
+      "input_port": null,
+      "session_port": null
+    },
+    "measure_neutral": {
+      "csv": "Frame,FaceID,Success3D,RotationQuat.X,RotationQuat.Y,RotationQuat.Z,RotationQuat.W\n0,0,True,-0.069943,0.0,0.0,0.997551\n1,0,True,-0.059964,0.0,0.0,0.998201\n2,0,True,-0.049979,0.0,0.0,0.998750\n3,0,True,-0.039989,0.0,0.0,0.999200\n4,0,True,-0.029996,0.0,0.0,0.999550\n5,0,True,-0.019999,0.0,0.0,0.999800\n6,0,True,-0.010000,0.0,0.0,0.999950\n7,0,True,0.000000,0.0,0.0,1.000000\n8,0,True,0.010000,0.0,0.0,0.999950\n9,0,True,0.019999,0.0,0.0,0.999800\n10,0,True,0.029996,0.0,0.0,0.999550\n11,0,True,0.039989,0.0,0.0,0.999200\n12,0,True,0.049979,0.0,0.0,0.998750\n13,0,True,0.059964,0.0,0.0,0.998201\n14,0,True,0.069943,0.0,0.0,0.997551\n",
+      "from_frame": 0,
+      "samples": 15
+    },
+    "model_bounds": {
+      "details": {
+        "canvas_px": [
+          600,
+          800
+        ],
+        "parts": [
+          {
+            "node_id": 10,
+            "texture_bounds_xywh": [
+              150,
+              140,
+              100,
+              120
+            ]
+          }
+        ],
+        "raster_scale": 2,
+        "stage_zoom": 2
+      },
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "enabled": true,
+                "mesh": {
+                  "verts": [
+                    -50,
+                    -60,
+                    50,
+                    -60,
+                    -50,
+                    60,
+                    50,
+                    60
+                  ]
+                },
+                "transform": {
+                  "rot": [
+                    0,
+                    0,
+                    0
+                  ],
+                  "scale": [
+                    1,
+                    1
+                  ],
+                  "trans": [
+                    -100,
+                    -200,
+                    0
+                  ]
+                },
+                "type": "Part",
+                "uuid": 10
+              }
+            ],
+            "enabled": true,
+            "transform": {
+              "rot": [
+                0,
+                0,
+                0
+              ],
+              "scale": [
+                1,
+                1
+              ],
+              "trans": [
+                0,
+                0,
+                0
+              ]
+            },
+            "type": "Node",
+            "uuid": 2
+          }
+        ],
+        "enabled": true,
+        "transform": {
+          "rot": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            2,
+            2
+          ],
+          "trans": [
+            0,
+            0,
+            0
+          ]
+        },
+        "type": "Node",
+        "uuid": 1
+      }
+    },
+    "portable_setup_files": {
+      "obs_size": [
+        2560,
+        1440
+      ],
+      "port": 39549,
+      "session_size": [
+        1800,
+        3200
+      ],
+      "tracker": "vmc"
+    },
+    "recenter_rig": {
+      "neutral": [
+        0,
+        0,
+        13
+      ],
+      "rig": {
+        "parameters": [
+          {
+            "default": 0.3,
+            "keys": [
+              0,
+              0.3,
+              2
+            ],
+            "name": "Yaw",
+            "tracking": {
+              "input_range": [
+                -5,
+                15
+              ],
+              "inverse": true,
+              "kind": "bone_yaw",
+              "source": "Head"
+            }
+          },
+          {
+            "name": "Blink",
+            "tracking": {
+              "input_range": [
+                0,
+                1
+              ],
+              "source": "ftEyeBlinkLeft"
+            }
+          }
+        ]
+      }
+    },
+    "retarget_rig": {
+      "part_map": {
+        "old-comb": "new-comb"
+      },
+      "rig": {
+        "groups": [
+          {
+            "id": "head",
+            "name": "Head",
+            "part_ids": [
+              "face",
+              "old-comb"
+            ],
+            "pivot_xy_px": [
+              512,
+              250
+            ]
+          }
+        ],
+        "meshes": {
+          "old-comb": {
+            "columns": 2,
+            "rows": 2
+          }
+        },
+        "parameters": [
+          {
+            "channels": [
+              {
+                "part_id": "head",
+                "property": "rotate_z",
+                "values": [
+                  -0.2,
+                  0,
+                  0.2
+                ]
+              },
+              {
+                "part_id": "old-comb",
+                "property": "opacity",
+                "values": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            ],
+            "keys": [
+              -1,
+              0,
+              1
+            ],
+            "name": "Tilt",
+            "tracking": {
+              "input_range": [
+                -25,
+                25
+              ],
+              "kind": "bone_roll",
+              "source": "Head"
+            }
+          },
+          {
+            "name": "Swing",
+            "translations": [
+              {
+                "at_negative_xy_px": [
+                  -2,
+                  0
+                ],
+                "at_positive_xy_px": [
+                  3,
+                  0
+                ],
+                "part_id": "old-comb"
+              }
+            ]
+          },
+          {
+            "deformations": [
+              {
+                "offsets_xy_px": [
+                  [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0,
+                      0
+                    ]
+                  ],
+                  [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      1,
+                      0
+                    ],
+                    [
+                      1,
+                      0
+                    ]
+                  ]
+                ],
+                "part_id": "old-comb"
+              }
+            ],
+            "keys": [
+              0,
+              1
+            ],
+            "name": "Fabric"
+          }
+        ],
+        "pivots_xy_px": {
+          "old-comb": [
+            430,
+            150
+          ]
+        }
+      }
+    }
+  }
+}

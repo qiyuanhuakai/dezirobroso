@@ -1,0 +1,14 @@
+{
+  "method": "median_of_3_runs_wall_clock_ms",
+  "python_version": "3.11.9",
+  "workloads_ms": {
+    "analyze_reference": 10.671,
+    "likeness_review": 2.869,
+    "motion_review": 52.699,
+    "pet_edit_mesh": 0.039,
+    "pixel_png_grid": 0.197,
+    "reference_ink": 87.111,
+    "register_reference": 5.876,
+    "sample_pixel_reference": 0.379
+  }
+}

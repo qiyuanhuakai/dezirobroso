@@ -85,12 +85,14 @@ try {
         clientInfo = @{ name = 'dezirobroso-installer-test'; version = '1.0' }
     } | Out-Null
     Send-Message @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
-    $runtime = $server.Modules | Where-Object ModuleName -Match '^python\d+\.dll$'
-    $bundleDir = Split-Path -Parent $start.FileName
-    if (!$runtime -or ($runtime | Where-Object { !$_.FileName.StartsWith("$bundleDir\", [StringComparison]::OrdinalIgnoreCase) })) {
-        throw 'MCP did not load its bundled runtime'
+    $pythonModules = $server.Modules | Where-Object ModuleName -Match '^python\d*\.dll$'
+    if ($pythonModules) {
+        throw "Pure-Go MCP unexpectedly loaded Python DLL(s): $($pythonModules.ModuleName -join ', ')"
     }
     $tools = (Invoke-Message 'tools/list' @{}).tools
+    if ($tools.Count -ne 44) {
+        throw "Expected 44 MCP tools, got $($tools.Count)"
+    }
     $capabilities = Invoke-Tool 'workbench_capabilities' @{}
     if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available) {
         throw 'MCP did not find the bundled CLI, cloth driver and Inochi2D toolkit'
@@ -165,7 +167,7 @@ try {
         $verification = Invoke-Tool 'workbench_verify_inochi' @{ artifact = 'model.inp' }
         if (!$verification.ok) { throw 'The bundled toolkit could not verify the test INP model' }
     }
-    "MCP registered $($tools.Count) tools. Ink worker and ORA round trip passed without Python on PATH."
+    "Pure-Go MCP registered $($tools.Count) tools with zero Python runtime."
 } finally {
     $server.StandardInput.Close()
     if (!$server.WaitForExit(5000)) { $server.Kill($true); $server.WaitForExit() }
