@@ -21,8 +21,14 @@ type Frame struct {
 	Width, Height          int
 	Zoom, PanX, PanY       float32
 	Half, NoPhysics, Reset bool
-	Delta                  float32
-	Pose                   Pose
+	// Fit drops the default 3.5% safety margin so a model whose bounds equal the
+	// canvas lands pixel-exact in the viewport. The margin exists because
+	// physics-driven parts can swing outside the rest-pose bounds; Fit is for
+	// deterministic pose playback and for overlaying a render on a painting of
+	// the same canvas, where any margin shows up as a scale mismatch.
+	Fit   bool
+	Delta float32
+	Pose  Pose
 }
 
 type Renderer struct {
@@ -138,7 +144,11 @@ func (r *Renderer) camera(f Frame) camera {
 		h *= .43
 		w *= .55
 	}
-	return camera{(b[0]+b[2])/2 + f.PanX, b[1] + h/2 + f.PanY, .965 * zoom * min(float32(f.Width)/w, float32(f.Height)/h)}
+	margin := float32(.965)
+	if f.Fit {
+		margin = 1
+	}
+	return camera{(b[0]+b[2])/2 + f.PanX, b[1] + h/2 + f.PanY, margin * zoom * min(float32(f.Width)/w, float32(f.Height)/h)}
 }
 func (r *Renderer) Render(f Frame) (*image.RGBA, error) {
 	if r.closed {

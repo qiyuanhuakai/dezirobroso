@@ -26,7 +26,7 @@ const usage = `dezirobroso
   pet-import [-roles FILE] -out NEW.dzpet MODEL.inp|MODEL.inx
   inochi-sync -node ID -source SVG_OR_PNG [-group ID -canvas-width N -crop JSON] -out NEW.inp MODEL.inp
   inochi-edit [-node ID | -recipe REQUEST -out NEW.inp] MODEL.inp
-  inochi-render [-zoom N] [-half] [-width N] [-height N] [-no-physics] [-pose JSON | -timeline FILE | -pet-demo NEW.json | -pet-idle NEW.json] [-compare FILE] -out NEW_DIR MODEL.inp|PET.dzpet
+  inochi-render [-zoom N] [-fit] [-half] [-width N] [-height N] [-no-physics] [-pose JSON | -timeline FILE | -pet-demo NEW.json | -pet-idle NEW.json] [-compare FILE] -out NEW_DIR MODEL.inp|PET.dzpet
   inochi-render -strip FRAME [-crop "[x,y,width,height]"] -timeline FILE -out NEW.png MODEL.inp|PET.dzpet
   rig-audit [-sdk] [-timeline FILE] MODEL.inp|MODEL.inx|PET.dzpet
   transition-audit (-timeline FILE MODEL.inp | -frames DIR) [-crop x,y,w,h] [-out DIR]
@@ -56,7 +56,7 @@ const usage = `dezirobroso
   painting-soundtrack synth -timeline FILE -out FILE.wav [-style ambient|sketch] [-key NOTE] [-minor] [-seed N] [-gain F] [-brush] [-brush-gain F] [-tempo F] [-sample-rate N] [-overwrite]
   painting-soundtrack mux -video FILE -audio FILE -out FILE.mp4 [-gain F] [-fade-in DURATION] [-fade-out DURATION] [-overwrite]
   diff -from ID [-to ID] PROJECT PNG
-  inspect [-rev ID] [-scope workflow|motion|motion-coverage] [-from ID] PROJECT
+  inspect [-rev ID] [-scope workflow|motion|motion-bounds|motion-coverage] [-scale N] [-from ID] PROJECT
   fork [-rev ID] SOURCE DESTINATION
   update [-check] [-release LATEST|vX.Y.Z|URL] [-dir INSTALL_DIR] [-out DIR] [-apply] [-restart]`
 
@@ -213,8 +213,9 @@ func run(args []string) error {
 		argc = 1
 		command.StringVar(&options.revision, "rev", "", "revision (default current)")
 		if args[0] == "inspect" {
-			command.StringVar(&options.scope, "scope", "", "inspect workflow, motion mapping or coverage")
+			command.StringVar(&options.scope, "scope", "", "inspect workflow, motion mapping, motion bounds or coverage")
 			command.StringVar(&options.from, "from", "", "baseline revision for workflow impact")
+			command.IntVar(&options.scale, "scale", 1, "raster scale for -scope motion-bounds (1..4)")
 		}
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
@@ -230,7 +231,7 @@ func run(args []string) error {
 	}
 	in, out := command.Arg(0), command.Arg(1)
 	options.out = out
-	if options.scope != "" && options.scope != "workflow" && options.scope != "motion" && options.scope != "motion-coverage" {
+	if options.scope != "" && options.scope != "workflow" && options.scope != "motion" && options.scope != "motion-bounds" && options.scope != "motion-coverage" {
 		return fmt.Errorf("unsupported inspection scope %q", options.scope)
 	}
 	if command.Name() == "diff" && options.from == "" {
@@ -311,6 +312,9 @@ func runReadCommand(name string, rev pilot.Revision, options readOptions, head *
 		}
 		if options.scope == "motion" {
 			return printMotionMapping(rev, head, snapshot)
+		}
+		if options.scope == "motion-bounds" {
+			return printMotionBounds(context.Background(), rev, head, snapshot, options.scale)
 		}
 		if options.scope == "motion-coverage" {
 			return printMotionCoverage(rev, head, snapshot)

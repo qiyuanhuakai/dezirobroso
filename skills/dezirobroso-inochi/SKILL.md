@@ -20,6 +20,14 @@ description: 用 Dezirobroso 制作或修复 Inochi2D 虚拟主播（L2D）直�
 - 用 `workbench_export_inochi(proposal=..., target="inp"|"bundle"|"dzpet", render=True)` 从待提交方案导出并预览试模；保存版本后同样用 `workbench_export_inochi` 选择单模型（`target="inp"`）、直播包（`target="bundle"`）或桌宠包（`target="dzpet"`）。CLI 单模型示例为 `dezirobroso export -format inp -inochi-rig rig.json -out model.inp PROJECT`。
 - 用 `workbench_verify_inochi` 读回模型；直播包可同时传入 `source_project` 与保存版本核对贴图和动态遮罩。实时布料用 `workbench_prepare_live_cloth`（通过 `pieces` 指定一个或多个启用运动部件）。
 
+## 网格形变与取景
+
+- **部件贴图包围盒用 `inspect` 取，不要导出探测文件**：`dezirobroso inspect -scope motion-bounds [-scale N] PROJECT` 会栅格化每个启用的运动部件，同时给出 `texture_bounds_xywh`（栅格像素，与导出报告一致）和换算好的 `model_bounds_xywh`（模型像素）。网格形变的偏移按顶点**绝对模型坐标**采样，而顶点位置由部件贴图包围盒决定，所以生成形变前必须先有这张表。
+- **顶点排列**：`index = row*Columns + col`（行主序），`顶点绝对模型坐标 = bounds.Min + u*bounds.Dx()`（`u = col/(Columns-1)`）。网格覆盖的是部件贴图包围盒，不是画布。
+- **取景用 `-fit`**：`dezirobroso inochi-render -fit -width W -height H` 按模型包围盒精确铺满视口，去掉默认的 3.5% 安全边距，与同画布的静态成图逐像素对位。不给 `-fit` 时渲染器始终留边距，必须自己算 zoom 并做亚像素裁切。
+- **部件必须是静态绘制顺序里的连续区间**：Inochi 按整块绘制每个部件，区间交错会改变遮挡。把同一运动单元拆成若干连续段，各段共用组级支点与同一组参数。
+- **一个参数内每个部件只能有一条 deformation**；部件可以同时挂通道与不同参数的形变。
+
 ## 工作台内置 SDK
 
 先用 `workbench_inspect_inochi` 获取摘要、范围、跟踪映射；传入 `include_nodes=True` 先列部件，再传 `node=UUID` 读取该部件的网格和关键形态。仅在当前 MCP 提供这些工具时使用。

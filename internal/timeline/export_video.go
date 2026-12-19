@@ -26,6 +26,26 @@ const (
 	DefaultCRF        = 15
 )
 
+// PostSegment appends extra frames after the painting (and explode) frames of
+// the same export, encoded into the same stream. It is how a motion preview is
+// spliced onto the end of a painting replay without a second encode and a
+// concat step that could disagree on SPS/PPS.
+type PostSegment struct {
+	// Frames is how many frames to append after the timeline frames.
+	Frames int
+	// Prepare runs once with the final pipe size before the first frame is
+	// requested. It may start a renderer process.
+	Prepare func(ctx context.Context, width, height int) error
+	// Render fills dst (width*height*4 RGBA bytes) with post-frame i.
+	Render func(ctx context.Context, i int, dst []byte) error
+	// Close releases resources. It is always called, including on failure.
+	Close func()
+	// Transition crossfades the first Transition post frames from the last
+	// timeline frame. The painting and the post segment are rasterized by
+	// different engines, so without it the splice shows as a one-frame pop.
+	Transition int
+}
+
 // VideoExportOptions configures streaming RGBA-to-FFmpeg MP4 export.
 type VideoExportOptions struct {
 	Out        string
@@ -36,6 +56,8 @@ type VideoExportOptions struct {
 	MatteColor string
 	CRF        int
 	Overwrite  bool
+	// Post appends a segment after the timeline frames (e.g. a motion preview).
+	Post *PostSegment
 	// HardwareEncode selects the H.264 encoder: "off" uses libx264 exactly as
 	// before; "auto" uses the first working hardware encoder (h264_nvenc,
 	// h264_qsv, h264_amf; probed once per process) and falls back to libx264;
@@ -58,6 +80,7 @@ type VideoExportReport struct {
 	RasterScale int    `json:"raster_scale"`
 	FPS         int    `json:"fps"`
 	Frames      int    `json:"frames"`
+	PostFrames  int    `json:"post_frames,omitempty"`
 	DurationMS  int64  `json:"duration_ms"`
 	MatteColor  string `json:"matte_color"`
 	// Encoder is the FFmpeg H.264 encoder that produced the file (libx264,
@@ -100,6 +123,34 @@ func ParseResolution(spec string, canvasW, canvasH int) (width, height int, err 
 		return 0, 0, fmt.Errorf("E_SCHEMA: resolution %q must have even width and height for H.264 yuv420p", spec)
 	}
 	return w, h, nil
+}
+
+// ParseMatteRGB resolves a "#RRGGBB" matte colour. An empty spec returns the
+// default MP4 matte, so callers that post-process export frames can stay
+// consistent with ExportVideo's own default without duplicating it.
+func ParseMatteRGB(spec string) ([3]uint8, error) {
+	if strings.TrimSpace(spec) == "" {
+		spec = DefaultMatteColor
+	}
+	return parseHexRGB(spec)
+}
+
+// crossfadeInto blends dst (already rendered) towards from by t in [0, 1].
+// Both buffers are opaque RGBA of the same size.
+func crossfadeInto(dst, from []byte, t float64) {
+	if len(from) < len(dst) {
+		return
+	}
+	for k := 0; k+3 < len(dst); k += 4 {
+		dst[k] = blendByte(from[k], dst[k], t)
+		dst[k+1] = blendByte(from[k+1], dst[k+1], t)
+		dst[k+2] = blendByte(from[k+2], dst[k+2], t)
+		dst[k+3] = 255
+	}
+}
+
+func blendByte(from, to uint8, t float64) uint8 {
+	return uint8(float64(from)*(1-t) + float64(to)*t + 0.5)
 }
 
 func evenUp(n int) int {
@@ -257,6 +308,26 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 			targetW, targetH, targetW, targetH, strings.TrimPrefix(strings.ToUpper(matteColor), "#"))
 	}
 
+	timelineFrames := totalFrames
+	postFrames, postTransition := 0, 0
+	var lastTimelineFrame []byte
+	if opts.Post != nil && opts.Post.Frames > 0 {
+		postFrames = opts.Post.Frames
+		if opts.Post.Prepare != nil {
+			if err := opts.Post.Prepare(ctx, pipeW, pipeH); err != nil {
+				return empty, err
+			}
+		}
+		if opts.Post.Close != nil {
+			defer opts.Post.Close()
+		}
+		postTransition = min(opts.Post.Transition, postFrames)
+		if postTransition > 0 {
+			lastTimelineFrame = make([]byte, pipeW*pipeH*4)
+		}
+		totalFrames += postFrames
+	}
+
 	tmpDir, err := os.MkdirTemp("", "dezirobroso-painting-replay-")
 	if err != nil {
 		return empty, err
@@ -292,12 +363,12 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 		}
 	}
 	sampleAt := func(i int) int64 {
-		if i == totalFrames-1 {
+		if i >= timelineFrames-1 {
 			return tl.TotalDurationMS
 		}
 		t := 1.0
-		if totalFrames > 1 {
-			t = float64(i) / float64(totalFrames-1)
+		if timelineFrames > 1 {
+			t = float64(i) / float64(timelineFrames-1)
 		}
 		return int64(math.Round(t * float64(tl.TotalDurationMS)))
 	}
@@ -311,6 +382,9 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 			// Reuse the identical rendered buffer during intact holds (painting
 			// reveal hold or post-reassemble hold).
 			reuse: func(i int) bool {
+				if i >= timelineFrames {
+					return false
+				}
 				sampleMS := sampleAt(i)
 				if !useExplodeViewport {
 					return sampleMS >= lastEventEndMS && prevSampleMS >= lastEventEndMS
@@ -320,6 +394,16 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 				return inPaintHold || inExplodeHold
 			},
 			render: func(ctx context.Context, i int, dst []byte) error {
+				if i >= timelineFrames {
+					j := i - timelineFrames
+					if err := opts.Post.Render(ctx, j, dst); err != nil {
+						return err
+					}
+					if j < postTransition {
+						crossfadeInto(dst, lastTimelineFrame, float64(j+1)/float64(postTransition+1))
+					}
+					return nil
+				}
 				sampleMS := sampleAt(i)
 				if useExplodeViewport {
 					img, _, err := eng.RenderViewportAt(ctx, sampleMS, targetW, targetH, matteNRGBA)
@@ -335,6 +419,9 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 					compositeOverMatteParallel(dst, img, matteRGB)
 				}
 				prevSampleMS = sampleMS
+				if postTransition > 0 {
+					copy(lastTimelineFrame, dst)
+				}
 				return nil
 			},
 		}
@@ -390,7 +477,8 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 		RasterScale: scale,
 		FPS:         fps,
 		Frames:      totalFrames,
-		DurationMS:  durationMS,
+		PostFrames:  postFrames,
+		DurationMS:  durationMS + int64(math.Round(float64(postFrames)*1000/float64(fps))),
 		MatteColor:  matteColor,
 		Encoder:     enc.name,
 	}, nil

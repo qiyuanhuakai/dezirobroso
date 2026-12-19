@@ -26,8 +26,12 @@ dezirobroso inochi-edit model.inp
 dezirobroso inochi-edit -node 10000 model.inp
 dezirobroso inochi-edit -recipe changes.json -out edited.inp model.inp
 dezirobroso inochi-render -half -width 1280 -height 1440 -timeline take.json -compare edited.inp -out review model.inp
+dezirobroso inochi-render -fit -width 2400 -height 1800 -timeline take.json -out frames model-2x.inp
+dezirobroso inspect -scope motion-bounds -scale 2 PROJECT
 dezirobroso capture-check model.inp review/capture.json take.json
 ```
+
+`-fit` 让模型包围盒精确铺满视口，去掉默认的 3.5% 安全边距；按画布栅格尺寸出图时，渲染结果与同画布的静态成图逐像素对位，不需要再算 zoom 或做亚像素裁切。`inspect -scope motion-bounds` 栅格化每个启用的运动部件，同时给出 `texture_bounds_xywh`（栅格像素）和换算好的 `model_bounds_xywh`（模型像素）—— 网格形变按顶点绝对模型坐标采样，而顶点位置由部件贴图包围盒决定，所以生成形变前先取这张表，不要为了拿包围盒去导出一次 `.inp` 再解析报告。
 
 `inochi-info` 返回参数范围和 Session 映射。`inochi-edit` 不带修改文件时列出节点，加上节点编号可读取顶点、三角形和关键形态偏移。在 MCP 中对应 `workbench_inspect_inochi`（传 `include_nodes=True` 或 `node=UUID` 读取节点与网格）、`workbench_edit_inochi`、`workbench_render_inochi`（传 `strip_frame` 与 `crop` 生成九格图）、`workbench_audit_inochi_rig`、`workbench_transition_audit`、`workbench_check_inochi_capture` 与 `workbench_sync_inochi_texture`。示例中的摘要、编号和坐标要换成当前模型的值。
 

@@ -15,6 +15,8 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 - **2.5D 拆层爆炸（`-explode`）**：完稿后无缝切入全画幅 2.5D 展开，支持五种风格：`isometric` 等轴、`horizontal` 水平扇展、`cascade` 斜向层叠，以及面向多图层大型工程的 **`sweep`（长卷扫视：70% 平滑扫视窗口 `0.14..0.84` + 大卡间距与虚拟运镜逐层巡礼，适合 20–100+ 原层）** 与 **`shelf`（多排展墙：15–54+ 层自动分 2–4 排单帧全览）**；另支持 `-explode-max-layers N` 按自底向上连续语义合并为 `≤N` 张卡、`-explode-frames` 纤细赛璐珞卡框与外投影、`-explode-reassemble` 展示后合拢复原。搭配 `-cues-out` 输出确定性阶段与拆层时间点，供 MyGo Render / 宣传片音频对齐。
 - **4×4 超采样实时画笔光标（`-cursor`）与差分换图回放（`-include-variants`）**：`-cursor` 采用 **4×4 超采样（16× MSAA）** 解析 SDF 渲染工作室级画笔指示（`-cursor-style brush|pen|ring`、`-cursor-scale`、`-cursor-trail`），`35ms` 紧凑贴合活跃墨尖（凹多边形自动选取最宽实心区间前沿追踪），完稿前平滑淡出归零保 `t=1.0` 零像素差异；`-include-variants` 在高光后插入专属 `variants`（差分绘制）阶段（按 `VariantName` 互斥切换同组默认层），并在 2.5D 拆层中将差分图层以淡薰衣草珍珠边框作为独立卡展示、合拢时平滑淡出，完稿与 `t=1.0` 仍严格保持零像素差异。
 
+- **动态预览尾声（`-motion`）**：拆层合拢后直接接上一段 Inochi2D 动态预览，写进同一条 H.264 码流、同一个编码器，不需要二次编码再 concat。`-motion MODEL.inp|PET.dzpet` 指定模型，`-motion-take take.json` 指定姿态时间线，`-motion-duration`（0 = 按 take 播 `-motion-loop` 次）、`-motion-canvas WxH`（模型空间里必须铺满视口的画布，默认用模型自身包围盒；预览只渲染并合成这块画布矩形，矩形外保持底色，所以部件摆动或缩放越界时不会漫进宽屏两侧的留白）、`-motion-physics`（默认关，保证预览只由 take 决定、可复现）。`-motion-blend`（默认 500ms）同时做两件事：姿态从模型默认姿态缓入 take，并从最后一帧绘画交叉淡化过去 —— 绘画与动态由两套光栅器出图，不混合就会在接缝处看到一帧跳变。`-motion` 不能与 `-at` / `-progress` 同用。同一套参数在 MCP `workbench_replay_export`（`motion` / `motion_take` / `motion_duration` / `motion_loop` / `motion_canvas` / `motion_physics` / `motion_blend`）和工作台「回放 → 时间线 → 拆层后接 Inochi2D 动态预览」面板里同样可用，三处共用 `internal/motionpreview` 一份实现。
+
 ## 端到端制作流程
 
 1. **按语义部件分层，不要把线稿与填色拆成两个图层**：每个独立部件（如 `bg-sky`、`back-hair`、`garment`、`left-arm`、`head-face`、`eyes`、`front-hair`、`lantern`、`right-arm`）内部同时包含自己的 `base`、`shade`、`lineart` 笔画。时间线引擎会按 `Stage` 解耦落笔顺序，同时在 2.5D 拆层爆炸中保持每个部件完整有质感。
@@ -72,10 +74,15 @@ dezirobroso painting-replay -timeline timeline.json -at 54s -resolution 1080p -m
 dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 `
   -gpu auto -hw-encode auto -matte '#f7f2e6' -crf 16 -out showcase.mp4 PROJECT
 
+# 拆层合拢后接 Inochi2D 动态预览（同一条码流；-motion-blend 默认 500ms 做姿态缓入 + 交叉淡化）
+dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 `
+  -matte '#f7f2e6' -crf 16 -motion model-2x.inp -motion-take take.json -motion-duration 10s `
+  -overwrite -out showcase.mp4 PROJECT
+
 # 导出后直接混入配乐（-music-gain 可再调音量；不能与 -at / -progress 同用）
 dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 `
   -matte '#f7f2e6' -crf 16 -music music.wav -overwrite -out showcase-music.mp4 PROJECT
 ```
 
-- **MCP 工具**：`workbench_replay_timeline`（支持 `mode="composed"|"revision"|"history"`、`raw_history=True` 读取原始历史日志、`phase_durations`、`phase_merges`、`auto_compress`、`include_cues`）、`workbench_replay_frame`（支持 `resolution` 单帧抽检）、`workbench_replay_export`（支持 `music`/`music_gain` 直接混入配乐），以及配乐工具 `workbench_soundtrack`（`action="synth"|"mux"`）。三项回放工具均支持 `cursor`、`cursor_style`（`brush`/`pen`/`ring`）、`cursor_scale`、`cursor_trail`、`include_variants`、`explode`、`explode_style`（`isometric`/`horizontal`/`cascade`/`sweep`/`shelf`）、`explode_max_layers`、`explode_reassemble`、`explode_frames`。
-- **桌面工作台**：打开工程后点击顶栏「绘画回放」（或启动时传入 `-replay`），可在「阶段 / 图层 / 时间线」侧栏实时拖动进度、单笔步进、开关「显示画笔光标」「包含差分换图层」「画完后拆层爆炸」（含 `长卷扫视`/`多排展墙` 与 `合并层数`）并直接导出 MP4。
+- **MCP 工具**：`workbench_replay_timeline`（支持 `mode="composed"|"revision"|"history"`、`raw_history=True` 读取原始历史日志、`phase_durations`、`phase_merges`、`auto_compress`、`include_cues`）、`workbench_replay_frame`（支持 `resolution` 单帧抽检）、`workbench_replay_export`（支持 `music`/`music_gain` 直接混入配乐，以及 `motion`/`motion_take`/`motion_duration`/`motion_loop`/`motion_canvas`/`motion_physics`/`motion_blend` 追加 Inochi2D 动态预览；带动态预览时导出时限自动放宽到 15 分钟），以及配乐工具 `workbench_soundtrack`（`action="synth"|"mux"`）。三项回放工具均支持 `cursor`、`cursor_style`（`brush`/`pen`/`ring`）、`cursor_scale`、`cursor_trail`、`include_variants`、`explode`、`explode_style`（`isometric`/`horizontal`/`cascade`/`sweep`/`shelf`）、`explode_max_layers`、`explode_reassemble`、`explode_frames`。
+- **桌面工作台**：打开工程后点击顶栏「绘画回放」（或启动时传入 `-replay`），可在「阶段 / 图层 / 时间线」侧栏实时拖动进度、单笔步进、开关「显示画笔光标」「包含差分换图层」「画完后拆层爆炸」（含 `长卷扫视`/`多排展墙` 与 `合并层数`）与「拆层后接 Inochi2D 动态预览」（选模型与动作时间线、时长、过渡、画布、物理驱动）并直接导出 MP4。

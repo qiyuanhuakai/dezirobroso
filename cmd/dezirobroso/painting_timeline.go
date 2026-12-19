@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"dezirobroso/internal/motionpreview"
 	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/soundtrack"
 	"dezirobroso/internal/timeline"
@@ -386,6 +387,10 @@ func runPaintingReplay(args []string) error {
 	var progress, musicGain, cursorScale float64
 	var music, hwEncode, gpuMode string
 	var guides, includeVariants, overwrite, explodeReassemble, explodeFrames, cursorEnabled, cursorTrail bool
+	var motionModel, motionTake, motionCanvas string
+	var motionDuration, motionBlend time.Duration
+	var motionLoop int
+	var motionPhysics bool
 	var phaseFlags phaseFlagValues
 	timeout := 5 * time.Minute
 
@@ -419,6 +424,13 @@ func runPaintingReplay(args []string) error {
 	fs.StringVar(&out, "out", "", "output .mp4 (or .png with -at / -progress)")
 	fs.StringVar(&music, "music", "", "optional audio file to mux into the exported video (e.g. painting-soundtrack synth output)")
 	fs.Float64Var(&musicGain, "music-gain", 0, "audio gain in [0, 4] when -music is set (0 keeps the source level)")
+	fs.StringVar(&motionModel, "motion", "", "append an Inochi2D motion preview after the painting and explode frames (path to MODEL.inp or PET.dzpet)")
+	fs.StringVar(&motionTake, "motion-take", "", "inochi timeline JSON driving the motion preview")
+	fs.DurationVar(&motionDuration, "motion-duration", 0, "motion preview duration (0 = play the take -motion-loop times)")
+	fs.IntVar(&motionLoop, "motion-loop", 1, "repeat the take N times when -motion-duration is not set")
+	fs.StringVar(&motionCanvas, "motion-canvas", "", "model-space canvas WxH that must fill the viewport (default: the model bounds)")
+	fs.BoolVar(&motionPhysics, "motion-physics", false, "enable Inochi2D physics drivers during the motion preview (off keeps the preview reproducible from the take)")
+	fs.DurationVar(&motionBlend, "motion-blend", 500*time.Millisecond, "ease the pose in from the model default and crossfade from the last painting frame over this long")
 	fs.BoolVar(&overwrite, "overwrite", false, "allow overwriting existing output file")
 	fs.DurationVar(&timeout, "timeout", timeout, "time limit")
 	registerPhaseFlags(fs, &phaseFlags)
@@ -616,6 +628,9 @@ func runPaintingReplay(args []string) error {
 	}
 
 	singleFrame := visited["at"] || visited["progress"]
+	if singleFrame && motionModel != "" {
+		return errors.New("E_SCHEMA: -motion needs a video export; it cannot be combined with -at or -progress")
+	}
 	if singleFrame {
 		if !strings.EqualFold(filepath.Ext(out), ".png") {
 			return errors.New("E_SCHEMA: single-frame render (-at or -progress) requires a .png output path")
@@ -712,6 +727,26 @@ func runPaintingReplay(args []string) error {
 	if timelineFile == "" && explodeCfg != nil {
 		exportDur = 0
 	}
+	var motionPost *timeline.PostSegment
+	if motionModel != "" {
+		matteRGB, err := timeline.ParseMatteRGB(matte)
+		if err != nil {
+			return fmt.Errorf("E_SCHEMA: matte color: %w", err)
+		}
+		canvasW, canvasH := 0, 0
+		if motionCanvas != "" {
+			if canvasW, canvasH, err = motionpreview.ParseCanvasSpec(motionCanvas); err != nil {
+				return err
+			}
+		}
+		if motionPost, err = motionpreview.Build(ctx, motionpreview.Options{
+			Model: motionModel, Take: motionTake, Duration: motionDuration, Loop: motionLoop,
+			Physics: motionPhysics, CanvasW: canvasW, CanvasH: canvasH,
+			Blend: motionpreview.BlendFrames(motionBlend, fps), FPS: fps, MatteRGB: matteRGB,
+		}); err != nil {
+			return err
+		}
+	}
 	report, err := timeline.ExportVideo(ctx, engine, timeline.VideoExportOptions{
 		Out:            out,
 		Duration:       exportDur,
@@ -722,6 +757,7 @@ func runPaintingReplay(args []string) error {
 		CRF:            crf,
 		Overwrite:      overwrite,
 		HardwareEncode: hwEncode,
+		Post:           motionPost,
 	})
 	if err != nil {
 		return err

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"dezirobroso/internal/motionpreview"
 	"dezirobroso/internal/timeline"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -84,6 +85,18 @@ type studioReplay struct {
 	cursorStyleLabel string
 	cursorTrail      bool
 	includeVariants  bool
+
+	// Motion preview appended after the painting and explode frames on export.
+	// It only affects MP4 export, never the interactive scrub.
+	motionEnabled     bool
+	motionModelDraft  string
+	motionTakeDraft   string
+	motionCanvasDraft string
+	motionDurDraft    string
+	motionBlendDraft  string
+	motionPhysics     bool
+	motionDurationMS  int64
+	motionBlendMS     int64
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -340,6 +353,8 @@ func newStudioReplay(projectPath, revID, title string, proj *timeline.ProjectDat
 		cursorStyle:       timeline.CursorStyleBrush,
 		cursorStyleLabel:  replayCursorStyleChoices[0].label,
 		cursorTrail:       true,
+		motionBlendDraft:  "0.5",
+		motionBlendMS:     500,
 		ctx:               ctx,
 		cancel:            cancel,
 		jobs:              make(chan replayRenderJob, 1),
@@ -820,6 +835,122 @@ func (r *studioReplay) parseExplodeSettings() error {
 	return nil
 }
 
+// parseMotionSettings validates the motion preview drafts and stores them.
+// An empty duration means "play the take once", matching the CLI default.
+func (r *studioReplay) parseMotionSettings() error {
+	if !r.motionEnabled {
+		return nil
+	}
+	if strings.TrimSpace(r.motionModelDraft) == "" {
+		return errors.New("请先选择动态预览模型（.inp 或 .dzpet）。")
+	}
+	durMS := int64(0)
+	if text := strings.TrimSpace(r.motionDurDraft); text != "" {
+		sec, err := strconv.ParseFloat(text, 64)
+		if err != nil || math.IsNaN(sec) || math.IsInf(sec, 0) || sec < 0 || sec > 600 {
+			return errors.New("动态预览时长须在 0 到 600 秒之间（留空表示按动作时间线播一遍）。")
+		}
+		durMS = int64(math.Round(sec * 1000))
+	}
+	if durMS == 0 && strings.TrimSpace(r.motionTakeDraft) == "" {
+		return errors.New("动态预览需要动作时间线，或填写预览时长。")
+	}
+	blendMS := int64(0)
+	if text := strings.TrimSpace(r.motionBlendDraft); text != "" {
+		sec, err := strconv.ParseFloat(text, 64)
+		if err != nil || math.IsNaN(sec) || math.IsInf(sec, 0) || sec < 0 || sec > 30 {
+			return errors.New("动态预览过渡须在 0 到 30 秒之间。")
+		}
+		blendMS = int64(math.Round(sec * 1000))
+	}
+	if spec := strings.TrimSpace(r.motionCanvasDraft); spec != "" {
+		if _, _, err := motionpreview.ParseCanvasSpec(spec); err != nil {
+			return err
+		}
+	}
+	r.motionDurationMS = durMS
+	r.motionBlendMS = blendMS
+	return nil
+}
+
+// motionPostSegment builds the post segment for ExportVideo. It loads the model
+// and take, so it must not run on the UI thread.
+func (r *studioReplay) motionPostSegment(ctx context.Context) (*timeline.PostSegment, error) {
+	matteRGB, err := timeline.ParseMatteRGB("")
+	if err != nil {
+		return nil, err
+	}
+	canvasW, canvasH := 0, 0
+	if spec := strings.TrimSpace(r.motionCanvasDraft); spec != "" {
+		if canvasW, canvasH, err = motionpreview.ParseCanvasSpec(spec); err != nil {
+			return nil, err
+		}
+	}
+	return motionpreview.Build(ctx, motionpreview.Options{
+		Model:    strings.TrimSpace(r.motionModelDraft),
+		Take:     strings.TrimSpace(r.motionTakeDraft),
+		Duration: time.Duration(r.motionDurationMS) * time.Millisecond,
+		Loop:     1,
+		Physics:  r.motionPhysics,
+		CanvasW:  canvasW,
+		CanvasH:  canvasH,
+		Blend:    motionpreview.BlendFrames(time.Duration(r.motionBlendMS)*time.Millisecond, timeline.DefaultFPS),
+		FPS:      timeline.DefaultFPS,
+		MatteRGB: matteRGB,
+	})
+}
+
+func (s *studio) applyReplayMotion(r *studioReplay) {
+	r.pause()
+	if err := r.parseMotionSettings(); err != nil {
+		r.message = err.Error()
+		return
+	}
+	r.message = "动态预览设置已应用，导出 MP4 时生效。"
+}
+
+func (s *studio) chooseReplayMotionFile(r *studioReplay, take bool) {
+	window := s.window
+	if window == nil || s.opening || r.exporting {
+		return
+	}
+	r.pause()
+	s.opening = true
+	title := "选择动态预览模型"
+	filters := []mygo.FileFilter{{Name: "Inochi2D 模型", Extensions: []string{"inp", "dzpet"}}}
+	if take {
+		title = "选择动作时间线 JSON"
+		filters = []mygo.FileFilter{{Name: "动作时间线 JSON", Extensions: []string{"json"}}}
+	}
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:  window,
+			Title:   title,
+			Filters: filters,
+		})
+		window.Update(func() {
+			defer s.refresh()
+			s.opening = false
+			if s.shut || s.replay != r {
+				return
+			}
+			if err != nil {
+				r.message = err.Error()
+				return
+			}
+			if len(paths) == 0 {
+				return
+			}
+			if take {
+				r.motionTakeDraft = paths[0]
+			} else {
+				r.motionModelDraft = paths[0]
+			}
+			r.message = ""
+		})
+	}()
+}
+
 func (s *studio) applyReplayExplodeStyle(r *studioReplay) {
 	r.explodeStyle = replayExplodeStyleForLabel(r.explodeStyleLabel)
 	s.applyReplayExplode(r)
@@ -1074,21 +1205,34 @@ func (s *studio) startReplayVideoExport(r *studioReplay, outPath string) {
 	resSpec := r.resolutionSpec()
 	go func() {
 		defer cancel()
-		report, expErr := timeline.ExportVideo(ctx, exportEngine, timeline.VideoExportOptions{
-			Out:        outPath,
-			FPS:        timeline.DefaultFPS,
-			Resolution: resSpec,
-			Overwrite:  true,
-			OnProgress: func(done, total int) {
-				window.Update(func() {
-					if s.shut || s.replay != r || !r.exporting {
-						return
-					}
-					r.exportProgress = fmt.Sprintf("正在导出 MP4 · %d / %d 帧", done, total)
-					s.refreshFrame()
-				})
-			},
-		})
+		var report timeline.VideoExportReport
+		var expErr error
+		var post *timeline.PostSegment
+		if r.motionEnabled {
+			if err := r.parseMotionSettings(); err != nil {
+				expErr = err
+			} else {
+				post, expErr = r.motionPostSegment(ctx)
+			}
+		}
+		if expErr == nil {
+			report, expErr = timeline.ExportVideo(ctx, exportEngine, timeline.VideoExportOptions{
+				Out:        outPath,
+				FPS:        timeline.DefaultFPS,
+				Resolution: resSpec,
+				Overwrite:  true,
+				Post:       post,
+				OnProgress: func(done, total int) {
+					window.Update(func() {
+						if s.shut || s.replay != r || !r.exporting {
+							return
+						}
+						r.exportProgress = fmt.Sprintf("正在导出 MP4 · %d / %d 帧", done, total)
+						s.refreshFrame()
+					})
+				},
+			})
+		}
 		window.Update(func() {
 			defer s.refresh()
 			if s.shut || s.replay != r {
@@ -1440,6 +1584,47 @@ func (s *studio) replayView() {
 								s.checkbox("replay-explode-reassemble", &r.explodeReassemble, "展示后合拢复原", func() {
 									s.applyReplayExplode(r)
 								}).Disabled(disabled)
+							}
+
+							ui.Box().Style(style.Height(1), style.Width(style.Percent(100)), style.Background(style.Palette.Border))
+							s.checkbox("replay-motion", &r.motionEnabled, "拆层后接 Inochi2D 动态预览", func() {
+								r.message = ""
+							}).Disabled(disabled)
+							if r.motionEnabled {
+								ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+									s.textField("replay-motion-model", &r.motionModelDraft, "模型 .inp / .dzpet").
+										Style(style.Grow(1), style.MinWidth(0), style.Height(30)).Disabled(disabled)
+									s.button("replay-motion-model-pick", "选择", false).Disabled(disabled).OnClick(func() {
+										defer s.refresh()
+										s.chooseReplayMotionFile(r, false)
+									})
+								})
+								ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+									s.textField("replay-motion-take", &r.motionTakeDraft, "动作时间线 JSON").
+										Style(style.Grow(1), style.MinWidth(0), style.Height(30)).Disabled(disabled)
+									s.button("replay-motion-take-pick", "选择", false).Disabled(disabled).OnClick(func() {
+										defer s.refresh()
+										s.chooseReplayMotionFile(r, true)
+									})
+								})
+								ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+									caption("时长(秒)")
+									s.textField("replay-motion-duration", &r.motionDurDraft, "留空=按动作播一遍").
+										Style(style.Grow(1), style.MinWidth(0), style.Height(30)).Disabled(disabled)
+									caption("过渡")
+									s.textField("replay-motion-blend", &r.motionBlendDraft, "过渡（秒）").
+										Style(style.Width(54), style.Height(30)).Disabled(disabled)
+								})
+								s.textField("replay-motion-canvas", &r.motionCanvasDraft, "画布 WxH（留空=模型包围盒）").
+									Style(style.Width(style.Percent(100)), style.Height(30)).Disabled(disabled)
+								s.checkbox("replay-motion-physics", &r.motionPhysics, "启用物理驱动", func() {
+									r.message = ""
+								}).Disabled(disabled)
+								s.button("replay-apply-motion", "应用动态预览", false).
+									Style(style.Width(style.Percent(100))).Disabled(disabled).OnClick(func() {
+									defer s.refresh()
+									s.applyReplayMotion(r)
+								})
 							}
 
 							ui.Box().Style(style.Height(1), style.Width(style.Percent(100)), style.Background(style.Palette.Border))

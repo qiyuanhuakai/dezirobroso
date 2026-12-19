@@ -1087,6 +1087,37 @@ func (s *Server) handleReplayExport(args map[string]any) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
+	motionModel, hasMotion, err := optString(args, "motion", "")
+	if err != nil {
+		return nil, err
+	}
+	motionTake, _, err := optString(args, "motion_take", "")
+	if err != nil {
+		return nil, err
+	}
+	motionDuration, hasMotionDur, err := optString(args, "motion_duration", "")
+	if err != nil {
+		return nil, err
+	}
+	motionLoop, _, err := optInt(args, "motion_loop", 1)
+	if err != nil {
+		return nil, err
+	}
+	motionCanvas, _, err := optString(args, "motion_canvas", "")
+	if err != nil {
+		return nil, err
+	}
+	motionPhysics, err := optBoolPtr(args, "motion_physics")
+	if err != nil {
+		return nil, err
+	}
+	motionBlend, hasMotionBlend, err := optString(args, "motion_blend", "")
+	if err != nil {
+		return nil, err
+	}
+	if !hasMotion && (motionTake != "" || hasMotionDur || motionCanvas != "" || hasMotionBlend || motionPhysics != nil) {
+		return nil, errors.New("motion preview options require \"motion\" (path to a MODEL.inp or PET.dzpet)")
+	}
 	sharedFlags, err := parseReplaySharedFlags(args)
 	if err != nil {
 		return nil, err
@@ -1143,7 +1174,40 @@ func (s *Server) handleReplayExport(args map[string]any) (map[string]any, error)
 	if musicGain != nil {
 		flags = append(flags, "-music-gain", strconv.FormatFloat(*musicGain, 'f', -1, 64))
 	}
-	flags = append(flags, "-crf", strconv.Itoa(crf), "-timeout", "3m", "-out", outFile, projPath)
+	timeout := "3m"
+	if hasMotion {
+		modelPath, err := s.Workspace.Path(motionModel)
+		if err != nil {
+			return nil, err
+		}
+		flags = append(flags, "-motion", modelPath)
+		if motionTake != "" {
+			takePath, err := s.Workspace.Path(motionTake)
+			if err != nil {
+				return nil, err
+			}
+			flags = append(flags, "-motion-take", takePath)
+		}
+		if hasMotionDur {
+			flags = append(flags, "-motion-duration", motionDuration)
+		}
+		if motionLoop != 1 {
+			flags = append(flags, "-motion-loop", strconv.Itoa(motionLoop))
+		}
+		if motionCanvas != "" {
+			flags = append(flags, "-motion-canvas", motionCanvas)
+		}
+		if motionPhysics != nil {
+			flags = append(flags, BoolFlag("motion-physics", *motionPhysics))
+		}
+		if hasMotionBlend {
+			flags = append(flags, "-motion-blend", motionBlend)
+		}
+		// A motion preview renders every frame through the Inochi2D runtime on
+		// top of the painting frames, so the default 3m budget is too tight.
+		timeout = "15m"
+	}
+	flags = append(flags, "-crf", strconv.Itoa(crf), "-timeout", timeout, "-out", outFile, projPath)
 	return s.Workspace.Run(flags...)
 }
 

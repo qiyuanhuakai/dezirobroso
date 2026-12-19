@@ -18,6 +18,7 @@ func runInochi(args []string) error {
 	c.IntVar(&f.Height, "height", 1440, "height (1..4096)")
 	zoom := c.Float64("zoom", 1, "camera zoom (0..64)")
 	c.BoolVar(&f.Half, "half", false, "upper body")
+	c.BoolVar(&f.Fit, "fit", false, "fit the model bounds to the viewport exactly (drops the default 3.5% margin)")
 	c.BoolVar(&f.NoPhysics, "no-physics", false, "disable physics drivers")
 	idle := c.String("pet-idle", "", "save and render a stationary pointer cycle")
 	demo := c.String("pet-demo", "", "save the desktop action timeline and render it")

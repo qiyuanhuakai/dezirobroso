@@ -32,6 +32,7 @@ Dezirobroso 内置原生**可回放绘画（Replayable Painting）**引擎：无
 - **全视口宽屏扇展**：输出 `1920×1080` 等宽屏视频时，绘画阶段居中贴合原画，拆层阶段直接利用整个宽屏画幅横向展开，不裁剪在原画窄框内。
 - **四段式节奏**：平滑展开 → 赛璐珞波浪巡检（逐层轻抬并点亮细框高光）→ 合拢复原（`-explode-reassemble=true`）→ 完稿定格。
 - **零像素偏差保证**：完稿定格与合拢复原后的 `t=1.0` 画面与 `dezirobroso export -format png` 逐像素完全一致。
+- **动态预览尾声（`-motion`）**：拆层合拢后直接接上一段 Inochi2D 动态预览，写进同一条 H.264 码流、同一个编码器，不需要二次编码再 concat。`-motion MODEL.inp|PET.dzpet` 指定模型，`-motion-take take.json` 指定姿态时间线，`-motion-duration`（0 = 按 take 播 `-motion-loop` 次）、`-motion-canvas WxH`（模型空间里必须铺满视口的画布，默认用模型自身包围盒；预览只渲染并合成这块画布矩形，矩形外保持底色，所以部件摆动或缩放越界时不会漫进宽屏两侧的留白）、`-motion-physics`（默认关，保证预览只由 take 决定、可复现）。`-motion-blend`（默认 500ms）同时把姿态从模型默认姿态缓入 take，并从最后一帧绘画交叉淡化过去 —— 绘画与动态由两套光栅器出图，不混合就会在接缝处看到一帧跳变。`-motion` 不能与 `-at` / `-progress` 同用；报告里会回显 `post_frames`。同一套参数在 MCP `workbench_replay_export`（`motion` / `motion_take` / `motion_duration` / `motion_loop` / `motion_canvas` / `motion_physics` / `motion_blend`）和工作台「回放 → 时间线 → 拆层后接 Inochi2D 动态预览」面板里同样可用，三处共用 `internal/motionpreview` 一份实现。
 
 ## CLI 使用示例
 
@@ -54,6 +55,11 @@ dezirobroso painting-replay -timeline timeline.json -at 45s -resolution 1080p -m
 # 4. 导出 1080p 30fps H.264 MP4（默认 -gpu auto / -hw-encode auto 自动启用 D3D11 GPU 模糊与 NVENC/QSV/AMF 硬件编码并无缝回退）
 dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 `
   -gpu auto -hw-encode auto -matte '#f7f2e6' -crf 16 -out replay.mp4 PROJECT
+
+# 5. 拆层合拢后接 Inochi2D 动态预览（-motion-blend 默认 500ms 做姿态缓入 + 交叉淡化）
+dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -scale 2 `
+  -matte '#f7f2e6' -crf 16 -motion model-2x.inp -motion-take take.json -motion-duration 10s `
+  -overwrite -out replay-motion.mp4 PROJECT
 ```
 
 ## 配乐（`painting-soundtrack`）

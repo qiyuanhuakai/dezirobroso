@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"image"
 	"path/filepath"
 
@@ -22,6 +24,53 @@ func printMotionMapping(rev pilot.Revision, head *workspace.Head, selected *work
 	}
 	if result.Parts == nil {
 		result.Parts = []pilot.MotionPart{}
+	}
+	return printJSON(result)
+}
+
+// printMotionBounds rasterizes every export-enabled motion part and reports its
+// texture bounds. Rig generators need those bounds to place deformation meshes,
+// and until now the only way to get them was to export a throwaway .inp and parse
+// its report — which forces a two-pass "probe, then regenerate" workflow.
+// Bounds are reported both in raster pixels (what the exporter reports) and in
+// model pixels (what mesh offsets are expressed in).
+func printMotionBounds(ctx context.Context, rev pilot.Revision, head *workspace.Head, selected *workspace.Snapshot, scale int) error {
+	if scale < 1 || scale > pilot.MaxRasterExportScale {
+		return fmt.Errorf("E_RESOURCE_LIMIT: raster scale must be 1 to %d", pilot.MaxRasterExportScale)
+	}
+	type partBounds struct {
+		PartID      string `json:"part_id"`
+		Name        string `json:"name"`
+		Canvas      [2]int `json:"canvas_px"`
+		Bounds      [4]int `json:"texture_bounds_xywh"`
+		ModelBounds [4]int `json:"model_bounds_xywh"`
+	}
+	parts := make([]partBounds, 0, len(rev.MotionParts))
+	for _, part := range rev.MotionParts {
+		if !part.ExportEnabled {
+			continue
+		}
+		_, info, err := pilot.RenderMotionPartAtScale(ctx, rev, part.ID, scale)
+		if err != nil {
+			return err
+		}
+		parts = append(parts, partBounds{
+			PartID: info.PartID, Name: info.Name, Canvas: info.Canvas, Bounds: info.Bounds,
+			ModelBounds: [4]int{
+				info.Bounds[0] / scale, info.Bounds[1] / scale,
+				info.Bounds[2] / scale, info.Bounds[3] / scale,
+			},
+		})
+	}
+	result := struct {
+		RevisionID  string                 `json:"revision_id"`
+		Revision    *workspace.RevisionRef `json:"revision,omitempty"`
+		ProjectID   string                 `json:"project_id,omitempty"`
+		RasterScale int                    `json:"raster_scale"`
+		Parts       []partBounds           `json:"parts"`
+	}{RevisionID: rev.ID, RasterScale: scale, Parts: parts}
+	if selected != nil {
+		result.Revision, result.ProjectID = &selected.Ref, head.ProjectID
 	}
 	return printJSON(result)
 }
