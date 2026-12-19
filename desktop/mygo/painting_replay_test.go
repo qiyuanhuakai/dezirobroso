@@ -262,7 +262,7 @@ func TestStudioPaintingReplayLayerFilterTimelineControlsAndInitialFlag(t *testin
 	}
 
 	// Adjust duration and overlap via timeline controls.
-	click("时长（秒）")
+	click("留空=按画面自动推算")
 	tester.Key(ui.Cmd, ui.KeyA)
 	tester.Type("8")
 	click("重叠比例")

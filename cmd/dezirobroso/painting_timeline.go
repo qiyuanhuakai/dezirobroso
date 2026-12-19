@@ -47,7 +47,7 @@ func runPaintingTimelineGenerate(args []string) error {
 	var mode, revID, fromRev, toRev, layerSpec, out, cuesOut, explodeStyle, cursorStyle string
 	var duration, holdFinal, explodeDur time.Duration
 	var explodeMaxLayers int
-	var overlap, cursorScale float64
+	var overlap, cursorScale, maxConcurrency float64
 	var guides, includeVariants, overwrite, explodeReassemble, explodeFrames, cursorEnabled, cursorTrail bool
 	var phaseFlags phaseFlagValues
 	timeout := 30 * time.Second
@@ -56,7 +56,8 @@ func runPaintingTimelineGenerate(args []string) error {
 	fs.StringVar(&revID, "rev", "", "target revision for composed mode (default current)")
 	fs.StringVar(&fromRev, "from", "", "start revision for revision or history mode")
 	fs.StringVar(&toRev, "to", "", "end revision for revision or history mode")
-	fs.DurationVar(&duration, "duration", 15*time.Second, "target timeline duration")
+	fs.DurationVar(&duration, "duration", 0, "target timeline duration (0 = derive it from the artwork so no stage is starved)")
+	fs.Float64Var(&maxConcurrency, "max-concurrency", timeline.DefaultMaxConcurrency, "strokes allowed in flight at once when the duration is derived (>= 1)")
 	fs.DurationVar(&holdFinal, "hold-final", 1500*time.Millisecond, "final reveal hold duration")
 	fs.Float64Var(&overlap, "overlap", timeline.DefaultOverlap, "stroke overlap ratio in [0, 0.5]")
 	fs.BoolVar(&guides, "guides", true, "include construction guides early and hide at reveal")
@@ -155,6 +156,7 @@ func runPaintingTimelineGenerate(args []string) error {
 			Cursor:          cursorCfg,
 			Explode:         explodeCfg,
 			PhaseTiming:     phaseTiming,
+			MaxConcurrency:  maxConcurrency,
 		})
 		if err != nil {
 			return err
@@ -214,16 +216,17 @@ func runPaintingTimelineGenerate(args []string) error {
 		return err
 	}
 	return printJSON(struct {
-		Status          string         `json:"status"`
-		Format          string         `json:"format"`
-		Mode            string         `json:"mode"`
-		Path            string         `json:"path"`
-		CuesPath        string         `json:"cues_path,omitempty"`
-		SourceRevision  string         `json:"source_revision"`
-		TotalDurationMS int64          `json:"total_duration_ms"`
-		Stages          int            `json:"stage_count"`
-		Events          int            `json:"event_count"`
-		StageTable      []stageSummary `json:"stages,omitempty"`
+		Status          string               `json:"status"`
+		Format          string               `json:"format"`
+		Mode            string               `json:"mode"`
+		Path            string               `json:"path"`
+		CuesPath        string               `json:"cues_path,omitempty"`
+		SourceRevision  string               `json:"source_revision"`
+		TotalDurationMS int64                `json:"total_duration_ms"`
+		Stages          int                  `json:"stage_count"`
+		Events          int                  `json:"event_count"`
+		DurationSource  string               `json:"duration_source"`
+		StageTable      []timeline.StagePace `json:"stages,omitempty"`
 	}{
 		Status:          "ok",
 		Format:          tl.Format,
@@ -234,7 +237,8 @@ func runPaintingTimelineGenerate(args []string) error {
 		TotalDurationMS: tl.TotalDurationMS,
 		Stages:          len(tl.Stages),
 		Events:          len(tl.Events),
-		StageTable:      summarizeStages(tl),
+		DurationSource:  durationSource(visited["duration"]),
+		StageTable:      tl.StagePaces(),
 	})
 }
 
@@ -384,7 +388,7 @@ func runPaintingReplay(args []string) error {
 	var mode, timelineFile, revID, fromRev, toRev, layerSpec, resolution, matte, out, explodeStyle, cursorStyle string
 	var duration, atTime, explodeDur time.Duration
 	var fps, scale, crf, explodeMaxLayers int
-	var progress, musicGain, cursorScale float64
+	var progress, musicGain, cursorScale, maxConcurrency float64
 	var music, hwEncode, gpuMode string
 	var guides, includeVariants, overwrite, explodeReassemble, explodeFrames, cursorEnabled, cursorTrail bool
 	var motionModel, motionTake, motionCanvas string
@@ -406,7 +410,8 @@ func runPaintingReplay(args []string) error {
 	fs.StringVar(&cursorStyle, "cursor-style", timeline.CursorStyleBrush, "brush, pen or ring")
 	fs.Float64Var(&cursorScale, "cursor-scale", timeline.DefaultCursorScale, "cursor size scale in [0.4, 3.0]")
 	fs.BoolVar(&cursorTrail, "cursor-trail", true, "draw a subtle fading pigment trail behind the moving cursor")
-	fs.DurationVar(&duration, "duration", 0, "output video duration (0 = use timeline duration)")
+	fs.DurationVar(&duration, "duration", 0, "output video duration (0 = use timeline duration); for an auto-generated timeline it also seeds the painting duration (0 = derive it from the artwork)")
+	fs.Float64Var(&maxConcurrency, "max-concurrency", timeline.DefaultMaxConcurrency, "strokes allowed in flight at once when the painting duration is derived (>= 1)")
 	fs.DurationVar(&explodeDur, "explode", 0, "optional post-painting 2.5D exploded-layer outro duration (e.g. 10s)")
 	fs.StringVar(&explodeStyle, "explode-style", timeline.ExplodeStyleIsometric, "isometric, horizontal, cascade, sweep or shelf")
 	fs.BoolVar(&explodeReassemble, "explode-reassemble", true, "reassemble exploded layers back into the finished painting")
@@ -580,6 +585,7 @@ func runPaintingReplay(args []string) error {
 				Cursor:          cursorCfg,
 				Explode:         explodeCfg,
 				PhaseTiming:     phaseTiming,
+				MaxConcurrency:  maxConcurrency,
 			})
 			if err != nil {
 				return err
@@ -922,32 +928,12 @@ func (v *phaseFlagValues) timing() (timeline.PhaseTiming, error) {
 	return pt, nil
 }
 
-type stageSummary struct {
-	ID         string `json:"id"`
-	Label      string `json:"label"`
-	StartMS    int64  `json:"start_ms"`
-	EndMS      int64  `json:"end_ms"`
-	DurationMS int64  `json:"duration_ms"`
-	Events     int    `json:"events"`
-}
-
-func summarizeStages(tl timeline.Timeline) []stageSummary {
-	counts := make(map[string]int, len(tl.Stages))
-	for _, ev := range tl.Events {
-		counts[ev.StageID]++
+// durationSource labels whether the timeline length came from the artwork or from a pin.
+func durationSource(pinned bool) string {
+	if pinned {
+		return "pinned"
 	}
-	out := make([]stageSummary, 0, len(tl.Stages))
-	for _, st := range tl.Stages {
-		out = append(out, stageSummary{
-			ID:         st.ID,
-			Label:      st.Label,
-			StartMS:    st.StartMS,
-			EndMS:      st.EndMS,
-			DurationMS: st.EndMS - st.StartMS,
-			Events:     counts[st.ID],
-		})
-	}
-	return out
+	return "auto"
 }
 
 func splitLayerList(spec string) []string {

@@ -447,7 +447,7 @@ func NewServer(ws *Workspace) *Server {
 
 	s.Register(Tool{
 		Name:        "workbench_replay_timeline",
-		Description: "Generate a painting replay timeline JSON (composed/revision/history) or inspect raw history (raw_history=True).",
+		Description: "Generate a painting replay timeline JSON (composed/revision/history) or inspect raw history (raw_history=True). Omit duration to derive the length from the artwork so no stage is starved.",
 		InputSchema: objSchema(withProps(map[string]any{
 			"project":         strProp(),
 			"mode":            enumProp("composed", "composed", "revision", "history"),
@@ -464,6 +464,7 @@ func NewServer(ws *Workspace) *Server {
 			"phase_durations": mapProp(strProp()),
 			"phase_merges":    arrProp("string"),
 			"auto_compress":   boolProp(false),
+			"max_concurrency": numProp(),
 		}, replaySharedProps()), "project"),
 		Handler: s.handleReplayTimeline,
 	})
@@ -489,7 +490,7 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_replay_export",
-		Description: "Export a painting replay MP4 video (requires FFmpeg on PATH), with optional music track, 2.5D explode and an appended Inochi2D motion preview.",
+		Description: "Export a painting replay MP4 video (requires FFmpeg on PATH), with optional music track, 2.5D explode and an appended Inochi2D motion preview. Omit duration to derive the painting length from the artwork.",
 		InputSchema: objSchema(withProps(map[string]any{
 			"project":         strProp(),
 			"mode":            enumProp("composed", "composed", "revision", "history"),
@@ -500,6 +501,7 @@ func NewServer(ws *Workspace) *Server {
 			"layers":          arrProp("string"),
 			"guides":          boolProp(),
 			"duration":        strProp(),
+			"max_concurrency": numProp(),
 			"fps":             intProp(30),
 			"resolution":      strProp("native"),
 			"scale":           intProp(0),

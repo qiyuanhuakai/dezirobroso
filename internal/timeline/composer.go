@@ -24,6 +24,9 @@ type ComposeOptions struct {
 	Explode         *ExplodeConfig
 	// PhaseTiming optionally pins step lengths and compresses inconspicuous steps.
 	PhaseTiming PhaseTiming
+	// MaxConcurrency caps the average number of strokes in flight when DurationMS <= 0
+	// (duration derived from the artwork). Zero uses DefaultMaxConcurrency.
+	MaxConcurrency float64
 }
 
 // PhaseTiming lets callers pin how long each painting step lasts and squeeze
@@ -53,6 +56,16 @@ const (
 	DefaultCompressOpacity = 0.12
 	// DefaultCompressRatio compresses a phase once half of its weight is inconspicuous.
 	DefaultCompressRatio = 0.5
+)
+
+const (
+	// DefaultMaxConcurrency caps how many strokes may be in flight at once when the duration
+	// is derived from the artwork. 2.5 still read as too fast on a 500-stroke painting;
+	// 1.8 keeps every stroke followable without dragging.
+	DefaultMaxConcurrency = 1.8
+	// MinAutoDurationMS and MaxAutoDurationMS bound content-derived durations.
+	MinAutoDurationMS = DefaultDurationMS
+	MaxAutoDurationMS = 600_000
 )
 
 const revealPhaseID = "reveal"
@@ -241,18 +254,24 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		return Timeline{}, err
 	}
 
-	totalDuration := opts.DurationMS
-	if totalDuration <= 0 {
-		totalDuration = DefaultDurationMS
+	// A non-positive duration means "derive it from the artwork": every stroke keeps its
+	// readable window and each stage is sized so at most MaxConcurrency strokes overlap.
+	// A pinned duration keeps the historical behaviour of squeezing the artwork into a budget.
+	autoDuration := opts.DurationMS <= 0
+	if autoDuration && len(timing.Shares) > 0 {
+		return Timeline{}, errors.New("E_SCHEMA: percentage phase durations need an explicit duration (a content-derived duration cannot honour shares)")
 	}
+	maxConcurrency := opts.MaxConcurrency
+	if maxConcurrency <= 0 {
+		maxConcurrency = DefaultMaxConcurrency
+	}
+	if maxConcurrency < 1 {
+		maxConcurrency = 1
+	}
+	totalDuration := opts.DurationMS
 	holdFinal := opts.HoldFinalMS
-	switch {
-	case holdFinal < 0:
-		holdFinal = 0
-	case holdFinal == 0:
-		holdFinal = min(DefaultHoldFinalMS, totalDuration/8)
-	case holdFinal > totalDuration/2:
-		holdFinal = totalDuration / 2
+	if !autoDuration {
+		holdFinal = resolveHoldFinalMS(holdFinal, totalDuration)
 	}
 
 	includeGuides := len(rev.Brief.Guides) > 0
@@ -417,20 +436,8 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		buckets[StageVariants] = items
 	}
 
-	// Build active phase list, resolve pinned step lengths and compressed groups, then allocate
-	// time adaptively by blending artistic base weight (35%) with stroke density demand (65%).
-	paintBudget := max(totalDuration-holdFinal, 0)
-	guideHideMS := guideHideDuration(paintBudget, includeGuides)
-	if revealMS := timing.Durations[revealPhaseID]; revealMS > 0 {
-		// A pinned reveal window covers both the guide dissolve and the final hold.
-		for range 4 {
-			holdFinal = max(revealMS-guideHideMS, 0)
-			paintBudget = max(totalDuration-holdFinal, 0)
-			guideHideMS = guideHideDuration(paintBudget, includeGuides)
-		}
-	}
-	drawBudget := max(paintBudget-guideHideMS, 0)
-
+	// Build the active phase list and scheduling groups first: a content-derived duration
+	// needs the grouped stroke inventory before it can size the timeline.
 	var drawPhases []phaseSpec
 	for _, spec := range composedPhases {
 		if spec.id == revealPhaseID {
@@ -445,28 +452,89 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 	if err != nil {
 		return Timeline{}, err
 	}
-	consumed := make(map[string]bool, len(timing.Durations)+len(timing.Shares))
-	for i := range groups {
-		fixed, err := resolveGroupFixedMS(&groups[i], timing, drawBudget, consumed)
+
+	var paintBudget, guideHideMS, drawBudget int64
+	var phaseDurations []int64
+	if autoDuration {
+		// Size every stage from its own strokes: no stage is starved to pay for another.
+		consumed := make(map[string]bool, len(timing.Durations))
+		for i := range groups {
+			fixed, err := resolveGroupFixedMS(&groups[i], timing, 0, consumed)
+			if err != nil {
+				return Timeline{}, err
+			}
+			groups[i].fixedMS = fixed
+		}
+		for id := range timing.Durations {
+			if id != revealPhaseID && !consumed[id] {
+				return Timeline{}, fmt.Errorf("E_SCHEMA: phase %q has no events in this revision and cannot be pinned", id)
+			}
+		}
+		phaseDurations = autoGroupDurations(groups, overlap, timing, maxConcurrency)
+		drawBudget = 0
+		for _, d := range phaseDurations {
+			drawBudget += d
+		}
+		guideHideMS = guideHideDuration(drawBudget, includeGuides)
+		if revealMS := timing.Durations[revealPhaseID]; revealMS > 0 {
+			holdFinal = max(revealMS-guideHideMS, 0)
+		} else {
+			holdFinal = resolveHoldFinalMS(holdFinal, drawBudget+guideHideMS)
+		}
+		paintBudget = drawBudget + guideHideMS
+		totalDuration = paintBudget + holdFinal
+		if totalDuration > MaxAutoDurationMS {
+			// Too much artwork for one film: scale every stage down proportionally and let the
+			// reported per-stage concurrency show that the pace is now above the target.
+			scale := float64(MaxAutoDurationMS) / float64(totalDuration)
+			drawBudget = 0
+			for i := range phaseDurations {
+				phaseDurations[i] = max(int64(math.Round(float64(phaseDurations[i])*scale)), 1)
+				drawBudget += phaseDurations[i]
+			}
+			paintBudget = drawBudget + guideHideMS
+			totalDuration = min(paintBudget+holdFinal, MaxAutoDurationMS)
+		}
+		totalDuration = roundUpSecond(totalDuration)
+		if totalDuration < MinAutoDurationMS {
+			totalDuration = MinAutoDurationMS
+		}
+	} else {
+		// Pinned duration: allocate time adaptively by blending artistic base weight (35%)
+		// with stroke density demand (65%).
+		paintBudget = max(totalDuration-holdFinal, 0)
+		guideHideMS = guideHideDuration(paintBudget, includeGuides)
+		if revealMS := timing.Durations[revealPhaseID]; revealMS > 0 {
+			// A pinned reveal window covers both the guide dissolve and the final hold.
+			for range 4 {
+				holdFinal = max(revealMS-guideHideMS, 0)
+				paintBudget = max(totalDuration-holdFinal, 0)
+				guideHideMS = guideHideDuration(paintBudget, includeGuides)
+			}
+		}
+		drawBudget = max(paintBudget-guideHideMS, 0)
+		consumed := make(map[string]bool, len(timing.Durations)+len(timing.Shares))
+		for i := range groups {
+			fixed, err := resolveGroupFixedMS(&groups[i], timing, drawBudget, consumed)
+			if err != nil {
+				return Timeline{}, err
+			}
+			groups[i].fixedMS = fixed
+		}
+		for id := range timing.Durations {
+			if id != revealPhaseID && !consumed[id] {
+				return Timeline{}, fmt.Errorf("E_SCHEMA: phase %q has no events in this revision and cannot be pinned", id)
+			}
+		}
+		for id := range timing.Shares {
+			if !consumed[id] {
+				return Timeline{}, fmt.Errorf("E_SCHEMA: phase %q has no events in this revision and cannot be pinned", id)
+			}
+		}
+		phaseDurations, err = allocateGroupDurations(groups, buckets, drawBudget, timing)
 		if err != nil {
 			return Timeline{}, err
 		}
-		groups[i].fixedMS = fixed
-	}
-	for id := range timing.Durations {
-		if id != revealPhaseID && !consumed[id] {
-			return Timeline{}, fmt.Errorf("E_SCHEMA: phase %q has no events in this revision and cannot be pinned", id)
-		}
-	}
-	for id := range timing.Shares {
-		if !consumed[id] {
-			return Timeline{}, fmt.Errorf("E_SCHEMA: phase %q has no events in this revision and cannot be pinned", id)
-		}
-	}
-
-	phaseDurations, err := allocateGroupDurations(groups, buckets, drawBudget, timing)
-	if err != nil {
-		return Timeline{}, err
 	}
 
 	tl := Timeline{
@@ -921,6 +989,140 @@ func allocateGroupDurations(groups []phaseGroup, buckets map[string][]scheduledI
 	return durs, nil
 }
 
+// resolveHoldFinalMS normalizes the final reveal hold against the available budget.
+func resolveHoldFinalMS(holdFinal, total int64) int64 {
+	switch {
+	case holdFinal < 0:
+		return 0
+	case holdFinal == 0:
+		return min(DefaultHoldFinalMS, total/8)
+	case holdFinal > total/2:
+		return total / 2
+	}
+	return holdFinal
+}
+
+// roundUpSecond rounds a duration up to a whole second so reports stay readable.
+func roundUpSecond(ms int64) int64 {
+	if ms <= 0 {
+		return ms
+	}
+	return ((ms + 999) / 1000) * 1000
+}
+
+// strokeFloorMS is the visible window a stroke needs to read clearly, scaled by its
+// complexity weight: tiny flicks ~160ms, medium strokes ~260-360ms, long sweeping
+// hero contours up to ~680ms.
+func strokeFloorMS(weight float64) float64 {
+	wNorm := clampFloat((weight-0.7)/(4.5-0.7), 0, 1)
+	return 160.0 + 520.0*math.Pow(wNorm, 1.15)
+}
+
+// denseFloorCapMS is the window a crowded stage can still guarantee per stroke.
+func denseFloorCapMS(weight float64) float64 {
+	wNorm := clampFloat((weight-0.7)/(4.5-0.7), 0, 1)
+	return 165.0 + 185.0*wNorm
+}
+
+// autoGroupDurations sizes each group from its own strokes so every stroke keeps its
+// readable window at the requested concurrency, instead of squeezing stages into a
+// pinned total. Pinned group lengths still win.
+func autoGroupDurations(groups []phaseGroup, overlap float64, pt PhaseTiming, maxConcurrency float64) []int64 {
+	out := make([]int64, len(groups))
+	for i, g := range groups {
+		if g.fixedMS > 0 {
+			out[i] = g.fixedMS
+			continue
+		}
+		need := groupReadableMS(g, overlap, maxConcurrency)
+		if g.compressed {
+			need = int64(math.Round(float64(need) * pt.CompressScale))
+		}
+		out[i] = max(need, 1)
+	}
+	return out
+}
+
+// groupReadableMS is the wall time a group needs so its strokes stay legible: the summed
+// stroke windows divided by the concurrency the scheduler can sustain.
+func groupReadableMS(g phaseGroup, overlap float64, maxConcurrency float64) int64 {
+	isGuides := len(g.members) == 1 && g.members[0].id == "guides"
+	isVariants := len(g.members) == 1 && g.members[0].id == StageVariants
+	var strokeSum float64
+	for _, it := range g.items {
+		if isGuides {
+			// Construction guides stay brisk and architectural: they get the crowded-stage
+			// window, not the generous hero-contour glide.
+			strokeSum += denseFloorCapMS(max(it.complexity, 0.7))
+			continue
+		}
+		strokeSum += strokeFloorMS(max(it.complexity, 0.7))
+	}
+	phaseOverlap := overlap
+	if isGuides || len(g.items) <= 1 {
+		phaseOverlap = min(phaseOverlap, 0.08)
+	}
+	var wall float64
+	if !isGuides && phaseOverlap > 0 {
+		wall = strokeSum / maxConcurrency
+	} else {
+		// Strictly sequential scheduling keeps one stroke in flight minus the small overlap.
+		wall = strokeSum * (1 - phaseOverlap)
+	}
+	if isVariants {
+		wall += 700 * float64(variantSlotCount(g.items))
+	}
+	return int64(math.Ceil(wall))
+}
+
+func variantSlotCount(items []scheduledItem) int {
+	n := 0
+	for i, it := range items {
+		if i == 0 || items[i-1].variantSlotIdx != it.variantSlotIdx {
+			n++
+		}
+	}
+	return n
+}
+
+// StagePace reports how crowded a stage is. Concurrency is the average number of strokes
+// in flight (summed stroke windows divided by the stage span); above DefaultMaxConcurrency
+// a stage reads as a blur and wants a longer duration.
+type StagePace struct {
+	ID          string  `json:"id"`
+	Label       string  `json:"label"`
+	StartMS     int64   `json:"start_ms"`
+	EndMS       int64   `json:"end_ms"`
+	DurationMS  int64   `json:"duration_ms"`
+	Events      int     `json:"events"`
+	StrokeMS    int64   `json:"stroke_ms"`
+	Concurrency float64 `json:"concurrency"`
+}
+
+// StagePaces summarizes per-stage pacing so callers can see which stage is too dense.
+func (tl Timeline) StagePaces() []StagePace {
+	events := make(map[string]int, len(tl.Stages))
+	stroke := make(map[string]int64, len(tl.Stages))
+	for _, ev := range tl.Events {
+		events[ev.StageID]++
+		if d := ev.EndMS - ev.StartMS; d > 0 {
+			stroke[ev.StageID] += d
+		}
+	}
+	out := make([]StagePace, 0, len(tl.Stages))
+	for _, st := range tl.Stages {
+		dur := st.EndMS - st.StartMS
+		pace := StagePace{
+			ID: st.ID, Label: st.Label, StartMS: st.StartMS, EndMS: st.EndMS,
+			DurationMS: dur, Events: events[st.ID], StrokeMS: stroke[st.ID],
+		}
+		if dur > 0 {
+			pace.Concurrency = float64(stroke[st.ID]) / float64(dur)
+		}
+		out = append(out, pace)
+	}
+	return out
+}
 func scheduleItems(items []scheduledItem, startMS, endMS int64, overlap float64) []scheduledWindow {
 	return scheduleItemsRhythmic(items, startMS, endMS, overlap, false)
 }
@@ -974,9 +1176,8 @@ func scheduleItemsRhythmic(items []scheduledItem, startMS, endMS int64, overlap 
 			// tiny flicks/details ~160-240ms, medium strokes ~260-360ms, long sweeping contours ~380-680ms.
 			// Bound expansion proportionally to baseDur so dense stages keep clean concurrency while
 			// generous stages let hero contours glide visibly across many frames.
-			wNorm := clampFloat((weights[i]-0.7)/(4.5-0.7), 0, 1)
-			floorMS := 160.0 + 520.0*math.Pow(wNorm, 1.15)
-			maxAllowed := max(baseDur*4.0, 165.0+185.0*wNorm)
+			floorMS := strokeFloorMS(weights[i])
+			maxAllowed := max(baseDur*4.0, denseFloorCapMS(weights[i]))
 			if floorMS > maxAllowed {
 				floorMS = maxAllowed
 			}

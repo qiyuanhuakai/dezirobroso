@@ -340,9 +340,9 @@ func newStudioReplay(projectPath, revID, title string, proj *timeline.ProjectDat
 		sidebarTab:        "stages",
 		showGuides:        hasGuides,
 		hasGuides:         hasGuides,
-		durationMS:        timeline.DefaultDurationMS,
+		durationMS:        0, // 0 = derive the painting length from the artwork
 		overlap:           timeline.DefaultOverlap,
-		durationDraft:     formatSecondsDraft(timeline.DefaultDurationMS),
+		durationDraft:     "",
 		overlapDraft:      fmt.Sprintf("%.2f", timeline.DefaultOverlap),
 		explodeDurationMS: 8000,
 		explodeDurDraft:   "8",
@@ -782,10 +782,16 @@ func (s *studio) applyReplayGuides(r *studioReplay) {
 
 func (s *studio) applyReplayTiming(r *studioReplay) {
 	r.pause()
-	sec, err := strconv.ParseFloat(strings.TrimSpace(r.durationDraft), 64)
-	if err != nil || math.IsNaN(sec) || math.IsInf(sec, 0) || sec < 1 || sec > 600 {
-		r.message = "回放时长须在 1 到 600 秒之间。"
-		return
+	draft := strings.TrimSpace(r.durationDraft)
+	// An empty draft (or "auto") lets the timeline size itself from the artwork.
+	var durationMS int64
+	if draft != "" && !strings.EqualFold(draft, "auto") {
+		sec, err := strconv.ParseFloat(draft, 64)
+		if err != nil || math.IsNaN(sec) || math.IsInf(sec, 0) || sec < 1 || sec > 600 {
+			r.message = "回放时长须留空（按画面自动推算）或在 1 到 600 秒之间。"
+			return
+		}
+		durationMS = int64(math.Round(sec * 1000))
 	}
 	overlap := r.overlap
 	if r.mode == timeline.ModeComposed {
@@ -796,9 +802,13 @@ func (s *studio) applyReplayTiming(r *studioReplay) {
 		}
 		overlap = ov
 	}
-	r.durationMS = int64(math.Round(sec * 1000))
+	r.durationMS = durationMS
 	r.overlap = overlap
-	r.durationDraft = formatSecondsDraft(r.durationMS)
+	if durationMS > 0 {
+		r.durationDraft = formatSecondsDraft(durationMS)
+	} else {
+		r.durationDraft = ""
+	}
 	r.overlapDraft = fmt.Sprintf("%.2f", r.overlap)
 	if r.explodeEnabled {
 		if err := r.parseExplodeSettings(); err != nil {
@@ -1525,7 +1535,7 @@ func (s *studio) replayView() {
 
 							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 								caption("时长(秒)")
-								s.textField("replay-duration", &r.durationDraft, "时长（秒）").
+								s.textField("replay-duration", &r.durationDraft, "留空=按画面自动推算").
 									Style(style.Grow(1), style.MinWidth(0), style.Height(30)).Disabled(disabled)
 								if r.mode == timeline.ModeComposed {
 									caption("重叠")

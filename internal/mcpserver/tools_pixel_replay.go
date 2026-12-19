@@ -842,6 +842,10 @@ func (s *Server) handleReplayTimeline(args map[string]any) (map[string]any, erro
 	if err != nil {
 		return nil, err
 	}
+	maxConcurrency, err := optFloatPtr(args, "max_concurrency")
+	if err != nil {
+		return nil, err
+	}
 	sharedFlags, err := parseReplaySharedFlags(args)
 	if err != nil {
 		return nil, err
@@ -879,6 +883,9 @@ func (s *Server) handleReplayTimeline(args map[string]any) (map[string]any, erro
 	}
 	if autoCompress {
 		flags = append(flags, "-auto-compress")
+	}
+	if maxConcurrency != nil {
+		flags = append(flags, "-max-concurrency", strconv.FormatFloat(*maxConcurrency, 'f', -1, 64))
 	}
 	flags = append(flags, sharedFlags...)
 	if includeCues {
@@ -1059,6 +1066,10 @@ func (s *Server) handleReplayExport(args map[string]any) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
+	maxConcurrency, err := optFloatPtr(args, "max_concurrency")
+	if err != nil {
+		return nil, err
+	}
 	fps, _, err := optInt(args, "fps", 30)
 	if err != nil {
 		return nil, err
@@ -1156,6 +1167,9 @@ func (s *Server) handleReplayExport(args map[string]any) (map[string]any, error)
 	flags = append(flags, sharedFlags...)
 	if hasDur {
 		flags = append(flags, "-duration", duration)
+	}
+	if maxConcurrency != nil {
+		flags = append(flags, "-max-concurrency", strconv.FormatFloat(*maxConcurrency, 'f', -1, 64))
 	}
 	flags = append(flags, "-fps", strconv.Itoa(fps), "-resolution", resolution)
 	if scale != 0 {

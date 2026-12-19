@@ -34,6 +34,19 @@ Dezirobroso 内置原生**可回放绘画（Replayable Painting）**引擎：无
 - **零像素偏差保证**：完稿定格与合拢复原后的 `t=1.0` 画面与 `dezirobroso export -format png` 逐像素完全一致。
 - **动态预览尾声（`-motion`）**：拆层合拢后直接接上一段 Inochi2D 动态预览，写进同一条 H.264 码流、同一个编码器，不需要二次编码再 concat。`-motion MODEL.inp|PET.dzpet` 指定模型，`-motion-take take.json` 指定姿态时间线，`-motion-duration`（0 = 按 take 播 `-motion-loop` 次）、`-motion-canvas WxH`（模型空间里必须铺满视口的画布，默认用模型自身包围盒；预览只渲染并合成这块画布矩形，矩形外保持底色，所以部件摆动或缩放越界时不会漫进宽屏两侧的留白）、`-motion-physics`（默认关，保证预览只由 take 决定、可复现）。`-motion-blend`（默认 500ms）同时把姿态从模型默认姿态缓入 take，并从最后一帧绘画交叉淡化过去 —— 绘画与动态由两套光栅器出图，不混合就会在接缝处看到一帧跳变。`-motion` 不能与 `-at` / `-progress` 同用；报告里会回显 `post_frames`。同一套参数在 MCP `workbench_replay_export`（`motion` / `motion_take` / `motion_duration` / `motion_loop` / `motion_canvas` / `motion_physics` / `motion_blend`）和工作台「回放 → 时间线 → 拆层后接 Inochi2D 动态预览」面板里同样可用，三处共用 `internal/motionpreview` 一份实现。
 
+### 默认时长：按画面内容自动推算
+
+省略 `-duration` 时，编排器不再把总时长当固定预算硬塞，而是**按画面内容推导时长**：
+
+- 每一笔按复杂度保留可读时窗（碎笔约 `160ms`，中等笔触 `260–360ms`，长主轮廓最长约 `680ms`）；
+- 每个阶段按「笔画时窗总和 ÷ 并发上限」定时长，`-max-concurrency` 默认 `1.8`（同时在飞的笔画数），超过这个数观众就看不清在画什么；
+- 辅助线保持轻快（按拥挤阶段的时窗算），不会因为自动推算而拖慢开场；
+- 绝对时长钉（`-phase-duration id=8s`）仍然优先；百分比钉（`-phase-duration id=25%`）必须配合显式 `-duration`，否则报错。
+
+总时长向上取整到整秒，并夹在 `15s`–`600s` 之间。`generate` 的 JSON 摘要会回显 `duration_source`（`auto` / `pinned`）与每个阶段的 `concurrency`，可以直接看出哪一段太挤。
+
+固定 `-duration` 的旧行为保持不变：它仍然把整幅画塞进给定预算，笔画多就自动变快——这正是「新增很多笔之后后半段看不清」的成因。
+
 ## CLI 使用示例
 
 导出 MP4 需要系统中已安装 [FFmpeg](https://ffmpeg.org/download.html) 且位于 `PATH` 中。
