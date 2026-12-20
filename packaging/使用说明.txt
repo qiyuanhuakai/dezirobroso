@@ -1,4 +1,4 @@
-Dezirobroso v0.4.20 | Windows x64
+Dezirobroso v0.4.25 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -50,6 +50,31 @@ Direct3D 11 GPU 高斯模糊加速（export / painting-replay 支持 -gpu auto|o
 - 手绘沸腾线与笔触生长特效：stroke-vfx -mode boil|growth|bake-boil（一拍二/一拍三手绘抖动、
   顺序/并行/级联弧长笔触生长，以及一键烘焙步进 Boil::Phase 与 line_boil 动画到 InochiRig）。
 
+完整 2D 绘画工具套件（v0.4.25）
+在零 CGO 纯 Go 引擎中补齐八大商业级 2D 绘画能力（ORA/PSD/SVG 导出与回放 t=1.0 零像素偏差一致）：
+- 级联剪贴蒙版栈（连续 clip_to_below 共享最近底层蒙版）与自动色线（lineart_tint：sample_radius_px/
+  darken/saturation_boost/hue_shift_deg/strength，采样下方填色自动着染色线）。
+- 16 种混合模式（新增 hue/saturation/color/luminosity 非分离 HSL 模式）、Kubelka-Munk 物理减色
+  色彩空间（pigment）与 ColorAdjust 扩展（gradient_map/gradient_map_strength/gradient_map_space、
+  单调三次曲线 curves、色阶 levels，顺序：Levels → Curves → Temp/HSL/Contrast → GradientMap）。
+- 8 种 2D 动漫与水彩特效（共 11 种）：inner-shadow、inner-glow、bloom、light-wrap、motion-blur、
+  radial-blur（zoom/spin）、chromatic-aberration（radial/linear）与 wet-edge。
+- 湿画涂抹画笔（smudge：path/radius_px/strength/spacing_px/hardness/charge/pressure_width）、
+  无缝图案填充（pattern：dots/stripes/checker/crosshatch/screentone/symbol/image）、纯矢量漫画速度线
+  （speedlines：focus/parallel）、自定义干刷印章笔尖（stamp_symbol/stamp_image）、压感笔触沿弧长渐变
+  （gradient.along_stroke）与图案/质感叠加，以及描边转闭合轮廓（expand_stroke）。
+- 参考线稿闭口油漆桶（flood_fill：gap_close_px 0-16 px、expand_px -4..8 px，Marching Squares 闭合提取）、
+  实时对称（symmetry：horizontal/vertical/radial + split_symmetry 拆分左右独立图层适配 Inochi2D .inp）
+  与自由变形（warp：perspective 四角透视 / lattice 2x2-8x8 双三次网格 + warp_layer）。
+- CJK/本地字体加载（cjk-sans/cjk-serif/font_file 支持 .ttf/.ttc）、竖排文字（vertical）与路径文字
+  （follow_path/follow_shape），均编译为纯矢量轮廓并原生通过 strict-vector SVG。
+- 明度与剪影/双底色边缘杂边诊断：dezirobroso inspect -scope value [-out FILE] 与
+  dezirobroso inspect -scope silhouette [-out FILE] [-dual-bg-out FILE] [-layers ID,...]
+  （MCP：workbench_inspect include_value_check=True / include_silhouette=True）。
+- 工作区新增 5 项原子编辑操作：flood_fill、expand_stroke、warp_layer、split_symmetry 与 set_lineart_tint。
+  标准化后处理顺序：BlurRadius → Texture → ColorAdjust → LineartTint → Symmetry → Warp → Mask →
+  Effects → ClipToBelow（级联栈）→ Opacity/BlendMode/ColorSpace 合成。
+
 绘画回放与 2.5D 拆层爆炸
 打开目录工程后，点击顶栏「绘画回放」（或启动命令行传入 -replay），可切换编排回放、
 真实历史与版本演进，拖动进度、逐笔步进、筛选图层、开关实时画笔光标、包含差分换图层、
@@ -86,7 +111,7 @@ Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 在 MCP 客户端添加 stdio 服务。command 填入安装目录下
 dezirobroso-mcp\dezirobroso-mcp.exe 的完整路径。
 args 填入两个参数：--workspace 和画稿工作区的完整路径。
-MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 51 个整合工具（含 16 个核心 Inochi2D / 桌宠工具及 5 个 v0.4.20 新增工具：workbench_generate_normal_map、workbench_transfer_rig、workbench_compile_pixel、workbench_optimize_mesh、workbench_stroke_vfx；workbench_export_inochi 支持 auto_normal_map/normal_profile/normal_strength；workbench_capabilities 返回 nijilive_renderer_available 及五项 v0.4.20 能力标志），覆盖分层绘画、几何检查、参考与差分审计、像素编译与体检、回放配乐和 Inochi2D/桌宠验证。Inochi2D 验证组件随安装包分发。
+MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 51 个整合工具（含 16 个核心 Inochi2D / 桌宠工具及 5 个 v0.4.20 新增工具：workbench_generate_normal_map、workbench_transfer_rig、workbench_compile_pixel、workbench_optimize_mesh、workbench_stroke_vfx；workbench_export_inochi 支持 auto_normal_map/normal_profile/normal_strength；v0.4.25 扩展 workbench_inspect 支持 include_value_check/include_silhouette/dual_bg_out，并在 workbench_plan_edit/workbench_preview_edit 支持 flood_fill/expand_stroke/warp_layer/split_symmetry/set_lineart_tint；workbench_capabilities 返回 nijilive_renderer_available、v0.4.20 五项跨域能力及 v0.4.25 绘画能力标志），覆盖分层绘画、几何/明度/剪影检查、参考与差分审计、像素编译与体检、回放配乐和 Inochi2D/桌宠验证。Inochi2D 验证组件随安装包分发。
 从 v0.1.0 升级时，把命令和参数替换为以上配置。
 工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
 布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置

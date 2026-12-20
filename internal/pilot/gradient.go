@@ -14,6 +14,7 @@ const (
 	GradientSpaceSRGB   = "srgb"
 	GradientSpaceLinear = "linear"
 	GradientSpaceOKLab  = "oklab"
+	GradientSpacePigment = "pigment"
 	MinGradientStops    = 2
 	MaxGradientStops    = 32
 	MinMeshPoints       = 2
@@ -68,8 +69,9 @@ type Gradient struct {
 	Radius     float64        `json:"radius,omitempty"`
 	Angle      float64        `json:"angle_degrees,omitempty"`
 	Stops      []GradientStop `json:"stops,omitempty"`
-	Points     []MeshPoint    `json:"points,omitempty"`
-	ColorSpace string         `json:"color_space,omitempty"`
+	Points      []MeshPoint    `json:"points,omitempty"`
+	ColorSpace  string         `json:"color_space,omitempty"`
+	AlongStroke bool           `json:"along_stroke,omitempty"`
 }
 
 // Clone returns a deep copy of the gradient.
@@ -108,6 +110,7 @@ func (g *Gradient) Equal(other *Gradient) bool {
 	}
 	if g.Kind != other.Kind || g.Start != other.Start || g.End != other.End ||
 		g.Radius != other.Radius || g.Angle != other.Angle || g.ColorSpace != other.ColorSpace ||
+		g.AlongStroke != other.AlongStroke ||
 		len(g.Stops) != len(other.Stops) || len(g.Points) != len(other.Points) {
 		return false
 	}
@@ -155,7 +158,7 @@ func (g *Gradient) Validate() error {
 		return nil
 	}
 	switch g.ColorSpace {
-	case "", GradientSpaceSRGB, GradientSpaceLinear, GradientSpaceOKLab:
+	case "", GradientSpaceSRGB, GradientSpaceLinear, GradientSpaceOKLab, GradientSpacePigment:
 	default:
 		return fmt.Errorf("unsupported gradient color_space %q", g.ColorSpace)
 	}
@@ -200,6 +203,9 @@ func (g *Gradient) Validate() error {
 		}
 		return validateGradientStops(g.Stops)
 	case GradientMesh:
+		if g.AlongStroke {
+			return fmt.Errorf("mesh gradient does not support along_stroke")
+		}
 		if math.IsNaN(g.Start[0]) || math.IsInf(g.Start[0], 0) || math.IsNaN(g.Start[1]) || math.IsInf(g.Start[1], 0) ||
 			math.IsNaN(g.End[0]) || math.IsInf(g.End[0], 0) || math.IsNaN(g.End[1]) || math.IsInf(g.End[1], 0) {
 			return fmt.Errorf("gradient coordinates must be finite")
@@ -255,6 +261,7 @@ type preparedGradientStop struct {
 	offset     float64
 	r, g, b    float64 // exact 16-bit sRGB [0, 65535]
 	c0, c1, c2 float64 // interpolation color space channels
+	ks         [gradPigmentBands]float64
 	a          float64
 }
 
@@ -263,19 +270,21 @@ type preparedMeshPoint struct {
 	weight     float64
 	r, g, b    float64 // exact 16-bit sRGB [0, 65535]
 	c0, c1, c2 float64 // interpolation color space channels
+	ks         [gradPigmentBands]float64
 	a          float64
 }
 
 type preparedGradient struct {
-	kind       string
-	colorSpace string
-	sx, sy     float64
-	dx, dy     float64
-	invLen2    float64
-	invRadius  float64
-	angleRad   float64
-	stops      []preparedGradientStop
-	points     []preparedMeshPoint
+	kind        string
+	colorSpace  string
+	alongStroke bool
+	sx, sy      float64
+	dx, dy      float64
+	invLen2     float64
+	invRadius   float64
+	angleRad    float64
+	stops       []preparedGradientStop
+	points      []preparedMeshPoint
 }
 
 func prepareGradient(g *Gradient, scale int) (*preparedGradient, error) {
@@ -291,10 +300,11 @@ func prepareGradient(g *Gradient, scale int) (*preparedGradient, error) {
 		space = GradientSpaceSRGB
 	}
 	pg := &preparedGradient{
-		kind:       g.Kind,
-		colorSpace: space,
-		sx:         g.Start[0] * sc,
-		sy:         g.Start[1] * sc,
+		kind:        g.Kind,
+		colorSpace:  space,
+		alongStroke: g.AlongStroke,
+		sx:          g.Start[0] * sc,
+		sy:          g.Start[1] * sc,
 	}
 	switch g.Kind {
 	case GradientLinear:
@@ -320,6 +330,10 @@ func prepareGradient(g *Gradient, scale int) (*preparedGradient, error) {
 			}
 			r, gr, b := float64(uint16(rgb>>16)*257), float64(uint16(rgb>>8&255)*257), float64(uint16(rgb&255)*257)
 			c0, c1, c2 := gradEncodeColor(space, r, gr, b)
+			var ks [gradPigmentBands]float64
+			if space == GradientSpacePigment {
+				ks = gradEncodePigmentKS(r, gr, b)
+			}
 			pg.points[i] = preparedMeshPoint{
 				x:      pt.X * sc,
 				y:      pt.Y * sc,
@@ -330,6 +344,7 @@ func prepareGradient(g *Gradient, scale int) (*preparedGradient, error) {
 				c0:     c0,
 				c1:     c1,
 				c2:     c2,
+				ks:     ks,
 				a:      float64(pt.opacity()),
 			}
 		}
@@ -343,6 +358,10 @@ func prepareGradient(g *Gradient, scale int) (*preparedGradient, error) {
 		}
 		r, gr, b := float64(uint16(rgb>>16)*257), float64(uint16(rgb>>8&255)*257), float64(uint16(rgb&255)*257)
 		c0, c1, c2 := gradEncodeColor(space, r, gr, b)
+		var ks [gradPigmentBands]float64
+		if space == GradientSpacePigment {
+			ks = gradEncodePigmentKS(r, gr, b)
+		}
 		pg.stops[i] = preparedGradientStop{
 			offset: s.Offset,
 			r:      r,
@@ -351,6 +370,7 @@ func prepareGradient(g *Gradient, scale int) (*preparedGradient, error) {
 			c0:     c0,
 			c1:     c1,
 			c2:     c2,
+			ks:     ks,
 			a:      float64(s.opacity()),
 		}
 	}
@@ -365,6 +385,30 @@ func (pg *preparedGradient) sampleAt(x, y int) (r, g, b, a uint16) {
 // sample evaluates straight 16-bit RGBA at scaled coordinate (px, py).
 func (pg *preparedGradient) sample(px, py float64) (r, g, b, a uint16) {
 	if pg.kind == GradientMesh {
+		if pg.colorSpace == GradientSpacePigment {
+			var sumW, sumA float64
+			var sumKS [gradPigmentBands]float64
+			for _, pt := range pg.points {
+				dx := px - pt.x
+				dy := py - pt.y
+				d2 := dx*dx + dy*dy
+				if d2 <= 1e-9 {
+					return uint16(pt.r), uint16(pt.g), uint16(pt.b), uint16(pt.a)
+				}
+				w := pt.weight / d2
+				sumW += w
+				for k := range gradPigmentBands {
+					sumKS[k] += w * pt.ks[k]
+				}
+				sumA += w * pt.a
+			}
+			invW := 1.0 / sumW
+			for k := range gradPigmentBands {
+				sumKS[k] *= invW
+			}
+			r, g, b = gradDecodePigmentKS(sumKS)
+			return r, g, b, clampU16Float(sumA * invW)
+		}
 		var sumW, sumC0, sumC1, sumC2, sumA float64
 		for _, pt := range pg.points {
 			dx := px - pt.x
@@ -403,6 +447,15 @@ func (pg *preparedGradient) sample(px, py float64) (r, g, b, a uint16) {
 		}
 		t = ang / (2 * math.Pi)
 	}
+	return pg.sampleAtT(t)
+}
+
+// sampleAtT evaluates straight 16-bit RGBA directly at normalized parameter t in [0, 1],
+// used for AlongStroke pressure-stroke coloring and stop-based gradient evaluation.
+func (pg *preparedGradient) sampleAtT(t float64) (r, g, b, a uint16) {
+	if pg == nil || len(pg.stops) == 0 {
+		return 0, 0, 0, 0
+	}
 	if t <= pg.stops[0].offset {
 		s := pg.stops[0]
 		return uint16(s.r), uint16(s.g), uint16(s.b), uint16(s.a)
@@ -426,6 +479,14 @@ func (pg *preparedGradient) sample(px, py float64) (r, g, b, a uint16) {
 				r = clampU16Float(lo.r + f*(hi.r-lo.r))
 				g = clampU16Float(lo.g + f*(hi.g-lo.g))
 				b = clampU16Float(lo.b + f*(hi.b-lo.b))
+				return r, g, b, a
+			}
+			if pg.colorSpace == GradientSpacePigment {
+				var ks [gradPigmentBands]float64
+				for k := range gradPigmentBands {
+					ks[k] = lo.ks[k] + f*(hi.ks[k]-lo.ks[k])
+				}
+				r, g, b = gradDecodePigmentKS(ks)
 				return r, g, b, a
 			}
 			c0 := lo.c0 + f*(hi.c0-lo.c0)
@@ -520,6 +581,110 @@ func gradOKLabToLinear(L, A, B float64) (r, g, b float64) {
 	return r, g, b
 }
 
+const (
+	gradPigmentBands = 7
+	gradPigmentEps   = 0.015
+)
+
+// gradPigmentBasis maps linear sRGB primaries into 7 overlapping visible-spectrum
+// reflectance bands (every row sums to 1 so neutral grays stay exact).
+var gradPigmentBasis = [gradPigmentBands][3]float64{
+	{0.18, 0.00, 0.82}, // violet (~410nm): blue + red overlap -> purple
+	{0.00, 0.00, 1.00}, // blue   (~450nm): pure blue absorbed strongly by yellow
+	{0.00, 0.62, 0.38}, // cyan   (~495nm): blue + yellow(green) overlap -> vivid green
+	{0.05, 0.75, 0.20}, // green  (~540nm): green peak shared by yellow + blue
+	{0.50, 0.50, 0.00}, // yellow (~580nm): red + yellow overlap -> rich orange
+	{0.85, 0.15, 0.00}, // orange (~615nm)
+	{0.94, 0.00, 0.06}, // red    (~660nm)
+}
+
+// gradPigmentRecon is the exact Moore-Penrose left inverse (B^T B)^-1 B^T so P*B == I_3.
+var gradPigmentRecon [3][gradPigmentBands]float64
+
+func init() {
+	var gram [3][3]float64
+	for i := range 3 {
+		for j := range 3 {
+			var sum float64
+			for k := range gradPigmentBands {
+				sum += gradPigmentBasis[k][i] * gradPigmentBasis[k][j]
+			}
+			gram[i][j] = sum
+		}
+	}
+	inv := gradInvert3x3(gram)
+	for i := range 3 {
+		for k := range gradPigmentBands {
+			gradPigmentRecon[i][k] = inv[i][0]*gradPigmentBasis[k][0] +
+				inv[i][1]*gradPigmentBasis[k][1] +
+				inv[i][2]*gradPigmentBasis[k][2]
+		}
+	}
+}
+
+func gradInvert3x3(m [3][3]float64) [3][3]float64 {
+	c00 := m[1][1]*m[2][2] - m[1][2]*m[2][1]
+	c01 := -(m[1][0]*m[2][2] - m[1][2]*m[2][0])
+	c02 := m[1][0]*m[2][1] - m[1][1]*m[2][0]
+
+	c10 := -(m[0][1]*m[2][2] - m[0][2]*m[2][1])
+	c11 := m[0][0]*m[2][2] - m[0][2]*m[2][0]
+	c12 := -(m[0][0]*m[2][1] - m[0][1]*m[2][0])
+
+	c20 := m[0][1]*m[1][2] - m[0][2]*m[1][1]
+	c21 := -(m[0][0]*m[1][2] - m[0][2]*m[1][0])
+	c22 := m[0][0]*m[1][1] - m[0][1]*m[1][0]
+
+	det := m[0][0]*c00 + m[0][1]*c01 + m[0][2]*c02
+	invDet := 1.0 / det
+	return [3][3]float64{
+		{c00 * invDet, c10 * invDet, c20 * invDet},
+		{c01 * invDet, c11 * invDet, c21 * invDet},
+		{c02 * invDet, c12 * invDet, c22 * invDet},
+	}
+}
+
+func gradEncodePigmentKS(r16, g16, b16 float64) [gradPigmentBands]float64 {
+	lr := gradSRGBToLinear(r16 / 65535.0)
+	lg := gradSRGBToLinear(g16 / 65535.0)
+	lb := gradSRGBToLinear(b16 / 65535.0)
+	var ks [gradPigmentBands]float64
+	const span = 1.0 - gradPigmentEps
+	for k := range gradPigmentBands {
+		refl := gradPigmentEps + span*(gradPigmentBasis[k][0]*lr+gradPigmentBasis[k][1]*lg+gradPigmentBasis[k][2]*lb)
+		if refl < gradPigmentEps {
+			refl = gradPigmentEps
+		} else if refl > 1.0 {
+			refl = 1.0
+		}
+		omr := 1.0 - refl
+		ks[k] = (omr * omr) / (2.0 * refl)
+	}
+	return ks
+}
+
+func gradDecodePigmentKS(ks [gradPigmentBands]float64) (uint16, uint16, uint16) {
+	var u [gradPigmentBands]float64
+	const invSpan = 1.0 / (1.0 - gradPigmentEps)
+	for k := range gradPigmentBands {
+		v := ks[k]
+		if v < 0 {
+			v = 0
+		}
+		refl := 1.0 + v - math.Sqrt(v*v+2.0*v)
+		u[k] = (refl - gradPigmentEps) * invSpan
+	}
+	var lr, lg, lb float64
+	for k := range gradPigmentBands {
+		lr += gradPigmentRecon[0][k] * u[k]
+		lg += gradPigmentRecon[1][k] * u[k]
+		lb += gradPigmentRecon[2][k] * u[k]
+	}
+	return clampU16Float(gradLinearToSRGB(lr) * 65535.0),
+		clampU16Float(gradLinearToSRGB(lg) * 65535.0),
+		clampU16Float(gradLinearToSRGB(lb) * 65535.0)
+}
+
 // TransformGradient returns a deep copy of g with its anchor points, radius,
 // conic start angle/sweep, and mesh control points transformed deterministically.
 func TransformGradient(g *Gradient, fn func(x, y float64) (float64, float64), scaleFactor float64, rotDeg float64, flipAxis string) *Gradient {
@@ -610,6 +775,9 @@ func gradientCacheKey(g *Gradient) string {
 	var b []byte
 	b = fmt.Appendf(b, "%s:%s:%.6g,%.6g:%.6g,%.6g:%.6g:%.6g",
 		g.Kind, g.ColorSpace, g.Start[0], g.Start[1], g.End[0], g.End[1], g.Radius, g.Angle)
+	if g.AlongStroke {
+		b = append(b, ":along"...)
+	}
 	for _, s := range g.Stops {
 		b = fmt.Appendf(b, "|%.6g:%s:%d", s.Offset, s.Color, s.opacity())
 	}

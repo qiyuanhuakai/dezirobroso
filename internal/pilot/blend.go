@@ -20,6 +20,10 @@ const (
 	BlendColorDodge = "color-dodge"
 	BlendColorBurn  = "color-burn"
 	BlendErase      = "erase"
+	BlendHue        = "hue"
+	BlendSaturation = "saturation"
+	BlendColor      = "color"
+	BlendLuminosity = "luminosity"
 )
 
 // ValidateBlendMode checks whether mode is empty or one of the supported blend modes.
@@ -27,7 +31,8 @@ func ValidateBlendMode(mode string) error {
 	switch mode {
 	case "", BlendNormal, BlendMultiply, BlendScreen, BlendOverlay,
 		BlendSoftLight, BlendHardLight, BlendAdd, BlendDarken, BlendLighten,
-		BlendColorDodge, BlendColorBurn, BlendErase:
+		BlendColorDodge, BlendColorBurn, BlendErase,
+		BlendHue, BlendSaturation, BlendColor, BlendLuminosity:
 		return nil
 	default:
 		return fmt.Errorf("unsupported blend mode %q", mode)
@@ -36,6 +41,15 @@ func ValidateBlendMode(mode string) error {
 
 func isNormalBlend(mode string) bool {
 	return mode == "" || mode == BlendNormal
+}
+
+func isNonSeparableBlend(mode string) bool {
+	switch mode {
+	case BlendHue, BlendSaturation, BlendColor, BlendLuminosity:
+		return true
+	default:
+		return false
+	}
 }
 
 // oraCompositeOp maps a Dezirobroso blend mode to an OpenRaster SVG 1.2 composite-op.
@@ -65,6 +79,14 @@ func oraCompositeOp(mode string) string {
 		return "svg:color-burn"
 	case BlendErase:
 		return "svg:dst-out"
+	case BlendHue:
+		return "svg:hue"
+	case BlendSaturation:
+		return "svg:saturation"
+	case BlendColor:
+		return "svg:color"
+	case BlendLuminosity:
+		return "svg:luminosity"
 	default:
 		return "svg:src-over"
 	}
@@ -95,6 +117,14 @@ func psdBlendKey(mode string) string {
 		return "div "
 	case BlendColorBurn:
 		return "idiv"
+	case BlendHue:
+		return "hue "
+	case BlendSaturation:
+		return "sat "
+	case BlendColor:
+		return "colr"
+	case BlendLuminosity:
+		return "lum "
 	default:
 		return "norm"
 	}
@@ -161,9 +191,14 @@ func blendPixelMode(dst *image.RGBA64, x, y int, r, g, b, a uint16, mode string)
 	sg := float64(g) * inv65535
 	sb := float64(b) * inv65535
 
-	mr := blendChannel(br, sr, mode)
-	mg := blendChannel(bg, sg, mode)
-	mb := blendChannel(bb, sb, mode)
+	var mr, mg, mb float64
+	if isNonSeparableBlend(mode) {
+		mr, mg, mb = blendNonSeparable(br, bg, bb, sr, sg, sb, mode)
+	} else {
+		mr = blendChannel(br, sr, mode)
+		mg = blendChannel(bg, sg, mode)
+		mb = blendChannel(bb, sb, mode)
+	}
 
 	// W3C Compositing and Blending Level 1 (premultiplied):
 	// co = as*(1-ab)*Cs + as*ab*B(Cb, Cs) + (1-as)*ab*Cb
@@ -235,6 +270,85 @@ func blendChannel(cb, cs float64, mode string) float64 {
 		return 1 - min(1.0, (1-cb)/cs)
 	default:
 		return cs
+	}
+}
+
+// W3C Compositing and Blending Level 1 Section 10.2 non-separable blend primitives.
+func w3cLum(r, g, b float64) float64 {
+	return 0.3*r + 0.59*g + 0.11*b
+}
+
+func w3cClipColor(r, g, b float64) (float64, float64, float64) {
+	l := w3cLum(r, g, b)
+	n := min(r, g, b)
+	x := max(r, g, b)
+	if n < 0 {
+		if d := l - n; d > 0 {
+			f := l / d
+			r = l + (r-l)*f
+			g = l + (g-l)*f
+			b = l + (b-l)*f
+		}
+	}
+	if x > 1 {
+		if d := x - l; d > 0 {
+			f := (1.0 - l) / d
+			r = l + (r-l)*f
+			g = l + (g-l)*f
+			b = l + (b-l)*f
+		}
+	}
+	return r, g, b
+}
+
+func w3cSetLum(r, g, b, l float64) (float64, float64, float64) {
+	d := l - w3cLum(r, g, b)
+	return w3cClipColor(r+d, g+d, b+d)
+}
+
+func w3cSat(r, g, b float64) float64 {
+	return max(r, g, b) - min(r, g, b)
+}
+
+func w3cSetSat(r, g, b, s float64) (float64, float64, float64) {
+	c := [3]float64{r, g, b}
+	iMin, iMid, iMax := 0, 1, 2
+	if c[iMin] > c[iMid] {
+		iMin, iMid = iMid, iMin
+	}
+	if c[iMid] > c[iMax] {
+		iMid, iMax = iMax, iMid
+	}
+	if c[iMin] > c[iMid] {
+		iMin, iMid = iMid, iMin
+	}
+	if c[iMax] > c[iMin] {
+		c[iMid] = ((c[iMid] - c[iMin]) * s) / (c[iMax] - c[iMin])
+		c[iMax] = s
+	} else {
+		c[iMid] = 0
+		c[iMax] = 0
+	}
+	c[iMin] = 0
+	return c[0], c[1], c[2]
+}
+
+// blendNonSeparable computes W3C Compositing & Blending Level 1 B(Cb, Cs) for
+// hue, saturation, color, and luminosity blend modes.
+func blendNonSeparable(br, bg, bb, sr, sg, sb float64, mode string) (float64, float64, float64) {
+	switch mode {
+	case BlendHue:
+		r, g, b := w3cSetSat(sr, sg, sb, w3cSat(br, bg, bb))
+		return w3cSetLum(r, g, b, w3cLum(br, bg, bb))
+	case BlendSaturation:
+		r, g, b := w3cSetSat(br, bg, bb, w3cSat(sr, sg, sb))
+		return w3cSetLum(r, g, b, w3cLum(br, bg, bb))
+	case BlendColor:
+		return w3cSetLum(sr, sg, sb, w3cLum(br, bg, bb))
+	case BlendLuminosity:
+		return w3cSetLum(br, bg, bb, w3cLum(sr, sg, sb))
+	default:
+		return sr, sg, sb
 	}
 }
 

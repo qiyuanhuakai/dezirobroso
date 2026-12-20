@@ -738,7 +738,15 @@ func isColorOrOpacityOnlyChange(a, b pilot.Operation) bool {
 		pilot.LayerEffectsEqual(a.Effects, b.Effects) &&
 		a.Symbol.Equal(b.Symbol) &&
 		a.Text.Equal(b.Text) &&
-		a.Image.Equal(b.Image)
+		a.Image.Equal(b.Image) &&
+		a.Smudge.Equal(b.Smudge) &&
+		a.Pattern.Equal(b.Pattern) &&
+		slices.EqualFunc(a.PatternOps, b.PatternOps, func(x, y pilot.Operation) bool { return x.Equal(y) }) &&
+		slices.EqualFunc(a.StampOps, b.StampOps, func(x, y pilot.Operation) bool { return x.Equal(y) }) &&
+		a.StampImage.Equal(b.StampImage) &&
+		a.Speedlines.Equal(b.Speedlines) &&
+		a.Symmetry.Equal(b.Symmetry) &&
+		a.Warp.Equal(b.Warp)
 }
 
 func interpolateOpColorOpacity(a, b pilot.Operation, t float64) pilot.Operation {

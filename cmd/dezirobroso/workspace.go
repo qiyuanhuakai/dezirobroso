@@ -435,6 +435,20 @@ func runWorkspace(args []string) error {
 			PixelCompile                  bool                 `json:"pixel_compile"`
 			MeshOpt                       bool                 `json:"mesh_opt"`
 			StrokeVFX                     bool                 `json:"stroke_vfx"`
+			ClipToBelowChaining           bool                 `json:"clip_to_below_chaining"`
+			LineartTint                   bool                 `json:"lineart_tint"`
+			GradientMapCurvesLevels       bool                 `json:"gradient_map_curves_levels"`
+			SmudgeBrush                   bool                 `json:"smudge_brush"`
+			PatternFill                   bool                 `json:"pattern_fill"`
+			Speedlines                    bool                 `json:"speedlines"`
+			ExpandStroke                  bool                 `json:"expand_stroke"`
+			CustomStampTips               bool                 `json:"custom_stamp_tips"`
+			GradientAlongStroke           bool                 `json:"gradient_along_stroke"`
+			CJKVerticalPathText           bool                 `json:"cjk_vertical_path_text"`
+			ReferenceFloodFill            bool                 `json:"reference_flood_fill"`
+			Symmetry                      bool                 `json:"symmetry"`
+			PerspectiveLatticeWarp        bool                 `json:"perspective_lattice_warp"`
+			ValueSilhouetteDiagnostics    bool                 `json:"value_silhouette_diagnostics"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -449,6 +463,7 @@ func runWorkspace(args []string) error {
 				"add_group", "remove_group", "set_group_style", "set_layer_group",
 				"set_color_adjust", "set_effects",
 				"add_symbol", "remove_symbol",
+				"flood_fill", "expand_stroke", "warp_layer", "split_symmetry", "set_lineart_tint",
 				"set_motion_parts", "set_inochi_rig", "clear_inochi_rig",
 			},
 			RequestOperationLimit: workspace.MaxRequestOperations, DeclaredWriteIDLimit: workspace.MaxDeclaredWriteIDs,
@@ -466,6 +481,7 @@ func runWorkspace(args []string) error {
 				pilot.BlendNormal, pilot.BlendMultiply, pilot.BlendScreen, pilot.BlendOverlay,
 				pilot.BlendSoftLight, pilot.BlendHardLight, pilot.BlendAdd, pilot.BlendDarken,
 				pilot.BlendLighten, pilot.BlendColorDodge, pilot.BlendColorBurn, pilot.BlendErase,
+				pilot.BlendHue, pilot.BlendSaturation, pilot.BlendColor, pilot.BlendLuminosity,
 			},
 			PrimitiveShapes: []string{
 				pilot.PrimitiveRect, pilot.PrimitiveCircle, pilot.PrimitiveEllipse,
@@ -473,12 +489,16 @@ func runWorkspace(args []string) error {
 			},
 			PathArcCommand:       true,
 			GradientKinds:        []string{pilot.GradientLinear, pilot.GradientRadial, pilot.GradientConic, pilot.GradientMesh},
-			ColorSpaces:          []string{pilot.ColorSpaceSRGB, pilot.ColorSpaceLinear, pilot.ColorSpaceOKLab},
+			ColorSpaces:          []string{pilot.ColorSpaceSRGB, pilot.ColorSpaceLinear, pilot.ColorSpaceOKLab, pilot.ColorSpacePigment},
 			MaskKinds:            []string{pilot.MaskLinear, pilot.MaskRadial, pilot.MaskShape},
 			BooleanOps:           []string{pilot.BoolUnion, pilot.BoolSubtract, pilot.BoolIntersect, pilot.BoolXOR},
 			LayerGroups:          true,
 			ColorAdjust:          true,
-			LayerEffects:         []string{pilot.EffectDropShadow, pilot.EffectOuterGlow, pilot.EffectOutline},
+			LayerEffects: []string{
+				pilot.EffectDropShadow, pilot.EffectOuterGlow, pilot.EffectOutline,
+				pilot.EffectInnerShadow, pilot.EffectInnerGlow, pilot.EffectBloom, pilot.EffectLightWrap,
+				pilot.EffectMotionBlur, pilot.EffectRadialBlur, pilot.EffectChromaticAberration, pilot.EffectWetEdge,
+			},
 			HatchTaperCross:      true,
 			Symbols:              true,
 			TextPrimitive:        true,
@@ -502,7 +522,7 @@ func runWorkspace(args []string) error {
 			PickColorSampling:       true,
 			PickSampleRadiusMax:     pilot.MaxPixelSampleRadius,
 			PixelGuard:              pixelGuardCapability{[]string{"allowed_rect_xywh", "allowed_mask_shape_id"}, pilot.RenderProfile},
-			InspectionScopes:        []string{"workflow", "geometry", "motion", "motion-coverage"},
+			InspectionScopes:        []string{"workflow", "geometry", "motion", "motion-coverage", "value", "silhouette"},
 			StagedPaintStudy:        true,
 			WorkflowComparison:      true,
 			AnimationBackend:        "inochi2d",
@@ -548,6 +568,20 @@ func runWorkspace(args []string) error {
 			PixelCompile:                  true,
 			MeshOpt:                       true,
 			StrokeVFX:                     true,
+			ClipToBelowChaining:           true,
+			LineartTint:                   true,
+			GradientMapCurvesLevels:       true,
+			SmudgeBrush:                   true,
+			PatternFill:                   true,
+			Speedlines:                    true,
+			ExpandStroke:                  true,
+			CustomStampTips:               true,
+			GradientAlongStroke:           true,
+			CJKVerticalPathText:           true,
+			ReferenceFloodFill:            true,
+			Symmetry:                      true,
+			PerspectiveLatticeWarp:        true,
+			ValueSilhouetteDiagnostics:    true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

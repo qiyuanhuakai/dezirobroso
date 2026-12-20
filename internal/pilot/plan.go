@@ -178,9 +178,37 @@ func validatePaint(op Operation) error {
 	if err := op.Symbol.Validate(); err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
 	}
+	if err := op.Smudge.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.Pattern.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.StampImage.Validate(); err != nil {
+		return fmt.Errorf("operation %q stamp_image: %w", op.ID, err)
+	}
+	if err := op.Speedlines.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.Symmetry.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.Warp.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
 	for _, subOp := range op.SymbolOps {
 		if err := validatePaint(subOp); err != nil {
 			return fmt.Errorf("operation %q symbol op %q: %w", op.ID, subOp.ID, err)
+		}
+	}
+	for _, subOp := range op.StampOps {
+		if err := validatePaint(subOp); err != nil {
+			return fmt.Errorf("operation %q stamp op %q: %w", op.ID, subOp.ID, err)
+		}
+	}
+	for _, subOp := range op.PatternOps {
+		if err := validatePaint(subOp); err != nil {
+			return fmt.Errorf("operation %q pattern op %q: %w", op.ID, subOp.ID, err)
 		}
 	}
 	if err := ValidateStrokeStyle(op.StrokeCap, op.StrokeJoin, op.StrokeDash); err != nil {

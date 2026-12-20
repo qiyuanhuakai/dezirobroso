@@ -358,7 +358,30 @@ func dryGrainsBounds(grains []DryGrain) BoundsInfo {
 	return acc.finish([2]float64{sumX / n, sumY / n})
 }
 
+func smudgeBounds(s *SmudgeBrush) BoundsInfo {
+	if s == nil || s.Path == "" {
+		return BoundsInfo{Empty: true}
+	}
+	b, err := PathBounds(s.Path)
+	if err != nil || b.Empty {
+		return BoundsInfo{Empty: true}
+	}
+	pad := s.Radius
+	b.MinX -= pad
+	b.MinY -= pad
+	b.MaxX += pad
+	b.MaxY += pad
+	b.X = b.MinX
+	b.Y = b.MinY
+	b.Width = b.MaxX - b.MinX
+	b.Height = b.MaxY - b.MinY
+	return b
+}
+
 func operationBounds(op Operation) BoundsInfo {
+	if op.Smudge != nil {
+		return smudgeBounds(op.Smudge)
+	}
 	if op.Image != nil {
 		return rasterImageBounds(op.Image)
 	}
@@ -434,12 +457,19 @@ func InspectGeometry(rev Revision) GeometryReport {
 			if op, ok := frozenByID[mark.ID]; ok {
 				b = operationBounds(op)
 			} else {
-				if mark.Image != nil {
+				if mark.Smudge != nil {
+					b = smudgeBounds(mark.Smudge)
+				} else if mark.Image != nil {
 					b = rasterImageBounds(mark.Image)
 				} else {
 					path := mark.OverridePath
 					if path == "" {
 						path = mark.Path
+					}
+					if path == "" && mark.Speedlines != nil {
+						if compiled, err := mark.Speedlines.CompilePath(); err == nil {
+							path = compiled
+						}
 					}
 					if path == "" && mark.Text != nil {
 						if compiled, err := mark.Text.CompilePath(); err == nil {

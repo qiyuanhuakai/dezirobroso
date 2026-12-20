@@ -151,13 +151,20 @@ type GroupStyleEdit struct {
 	ClearEffects     bool                `json:"clear_effects,omitempty"`
 	Mask             OptionalMask        `json:"mask,omitzero"`
 	ClearMask        bool                `json:"clear_mask,omitempty"`
+	LineartTint      OptionalLineartTint `json:"lineart_tint,omitzero"`
+	ClearLineartTint bool                `json:"clear_lineart_tint,omitempty"`
+	Symmetry         OptionalSymmetry    `json:"symmetry,omitzero"`
+	ClearSymmetry    bool                `json:"clear_symmetry,omitempty"`
+	Warp             OptionalWarp        `json:"warp,omitzero"`
+	ClearWarp        bool                `json:"clear_warp,omitempty"`
 }
 
 func (s GroupStyleEdit) hasNonLockChange() bool {
 	return s.Name != nil || s.ParentID != nil || s.Hidden != nil || s.Opacity != nil ||
 		s.BlendMode != nil || s.ColorSpace != nil || s.BlurRadius != nil ||
 		s.ColorAdjust.Set || s.ClearColorAdjust || s.Effects.Set || s.ClearEffects ||
-		s.Mask.Set || s.ClearMask
+		s.Mask.Set || s.ClearMask || s.LineartTint.Set || s.ClearLineartTint ||
+		s.Symmetry.Set || s.ClearSymmetry || s.Warp.Set || s.ClearWarp
 }
 
 func validateEditLayerEffects(effects []pilot.LayerEffect) error {
@@ -242,7 +249,8 @@ func validateV0415RequestFields(raw []byte, op string) error {
 		for k := range gs {
 			switch k {
 			case "name", "parent_id", "hidden", "locked", "opacity_q16", "blend_mode", "color_space",
-				"blur_radius_px", "color_adjust", "clear_color_adjust", "effects", "clear_effects", "mask", "clear_mask":
+				"blur_radius_px", "color_adjust", "clear_color_adjust", "effects", "clear_effects", "mask", "clear_mask",
+				"lineart_tint", "clear_lineart_tint", "symmetry", "clear_symmetry", "warp", "clear_warp":
 			default:
 				return fmt.Errorf("unexpected group_style field %q", k)
 			}
@@ -346,13 +354,22 @@ func validateV0415Op(op EditOperation) error {
 		if err := pilot.ValidateBlurRadius(g.BlurRadius); err != nil {
 			return fmt.Errorf("E_SCHEMA: add_group: %w", err)
 		}
-		if err := g.ColorAdjust.Validate(); err != nil {
+		if err := validateEditColorAdjust(g.ColorAdjust); err != nil {
 			return fmt.Errorf("E_SCHEMA: add_group: %w", err)
 		}
 		if err := validateEditLayerEffects(g.Effects); err != nil {
 			return fmt.Errorf("E_SCHEMA: add_group: %w", err)
 		}
 		if err := validateEditAlphaMask(g.Mask); err != nil {
+			return fmt.Errorf("E_SCHEMA: add_group: %w", err)
+		}
+		if err := g.LineartTint.Validate(); err != nil {
+			return fmt.Errorf("E_SCHEMA: add_group: %w", err)
+		}
+		if err := g.Symmetry.Validate(); err != nil {
+			return fmt.Errorf("E_SCHEMA: add_group: %w", err)
+		}
+		if err := g.Warp.Validate(); err != nil {
 			return fmt.Errorf("E_SCHEMA: add_group: %w", err)
 		}
 	case "remove_group", "remove_symbol":
@@ -383,7 +400,7 @@ func validateV0415Op(op EditOperation) error {
 			}
 		}
 		if gs.ColorAdjust.Set && gs.ColorAdjust.Value != nil {
-			if err := gs.ColorAdjust.Value.Validate(); err != nil {
+			if err := validateEditColorAdjust(gs.ColorAdjust.Value); err != nil {
 				return fmt.Errorf("E_SCHEMA: group_style: %w", err)
 			}
 		}
@@ -394,6 +411,21 @@ func validateV0415Op(op EditOperation) error {
 		}
 		if gs.Mask.Set && gs.Mask.Value != nil {
 			if err := validateEditAlphaMask(gs.Mask.Value); err != nil {
+				return fmt.Errorf("E_SCHEMA: group_style: %w", err)
+			}
+		}
+		if gs.LineartTint.Set && gs.LineartTint.Value != nil {
+			if err := gs.LineartTint.Value.Validate(); err != nil {
+				return fmt.Errorf("E_SCHEMA: group_style: %w", err)
+			}
+		}
+		if gs.Symmetry.Set && gs.Symmetry.Value != nil {
+			if err := gs.Symmetry.Value.Validate(); err != nil {
+				return fmt.Errorf("E_SCHEMA: group_style: %w", err)
+			}
+		}
+		if gs.Warp.Set && gs.Warp.Value != nil {
+			if err := gs.Warp.Value.Validate(); err != nil {
 				return fmt.Errorf("E_SCHEMA: group_style: %w", err)
 			}
 		}
@@ -414,7 +446,7 @@ func validateV0415Op(op EditOperation) error {
 			return fmt.Errorf("E_SCHEMA: invalid set_color_adjust target %q", op.Target)
 		}
 		if op.ColorAdjust.Value != nil {
-			if err := op.ColorAdjust.Value.Validate(); err != nil {
+			if err := validateEditColorAdjust(op.ColorAdjust.Value); err != nil {
 				return fmt.Errorf("E_SCHEMA: %w", err)
 			}
 		}
@@ -607,6 +639,25 @@ func (e *editEffects) setGroupStyle(op EditOperation) error {
 	} else if st.Mask.Set {
 		g.Mask = st.Mask.Value.Clone()
 	}
+	if st.ClearLineartTint {
+		g.LineartTint = nil
+	} else if st.LineartTint.Set {
+		if st.LineartTint.Value == nil || st.LineartTint.Value.IsZero() {
+			g.LineartTint = nil
+		} else {
+			g.LineartTint = st.LineartTint.Value.Clone()
+		}
+	}
+	if st.ClearSymmetry {
+		g.Symmetry = nil
+	} else if st.Symmetry.Set {
+		g.Symmetry = st.Symmetry.Value.Clone()
+	}
+	if st.ClearWarp {
+		g.Warp = nil
+	} else if st.Warp.Set {
+		g.Warp = st.Warp.Value.Clone()
+	}
 	e.groupsChanged = true
 	return nil
 }
@@ -797,6 +848,12 @@ func (e *editEffects) removeSymbol(id string) error {
 		for _, m := range l.Marks {
 			if m.Symbol != nil && m.Symbol.SymbolID == id {
 				return fmt.Errorf("E_CONFLICT: symbol %q is still referenced by mark %q", id, m.ID)
+			}
+			if m.Dry != nil && m.Dry.StampSymbol == id {
+				return fmt.Errorf("E_CONFLICT: symbol %q is still referenced as stamp_symbol by mark %q", id, m.ID)
+			}
+			if m.Pattern != nil && m.Pattern.Kind == pilot.PatternSymbol && m.Pattern.SymbolID == id {
+				return fmt.Errorf("E_CONFLICT: symbol %q is still referenced as pattern symbol by mark %q", id, m.ID)
 			}
 		}
 	}
@@ -1012,7 +1069,37 @@ func (e *editEffects) transformLayer(before pilot.Revision, op EditOperation) er
 			if nt.MaxWidth > 0 {
 				nt.MaxWidth *= math.Abs(sx)
 			}
+			follow := nt.FollowPath
+			if nt.FollowShape != "" && !tf.IncludeShapes {
+				if sh, ok := e.shapes[nt.FollowShape]; ok && sh.Path != "" {
+					follow = sh.Path
+					nt.FollowShape = ""
+				}
+			}
+			if follow != "" {
+				np, err := mapPath(follow)
+				if err != nil {
+					return fmt.Errorf("E_GEOMETRY: mark %q text follow_path: %w", m.ID, err)
+				}
+				nt.FollowPath = np
+			}
 			m.Text = nt
+		}
+		if m.Smudge != nil {
+			ns, err := m.Smudge.Transform(fn, avgScale)
+			if err != nil {
+				return fmt.Errorf("E_GEOMETRY: mark %q smudge: %w", m.ID, err)
+			}
+			m.Smudge = ns
+		}
+		if m.Speedlines != nil {
+			m.Speedlines = m.Speedlines.Transform(fn, avgScale, tf.Angle, tf.Flip)
+		}
+		if m.Pattern != nil {
+			m.Pattern = m.Pattern.Transform(fn, avgScale, tf.Angle, tf.Flip)
+		}
+		if m.Symmetry != nil {
+			m.Symmetry = m.Symmetry.Transform(fn, avgScale, tf.Angle, tf.Flip)
 		}
 		if m.Image != nil {
 			ni := m.Image.Clone()
@@ -1054,11 +1141,19 @@ func (e *editEffects) transformLayer(before pilot.Revision, op EditOperation) er
 		}
 		layer.Marks[mi] = m
 	}
+	if layer.Symmetry != nil {
+		layer.Symmetry = layer.Symmetry.Transform(fn, avgScale, tf.Angle, tf.Flip)
+	}
 	return nil
 }
 
 func resolveGroupForAudit(g pilot.LayerGroup, shapes map[string]pilot.Shape, palette map[string]string) pilot.LayerGroup {
 	cp := g.Clone()
+	if cp.ColorAdjust != nil {
+		if resolved, err := cp.ColorAdjust.ResolvePalette(palette); err == nil {
+			cp.ColorAdjust = resolved
+		}
+	}
 	if len(cp.Effects) > 0 {
 		if resolved, err := pilot.ResolveLayerEffects(cp.Effects, palette); err == nil {
 			cp.Effects = resolved
@@ -1097,7 +1192,7 @@ func layerMaskMatches(after, want *pilot.AlphaMask, shapes map[string]pilot.Shap
 	return after.Equal(cp)
 }
 
-func layersMatch(after, want []pilot.Layer, shapes map[string]pilot.Shape) bool {
+func layersMatch(after, want []pilot.Layer, shapes map[string]pilot.Shape, palette map[string]string) bool {
 	if len(after) != len(want) {
 		return false
 	}
@@ -1105,6 +1200,16 @@ func layersMatch(after, want []pilot.Layer, shapes map[string]pilot.Shape) bool 
 		a, b := after[i], want[i]
 		if !layerMaskMatches(a.Mask, b.Mask, shapes) {
 			return false
+		}
+		if b.ColorAdjust != nil {
+			if resolved, err := b.ColorAdjust.ResolvePalette(palette); err == nil {
+				b.ColorAdjust = resolved
+			}
+		}
+		if len(b.Effects) > 0 {
+			if resolved, err := pilot.ResolveLayerEffects(b.Effects, palette); err == nil {
+				b.Effects = resolved
+			}
 		}
 		a.Mask, b.Mask = nil, nil
 		if a.ID != b.ID || a.Name != b.Name || a.Alternate != b.Alternate || a.Hidden != b.Hidden ||
@@ -1123,7 +1228,7 @@ func layersMatch(after, want []pilot.Layer, shapes map[string]pilot.Shape) bool 
 }
 
 func markStructEqual(a, b pilot.Mark) bool {
-	// Compare marks cleanly including all v0.4.15 fields.
+	// Compare marks cleanly including all v0.4.15 and v0.4.25 fields.
 	return a.ID == b.ID && a.Stage == b.Stage && a.Source == b.Source &&
 		a.Clip == b.Clip && slices.Equal(a.Clips, b.Clips) &&
 		slices.Equal(a.OccludedBy, b.OccludedBy) && a.Path == b.Path &&
@@ -1136,10 +1241,13 @@ func markStructEqual(a, b pilot.Mark) bool {
 		a.FillRule == b.FillRule &&
 		reflect.DeepEqual(a.Pressure, b.Pressure) &&
 		reflect.DeepEqual(a.Hatch, b.Hatch) &&
-		reflect.DeepEqual(a.Dry, b.Dry) &&
+		a.Dry.Equal(b.Dry) &&
 		a.Mask.Equal(b.Mask) && a.ColorAdjust.Equal(b.ColorAdjust) &&
 		pilot.LayerEffectsEqual(a.Effects, b.Effects) &&
-		a.Symbol.Equal(b.Symbol) && a.Text.Equal(b.Text) && a.Image.Equal(b.Image)
+		a.Symbol.Equal(b.Symbol) && a.Text.Equal(b.Text) && a.Image.Equal(b.Image) &&
+		a.Smudge.Equal(b.Smudge) && a.Pattern.Equal(b.Pattern) &&
+		a.Speedlines.Equal(b.Speedlines) && a.Symmetry.Equal(b.Symmetry) &&
+		a.Warp.Equal(b.Warp)
 }
 
 func optionalU16Eq(a, b *uint16) bool {

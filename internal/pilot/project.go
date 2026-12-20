@@ -92,6 +92,11 @@ type Mark struct {
 	Symbol       *SymbolStamp     `json:"symbol,omitempty"`
 	Text         *TextSpec        `json:"text,omitempty"`
 	Image        *RasterImageSpec `json:"image,omitempty"`
+	Smudge       *SmudgeBrush     `json:"smudge,omitempty"`
+	Pattern      *PatternFill     `json:"pattern,omitempty"`
+	Speedlines   *SpeedlinesSpec  `json:"speedlines,omitempty"`
+	Symmetry     *SymmetrySpec    `json:"symmetry,omitempty"`
+	Warp         *WarpSpec        `json:"warp,omitempty"`
 }
 
 func (m Mark) DependsOnFringe() bool {
@@ -100,22 +105,26 @@ func (m Mark) DependsOnFringe() bool {
 
 func (m Mark) UsesShape(id string) bool {
 	maskUses := m.Mask != nil && m.Mask.Kind == MaskShape && m.Mask.Shape == id
-	return id != "" && (m.Source == id || m.Clip == id || slices.Contains(m.Clips, id) || slices.Contains(m.OccludedBy, id) || maskUses)
+	textUses := m.Text != nil && m.Text.FollowShape == id
+	return id != "" && (m.Source == id || m.Clip == id || slices.Contains(m.Clips, id) || slices.Contains(m.OccludedBy, id) || maskUses || textUses)
 }
 
 func (m Mark) ShapeInputs() []string {
-	inputs := make([]string, 0, 3+len(m.Clips)+len(m.OccludedBy))
+	inputs := make([]string, 0, 4+len(m.Clips)+len(m.OccludedBy))
 	inputs = append(inputs, m.Source, m.Clip)
 	inputs = append(inputs, m.Clips...)
 	inputs = append(inputs, m.OccludedBy...)
 	if m.Mask != nil && m.Mask.Kind == MaskShape && m.Mask.Shape != "" {
 		inputs = append(inputs, m.Mask.Shape)
 	}
+	if m.Text != nil && m.Text.FollowShape != "" {
+		inputs = append(inputs, m.Text.FollowShape)
+	}
 	return inputs
 }
 
 func (m Mark) HasUniformStroke() bool {
-	return m.Stroke > 0 && m.Pressure == nil && m.Hatch == nil && m.Dry == nil && m.Symbol == nil && m.Image == nil
+	return m.Stroke > 0 && m.Pressure == nil && m.Hatch == nil && m.Dry == nil && m.Symbol == nil && m.Image == nil && m.Smudge == nil
 }
 
 type Layer struct {
@@ -137,10 +146,13 @@ type Layer struct {
 	Texture      *TextureOverlay `json:"texture,omitempty"`
 	Group        string          `json:"group,omitempty"`
 	ColorSpace   string          `json:"color_space,omitempty"`
-	ColorAdjust  *ColorAdjust    `json:"color_adjust,omitempty"`
-	Effects      []LayerEffect   `json:"effects,omitempty"`
-	Mask         *AlphaMask      `json:"mask,omitempty"`
-	Marks        []Mark          `json:"marks"`
+	ColorAdjust  *ColorAdjust     `json:"color_adjust,omitempty"`
+	Effects      []LayerEffect    `json:"effects,omitempty"`
+	Mask         *AlphaMask       `json:"mask,omitempty"`
+	LineartTint  *LineartTintSpec `json:"lineart_tint,omitempty"`
+	Symmetry     *SymmetrySpec    `json:"symmetry,omitempty"`
+	Warp         *WarpSpec        `json:"warp,omitempty"`
+	Marks        []Mark           `json:"marks"`
 }
 
 func (l Layer) opacity() uint16 {
@@ -159,10 +171,32 @@ func (l Layer) hasEraseMark() bool {
 	return false
 }
 
+func (l Layer) hasSmudgeMark() bool {
+	for _, m := range l.Marks {
+		if m.Smudge != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (l Layer) needsUnderneath() bool {
+	if !l.LineartTint.IsZero() || effectsNeedUnderneath(l.Effects) {
+		return true
+	}
+	for _, m := range l.Marks {
+		if effectsNeedUnderneath(m.Effects) {
+			return true
+		}
+	}
+	return false
+}
+
 func (l Layer) needsOffscreen() bool {
 	return !isNormalBlend(l.BlendMode) || l.opacity() < 65535 || l.BlurRadius > 0 || l.ClipToBelow ||
 		(l.Texture != nil && l.Texture.Strength > 0) || l.hasEraseMark() ||
-		!l.ColorAdjust.IsZero() || len(l.Effects) > 0 || l.Mask != nil
+		!l.ColorAdjust.IsZero() || len(l.Effects) > 0 || l.Mask != nil ||
+		!l.LineartTint.IsZero() || l.Symmetry != nil || l.Warp != nil
 }
 
 type Operation struct {
@@ -196,6 +230,14 @@ type Operation struct {
 	SymbolOps       []Operation      `json:"symbol_ops,omitempty"`
 	Text            *TextSpec        `json:"text,omitempty"`
 	Image           *RasterImageSpec `json:"image,omitempty"`
+	Smudge          *SmudgeBrush     `json:"smudge,omitempty"`
+	Pattern         *PatternFill     `json:"pattern,omitempty"`
+	PatternOps      []Operation      `json:"pattern_ops,omitempty"`
+	StampOps        []Operation      `json:"stamp_ops,omitempty"`
+	StampImage      *RasterImageSpec `json:"stamp_image,omitempty"`
+	Speedlines      *SpeedlinesSpec  `json:"speedlines,omitempty"`
+	Symmetry        *SymmetrySpec    `json:"symmetry,omitempty"`
+	Warp            *WarpSpec        `json:"warp,omitempty"`
 }
 
 func (op Operation) Equal(other Operation) bool {
@@ -215,7 +257,12 @@ func (op Operation) Equal(other Operation) bool {
 		op.Mask.Equal(other.Mask) && op.ColorAdjust.Equal(other.ColorAdjust) &&
 		LayerEffectsEqual(op.Effects, other.Effects) && op.Symbol.Equal(other.Symbol) &&
 		slices.EqualFunc(op.SymbolOps, other.SymbolOps, func(a, b Operation) bool { return a.Equal(b) }) &&
-		op.Text.Equal(other.Text) && op.Image.Equal(other.Image)
+		op.Text.Equal(other.Text) && op.Image.Equal(other.Image) &&
+		op.Smudge.Equal(other.Smudge) && op.Pattern.Equal(other.Pattern) &&
+		slices.EqualFunc(op.PatternOps, other.PatternOps, func(a, b Operation) bool { return a.Equal(b) }) &&
+		slices.EqualFunc(op.StampOps, other.StampOps, func(a, b Operation) bool { return a.Equal(b) }) &&
+		op.StampImage.Equal(other.StampImage) && op.Speedlines.Equal(other.Speedlines) &&
+		op.Symmetry.Equal(other.Symmetry) && op.Warp.Equal(other.Warp)
 }
 
 func (op Operation) opacity() uint16 {
@@ -300,6 +347,16 @@ func (rev *Revision) freezeFrom(previous map[string]Operation) error {
 	var layersCopy []Layer
 	for i, layer := range rev.Layers {
 		changed := false
+		if layer.ColorAdjust != nil {
+			resolvedAdj, err := layer.ColorAdjust.ResolvePalette(rev.Brief.Palette)
+			if err != nil {
+				return fmt.Errorf("layer %q: %w", layer.ID, err)
+			}
+			if !resolvedAdj.Equal(layer.ColorAdjust) {
+				layer.ColorAdjust = resolvedAdj
+				changed = true
+			}
+		}
 		if len(layer.Effects) > 0 {
 			resolved, err := ResolveLayerEffects(layer.Effects, rev.Brief.Palette)
 			if err != nil {
@@ -479,35 +536,86 @@ func resolve(rev Revision, mark Mark) (Operation, error) {
 	return compileOperation(rev, mark, Operation{})
 }
 
+func compileSymbolMarks(rev Revision, symID string, priorOps []Operation) ([]Operation, error) {
+	sym, ok := rev.Symbols[symID]
+	if !ok {
+		return nil, fmt.Errorf("references unknown symbol %q", symID)
+	}
+	priorByID := make(map[string]Operation, len(priorOps))
+	for _, sop := range priorOps {
+		priorByID[sop.ID] = sop
+	}
+	out := make([]Operation, 0, len(sym.Marks))
+	for _, sm := range sym.Marks {
+		if sm.Symbol != nil || (sm.Dry != nil && sm.Dry.StampSymbol != "") || (sm.Pattern != nil && sm.Pattern.Kind == PatternSymbol) {
+			return nil, fmt.Errorf("symbol %q mark %q: nested symbols are not supported", symID, sm.ID)
+		}
+		compiled, err := compileOperation(rev, sm, priorByID[sm.ID])
+		if err != nil {
+			return nil, fmt.Errorf("symbol %q mark %q: %w", symID, sm.ID, err)
+		}
+		out = append(out, compiled)
+	}
+	return out, nil
+}
+
+func bindSymbolMarks(rev Revision, symID string, frozenOps []Operation) ([]Operation, error) {
+	sym, ok := rev.Symbols[symID]
+	if !ok {
+		return nil, fmt.Errorf("references unknown symbol %q", symID)
+	}
+	if len(frozenOps) != len(sym.Marks) {
+		return nil, fmt.Errorf("symbol %q has %d frozen ops, want %d", symID, len(frozenOps), len(sym.Marks))
+	}
+	boundOps := make([]Operation, len(sym.Marks))
+	for i, sm := range sym.Marks {
+		if sm.Symbol != nil || (sm.Dry != nil && sm.Dry.StampSymbol != "") || (sm.Pattern != nil && sm.Pattern.Kind == PatternSymbol) {
+			return nil, fmt.Errorf("symbol %q mark %q: nested symbols are not supported", symID, sm.ID)
+		}
+		bop, err := bindOperation(rev, sm, frozenOps[i])
+		if err != nil {
+			return nil, fmt.Errorf("symbol %q mark %q: %w", symID, sm.ID, err)
+		}
+		boundOps[i] = bop
+	}
+	return boundOps, nil
+}
+
 func compileOperation(rev Revision, mark Mark, prior Operation) (Operation, error) {
+	var patternOps []Operation
+	if mark.Pattern != nil && mark.Pattern.Kind == PatternSymbol {
+		var err error
+		patternOps, err = compileSymbolMarks(rev, mark.Pattern.SymbolID, prior.PatternOps)
+		if err != nil {
+			return Operation{}, fmt.Errorf("pattern operation %q: %w", mark.ID, err)
+		}
+	}
 	if mark.Symbol != nil && mark.OverridePath == "" {
-		sym, ok := rev.Symbols[mark.Symbol.SymbolID]
-		if !ok {
-			return Operation{}, fmt.Errorf("symbol operation %q references unknown symbol %q", mark.ID, mark.Symbol.SymbolID)
+		symbolOps, err := compileSymbolMarks(rev, mark.Symbol.SymbolID, prior.SymbolOps)
+		if err != nil {
+			return Operation{}, fmt.Errorf("symbol operation %q: %w", mark.ID, err)
 		}
-		priorByID := make(map[string]Operation, len(prior.SymbolOps))
-		for _, sop := range prior.SymbolOps {
-			priorByID[sop.ID] = sop
-		}
-		symbolOps := make([]Operation, 0, len(sym.Marks))
-		for _, sm := range sym.Marks {
-			if sm.Symbol != nil {
-				return Operation{}, fmt.Errorf("symbol %q mark %q: nested symbols are not supported", mark.Symbol.SymbolID, sm.ID)
-			}
-			compiled, err := compileOperation(rev, sm, priorByID[sm.ID])
-			if err != nil {
-				return Operation{}, fmt.Errorf("symbol %q mark %q: %w", mark.Symbol.SymbolID, sm.ID, err)
-			}
-			symbolOps = append(symbolOps, compiled)
-		}
-		return bindOperation(rev, mark, Operation{SymbolOps: symbolOps})
+		return bindOperation(rev, mark, Operation{SymbolOps: symbolOps, PatternOps: patternOps})
 	}
 	if (mark.Pressure == nil && mark.Hatch == nil && mark.Dry == nil) || mark.OverridePath != "" {
-		return bindOperation(rev, mark, Operation{})
+		return bindOperation(rev, mark, Operation{PatternOps: patternOps})
+	}
+	var stampOps []Operation
+	if mark.Dry != nil && mark.Dry.StampSymbol != "" {
+		var err error
+		stampOps, err = compileSymbolMarks(rev, mark.Dry.StampSymbol, prior.StampOps)
+		if err != nil {
+			return Operation{}, fmt.Errorf("dry stamp operation %q: %w", mark.ID, err)
+		}
 	}
 	if prior.ID == mark.ID && ((mark.Pressure != nil && prior.PressureBinding != "") ||
 		(mark.Hatch != nil && prior.HatchBinding != "") || (mark.Dry != nil && prior.DryBinding != "")) {
-		draft, err := bindOperation(rev, mark, prior)
+		cand := prior
+		cand.PatternOps = patternOps
+		if mark.Dry != nil && mark.Dry.StampSymbol != "" {
+			cand.StampOps = stampOps
+		}
+		draft, err := bindOperation(rev, mark, cand)
 		if err != nil {
 			return Operation{}, err
 		}
@@ -520,20 +628,21 @@ func compileOperation(rev Revision, mark Mark, prior Operation) (Operation, erro
 		if err != nil {
 			return Operation{}, fmt.Errorf("hatch operation %q: %w", mark.ID, err)
 		}
-		return bindOperation(rev, mark, Operation{Path: path, HatchSlots: slots})
+		return bindOperation(rev, mark, Operation{Path: path, HatchSlots: slots, PatternOps: patternOps})
 	}
 	if mark.Dry != nil {
 		grains, err := mark.Dry.freeze(mark.ID)
 		if err != nil {
 			return Operation{}, fmt.Errorf("dry operation %q: %w", mark.ID, err)
 		}
-		return bindOperation(rev, mark, Operation{DryGrains: grains})
+		return bindOperation(rev, mark, Operation{DryGrains: grains, StampOps: stampOps, PatternOps: patternOps})
 	}
-	path, spans, err := mark.Pressure.outlineWithSpans()
+	alongStroke := mark.Gradient != nil && mark.Gradient.AlongStroke
+	path, spans, err := mark.Pressure.outlineWithOptions(alongStroke)
 	if err != nil {
 		return Operation{}, fmt.Errorf("pressure operation %q: %w", mark.ID, err)
 	}
-	return bindOperation(rev, mark, Operation{Path: path, PressureSpans: spans})
+	return bindOperation(rev, mark, Operation{Path: path, PressureSpans: spans, PatternOps: patternOps})
 }
 
 // bindOperation checks explicit inputs without executing a generator.
@@ -546,6 +655,13 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 	if err != nil {
 		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
 	}
+	resolvedPat, err := mark.Pattern.ResolvePalette(rev.Brief.Palette)
+	if err != nil {
+		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
+	}
+	if err := resolvedPat.Validate(); err != nil {
+		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
+	}
 	resolvedEffects, err := ResolveLayerEffects(mark.Effects, rev.Brief.Palette)
 	if err != nil {
 		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
@@ -554,7 +670,17 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 	if err != nil {
 		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
 	}
-	if err := mark.ColorAdjust.Validate(); err != nil {
+	resolvedAdj, err := mark.ColorAdjust.ResolvePalette(rev.Brief.Palette)
+	if err != nil {
+		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
+	}
+	if err := resolvedAdj.Validate(); err != nil {
+		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
+	}
+	if err := mark.Symmetry.Validate(); err != nil {
+		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
+	}
+	if err := mark.Warp.Validate(); err != nil {
 		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
 	}
 	op := Operation{
@@ -563,6 +689,7 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 		Path:        mark.Path,
 		Color:       resolvedColor,
 		Gradient:    resolvedGrad,
+		Pattern:     resolvedPat,
 		Opacity:     mark.Opacity,
 		BlendMode:   mark.BlendMode,
 		BlurRadius:  mark.BlurRadius,
@@ -573,8 +700,17 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 		StrokeDash:  slices.Clone(mark.StrokeDash),
 		FillRule:    mark.FillRule,
 		Mask:        resolvedMask,
-		ColorAdjust: mark.ColorAdjust.Clone(),
+		ColorAdjust: resolvedAdj,
 		Effects:     resolvedEffects,
+		Symmetry:    mark.Symmetry.Clone(),
+		Warp:        mark.Warp.Clone(),
+	}
+	if resolvedPat != nil && resolvedPat.Kind == PatternSymbol {
+		boundPatOps, err := bindSymbolMarks(rev, resolvedPat.SymbolID, frozen.PatternOps)
+		if err != nil {
+			return Operation{}, fmt.Errorf("pattern operation %q: %w", mark.ID, err)
+		}
+		op.PatternOps = boundPatOps
 	}
 	if mark.Source != "" {
 		op.Path = rev.Shapes[mark.Source].Path
@@ -583,23 +719,62 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 		}
 	}
 	if mark.Text != nil {
-		if mark.Path != "" || mark.Source != "" || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Image != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Image != nil || mark.Smudge != nil || mark.Speedlines != nil {
 			return Operation{}, fmt.Errorf("text operation %q cannot also declare another geometry source", mark.ID)
 		}
-		if err := mark.Text.Validate(); err != nil {
+		textSpec := mark.Text.Clone()
+		if textSpec.FollowShape != "" {
+			if textSpec.FollowPath != "" {
+				return Operation{}, fmt.Errorf("text operation %q cannot specify both follow_shape and follow_path", mark.ID)
+			}
+			shape, ok := rev.Shapes[textSpec.FollowShape]
+			if !ok || shape.Path == "" {
+				return Operation{}, fmt.Errorf("text operation %q references missing follow_shape %q", mark.ID, textSpec.FollowShape)
+			}
+			textSpec.FollowPath = shape.Path
+		}
+		if err := textSpec.Validate(); err != nil {
 			return Operation{}, fmt.Errorf("text operation %q: %w", mark.ID, err)
 		}
-		op.Text = mark.Text.Clone()
+		op.Text = textSpec
 		if mark.OverridePath == "" {
-			compiled, err := mark.Text.CompilePath()
+			compiled, err := textSpec.CompilePath()
 			if err != nil {
 				return Operation{}, fmt.Errorf("text operation %q: %w", mark.ID, err)
 			}
 			op.Path = compiled
 		}
 	}
+	if mark.Speedlines != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Text != nil || mark.Image != nil || mark.Smudge != nil {
+			return Operation{}, fmt.Errorf("speedlines operation %q cannot also declare another geometry source", mark.ID)
+		}
+		if err := mark.Speedlines.Validate(); err != nil {
+			return Operation{}, fmt.Errorf("speedlines operation %q: %w", mark.ID, err)
+		}
+		op.Speedlines = mark.Speedlines.Clone()
+		if mark.OverridePath == "" {
+			compiled, err := mark.Speedlines.CompilePath()
+			if err != nil {
+				return Operation{}, fmt.Errorf("speedlines operation %q: %w", mark.ID, err)
+			}
+			op.Path = compiled
+		}
+	}
+	if mark.Smudge != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Text != nil || mark.Image != nil || mark.Speedlines != nil {
+			return Operation{}, fmt.Errorf("smudge operation %q cannot also declare another geometry source", mark.ID)
+		}
+		if err := mark.Smudge.Validate(); err != nil {
+			return Operation{}, fmt.Errorf("smudge operation %q: %w", mark.ID, err)
+		}
+		op.Smudge = mark.Smudge.Clone()
+		if mark.OverridePath == "" {
+			op.Path = dryEmptyPath
+		}
+	}
 	if mark.Image != nil {
-		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Text != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Text != nil || mark.Smudge != nil || mark.Speedlines != nil {
 			return Operation{}, fmt.Errorf("image operation %q cannot also declare another geometry source", mark.ID)
 		}
 		if err := mark.Image.Validate(); err != nil {
@@ -611,12 +786,8 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 		}
 	}
 	if mark.Symbol != nil {
-		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Text != nil || mark.Image != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Text != nil || mark.Image != nil || mark.Smudge != nil || mark.Speedlines != nil {
 			return Operation{}, fmt.Errorf("symbol operation %q cannot also declare another geometry source", mark.ID)
-		}
-		sym, ok := rev.Symbols[mark.Symbol.SymbolID]
-		if !ok {
-			return Operation{}, fmt.Errorf("symbol operation %q references unknown symbol %q", mark.ID, mark.Symbol.SymbolID)
 		}
 		resolvedSym, err := mark.Symbol.ResolvePalette(rev.Brief.Palette)
 		if err != nil {
@@ -627,19 +798,9 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 		}
 		op.Symbol = resolvedSym
 		if mark.OverridePath == "" {
-			if len(frozen.SymbolOps) != len(sym.Marks) {
-				return Operation{}, fmt.Errorf("symbol operation %q has %d frozen ops, want %d", mark.ID, len(frozen.SymbolOps), len(sym.Marks))
-			}
-			boundOps := make([]Operation, len(sym.Marks))
-			for i, sm := range sym.Marks {
-				if sm.Symbol != nil {
-					return Operation{}, fmt.Errorf("symbol %q mark %q: nested symbols are not supported", mark.Symbol.SymbolID, sm.ID)
-				}
-				bop, err := bindOperation(rev, sm, frozen.SymbolOps[i])
-				if err != nil {
-					return Operation{}, fmt.Errorf("symbol operation %q mark %q: %w", mark.ID, sm.ID, err)
-				}
-				boundOps[i] = bop
+			boundOps, err := bindSymbolMarks(rev, mark.Symbol.SymbolID, frozen.SymbolOps)
+			if err != nil {
+				return Operation{}, fmt.Errorf("symbol operation %q: %w", mark.ID, err)
 			}
 			op.Path = dryEmptyPath
 			op.SymbolOps = boundOps
@@ -653,7 +814,7 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 			return Operation{}, fmt.Errorf("pressure operation %q: %w", mark.ID, err)
 		}
 		op.Path = frozen.Path
-		if mark.OverridePath == "" && mark.Pressure.OpacityPressure {
+		if mark.OverridePath == "" && (mark.Pressure.OpacityPressure || (resolvedGrad != nil && resolvedGrad.AlongStroke)) {
 			op.PressureSpans = slices.Clone(frozen.PressureSpans)
 		}
 	}
@@ -683,6 +844,16 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 		}
 		if mark.OverridePath == "" {
 			op.Path, op.DryGrains = dryEmptyPath, frozen.DryGrains
+			if mark.Dry.StampSymbol != "" {
+				boundStampOps, err := bindSymbolMarks(rev, mark.Dry.StampSymbol, frozen.StampOps)
+				if err != nil {
+					return Operation{}, fmt.Errorf("dry stamp operation %q: %w", mark.ID, err)
+				}
+				op.StampOps = boundStampOps
+			}
+			if mark.Dry.StampImage != nil {
+				op.StampImage = mark.Dry.StampImage.Clone()
+			}
 		}
 	}
 	if mark.OverridePath != "" {
@@ -803,7 +974,22 @@ func (rev Revision) checkDrawingIndex() error {
 		if err := layer.Texture.Validate(); err != nil {
 			return fmt.Errorf("layer %q: %w", layer.ID, err)
 		}
-		if err := layer.ColorAdjust.Validate(); err != nil {
+		if layer.ColorAdjust != nil {
+			resolvedAdj, err := layer.ColorAdjust.ResolvePalette(rev.Brief.Palette)
+			if err != nil {
+				return fmt.Errorf("layer %q: %w", layer.ID, err)
+			}
+			if err := resolvedAdj.Validate(); err != nil {
+				return fmt.Errorf("layer %q: %w", layer.ID, err)
+			}
+		}
+		if err := layer.LineartTint.Validate(); err != nil {
+			return fmt.Errorf("layer %q: %w", layer.ID, err)
+		}
+		if err := layer.Symmetry.Validate(); err != nil {
+			return fmt.Errorf("layer %q: %w", layer.ID, err)
+		}
+		if err := layer.Warp.Validate(); err != nil {
 			return fmt.Errorf("layer %q: %w", layer.ID, err)
 		}
 		if len(layer.Effects) > 0 {

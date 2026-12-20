@@ -1,6 +1,9 @@
 package pilot
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -141,5 +144,196 @@ func TestTextSpecCompilePathAllFontsAndWrap(t *testing.T) {
 	pAgain, err := single.CompilePath()
 	if err != nil || pAgain != pSingle {
 		t.Fatal("CompilePath must be deterministic")
+	}
+}
+
+func TestTextSpecVerticalAndFollowPathAndValidation(t *testing.T) {
+	// Vertical layout: height >> width for multi-char text, and multiple columns flow right-to-left.
+	vert := &TextSpec{
+		Content:  "ABCD",
+		X:        120,
+		Y:        20,
+		Size:     20,
+		Font:     FontMono,
+		Vertical: true,
+	}
+	pVert, err := vert.CompilePath()
+	if err != nil {
+		t.Fatalf("vertical CompilePath failed: %v", err)
+	}
+	bVert, err := PathBounds(pVert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bVert.Height <= bVert.Width*2.5 {
+		t.Fatalf("expected vertical layout height (%g) >> width (%g)", bVert.Height, bVert.Width)
+	}
+
+	// Multi-column vertical text flows right-to-left: adding a 2nd column expands MinX leftward!
+	vertTwo := vert.Clone()
+	vertTwo.Content = "AB\nCD"
+	pVertTwo, err := vertTwo.CompilePath()
+	if err != nil {
+		t.Fatalf("vertical two-col CompilePath failed: %v", err)
+	}
+	bVertTwo, _ := PathBounds(pVertTwo)
+	if !(bVertTwo.MinX < bVert.MinX-10) {
+		t.Fatalf("expected 2nd vertical column to shift leftward: single MinX=%g two-col MinX=%g", bVert.MinX, bVertTwo.MinX)
+	}
+
+	// Text-on-path along an upward-curving quadratic Bézier.
+	curved := &TextSpec{
+		Content:    "ARC TEXT",
+		X:          0,
+		Y:          0,
+		Size:       18,
+		Font:       FontSans,
+		Align:      TextAlignCenter,
+		FollowPath: "M 20 120 Q 120 20 220 120",
+	}
+	pCurve, err := curved.CompilePath()
+	if err != nil {
+		t.Fatalf("FollowPath CompilePath failed: %v", err)
+	}
+	if !strings.HasPrefix(pCurve, "M ") || !strings.HasSuffix(pCurve, " Z") {
+		t.Fatal("FollowPath output must be closed M ... Z contours")
+	}
+	bCurve, err := PathBounds(pCurve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Curved arc rises well above y=100 near the midpoint.
+	if bCurve.MinY >= 95 || bCurve.Width < 50 {
+		t.Fatalf("expected curved FollowPath bounds to rise along arc, got %+v", bCurve)
+	}
+
+	// Transform updates FollowPath coordinates too.
+	curvedCopy := curved.Clone()
+	curvedCopy.Transform(50, 30, 1, 1)
+	pCurveMoved, err := curvedCopy.CompilePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bMoved, _ := PathBounds(pCurveMoved)
+	if bMoved.MinX < bCurve.MinX+45 || bMoved.MinY < bCurve.MinY+25 {
+		t.Fatalf("Transform should translate FollowPath: before=%+v after=%+v", bCurve, bMoved)
+	}
+
+	// Unresolved FollowShape must return a clear error when compiling directly.
+	unresolved := &TextSpec{Content: "Hi", X: 10, Y: 20, Size: 16, FollowShape: "ribbon"}
+	if err := unresolved.Validate(); err != nil {
+		t.Fatalf("unresolved FollowShape should pass Validate: %v", err)
+	}
+	if _, err := unresolved.CompilePath(); err == nil {
+		t.Fatal("unresolved FollowShape without FollowPath should fail CompilePath")
+	}
+
+	// Invalid FontFile extension & invalid FollowPath rejected by Validate.
+	if err := (&TextSpec{Content: "A", X: 0, Y: 0, Size: 12, FontFile: "bad.otf"}).Validate(); err == nil {
+		t.Fatal("expected error for unsupported .otf font_file")
+	}
+	if err := (&TextSpec{Content: "A", X: 0, Y: 0, Size: 12, FollowPath: "BAD"}).Validate(); err == nil {
+		t.Fatal("expected error for invalid follow_path")
+	}
+}
+
+func TestTextSpecLocalTTFAndTTCAndCJKFonts(t *testing.T) {
+	// Test local .ttf file loading + sync.Map cache via temp file.
+	tmpDir := t.TempDir()
+	ttfPath := filepath.Join(tmpDir, "local_test.ttf")
+	baseFont, err := loadBuiltinFont(FontSans)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ttfPath, baseFont.data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tsTTF := &TextSpec{
+		Content:  "LocalTTF",
+		X:        10,
+		Y:        40,
+		Size:     22,
+		FontFile: ttfPath,
+	}
+	pTTF, err := tsTTF.CompilePath()
+	if err != nil {
+		t.Fatalf("local .ttf CompilePath failed: %v", err)
+	}
+	// Second compile hits sync.Map cache and produces identical output.
+	pTTF2, err := tsTTF.CompilePath()
+	if err != nil || pTTF2 != pTTF {
+		t.Fatal("cached .ttf CompilePath mismatch")
+	}
+
+	// Build a valid synthetic .ttc wrapping the embedded TTF (1 font at offset 16)
+	// with table offsets shifted by +16, verifying TTC header parsing works on all OSes.
+	raw := baseFont.data
+	const hdrLen = 16
+	ttc := make([]byte, hdrLen+len(raw))
+	copy(ttc[0:4], "ttcf")
+	ttc[5] = 1  // majorVersion = 1
+	ttc[11] = 1 // numFonts = 1
+	ttc[15] = hdrLen
+	copy(ttc[hdrLen:], raw)
+	// Shift every table offset in the embedded font's table directory by +hdrLen.
+	numTables := int(ttc[hdrLen+4])<<8 | int(ttc[hdrLen+5])
+	for i := range numTables {
+		rec := hdrLen + 12 + i*16
+		oldOff := uint32(ttc[rec+8])<<24 | uint32(ttc[rec+9])<<16 | uint32(ttc[rec+10])<<8 | uint32(ttc[rec+11])
+		newOff := oldOff + hdrLen
+		ttc[rec+8] = byte(newOff >> 24)
+		ttc[rec+9] = byte(newOff >> 16)
+		ttc[rec+10] = byte(newOff >> 8)
+		ttc[rec+11] = byte(newOff)
+	}
+	ttcPath := filepath.Join(tmpDir, "local_test.ttc")
+	if err := os.WriteFile(ttcPath, ttc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tsTTC := &TextSpec{
+		Content:  "LocalTTC",
+		X:        10,
+		Y:        40,
+		Size:     22,
+		FontFile: ttcPath,
+	}
+	pTTC, err := tsTTC.CompilePath()
+	if err != nil {
+		t.Fatalf("synthetic .ttc CompilePath failed: %v", err)
+	}
+	if !strings.HasPrefix(pTTC, "M ") || !strings.HasSuffix(pTTC, " Z") {
+		t.Fatal("synthetic .ttc produced invalid path")
+	}
+
+	// On Windows, verify real system CJK fonts (cjk-sans & cjk-serif, including .ttc like simsun.ttc/msyh.ttc)
+	// render real Chinese & Japanese glyphs both horizontally and vertically!
+	if runtime.GOOS == "windows" {
+		for _, fontKind := range []string{FontCJKSans, FontCJKSerif} {
+			tsCJK := &TextSpec{
+				Content:  "漫画効果音\n縦書き",
+				X:        160,
+				Y:        20,
+				Size:     28,
+				Font:     fontKind,
+				Vertical: true,
+			}
+			pCJK, err := tsCJK.CompilePath()
+			if err != nil {
+				t.Fatalf("Windows %s vertical CompilePath failed: %v", fontKind, err)
+			}
+			mask, err := pathMask(pCJK, 0, 220, 220)
+			if err != nil {
+				t.Fatalf("Windows %s rasterize failed: %v", fontKind, err)
+			}
+			var nonZero int
+			for i := 0; i < len(mask.Pix); i += 2 {
+				if mask.Pix[i] != 0 || mask.Pix[i+1] != 0 {
+					nonZero++
+				}
+			}
+			if nonZero < 200 {
+				t.Fatalf("Windows %s expected visible CJK glyph pixels, got %d", fontKind, nonZero)
+			}
+		}
 	}
 }

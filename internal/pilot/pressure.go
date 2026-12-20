@@ -51,8 +51,9 @@ func (p *PressureSample) UnmarshalJSON(data []byte) error {
 }
 
 type PressureSpan struct {
-	Path    string `json:"path"`
-	Opacity uint16 `json:"opacity_q16"`
+	Path    string  `json:"path"`
+	Opacity uint16  `json:"opacity_q16"`
+	T       float64 `json:"t,omitempty"`
 }
 
 type PressureStroke struct {
@@ -141,6 +142,10 @@ func (s PressureStroke) opacityFactor(pressure float64) float64 {
 }
 
 func (s PressureStroke) outlineWithSpans() (string, []PressureSpan, error) {
+	return s.outlineWithOptions(false)
+}
+
+func (s PressureStroke) outlineWithOptions(alongStroke bool) (string, []PressureSpan, error) {
 	if err := s.ValidateForEditing(); err != nil {
 		return "", nil, err
 	}
@@ -158,6 +163,13 @@ func (s PressureStroke) outlineWithSpans() (string, []PressureSpan, error) {
 	if path.Len() == 0 {
 		return "M 0 0 Z", nil, nil // An explicit all-zero trajectory deposits no paint.
 	}
+	if alongStroke {
+		spans := s.buildAlongStrokeSpans(points)
+		if len(spans) == 0 {
+			return "M 0 0 Z", nil, nil
+		}
+		return path.String(), spans, nil
+	}
 	if !s.OpacityPressure {
 		return path.String(), nil, nil
 	}
@@ -166,6 +178,107 @@ func (s PressureStroke) outlineWithSpans() (string, []PressureSpan, error) {
 		return "M 0 0 Z", nil, nil
 	}
 	return path.String(), spans, nil
+}
+
+// buildAlongStrokeSpans partitions a pressure stroke into sequential arc-length
+// spans carrying normalized parameter T in [0, 1] for AlongStroke gradients.
+func (s PressureStroke) buildAlongStrokeSpans(points []PressureSample) []PressureSpan {
+	if len(points) == 0 {
+		return nil
+	}
+	cumLen := make([]float64, len(points))
+	for i := 1; i < len(points); i++ {
+		cumLen[i] = cumLen[i-1] + math.Hypot(points[i][0]-points[i-1][0], points[i][1]-points[i-1][1])
+	}
+	totalLen := cumLen[len(points)-1]
+	isFlat := s.Brush == PressureFlatBrush
+	var sin, cos float64
+	if isFlat {
+		sin, cos = math.Sincos(s.TipAngle * math.Pi / 180)
+	}
+	if totalLen <= 1e-9 || len(points) == 1 {
+		var pb strings.Builder
+		r := points[0][2] * s.MaxWidth / 2
+		if r <= 0 {
+			return nil
+		}
+		if isFlat {
+			appendFlatNib(&pb, points[0], r, s.TipAspect, cos, sin)
+		} else {
+			appendPressureCircle(&pb, points[0], r)
+		}
+		opQ16 := uint16(65535)
+		if s.OpacityPressure {
+			opQ16 = clampU16Float(s.opacityFactor(points[0][2]) * 65535.0)
+		}
+		return []PressureSpan{{Path: pb.String(), Opacity: opQ16, T: 0}}
+	}
+
+	const numSpans = 32
+	sampleAtDist := func(dist float64) PressureSample {
+		if dist <= 0 {
+			return points[0]
+		}
+		if dist >= totalLen {
+			return points[len(points)-1]
+		}
+		lo, hi := 0, len(points)-1
+		for lo+1 < hi {
+			mid := (lo + hi) / 2
+			if cumLen[mid] <= dist {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		segLen := cumLen[hi] - cumLen[lo]
+		if segLen <= 1e-12 {
+			return points[lo]
+		}
+		u := (dist - cumLen[lo]) / segLen
+		a, b := points[lo], points[hi]
+		return PressureSample{
+			a[0] + u*(b[0]-a[0]),
+			a[1] + u*(b[1]-a[1]),
+			a[2] + u*(b[2]-a[2]),
+		}
+	}
+
+	spans := make([]PressureSpan, 0, numSpans)
+	for k := range numSpans {
+		d0 := totalLen * float64(k) / float64(numSpans)
+		d1 := totalLen * float64(k+1) / float64(numSpans)
+		// Collect polyline vertices inside [d0, d1] so sharp bends stay crisp.
+		segPts := make([]PressureSample, 0, 4)
+		segPts = append(segPts, sampleAtDist(d0))
+		for i := 1; i < len(points)-1; i++ {
+			if cumLen[i] > d0+1e-9 && cumLen[i] < d1-1e-9 {
+				segPts = append(segPts, points[i])
+			}
+		}
+		segPts = append(segPts, sampleAtDist(d1))
+
+		var pb strings.Builder
+		s.appendPolylineOutline(&pb, segPts)
+		if pb.Len() == 0 {
+			continue
+		}
+		opQ16 := uint16(65535)
+		if s.OpacityPressure {
+			midP := sampleAtDist(0.5 * (d0 + d1))[2]
+			opQ16 = clampU16Float(s.opacityFactor(midP) * 65535.0)
+			if opQ16 == 0 {
+				continue
+			}
+		}
+		t := float64(k) / float64(numSpans-1)
+		spans = append(spans, PressureSpan{
+			Path:    pb.String(),
+			Opacity: opQ16,
+			T:       t,
+		})
+	}
+	return spans
 }
 
 // buildSpans subdivides polyline segments where pressure-opacity varies and

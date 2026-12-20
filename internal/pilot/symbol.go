@@ -17,18 +17,21 @@ const (
 // LayerGroup organizes layers into nested folders with shared visibility,
 // opacity, blend mode, working color space, blur, color adjustment, effects, and mask.
 type LayerGroup struct {
-	ID          string        `json:"id"`
-	Name        string        `json:"name"`
-	ParentID    string        `json:"parent_id,omitempty"`
-	Hidden      bool          `json:"hidden,omitempty"`
-	Locked      bool          `json:"locked,omitempty"`
-	Opacity     *uint16       `json:"opacity_q16,omitempty"`
-	BlendMode   string        `json:"blend_mode,omitempty"`
-	ColorSpace  string        `json:"color_space,omitempty"`
-	BlurRadius  float32       `json:"blur_radius_px,omitempty"`
-	ColorAdjust *ColorAdjust  `json:"color_adjust,omitempty"`
-	Effects     []LayerEffect `json:"effects,omitempty"`
-	Mask        *AlphaMask    `json:"mask,omitempty"`
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	ParentID    string           `json:"parent_id,omitempty"`
+	Hidden      bool             `json:"hidden,omitempty"`
+	Locked      bool             `json:"locked,omitempty"`
+	Opacity     *uint16          `json:"opacity_q16,omitempty"`
+	BlendMode   string           `json:"blend_mode,omitempty"`
+	ColorSpace  string           `json:"color_space,omitempty"`
+	BlurRadius  float32          `json:"blur_radius_px,omitempty"`
+	ColorAdjust *ColorAdjust     `json:"color_adjust,omitempty"`
+	Effects     []LayerEffect    `json:"effects,omitempty"`
+	Mask        *AlphaMask       `json:"mask,omitempty"`
+	LineartTint *LineartTintSpec `json:"lineart_tint,omitempty"`
+	Symmetry    *SymmetrySpec    `json:"symmetry,omitempty"`
+	Warp        *WarpSpec        `json:"warp,omitempty"`
 }
 
 func (g LayerGroup) opacity() uint16 {
@@ -48,6 +51,9 @@ func (g LayerGroup) Clone() LayerGroup {
 	cp.ColorAdjust = g.ColorAdjust.Clone()
 	cp.Effects = CloneLayerEffects(g.Effects)
 	cp.Mask = g.Mask.Clone()
+	cp.LineartTint = g.LineartTint.Clone()
+	cp.Symmetry = g.Symmetry.Clone()
+	cp.Warp = g.Warp.Clone()
 	return cp
 }
 
@@ -58,11 +64,26 @@ func (g LayerGroup) Equal(other LayerGroup) bool {
 		g.opacity() == other.opacity() && g.BlendMode == other.BlendMode &&
 		g.ColorSpace == other.ColorSpace && g.BlurRadius == other.BlurRadius &&
 		g.ColorAdjust.Equal(other.ColorAdjust) && LayerEffectsEqual(g.Effects, other.Effects) &&
-		g.Mask.Equal(other.Mask)
+		g.Mask.Equal(other.Mask) && g.LineartTint.Equal(other.LineartTint) &&
+		g.Symmetry.Equal(other.Symmetry) && g.Warp.Equal(other.Warp)
+}
+
+func effectsNeedUnderneath(effects []LayerEffect) bool {
+	for _, eff := range effects {
+		if eff.Kind == EffectLightWrap {
+			return true
+		}
+	}
+	return false
 }
 
 func (g LayerGroup) hasPostProcess() bool {
-	return g.BlurRadius > 0 || !g.ColorAdjust.IsZero() || len(g.Effects) > 0 || g.Mask != nil
+	return g.BlurRadius > 0 || !g.ColorAdjust.IsZero() || len(g.Effects) > 0 || g.Mask != nil ||
+		!g.LineartTint.IsZero() || g.Symmetry != nil || g.Warp != nil
+}
+
+func (g LayerGroup) needsUnderneath() bool {
+	return !g.LineartTint.IsZero() || effectsNeedUnderneath(g.Effects)
 }
 
 func (g LayerGroup) needsOffscreen() bool {
@@ -154,6 +175,13 @@ func resolveLayerGroups(groups []LayerGroup, shapes map[string]Shape, palette ma
 	out := make([]LayerGroup, len(groups))
 	for i, g := range groups {
 		cg := g.Clone()
+		if cg.ColorAdjust != nil {
+			resolvedAdj, err := cg.ColorAdjust.ResolvePalette(palette)
+			if err != nil {
+				return nil, fmt.Errorf("group %q: %w", cg.ID, err)
+			}
+			cg.ColorAdjust = resolvedAdj
+		}
 		if len(cg.Effects) > 0 {
 			resolved, err := ResolveLayerEffects(cg.Effects, palette)
 			if err != nil {
@@ -197,7 +225,22 @@ func validateLayerGroups(groups []LayerGroup, shapes map[string]Shape, palette m
 		if err := ValidateBlurRadius(g.BlurRadius); err != nil {
 			return fmt.Errorf("group %q: %w", g.ID, err)
 		}
-		if err := g.ColorAdjust.Validate(); err != nil {
+		if g.ColorAdjust != nil {
+			resolvedAdj, err := g.ColorAdjust.ResolvePalette(palette)
+			if err != nil {
+				return fmt.Errorf("group %q: %w", g.ID, err)
+			}
+			if err := resolvedAdj.Validate(); err != nil {
+				return fmt.Errorf("group %q: %w", g.ID, err)
+			}
+		}
+		if err := g.LineartTint.Validate(); err != nil {
+			return fmt.Errorf("group %q: %w", g.ID, err)
+		}
+		if err := g.Symmetry.Validate(); err != nil {
+			return fmt.Errorf("group %q: %w", g.ID, err)
+		}
+		if err := g.Warp.Validate(); err != nil {
 			return fmt.Errorf("group %q: %w", g.ID, err)
 		}
 		if len(g.Effects) > 0 {
@@ -606,7 +649,7 @@ func transformOperationForInstance(subOp Operation, inst SymbolInstance) (Operat
 			if err != nil {
 				return Operation{}, err
 			}
-			out.PressureSpans[i] = PressureSpan{Path: p, Opacity: sp.Opacity}
+			out.PressureSpans[i] = PressureSpan{Path: p, Opacity: sp.Opacity, T: sp.T}
 		}
 	}
 	if subOp.Stroke > 0 && avgScale != 1 {
@@ -680,6 +723,25 @@ func transformOperationForInstance(subOp Operation, inst SymbolInstance) (Operat
 		img.Angle = dryNormalizeAngleDeg(img.Angle + inst.Angle)
 		out.Image = img
 	}
+	if subOp.Pattern != nil {
+		out.Pattern = subOp.Pattern.Transform(fn, avgScale, inst.Angle, flipAxis)
+	}
+	if subOp.Smudge != nil {
+		trSmudge, err := subOp.Smudge.Transform(fn, avgScale)
+		if err != nil {
+			return Operation{}, err
+		}
+		out.Smudge = trSmudge
+	}
+	if subOp.Symmetry != nil {
+		out.Symmetry = subOp.Symmetry.Transform(fn, avgScale, inst.Angle, flipAxis)
+	}
+	if subOp.Warp != nil {
+		out.Warp = subOp.Warp.Clone()
+	}
+	if subOp.StampImage != nil {
+		out.StampImage = subOp.StampImage.Clone()
+	}
 	return out, nil
 }
 
@@ -722,8 +784,6 @@ func applyTintRGBA64In(buf *image.RGBA64, bounds image.Rectangle, tintHex string
 
 // applyBufferPostProcessing runs the standardized post-processing pipeline on a
 // premultiplied RGBA64 buffer: Blur -> Texture -> ColorAdjust -> Mask -> Effects.
-// If effects expand the buffer, the returned *image.RGBA64 may be a newly allocated
-// buffer (in which case the caller's original pooled buffer is released if pooled=true).
 func applyBufferPostProcessing(
 	ctx context.Context,
 	buf *image.RGBA64,
@@ -736,10 +796,42 @@ func applyBufferPostProcessing(
 	effects []LayerEffect,
 	scale int,
 ) (*image.RGBA64, image.Rectangle, bool, error) {
+	return applyBufferPostProcessingWithUnderneath(
+		ctx, buf, active, pooled,
+		blurRadius, tex, adj, nil, nil, nil, mask, effects, nil, 0, 0, scale,
+	)
+}
+
+// applyBufferPostProcessingWithUnderneath runs the full v0.4.25 standardized
+// post-processing pipeline in exact order:
+// BlurRadius -> Texture -> ColorAdjust -> LineartTint -> Symmetry -> Warp -> Mask -> Effects.
+func applyBufferPostProcessingWithUnderneath(
+	ctx context.Context,
+	buf *image.RGBA64,
+	active image.Rectangle,
+	pooled bool,
+	blurRadius float32,
+	tex *TextureOverlay,
+	adj *ColorAdjust,
+	tint *LineartTintSpec,
+	sym *SymmetrySpec,
+	warp *WarpSpec,
+	mask *AlphaMask,
+	effects []LayerEffect,
+	underneath *image.RGBA64,
+	canvasW, canvasH int,
+	scale int,
+) (*image.RGBA64, image.Rectangle, bool, error) {
 	if buf == nil || active.Empty() {
 		return buf, image.Rectangle{}, pooled, nil
 	}
 	sc := max(1, scale)
+	if canvasW <= 0 {
+		canvasW = max(1, buf.Bounds().Dx()/sc)
+	}
+	if canvasH <= 0 {
+		canvasH = max(1, buf.Bounds().Dy()/sc)
+	}
 	dirty := active
 	if blurRadius > 0 {
 		active = blurRGBA64In(buf, active, float64(blurRadius)*float64(sc))
@@ -751,15 +843,54 @@ func applyBufferPostProcessing(
 	if !adj.IsZero() {
 		adj.ApplyRGBA64(buf)
 	}
+	if !tint.IsZero() && underneath != nil {
+		if err := ApplyLineartTint(ctx, buf, underneath, tint, sc); err != nil {
+			return buf, dirty, pooled, err
+		}
+	}
+	if sym != nil {
+		symBuf := ApplySymmetryToBuffer(buf, sym, canvasW, canvasH, sc)
+		if pooled {
+			putRGBA64(buf, dirty)
+		}
+		buf = symBuf
+		pooled = false
+		dirty = buf.Rect
+		active = rgba64AlphaBounds(buf)
+		if active.Empty() {
+			return buf, image.Rectangle{}, false, nil
+		}
+	}
+	if warp != nil {
+		defaultRect := [4]float64{0, 0, float64(canvasW), float64(canvasH)}
+		warped, err := warp.WarpRGBA64(ctx, buf, defaultRect, sc)
+		if err != nil {
+			return buf, dirty, pooled, err
+		}
+		if pooled {
+			putRGBA64(buf, dirty)
+		}
+		buf = warped
+		pooled = false
+		dirty = buf.Rect
+		active = rgba64AlphaBounds(buf)
+		if active.Empty() {
+			return buf, image.Rectangle{}, false, nil
+		}
+	}
 	if mask != nil {
 		alphaMask, err := RenderAlphaMask(ctx, mask, buf.Bounds().Size(), sc)
 		if err != nil {
 			return buf, dirty, pooled, err
 		}
 		ApplyAlphaMaskToRGBA64(buf, alphaMask)
+		active = rgba64AlphaBoundsIn(buf, dirty)
+		if active.Empty() {
+			return buf, image.Rectangle{}, pooled, nil
+		}
 	}
 	if len(effects) > 0 {
-		withEffects, err := ApplyEffectsToBuffer(ctx, buf, effects, sc)
+		withEffects, err := ApplyEffectsToBufferWithUnderneath(ctx, buf, underneath, effects, sc)
 		if err != nil {
 			return buf, dirty, pooled, err
 		}

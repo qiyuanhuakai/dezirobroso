@@ -782,6 +782,7 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 	type layerPlan struct {
 		start           int
 		offscreen       bool
+		syncOffscreen   bool
 		needClipCapture bool
 	}
 	plans := make([]layerPlan, len(rev.Layers))
@@ -791,7 +792,8 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 		needClipCapture := opts.applyClipToBelow && layerIdx < lastClipIdx && !layer.ClipToBelow
 		layerNeedsOffscreen := false
 		if opts.applyLayerEffects && (layer.BlurRadius > 0 || (layer.Texture != nil && layer.Texture.Strength > 0) ||
-			!layer.ColorAdjust.IsZero() || len(layer.Effects) > 0 || layer.Mask != nil) {
+			!layer.ColorAdjust.IsZero() || len(layer.Effects) > 0 || layer.Mask != nil ||
+			!layer.LineartTint.IsZero() || layer.Symmetry != nil || layer.Warp != nil) {
 			layerNeedsOffscreen = true
 		}
 		if opts.applyLayerOpacity && layer.opacity() < 65535 {
@@ -809,8 +811,21 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 		if layer.hasEraseMark() && mode != "lineart" {
 			layerNeedsOffscreen = true
 		}
-		plans[layerIdx] = layerPlan{start: index, offscreen: layerNeedsOffscreen, needClipCapture: needClipCapture}
-		if layerNeedsOffscreen {
+		markLightWrap := false
+		for _, m := range layer.Marks {
+			if effectsNeedUnderneath(m.Effects) {
+				markLightWrap = true
+				break
+			}
+		}
+		syncOffscreen := layerNeedsOffscreen && markLightWrap && mode != "lineart"
+		plans[layerIdx] = layerPlan{
+			start:           index,
+			offscreen:       layerNeedsOffscreen,
+			syncOffscreen:   syncOffscreen,
+			needClipCapture: needClipCapture,
+		}
+		if layerNeedsOffscreen && !syncOffscreen {
 			offscreen = append(offscreen, layerIdx)
 		}
 		index += len(layer.Marks)
@@ -878,6 +893,35 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 		}
 		top.clipBase, top.clipBounds = buf, b
 	}
+	snapshotUnderneath := func(stackDepth int) (*image.RGBA64, bool) {
+		if stackDepth <= 0 {
+			return canvas, false
+		}
+		hasNonNil := false
+		for i := range stackDepth {
+			if groupStack[i].buf != nil {
+				hasNonNil = true
+				break
+			}
+		}
+		if !hasNonNil {
+			return canvas, false
+		}
+		snap := getRGBA64(canvas.Bounds())
+		copy(snap.Pix, canvas.Pix)
+		for i := range stackDepth {
+			if groupStack[i].buf == nil {
+				continue
+			}
+			active := rgba64AlphaBounds(groupStack[i].buf)
+			if !active.Empty() {
+				g := groupStack[i].group
+				groupCS := effectiveColorSpaceForGroup(g.ID, groupsByID, rev.Brief.ColorSpace)
+				compositeOffscreenLayerInSpace(snap, groupStack[i].buf, active, g.opacity(), g.BlendMode, groupCS, nil)
+			}
+		}
+		return snap, true
+	}
 	closeGroupsTo := func(targetLen int) error {
 		for len(groupStack) > targetLen {
 			frame := groupStack[len(groupStack)-1]
@@ -893,11 +937,21 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 			buf := frame.buf
 			pooled := true
 			if !active.Empty() && g.hasPostProcess() {
+				var under *image.RGBA64
+				var ownedUnder bool
+				if g.needsUnderneath() {
+					under, ownedUnder = snapshotUnderneath(len(groupStack))
+				}
 				var err error
-				buf, active, pooled, err = applyBufferPostProcessing(
+				buf, active, pooled, err = applyBufferPostProcessingWithUnderneath(
 					ctx, buf, active, pooled,
-					g.BlurRadius, nil, g.ColorAdjust, g.Mask, g.Effects, scale,
+					g.BlurRadius, nil, g.ColorAdjust,
+					g.LineartTint, g.Symmetry, g.Warp,
+					g.Mask, g.Effects, under, rev.Width, rev.Height, scale,
 				)
+				if ownedUnder {
+					putRGBA64(under, under.Rect)
+				}
 				if err != nil {
 					if pooled {
 						putRGBA64(buf, buf.Rect)
@@ -966,6 +1020,7 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 					// Occluding shapes must still hide guide lines beneath them.
 					op.Color = "#fffcf3"
 					op.Gradient = nil
+					op.Pattern = nil
 					op.BlendMode = ""
 					op.BlurRadius = 0
 					op.Texture = nil
@@ -973,7 +1028,16 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 					op.ColorAdjust = nil
 					op.Effects = nil
 				}
-				if err := pass.drawOperation(ctx, target, op); err != nil {
+				var ownedUnder bool
+				if mode != "lineart" && effectsNeedUnderneath(op.Effects) {
+					pass.underneath, ownedUnder = snapshotUnderneath(len(groupStack))
+				}
+				err := pass.drawOperation(ctx, target, op)
+				if ownedUnder {
+					putRGBA64(pass.underneath, pass.underneath.Rect)
+				}
+				pass.underneath = nil
+				if err != nil {
 					pass.colorSpace = ""
 					return nil, fmt.Errorf("operation %q: %w", op.ID, err)
 				}
@@ -983,18 +1047,72 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 		}
 
 		// Offscreen layer compositing path.
-		layerBuf, active, err := pipe.wait(layerIdx)
-		if err != nil {
-			return nil, err
+		var layerBuf *image.RGBA64
+		var active image.Rectangle
+		var err error
+		if plan.syncOffscreen {
+			if err := transitionGroups(layer.Group); err != nil {
+				return nil, err
+			}
+			under, ownedUnder := snapshotUnderneath(len(groupStack))
+			pass.underneath = under
+			layerBuf, active, err = renderOffscreenLayer(ctx, &pass, rev, layer, plan.start, mode, scale, selectMark, opts, canvas.Bounds())
+			pass.underneath = nil
+			if ownedUnder {
+				putRGBA64(under, under.Rect)
+			}
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			layerBuf, active, err = pipe.wait(layerIdx)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if layerBuf == nil {
-			pipe.release()
+			if !plan.syncOffscreen {
+				pipe.release()
+			}
 			continue
 		}
-		if err := transitionGroups(layer.Group); err != nil {
-			putRGBA64(layerBuf, active)
-			pipe.release()
-			return nil, err
+		if !plan.syncOffscreen {
+			if err := transitionGroups(layer.Group); err != nil {
+				putRGBA64(layerBuf, active)
+				pipe.release()
+				return nil, err
+			}
+		}
+		pooled := true
+		if opts.applyLayerEffects && mode != "lineart" && !active.Empty() && layer.needsUnderneath() {
+			under, ownedUnder := snapshotUnderneath(len(groupStack))
+			layerBuf, active, pooled, err = applyBufferPostProcessingWithUnderneath(
+				ctx, layerBuf, active, pooled,
+				layer.BlurRadius, layer.Texture, layer.ColorAdjust,
+				layer.LineartTint, layer.Symmetry, layer.Warp,
+				layer.Mask, layer.Effects, under, rev.Width, rev.Height, scale,
+			)
+			if ownedUnder {
+				putRGBA64(under, under.Rect)
+			}
+			if err != nil {
+				if pooled {
+					putRGBA64(layerBuf, layerBuf.Rect)
+				}
+				if !plan.syncOffscreen {
+					pipe.release()
+				}
+				return nil, err
+			}
+			if active.Empty() {
+				if pooled {
+					putRGBA64(layerBuf, layerBuf.Rect)
+				}
+				if !plan.syncOffscreen {
+					pipe.release()
+				}
+				continue
+			}
 		}
 		layerOpacity := uint16(65535)
 		layerBlend := ""
@@ -1018,10 +1136,12 @@ func renderDrawingWithOptions(ctx context.Context, rev Revision, mode string, sc
 				keep = true
 			}
 		}
-		if !keep {
+		if !keep && pooled {
 			putRGBA64(layerBuf, active)
 		}
-		pipe.release()
+		if !plan.syncOffscreen {
+			pipe.release()
+		}
 	}
 	if err := closeGroupsTo(0); err != nil {
 		return nil, err
@@ -1087,6 +1207,7 @@ type rasterPass struct {
 	raster     vector.Rasterizer
 	scale      int
 	colorSpace string
+	underneath *image.RGBA64
 	clips      map[string]*image.Alpha16
 	clipSize   image.Point
 	clipBytes  int
@@ -1217,6 +1338,18 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 	if err := validateLayerEffects(op.Effects); err != nil {
 		return err
 	}
+	if err := op.Smudge.Validate(); err != nil {
+		return err
+	}
+	if err := op.Pattern.Validate(); err != nil {
+		return err
+	}
+	if err := op.Symmetry.Validate(); err != nil {
+		return err
+	}
+	if err := op.Warp.Validate(); err != nil {
+		return err
+	}
 	size := dst.Bounds().Size()
 	clip, err := pass.operationClip(ctx, size, op)
 	if err != nil {
@@ -1226,7 +1359,14 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 		return err
 	}
 	scale := max(1, pass.scale)
-	needsMarkPost := op.Mask != nil || !op.ColorAdjust.IsZero() || len(op.Effects) > 0
+	canvasW := max(1, size.X/scale)
+	canvasH := max(1, size.Y/scale)
+	needsMarkPost := op.Mask != nil || !op.ColorAdjust.IsZero() || len(op.Effects) > 0 || op.Symmetry != nil || op.Warp != nil
+
+	// Smudge brush operation.
+	if op.Smudge != nil {
+		return pass.drawSmudgeOperation(ctx, dst, clip, op, opacity, 1.0, scale)
+	}
 
 	// Embedded raster image operation.
 	if op.Image != nil {
@@ -1240,7 +1380,12 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 		}
 		active := rgba64AlphaBounds(tmp)
 		var pooled bool
-		tmp, active, pooled, err = applyBufferPostProcessing(ctx, tmp, active, true, op.BlurRadius, op.Texture, op.ColorAdjust, op.Mask, op.Effects, scale)
+		tmp, active, pooled, err = applyBufferPostProcessingWithUnderneath(
+			ctx, tmp, active, true,
+			op.BlurRadius, op.Texture, op.ColorAdjust,
+			nil, op.Symmetry, op.Warp,
+			op.Mask, op.Effects, pass.underneath, canvasW, canvasH, scale,
+		)
 		if err != nil {
 			if pooled {
 				putRGBA64(tmp, tmp.Rect)
@@ -1261,8 +1406,8 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 		return pass.drawSymbolOperation(ctx, dst, clip, op, opacity, scale)
 	}
 
-	// Mark-level post-processing (Mask, ColorAdjust, Effects) renders the mark into an
-	// isolated buffer, runs Blur -> ColorAdjust -> Mask -> Effects, then composites.
+	// Mark-level post-processing (Symmetry, Warp, Mask, ColorAdjust, Effects) renders the mark into an
+	// isolated buffer, runs standardized post-processing, then composites.
 	if needsMarkPost {
 		tmp := getRGBA64(dst.Bounds())
 		baseOp := op
@@ -1275,6 +1420,8 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 		baseOp.Mask = nil
 		baseOp.ColorAdjust = nil
 		baseOp.Effects = nil
+		baseOp.Symmetry = nil
+		baseOp.Warp = nil
 		prevCS := pass.colorSpace
 		pass.colorSpace = ""
 		drawErr := pass.drawOperation(ctx, tmp, baseOp)
@@ -1285,7 +1432,12 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 		}
 		active := rgba64AlphaBounds(tmp)
 		var pooled bool
-		tmp, active, pooled, err = applyBufferPostProcessing(ctx, tmp, active, true, op.BlurRadius, nil, op.ColorAdjust, op.Mask, op.Effects, scale)
+		tmp, active, pooled, err = applyBufferPostProcessingWithUnderneath(
+			ctx, tmp, active, true,
+			op.BlurRadius, nil, op.ColorAdjust,
+			nil, op.Symmetry, op.Warp,
+			op.Mask, op.Effects, pass.underneath, canvasW, canvasH, scale,
+		)
 		if err != nil {
 			if pooled {
 				putRGBA64(tmp, tmp.Rect)
@@ -1301,21 +1453,37 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 		return ctx.Err()
 	}
 
+	var pp *PreparedPattern
+	if op.Pattern != nil {
+		pp, err = prepareOperationPattern(ctx, op, scale)
+		if err != nil {
+			return err
+		}
+	}
+
 	useSpace := pass.colorSpace != "" && pass.colorSpace != ColorSpaceSRGB && op.BlendMode != BlendErase
 	r, g, b := uint16(rgb>>16)*257, uint16(rgb>>8&255)*257, uint16(rgb&255)*257
 	if op.isDryStamp() {
-		if op.BlurRadius == 0 && pg == nil && (op.Texture == nil || op.Texture.Strength == 0) && isNormalBlend(op.BlendMode) {
+		sprite, err := prepareDryStampSprite(ctx, op, scale)
+		if err != nil {
+			return err
+		}
+		if op.BlurRadius == 0 && pg == nil && pp == nil && (op.Texture == nil || op.Texture.Strength == 0) && isNormalBlend(op.BlendMode) {
 			for _, grain := range op.DryGrains {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				drawDryGrainInSpace(dst, clip, scaledDryGrain(grain, pass.scale), r, g, b, pass.colorSpace)
+				if sprite != nil {
+					drawDryStampGrainInSpace(dst, clip, sprite, scaledDryGrain(grain, pass.scale), pass.colorSpace)
+				} else {
+					drawDryGrainInSpace(dst, clip, scaledDryGrain(grain, pass.scale), r, g, b, pass.colorSpace)
+				}
 			}
 			return ctx.Err()
 		}
 		// Render unclipped dry grains to an offscreen alpha/color buffer, blur before clip, then shade and blend.
-		hasJitter := false
-		if pg == nil {
+		hasJitter := sprite != nil
+		if !hasJitter && pg == nil && pp == nil {
 			for _, grain := range op.DryGrains {
 				if grain.HueShift != 0 || grain.ValShift != 0 {
 					hasJitter = true
@@ -1328,7 +1496,9 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if hasJitter {
+			if sprite != nil {
+				drawDryStampGrainInSpace(dryBuf, nil, sprite, scaledDryGrain(grain, pass.scale), "")
+			} else if hasJitter {
 				drawDryGrain(dryBuf, nil, scaledDryGrain(grain, pass.scale), r, g, b)
 			} else {
 				gr := scaledDryGrain(grain, pass.scale)
@@ -1373,7 +1543,19 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 					pgCol = uint16(min(65535, (uint32(dp.G)*65535+a32/2)/a32))
 					pb = uint16(min(65535, (uint32(dp.B)*65535+a32/2)/a32))
 				}
-				if pg != nil {
+				if pp != nil {
+					sp := pp.Sample(x, y)
+					if sp.A == 0 {
+						continue
+					}
+					sa32 := uint32(sp.A)
+					pr = uint16(min(65535, (uint32(sp.R)*65535+sa32/2)/sa32))
+					pgCol = uint16(min(65535, (uint32(sp.G)*65535+sa32/2)/sa32))
+					pb = uint16(min(65535, (uint32(sp.B)*65535+sa32/2)/sa32))
+					if sp.A != 65535 {
+						a = mul16(a, sp.A)
+					}
+				} else if pg != nil {
 					gr, gg, gb, ga := pg.sampleAt(x, y)
 					pr, pgCol, pb = gr, gg, gb
 					if ga != 65535 {
@@ -1394,7 +1576,20 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 		}
 		return ctx.Err()
 	}
-	samples, rowLo, rowHi, err := pass.rasterizeOperationCoverage(size, op)
+
+	var samples []uint32
+	var spanT []float64
+	var centerline *strokeCenterline
+	var rowLo, rowHi int
+	alongStroke := pg != nil && op.Gradient != nil && op.Gradient.AlongStroke
+	if alongStroke && len(op.PressureSpans) > 0 {
+		samples, spanT, rowLo, rowHi, err = pass.rasterizeOperationCoverageAlongStroke(size, op)
+	} else {
+		samples, rowLo, rowHi, err = pass.rasterizeOperationCoverage(size, op)
+		if err == nil && alongStroke && op.Stroke > 0 {
+			centerline, err = pass.buildStrokeCenterline(op.Path)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -1411,7 +1606,7 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 		return ctx.Err()
 	}
 	hasTex := op.Texture != nil && op.Texture.Strength > 0
-	simpleBlend := pg == nil && !hasTex && isNormalBlend(op.BlendMode) && !useSpace
+	simpleBlend := pg == nil && pp == nil && !hasTex && isNormalBlend(op.BlendMode) && !useSpace
 	rowCost := area.Dx()
 	if !simpleBlend {
 		rowCost *= 8
@@ -1423,7 +1618,7 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 			if ctx.Err() != nil {
 				return
 			}
-			drawCoverageRow(dst, samples, size, area, y, clip, opacity, r, g, b, pg, op, scale, hasTex, simpleBlend, useSpace, cs)
+			drawCoverageRow(dst, samples, spanT, centerline, size, area, y, clip, opacity, r, g, b, pg, pp, op, scale, hasTex, simpleBlend, useSpace, cs)
 		}
 	})
 	return ctx.Err()
@@ -1491,7 +1686,14 @@ func (pass *rasterPass) drawSymbolOperation(ctx context.Context, dst *image.RGBA
 	pooled := true
 	if !active.Empty() {
 		var err error
-		symBuf, active, pooled, err = applyBufferPostProcessing(ctx, symBuf, active, pooled, op.BlurRadius, op.Texture, op.ColorAdjust, op.Mask, op.Effects, scale)
+		canvasW := max(1, dst.Bounds().Dx()/scale)
+		canvasH := max(1, dst.Bounds().Dy()/scale)
+		symBuf, active, pooled, err = applyBufferPostProcessingWithUnderneath(
+			ctx, symBuf, active, pooled,
+			op.BlurRadius, op.Texture, op.ColorAdjust,
+			nil, op.Symmetry, op.Warp,
+			op.Mask, op.Effects, pass.underneath, canvasW, canvasH, scale,
+		)
 		if err != nil {
 			if pooled {
 				putRGBA64(symBuf, symBuf.Rect)
@@ -1508,8 +1710,8 @@ func (pass *rasterPass) drawSymbolOperation(ctx context.Context, dst *image.RGBA
 	return ctx.Err()
 }
 
-func drawCoverageRow(dst *image.RGBA64, samples []uint32, size image.Point, area image.Rectangle, y int, clip *image.Alpha16,
-	opacity, r, g, b uint16, pg *preparedGradient, op Operation, scale int, hasTex, simpleBlend, useSpace bool, colorSpace string) {
+func drawCoverageRow(dst *image.RGBA64, samples []uint32, spanT []float64, centerline *strokeCenterline, size image.Point, area image.Rectangle, y int, clip *image.Alpha16,
+	opacity, r, g, b uint16, pg *preparedGradient, pp *PreparedPattern, op Operation, scale int, hasTex, simpleBlend, useSpace bool, colorSpace string) {
 	{
 		start := y * size.X
 		row := samples[start+area.Min.X : start+area.Max.X]
@@ -1552,8 +1754,27 @@ func drawCoverageRow(dst *image.RGBA64, samples []uint32, size image.Point, area
 			}
 			x := area.Min.X + i
 			pr, pgCol, pb := r, g, b
-			if pg != nil {
-				gr, gg, gb, ga := pg.sampleAt(x, y)
+			if pp != nil {
+				sp := pp.Sample(x, y)
+				if sp.A == 0 {
+					continue
+				}
+				sa32 := uint32(sp.A)
+				pr = uint16(min(65535, (uint32(sp.R)*65535+sa32/2)/sa32))
+				pgCol = uint16(min(65535, (uint32(sp.G)*65535+sa32/2)/sa32))
+				pb = uint16(min(65535, (uint32(sp.B)*65535+sa32/2)/sa32))
+				if sp.A != 65535 {
+					a = mul16(a, sp.A)
+				}
+			} else if pg != nil {
+				var gr, gg, gb, ga uint16
+				if spanT != nil {
+					gr, gg, gb, ga = pg.sampleAtT(spanT[start+x])
+				} else if centerline != nil {
+					gr, gg, gb, ga = pg.sampleAtT(centerline.nearestT(float64(x)+0.5, float64(y)+0.5))
+				} else {
+					gr, gg, gb, ga = pg.sampleAt(x, y)
+				}
 				pr, pgCol, pb = gr, gg, gb
 				if ga != 65535 {
 					a = mul16(a, ga)
@@ -1713,7 +1934,7 @@ func paintRGB(op Operation) (uint64, error) {
 	if !(op.Stroke >= 0 && op.Stroke <= MaxStrokeWidth) {
 		return 0, fmt.Errorf("expected stroke width in [0, %d]", MaxStrokeWidth)
 	}
-	if (op.Gradient != nil || op.BlendMode == BlendErase || op.Symbol != nil || op.Image != nil) && op.Color == "" {
+	if (op.Gradient != nil || op.Pattern != nil || op.Smudge != nil || op.BlendMode == BlendErase || op.Symbol != nil || op.Image != nil) && op.Color == "" {
 		return 0, nil
 	}
 	return parseColor(op.Color)
@@ -1732,4 +1953,396 @@ func parseColor(value string) (uint64, error) {
 
 func mul16(a, b uint16) uint16 {
 	return uint16((uint32(a)*uint32(b) + 32767) / 65535)
+}
+
+func (pass *rasterPass) drawSmudgeOperation(ctx context.Context, dst *image.RGBA64, clip *image.Alpha16, op Operation, opacity uint16, progress float64, scale int) error {
+	if op.Smudge == nil || opacity == 0 || progress <= 0 {
+		return nil
+	}
+	var charge color.RGBA64
+	if op.Color != "" {
+		rgb, err := parseColor(op.Color)
+		if err != nil {
+			return err
+		}
+		charge = color.RGBA64{
+			R: uint16(rgb>>16) * 257,
+			G: uint16(rgb>>8&255) * 257,
+			B: uint16(rgb&255) * 257,
+			A: 65535,
+		}
+	}
+	needsIsolated := op.Mask != nil || !op.ColorAdjust.IsZero() || len(op.Effects) > 0 ||
+		op.Symmetry != nil || op.Warp != nil || op.BlurRadius > 0 ||
+		(op.Texture != nil && op.Texture.Strength > 0) || opacity < 65535
+	if !needsIsolated {
+		return op.Smudge.ApplySmudge(ctx, dst, clip, charge, progress, scale)
+	}
+	tmp := getRGBA64(dst.Bounds())
+	copy(tmp.Pix, dst.Pix)
+	if err := op.Smudge.ApplySmudge(ctx, tmp, clip, charge, progress, scale); err != nil {
+		putRGBA64(tmp, tmp.Rect)
+		return err
+	}
+	active := rgba64AlphaBounds(tmp)
+	pooled := true
+	if !active.Empty() {
+		var err error
+		canvasW := max(1, dst.Bounds().Dx()/scale)
+		canvasH := max(1, dst.Bounds().Dy()/scale)
+		tmp, active, pooled, err = applyBufferPostProcessingWithUnderneath(
+			ctx, tmp, active, pooled,
+			op.BlurRadius, op.Texture, op.ColorAdjust,
+			nil, op.Symmetry, op.Warp,
+			op.Mask, op.Effects, pass.underneath, canvasW, canvasH, scale,
+		)
+		if err != nil {
+			if pooled {
+				putRGBA64(tmp, tmp.Rect)
+			}
+			return err
+		}
+	}
+	if opacity == 65535 {
+		copy(dst.Pix, tmp.Pix)
+	} else {
+		inv := 65535 - opacity
+		for i := 0; i < len(dst.Pix); i += 8 {
+			dr := uint16(dst.Pix[i])<<8 | uint16(dst.Pix[i+1])
+			dg := uint16(dst.Pix[i+2])<<8 | uint16(dst.Pix[i+3])
+			db := uint16(dst.Pix[i+4])<<8 | uint16(dst.Pix[i+5])
+			da := uint16(dst.Pix[i+6])<<8 | uint16(dst.Pix[i+7])
+			sr := uint16(tmp.Pix[i])<<8 | uint16(tmp.Pix[i+1])
+			sg := uint16(tmp.Pix[i+2])<<8 | uint16(tmp.Pix[i+3])
+			sb := uint16(tmp.Pix[i+4])<<8 | uint16(tmp.Pix[i+5])
+			sa := uint16(tmp.Pix[i+6])<<8 | uint16(tmp.Pix[i+7])
+			oa := mul16(sa, opacity) + mul16(da, inv)
+			or := min(oa, mul16(sr, opacity)+mul16(dr, inv))
+			og := min(oa, mul16(sg, opacity)+mul16(dg, inv))
+			ob := min(oa, mul16(sb, opacity)+mul16(db, inv))
+			dst.Pix[i], dst.Pix[i+1] = uint8(or>>8), uint8(or)
+			dst.Pix[i+2], dst.Pix[i+3] = uint8(og>>8), uint8(og)
+			dst.Pix[i+4], dst.Pix[i+5] = uint8(ob>>8), uint8(ob)
+			dst.Pix[i+6], dst.Pix[i+7] = uint8(oa>>8), uint8(oa)
+		}
+	}
+	if pooled {
+		putRGBA64(tmp, tmp.Rect)
+	}
+	return ctx.Err()
+}
+
+func prepareOperationPattern(ctx context.Context, op Operation, scale int) (*PreparedPattern, error) {
+	if op.Pattern == nil {
+		return nil, nil
+	}
+	sc := max(1, scale)
+	if op.Pattern.Kind != PatternSymbol {
+		return op.Pattern.PreparePattern(nil, sc)
+	}
+	tw := max(1, int(math.Round(op.Pattern.TileWidth*float64(sc))))
+	th := max(1, int(math.Round(op.Pattern.TileHeight*float64(sc))))
+	tileImg := image.NewRGBA64(image.Rect(0, 0, tw, th))
+	tilePass := rasterPass{scale: sc}
+	for _, subOp := range op.PatternOps {
+		if err := tilePass.drawOperation(ctx, tileImg, subOp); err != nil {
+			return nil, fmt.Errorf("pattern symbol op %q: %w", subOp.ID, err)
+		}
+	}
+	return op.Pattern.PreparePattern(tileImg, sc)
+}
+
+func prepareDryStampSprite(ctx context.Context, op Operation, scale int) (*image.RGBA64, error) {
+	if op.StampImage != nil {
+		nrgba, err := op.StampImage.Decode()
+		if err != nil {
+			return nil, fmt.Errorf("decode stamp_image: %w", err)
+		}
+		b := nrgba.Bounds()
+		w, h := b.Dx(), b.Dy()
+		sprite := image.NewRGBA64(image.Rect(0, 0, w, h))
+		for y := range h {
+			sRow := nrgba.Pix[(b.Min.Y+y)*nrgba.Stride:]
+			dOff := sprite.PixOffset(0, y)
+			dRow := sprite.Pix[dOff : dOff+8*w]
+			for x := range w {
+				so := (b.Min.X + x) * 4
+				a8 := sRow[so+3]
+				if a8 == 0 {
+					continue
+				}
+				a16 := uint16(a8) * 257
+				r16 := mul16(uint16(sRow[so+0])*257, a16)
+				g16 := mul16(uint16(sRow[so+1])*257, a16)
+				b16 := mul16(uint16(sRow[so+2])*257, a16)
+				dp := dRow[8*x : 8*x+8 : 8*x+8]
+				dp[0], dp[1] = uint8(r16>>8), uint8(r16)
+				dp[2], dp[3] = uint8(g16>>8), uint8(g16)
+				dp[4], dp[5] = uint8(b16>>8), uint8(b16)
+				dp[6], dp[7] = uint8(a16>>8), uint8(a16)
+			}
+		}
+		return sprite, nil
+	}
+	if len(op.StampOps) == 0 {
+		return nil, nil
+	}
+	items := make([]BoundsInfo, 0, len(op.StampOps))
+	for _, sub := range op.StampOps {
+		if b := operationBounds(sub); !b.Empty {
+			items = append(items, b)
+		}
+	}
+	bounds := UnionBounds(items...)
+	if bounds.Empty || bounds.Width <= 0 || bounds.Height <= 0 {
+		return nil, nil
+	}
+	sc := max(1, scale)
+	maxDim := max(bounds.Width, bounds.Height)
+	spriteScale := max(float64(sc), 64.0/maxDim)
+	if maxDim*spriteScale > 256 {
+		spriteScale = 256.0 / maxDim
+	}
+	sw := max(2, int(math.Ceil(bounds.Width*spriteScale))+2)
+	sh := max(2, int(math.Ceil(bounds.Height*spriteScale))+2)
+	sprite := image.NewRGBA64(image.Rect(0, 0, sw, sh))
+	inst := SymbolInstance{
+		X:      -bounds.MinX*spriteScale + 1,
+		Y:      -bounds.MinY*spriteScale + 1,
+		ScaleX: spriteScale,
+		ScaleY: spriteScale,
+	}
+	stampPass := rasterPass{scale: 1}
+	for _, subOp := range op.StampOps {
+		tOp, err := transformOperationForInstance(subOp, inst)
+		if err != nil {
+			return nil, fmt.Errorf("stamp symbol op %q: %w", subOp.ID, err)
+		}
+		if err := stampPass.drawOperation(ctx, sprite, tOp); err != nil {
+			return nil, fmt.Errorf("stamp symbol op %q: %w", subOp.ID, err)
+		}
+	}
+	return sprite, nil
+}
+
+func drawDryStampGrainInSpace(dst *image.RGBA64, clip *image.Alpha16, sprite *image.RGBA64, grain DryGrain, colorSpace string) {
+	if sprite == nil || grain.Opacity == 0 {
+		return
+	}
+	sb := sprite.Bounds()
+	sw, sh := sb.Dx(), sb.Dy()
+	if sw <= 0 || sh <= 0 {
+		return
+	}
+	cx := float64(grain.X) / float64(dryGrid)
+	cy := float64(grain.Y) / float64(dryGrid)
+	rx := float64(max(grain.Radius, grain.RadiusX)) / float64(dryGrid)
+	ry := float64(max(grain.Radius, grain.RadiusY)) / float64(dryGrid)
+	if rx <= 0 || ry <= 0 {
+		return
+	}
+	sin, cos := math.Sincos(float64(grain.Angle) * math.Pi / (180.0 * float64(dryGrid)))
+	extX := math.Abs(rx*cos) + math.Abs(ry*sin)
+	extY := math.Abs(rx*sin) + math.Abs(ry*cos)
+	area := image.Rect(
+		int(math.Floor(cx-extX))-1,
+		int(math.Floor(cy-extY))-1,
+		int(math.Ceil(cx+extX))+1,
+		int(math.Ceil(cy+extY))+1,
+	).Intersect(dst.Bounds())
+	if clip != nil {
+		area = area.Intersect(clip.Rect)
+	}
+	if area.Empty() {
+		return
+	}
+	useSpace := colorSpace != "" && colorSpace != ColorSpaceSRGB
+	hasJitter := grain.HueShift != 0 || grain.ValShift != 0
+	invRx := 1.0 / rx
+	invRy := 1.0 / ry
+	scaleU := 0.5 * float64(sw-1)
+	scaleV := 0.5 * float64(sh-1)
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		dy := float64(y) + 0.5 - cy
+		for x := area.Min.X; x < area.Max.X; x++ {
+			dx := float64(x) + 0.5 - cx
+			u := (dx*cos + dy*sin) * invRx
+			v := (-dx*sin + dy*cos) * invRy
+			if u < -1 || u > 1 || v < -1 || v > 1 {
+				continue
+			}
+			sx := float64(sb.Min.X) + (u+1)*scaleU
+			sy := float64(sb.Min.Y) + (v+1)*scaleV
+			sr, sg, sbl, sa := sampleBilinearRGBA64(sprite, sx, sy)
+			if sa < 0.5 {
+				continue
+			}
+			a := mul16(clampU16Float(sa), grain.Opacity)
+			if clip != nil {
+				a = mul16(a, clip.Alpha16At(x, y).A)
+			}
+			if a == 0 {
+				continue
+			}
+			invSA := 65535.0 / sa
+			r16 := clampU16Float(sr * invSA)
+			g16 := clampU16Float(sg * invSA)
+			b16 := clampU16Float(sbl * invSA)
+			if hasJitter {
+				r16, g16, b16 = ApplyDryGrainJitter(r16, g16, b16, grain)
+			}
+			if useSpace {
+				BlendPixelInSpace(dst, x, y, r16, g16, b16, a, BlendNormal, colorSpace)
+			} else {
+				blendPixel(dst, x, y, r16, g16, b16, a)
+			}
+		}
+	}
+}
+
+func (pass *rasterPass) rasterizeOperationCoverageAlongStroke(size image.Point, op Operation) ([]uint32, []float64, int, int, error) {
+	n := size.X * size.Y
+	combined := make([]uint32, n)
+	tSum := make([]float64, n)
+	wSum := make([]float64, n)
+	lo, hi := size.Y, 0
+	for _, span := range op.PressureSpans {
+		if span.Opacity == 0 {
+			continue
+		}
+		segs, err := pass.parsePath(span.Path, false)
+		if err != nil {
+			return nil, nil, 0, 0, err
+		}
+		cov := rasterizeCoverageOptions(&pass.raster, size, segs, 0, "", "", nil, op.FillRule)
+		cLo, cHi := pass.raster.CoverageRows()
+		if cHi <= cLo {
+			continue
+		}
+		lo, hi = min(lo, cLo), max(hi, cHi)
+		base := cLo * size.X
+		for i, c := range cov[base : cHi*size.X] {
+			if c == 0 {
+				continue
+			}
+			v := uint32(mul16(uint16(c), span.Opacity))
+			idx := base + i
+			if v > combined[idx] {
+				combined[idx] = v
+			}
+			wf := float64(v)
+			tSum[idx] += wf * span.T
+			wSum[idx] += wf
+		}
+	}
+	if hi <= lo {
+		return combined, nil, 0, 0, nil
+	}
+	spanT := make([]float64, n)
+	for idx := lo * size.X; idx < hi*size.X; idx++ {
+		if wSum[idx] > 0 {
+			spanT[idx] = clamp01(tSum[idx] / wSum[idx])
+		}
+	}
+	return combined, spanT, lo, hi, nil
+}
+
+type strokeCenterlineSeg struct {
+	x0, y0, x1, y1 float64
+	dx, dy, len2   float64
+	t0, t1         float64
+}
+
+type strokeCenterline struct {
+	segs []strokeCenterlineSeg
+}
+
+func (pass *rasterPass) buildStrokeCenterline(pathData string) (*strokeCenterline, error) {
+	segments, err := pass.parsePath(pathData, true)
+	if err != nil {
+		return nil, err
+	}
+	var pts [][2]float64
+	var start, pen [2]float64
+	const flattenTol = 0.5
+	for _, seg := range segments {
+		switch seg.kind {
+		case "M":
+			p := [2]float64{float64(seg.points[0].x), float64(seg.points[0].y)}
+			pts = append(pts, p)
+			start, pen = p, p
+		case "L":
+			p := [2]float64{float64(seg.points[0].x), float64(seg.points[0].y)}
+			pts = append(pts, p)
+			pen = p
+		case "Q":
+			p1 := [2]float64{float64(seg.points[0].x), float64(seg.points[0].y)}
+			p2 := [2]float64{float64(seg.points[1].x), float64(seg.points[1].y)}
+			pts = adaptiveFlattenQuad(pts, pen, p1, p2, flattenTol, 0)
+			pen = p2
+		case "C":
+			p1 := [2]float64{float64(seg.points[0].x), float64(seg.points[0].y)}
+			p2 := [2]float64{float64(seg.points[1].x), float64(seg.points[1].y)}
+			p3 := [2]float64{float64(seg.points[2].x), float64(seg.points[2].y)}
+			pts = adaptiveFlattenCube(pts, pen, p1, p2, p3, flattenTol, 0)
+			pen = p3
+		case "Z":
+			if pen != start {
+				pts = append(pts, start)
+				pen = start
+			}
+		}
+	}
+	if len(pts) < 2 {
+		return nil, nil
+	}
+	cum := make([]float64, len(pts))
+	for i := 1; i < len(pts); i++ {
+		cum[i] = cum[i-1] + math.Hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1])
+	}
+	total := cum[len(pts)-1]
+	if total <= 1e-9 {
+		return nil, nil
+	}
+	invTotal := 1.0 / total
+	cl := &strokeCenterline{segs: make([]strokeCenterlineSeg, 0, len(pts)-1)}
+	for i := 1; i < len(pts); i++ {
+		dx := pts[i][0] - pts[i-1][0]
+		dy := pts[i][1] - pts[i-1][1]
+		l2 := dx*dx + dy*dy
+		if l2 <= 1e-12 {
+			continue
+		}
+		cl.segs = append(cl.segs, strokeCenterlineSeg{
+			x0: pts[i-1][0], y0: pts[i-1][1],
+			x1: pts[i][0], y1: pts[i][1],
+			dx: dx, dy: dy, len2: l2,
+			t0: cum[i-1] * invTotal, t1: cum[i] * invTotal,
+		})
+	}
+	if len(cl.segs) == 0 {
+		return nil, nil
+	}
+	return cl, nil
+}
+
+func (cl *strokeCenterline) nearestT(px, py float64) float64 {
+	bestDist2 := math.MaxFloat64
+	bestT := 0.0
+	for _, s := range cl.segs {
+		u := ((px-s.x0)*s.dx + (py-s.y0)*s.dy) / s.len2
+		if u < 0 {
+			u = 0
+		} else if u > 1 {
+			u = 1
+		}
+		qx := s.x0 + u*s.dx
+		qy := s.y0 + u*s.dy
+		d2 := (px-qx)*(px-qx) + (py-qy)*(py-qy)
+		if d2 < bestDist2 {
+			bestDist2 = d2
+			bestT = s.t0 + u*(s.t1-s.t0)
+		}
+	}
+	return clamp01(bestT)
 }

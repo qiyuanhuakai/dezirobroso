@@ -44,11 +44,11 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 
 Windows 安装器提供简体中文和英文。在「设置」的「软件更新」中可以查看版本、检查更新或打开 Release 页面。自动更新检查直接通过 GitHub Releases 重定向与 `SHA256SUMS.txt` 获取正式版及校验和（避免匿名 GitHub API 403 限流）。开启「自动下载安装」后，工作台在启动时自动检查、下载并通过 SHA-256 校验安装包，在正常关闭且没有进行中的编辑或导出时安装；也可点击「安装并重新打开」立即安装。
 
-工作台与命令行均支持直接从 GitHub Releases 下载并更新：在「软件更新」中输入框留空（获取最新正式版）或填写版本号 / 官方 Release 链接（如 `v0.4.20`），点击「从 Release 下载」即可下载并校验；命令行支持 `dezirobroso update [-check] [-release vX.Y.Z|URL] [-apply] [-restart]`，例如：
+工作台与命令行均支持直接从 GitHub Releases 下载并更新：在「软件更新」中输入框留空（获取最新正式版）或填写版本号 / 官方 Release 链接（如 `v0.4.25`），点击「从 Release 下载」即可下载并校验；命令行支持 `dezirobroso update [-check] [-release vX.Y.Z|URL] [-apply] [-restart]`，例如：
 
 ```powershell
 dezirobroso update -check
-dezirobroso update -release v0.4.20 -apply -restart
+dezirobroso update -release v0.4.25 -apply -restart
 ```
 
 ## 快速开始
@@ -87,6 +87,20 @@ v0.4.20 新增五个零 CGO 纯 Go 引擎包并统一接入 CLI 与 MCP（`capab
 - **语义矢量 / 骨骼 → 洁净像素场景编译（`internal/pixelcompile`）**：`dezirobroso pixel-compile`（`workbench_compile_pixel`）以精确盒滤波覆盖、硬二值 Alpha、OKLab 感知调色板锁定（可选 Bayer 有序抖动）、孤立噪点清除与 L 型锯齿角清理输出去重 `dezirobroso-pixel-scene-v1`（`scene.json` + `cels/*.png`）及多层 `.aseprite`，并执行 `contacts` 连接体检。
 - **2D ARAP 网格自动修复与关节遮挡补肉（`internal/meshopt`）**：`dezirobroso mesh-opt -mode arap|bleed`（`workbench_optimize_mesh`）支持余切权重 2D ARAP 自动治愈 `InochiRig` 关键帧翻折与过度拉伸，以及避开深色线稿采样纯底色的全向/定向关节遮挡补肉（`bleed`）。
 - **手绘沸腾线（Line Boil）与弧长笔触生长 VFX（`internal/strokevfx`）**：`dezirobroso stroke-vfx -mode boil|growth|bake-boil`（`workbench_stroke_vfx`）支持一拍二/一拍三确定性手绘沸腾线、精确弧长顺序/并行/级联笔触生长预览，以及一键烘焙步进 `Boil::Phase` 与原生 `.inp` `"line_boil"` 循环动画。
+
+### 完整 2D 绘画工具套件（v0.4.25）
+
+v0.4.25 在 100% 确定性零 CGO 纯 Go 引擎中补齐商业级 2D 插画、漫画与虚拟主播原画绘制所需的八大绘画工具类别，并保持 ORA / PSD / SVG 导出与绘画回放 `t=1.0` 逐像素零偏差一致：
+
+- **级联剪贴蒙版栈与自动色线（`clip_to_below` / `lineart_tint`）**：多个连续 `clip_to_below` 图层自动共享最近非剪贴底层的 Alpha 蒙版栈；图层与图层组支持 `lineart_tint`（`sample_radius_px`、`darken`、`saturation_boost`、`hue_shift_deg`、`strength`），自动采样下方填色均色生成自然色线并保持原线稿 Alpha。
+- **16 种混合模式、Kubelka-Munk 颜料混色与高级调色**：新增 4 种 W3C 非分离 HSL 混合模式（`hue`、`saturation`、`color`、`luminosity`，原生导出 ORA/PSD/SVG）；新增 `pigment` 减色混合色彩空间（12 频段 Kubelka-Munk 物理颜料混色，蓝+黄得鲜绿、红+黄得丰润橙）；`ColorAdjust` 扩展支持渐变映射（`gradient_map`、`gradient_map_strength`、`gradient_map_space`）、Fritsch-Carlson 单调三次曲线（`curves`：`master`/`red`/`green`/`blue`）与色阶（`levels`：`in_black`/`in_white`/`gamma`/`out_black`/`out_white`），内部固定按 `Levels → Curves → Temperature/HSL/Contrast → GradientMap` 执行。
+- **8 种 2D 动漫与水彩图层特效（共 11 种）**：在 `drop-shadow`/`outer-glow`/`outline` 基础上新增 `inner-shadow`、`inner-glow`、`bloom`、`light-wrap`（采样下方背景产生逆光边缘包光）、`motion-blur`、`radial-blur`（`zoom`/`spin`）、`chromatic-aberration`（`radial`/`linear`）与 `wet-edge`（水彩干涸深边）。
+- **湿画涂抹画笔（`smudge`）**：`Mark.smudge`（`path`、`radius_px`、`strength`、`spacing_px`、`hardness`、`charge`、`pressure_width`）实现确定性循环拾色混涂与随路径混色，并在绘画回放中按进度平滑渐进呈现。
+- **无缝图案填充、漫画速度线、自定义印章笔尖、沿路径渐变与扩展描边**：`Mark.pattern` 支持 7 类无缝平铺（`dots`/`stripes`/`checker`/`crosshatch`/`screentone`/`symbol`/`image`）；`Mark.speedlines`（`focus`/`parallel`，纯矢量闭合多边形，`strict-vector` SVG 原生通过）；`dry_brush` 新增自定义印章笔尖（`stamp_symbol`/`stamp_image`）；`pressure_stroke` 支持沿弧长渐变（`gradient.along_stroke`）与图案/质感叠加；新增 `expand_stroke` 将描边/压感笔触转为闭合轮廓供布尔与填充复用。
+- **参考线稿闭口油漆桶（`flood_fill`）**：自动识别参考线稿层并执行形态学闭口（`gap_close_px` 0–16 px）与像素扩缩（`expand_px` -4–8 px），通过 Marching Squares + Douglas-Peucker 提取带孔洞的闭合 SVG 轮廓。
+- **实时对称与透视/网格自由变形（`symmetry` / `warp`）**：标记、图层与图层组支持 `symmetry`（`horizontal`/`vertical`/`radial` 2–24 折）与 `warp`（`perspective` 四角单应透视与 `lattice` 2×2–8×8 双三次网格笼形变）；配合 `split_symmetry` 一键将镜像复制拆分为独立左右图层（适配 Inochi2D `.inp` 左右独立部件绑定）及 `warp_layer`（非破坏性或破坏性烘焙变形）。
+- **CJK / 本地字体加载、竖排与路径文字（`Mark.text`）**：新增 `cjk-sans`/`cjk-serif` 系统字体探测与本地 `.ttf`/`.ttc` 字体文件（`font_file`）、从上到下右起竖排（`vertical`）及沿路径/形状排布（`follow_path`/`follow_shape`），仍直接编译为纯矢量闭合贝塞尔轮廓，100% 兼容 `strict-vector` SVG。
+- **明度/剪影/双底色边缘杂边诊断与 5 项新编辑操作**：新增 `dezirobroso inspect -scope value [-out FILE]`（Rec.709 明度分布与 16 阶直方图）与 `inspect -scope silhouette [-out FILE] [-dual-bg-out FILE] [-layers ID,...]`（剪影可读性与黑白双底半透明边缘杂边审计），MCP 通过 `workbench_inspect(..., include_value_check=True, include_silhouette=True)` 调用；工作区新增 5 项原子编辑操作：`flood_fill`、`expand_stroke`、`warp_layer`、`split_symmetry` 与 `set_lineart_tint`。标准化后处理管线顺序为：`BlurRadius` → `Texture` → `ColorAdjust` → `LineartTint` → `Symmetry` → `Warp` → `Mask` → `Effects` → `ClipToBelow`（级联栈）→ `Opacity`/`BlendMode`/`ColorSpace` 合成。
 
 ### 带场景的像素短片
 
@@ -196,7 +210,7 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-八个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（51 个整合工具，含 16 个核心 Inochi2D 与桌宠工具及 5 个 v0.4.20 跨领域工具 `workbench_generate_normal_map`、`workbench_transfer_rig`、`workbench_compile_pixel`、`workbench_optimize_mesh`、`workbench_stroke_vfx`，覆盖分层绘画、几何边界检查 `workbench_inspect(include_geometry=True)`、参考与差分审计、像素编译与动作体检、绘画回放与混合配乐、图层量测 `workbench_measure_layers`、自动绑定 `workbench_auto_rig_inochi`、多目标导出与 Inochi2D/桌宠验收，并在 `workbench_capabilities` 中汇报 `nijilive_renderer_available` 及五项 v0.4.20 能力标志）。v0.4.20 安装包（`dezirobroso-0.4.20-windows-x64-setup.exe`）在 skills 目录提供这八个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，程序化拟音与纯音乐混合配乐使用 dezirobroso-soundtrack，结合 MyGo Render 与 GoCut 的横竖屏导演剪辑使用 dezirobroso-edit，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+八个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（51 个整合工具，含 16 个核心 Inochi2D 与桌宠工具及 5 个 v0.4.20 跨领域工具 `workbench_generate_normal_map`、`workbench_transfer_rig`、`workbench_compile_pixel`、`workbench_optimize_mesh`、`workbench_stroke_vfx`，v0.4.25 在同一 51 工具体系内扩展 `workbench_inspect(include_geometry=True, include_value_check=True, include_silhouette=True)` 与 5 项新编辑操作 `flood_fill`/`expand_stroke`/`warp_layer`/`split_symmetry`/`set_lineart_tint`，覆盖分层绘画、几何/明度/剪影与双底边缘检查、参考与差分审计、像素编译与动作体检、绘画回放与混合配乐、图层量测 `workbench_measure_layers`、自动绑定 `workbench_auto_rig_inochi`、多目标导出与 Inochi2D/桌宠验收，并在 `workbench_capabilities` 中汇报 `nijilive_renderer_available`、v0.4.20 五项跨域能力及 v0.4.25 绘画工具能力标志）。v0.4.25 安装包（`dezirobroso-0.4.25-windows-x64-setup.exe`）在 skills 目录提供这八个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，程序化拟音与纯音乐混合配乐使用 dezirobroso-soundtrack，结合 MyGo Render 与 GoCut 的横竖屏导演剪辑使用 dezirobroso-edit，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带纯 Go 原生 MCP 服务（`dezirobroso-mcp\dezirobroso-mcp.exe`，单文件原生可执行程序，无需 Python 运行时）和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -244,7 +258,7 @@ go -C desktop/mygo test -count=1 ./...
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.4.20
+./packaging/build-windows.ps1 -Version 0.4.25
 ```
 
-安装程序（`dezirobroso-0.4.20-windows-x64-setup.exe`）和 SHA-256 校验文件写入 `out/releases/v0.4.20`（默认同时构建并打包 `dezirobroso-inochi.exe` 与 `dezirobroso-nijilive.exe`，传入 `-SkipNijilive` 可跳过 sidecar 构建）。`dezirobroso-mcp\dezirobroso-mcp.exe` 直接编译为单文件纯 Go 原生可执行程序，不包含 Python 运行时。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序（`dezirobroso-0.4.25-windows-x64-setup.exe`）和 SHA-256 校验文件写入 `out/releases/v0.4.25`（默认同时构建并打包 `dezirobroso-inochi.exe` 与 `dezirobroso-nijilive.exe`，传入 `-SkipNijilive` 可跳过 sidecar 构建）。`dezirobroso-mcp\dezirobroso-mcp.exe` 直接编译为单文件纯 Go 原生可执行程序，不包含 Python 运行时。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

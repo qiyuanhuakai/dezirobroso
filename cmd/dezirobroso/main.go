@@ -63,12 +63,13 @@ const usage = `dezirobroso
   painting-soundtrack mix -bgm FILE -overlay FILE -out FILE [-bgm-gain F] [-overlay-gain F] [-bgm-offset DURATION] [-bgm-loop] [-duck F] [-duration DURATION] [-fade-in DURATION] [-fade-out DURATION] [-normalize] [-target-lufs F] [-sample-rate N] [-overwrite]
   painting-soundtrack mux -video FILE -audio FILE -out FILE.mp4 [-gain F] [-fade-in DURATION] [-fade-out DURATION] [-overwrite]
   diff -from ID [-to ID] PROJECT PNG
-  inspect [-rev ID] [-scope workflow|motion|motion-bounds|motion-coverage] [-scale N] [-from ID] PROJECT
+  inspect [-rev ID] [-scope workflow|geometry|motion|motion-bounds|motion-coverage|value|silhouette] [-scale N] [-from ID] [-out PNG] [-dual-bg-out PNG] [-layers ID,...] PROJECT
   fork [-rev ID] SOURCE DESTINATION
   update [-check] [-release LATEST|vX.Y.Z|URL] [-dir INSTALL_DIR] [-out DIR] [-apply] [-restart]`
 
 type readOptions struct {
 	revision, from, mode, layer, out, scope string
+	inspectOut, dualBgOut, layersCSV        string
 	scale                                   int
 }
 
@@ -232,9 +233,12 @@ func run(args []string) error {
 		argc = 1
 		command.StringVar(&options.revision, "rev", "", "revision (default current)")
 		if args[0] == "inspect" {
-			command.StringVar(&options.scope, "scope", "", "inspect workflow, geometry, motion mapping, motion bounds or coverage")
+			command.StringVar(&options.scope, "scope", "", "inspect workflow, geometry, motion, motion-bounds, motion-coverage, value or silhouette")
 			command.StringVar(&options.from, "from", "", "baseline revision for workflow impact")
 			command.IntVar(&options.scale, "scale", 1, "raster scale for -scope motion-bounds (1..4)")
+			command.StringVar(&options.inspectOut, "out", "", "optional PNG output path for -scope value or -scope silhouette")
+			command.StringVar(&options.dualBgOut, "dual-bg-out", "", "optional side-by-side black/white background comparison PNG path for -scope silhouette")
+			command.StringVar(&options.layersCSV, "layers", "", "optional comma-separated layer IDs for -scope silhouette")
 		}
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
@@ -250,7 +254,7 @@ func run(args []string) error {
 	}
 	in, out := command.Arg(0), command.Arg(1)
 	options.out = out
-	if options.scope != "" && options.scope != "workflow" && options.scope != "geometry" && options.scope != "motion" && options.scope != "motion-bounds" && options.scope != "motion-coverage" {
+	if options.scope != "" && options.scope != "workflow" && options.scope != "geometry" && options.scope != "motion" && options.scope != "motion-bounds" && options.scope != "motion-coverage" && options.scope != "value" && options.scope != "silhouette" {
 		return fmt.Errorf("unsupported inspection scope %q", options.scope)
 	}
 	if command.Name() == "diff" && options.from == "" {
@@ -340,6 +344,12 @@ func runReadCommand(name string, rev pilot.Revision, options readOptions, head *
 		}
 		if options.scope == "motion-coverage" {
 			return printMotionCoverage(rev, head, snapshot)
+		}
+		if options.scope == "value" {
+			return inspectValue(context.Background(), rev, head, snapshot, options.inspectOut)
+		}
+		if options.scope == "silhouette" {
+			return inspectSilhouette(context.Background(), rev, head, snapshot, options.inspectOut, options.dualBgOut, options.layersCSV)
 		}
 		type layerInfo struct {
 			ID            string `json:"id"`
@@ -432,6 +442,137 @@ func runReadCommand(name string, rev pilot.Revision, options readOptions, head *
 		return printJSON(info)
 	}
 	panic("unreachable command")
+}
+
+func inspectValue(ctx context.Context, rev pilot.Revision, head *workspace.Head, snapshot *workspace.Snapshot, outPath string) error {
+	img, err := pilot.RenderDrawingAtScale(ctx, rev, "", 1)
+	if err != nil {
+		return err
+	}
+	rep := pilot.AnalyzeLuminance(img)
+	var writtenPath string
+	if outPath != "" {
+		lumaImg := pilot.RenderLuminanceImage(img)
+		if err := savePNG(outPath, lumaImg); err != nil {
+			return err
+		}
+		writtenPath = outPath
+	}
+	type valueOutput struct {
+		ProjectID  string                `json:"project_id,omitempty"`
+		RevisionID string                `json:"revision_id"`
+		Revision   *workspace.RevisionRef `json:"revision,omitempty"`
+		pilot.LuminanceReport
+		ImagePath string `json:"image_path,omitempty"`
+	}
+	out := valueOutput{
+		RevisionID:      rev.ID,
+		LuminanceReport: rep,
+		ImagePath:       writtenPath,
+	}
+	if head != nil {
+		out.ProjectID = head.ProjectID
+	}
+	if snapshot != nil {
+		ref := snapshot.Ref
+		out.Revision = &ref
+	}
+	return printJSON(out)
+}
+
+func inspectSilhouette(ctx context.Context, rev pilot.Revision, head *workspace.Head, snapshot *workspace.Snapshot, outPath, dualBgOut, layersCSV string) error {
+	img, err := renderInspectLayers(ctx, rev, layersCSV)
+	if err != nil {
+		return err
+	}
+	rep := pilot.AnalyzeSilhouette(img)
+	var writtenSil, writtenDual string
+	if outPath != "" {
+		silImg := pilot.RenderSilhouetteImage(img)
+		if err := savePNG(outPath, silImg); err != nil {
+			return err
+		}
+		writtenSil = outPath
+	}
+	if dualBgOut != "" {
+		dualImg := pilot.RenderDualBackgroundComparison(img)
+		if err := savePNG(dualBgOut, dualImg); err != nil {
+			return err
+		}
+		writtenDual = dualBgOut
+	}
+	type silhouetteOutput struct {
+		ProjectID  string                 `json:"project_id,omitempty"`
+		RevisionID string                 `json:"revision_id"`
+		Revision   *workspace.RevisionRef `json:"revision,omitempty"`
+		pilot.SilhouetteReport
+		ImagePath       string `json:"image_path,omitempty"`
+		DualBgImagePath string `json:"dual_bg_image_path,omitempty"`
+	}
+	out := silhouetteOutput{
+		RevisionID:       rev.ID,
+		SilhouetteReport: rep,
+		ImagePath:        writtenSil,
+		DualBgImagePath:  writtenDual,
+	}
+	if head != nil {
+		out.ProjectID = head.ProjectID
+	}
+	if snapshot != nil {
+		ref := snapshot.Ref
+		out.Revision = &ref
+	}
+	return printJSON(out)
+}
+
+func renderInspectLayers(ctx context.Context, rev pilot.Revision, layersCSV string) (*image.NRGBA, error) {
+	if strings.TrimSpace(layersCSV) == "" {
+		return pilot.RenderDrawingAtScale(ctx, rev, "", 1)
+	}
+	want := make(map[string]bool)
+	var ids []string
+	for _, raw := range strings.Split(layersCSV, ",") {
+		if id := strings.TrimSpace(raw); id != "" {
+			if !want[id] {
+				want[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return pilot.RenderDrawingAtScale(ctx, rev, "", 1)
+	}
+	known := make(map[string]bool, len(rev.Layers))
+	for _, l := range rev.Layers {
+		known[l.ID] = true
+	}
+	for _, id := range ids {
+		if !known[id] {
+			return nil, fmt.Errorf("E_ID: drawing layer %q not found", id)
+		}
+	}
+	if len(ids) == 1 {
+		return pilot.RenderDrawingAtScale(ctx, rev, ids[0], 1)
+	}
+	filtered := rev
+	filtered.Layers = make([]pilot.Layer, len(rev.Layers))
+	for i, l := range rev.Layers {
+		if want[l.ID] {
+			l.Hidden = false
+			l.ReferenceOnly = false
+		} else {
+			l.Hidden = true
+		}
+		filtered.Layers[i] = l
+	}
+	if len(rev.Groups) > 0 {
+		filtered.Groups = make([]pilot.LayerGroup, len(rev.Groups))
+		for i, g := range rev.Groups {
+			g.Hidden = false
+			filtered.Groups[i] = g
+		}
+	}
+	return pilot.RenderDrawingAtScale(ctx, filtered, "", 1)
 }
 
 func printJSON(v any) error {

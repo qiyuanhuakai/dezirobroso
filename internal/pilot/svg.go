@@ -453,8 +453,20 @@ func svgLayerNeedsRaster(rev Revision, layer Layer, groupsByID map[string]LayerG
 	if layer.BlendMode == BlendErase || layer.hasEraseMark() {
 		return true, "erase blend mode"
 	}
+	if layer.hasSmudgeMark() {
+		return true, "smudge brush"
+	}
 	if !layer.ColorAdjust.IsZero() {
 		return true, "color_adjust"
+	}
+	if !layer.LineartTint.IsZero() {
+		return true, "lineart_tint"
+	}
+	if layer.Symmetry != nil {
+		return true, "symmetry"
+	}
+	if layer.Warp != nil {
+		return true, "warp"
 	}
 	if len(layer.Effects) > 0 {
 		return true, "effects"
@@ -478,14 +490,17 @@ func svgOpNeedsRaster(op Operation) (needsRaster bool, isEmpty bool) {
 	if op.isDryStamp() || len(op.PressureSpans) > 0 {
 		return true, len(op.DryGrains) == 0 && len(op.PressureSpans) == 0
 	}
+	if op.Smudge != nil || op.Pattern != nil || len(op.StampOps) > 0 || op.StampImage != nil {
+		return true, false
+	}
 	if op.Image != nil {
 		return true, false
 	}
-	if op.Mask != nil || !op.ColorAdjust.IsZero() || len(op.Effects) > 0 {
+	if op.Mask != nil || !op.ColorAdjust.IsZero() || len(op.Effects) > 0 || op.Symmetry != nil || op.Warp != nil {
 		return true, false
 	}
 	if op.Gradient != nil {
-		if op.Gradient.Kind == GradientConic || op.Gradient.Kind == GradientMesh ||
+		if op.Gradient.Kind == GradientConic || op.Gradient.Kind == GradientMesh || op.Gradient.AlongStroke ||
 			(op.Gradient.ColorSpace != "" && op.Gradient.ColorSpace != GradientSpaceSRGB) {
 			return true, false
 		}

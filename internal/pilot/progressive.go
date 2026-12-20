@@ -223,6 +223,11 @@ type entrySig struct {
 	effectsKey      string
 	imageKey        string
 	symbolKey       string
+	smudgeKey       string
+	patternKey      string
+	stampKey        string
+	symmetryKey     string
+	warpKey         string
 }
 
 type prefixCheckpoint struct {
@@ -238,6 +243,9 @@ type layerEffectSig struct {
 	colorAdjustKey string
 	effectsKey     string
 	maskKey        string
+	lineartTintKey string
+	symmetryKey    string
+	warpKey        string
 	colorSpace     string
 	scale          int
 }
@@ -364,7 +372,7 @@ func (s *ProgressiveSession) RenderFrame(ctx context.Context, frame ProgressiveF
 	hasOffscreenLayers := len(frame.Groups) > 0 || (frame.ColorSpace != "" && frame.ColorSpace != ColorSpaceSRGB)
 	if !hasOffscreenLayers {
 		for _, layer := range frame.Layers {
-			if layer.needsOffscreen() || (layer.ColorSpace != "" && layer.ColorSpace != ColorSpaceSRGB) {
+			if layer.needsOffscreen() || layer.needsUnderneath() || (layer.ColorSpace != "" && layer.ColorSpace != ColorSpaceSRGB) {
 				hasOffscreenLayers = true
 				break
 			}
@@ -372,7 +380,7 @@ func (s *ProgressiveSession) RenderFrame(ctx context.Context, frame ProgressiveF
 	}
 	if !hasOffscreenLayers {
 		for _, entry := range frame.Entries {
-			if entry.Op.BlendMode == BlendErase {
+			if entry.Op.BlendMode == BlendErase || effectsNeedUnderneath(entry.Op.Effects) {
 				hasOffscreenLayers = true
 				break
 			}
@@ -620,14 +628,15 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 	useGroups := len(frame.Groups) > 0
 
 	type layerRun struct {
-		layerID     string
-		cacheKey    string
-		start       int
-		end         int
-		sig         layerRunSig
-		hasVisible  bool
-		hasPartial  bool
-		runHasErase bool
+		layerID         string
+		cacheKey        string
+		start           int
+		end             int
+		sig             layerRunSig
+		hasVisible      bool
+		hasPartial      bool
+		runHasErase     bool
+		needsUnderneath bool
 	}
 	var runs []layerRun
 	seenCounts := make(map[string]int, len(frame.Layers))
@@ -664,14 +673,21 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 			colorAdjustKey: colorAdjustCacheKey(layer.ColorAdjust),
 			effectsKey:     effectsCacheKey(layer.Effects),
 			maskKey:        maskCacheKey(layer.Mask),
+			lineartTintKey: lineartTintCacheKey(layer.LineartTint),
+			symmetryKey:    symmetryCacheKey(layer.Symmetry),
+			warpKey:        warpCacheKey(layer.Warp),
 			colorSpace:     effCS,
 			scale:          s.scale,
 		}
+		run.needsUnderneath = layer.needsUnderneath()
 		var visibleSigs []entrySig
 		for i := run.start; i < run.end; i++ {
 			entry := frame.Entries[i]
 			if entry.Op.BlendMode == BlendErase {
 				run.runHasErase = true
+			}
+			if effectsNeedUnderneath(entry.Op.Effects) || entry.Op.Smudge != nil {
+				run.needsUnderneath = true
 			}
 			sig := makeEntrySig(entry)
 			if sig.progress <= 0 {
@@ -761,6 +777,35 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 		}
 		groupStack[len(groupStack)-1].clipBase = cb
 	}
+	snapshotUnderneath := func(stackDepth int) (*image.RGBA64, bool) {
+		if stackDepth <= 0 {
+			return canvas, false
+		}
+		hasNonNil := false
+		for i := range stackDepth {
+			if groupStack[i].buf != nil {
+				hasNonNil = true
+				break
+			}
+		}
+		if !hasNonNil {
+			return canvas, false
+		}
+		snap := getRGBA64(canvas.Bounds())
+		copy(snap.Pix, canvas.Pix)
+		for i := range stackDepth {
+			if groupStack[i].buf == nil {
+				continue
+			}
+			active := rgba64AlphaBounds(groupStack[i].buf)
+			if !active.Empty() {
+				g := groupStack[i].group
+				groupCS := effectiveColorSpaceForGroup(g.ID, groupsByID, frame.ColorSpace)
+				compositeOffscreenLayerInSpace(snap, groupStack[i].buf, active, g.opacity(), g.BlendMode, groupCS, nil)
+			}
+		}
+		return snap, true
+	}
 	closeGroupsTo := func(targetLen int) error {
 		for len(groupStack) > targetLen {
 			gf := groupStack[len(groupStack)-1]
@@ -773,11 +818,21 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 			buf := gf.buf
 			pooled := true
 			if !active.Empty() && g.hasPostProcess() {
+				var under *image.RGBA64
+				var ownedUnder bool
+				if g.needsUnderneath() {
+					under, ownedUnder = snapshotUnderneath(len(groupStack))
+				}
 				var err error
-				buf, active, pooled, err = applyBufferPostProcessing(
+				buf, active, pooled, err = applyBufferPostProcessingWithUnderneath(
 					ctx, buf, active, pooled,
-					g.BlurRadius, nil, g.ColorAdjust, g.Mask, g.Effects, s.scale,
+					g.BlurRadius, nil, g.ColorAdjust,
+					g.LineartTint, g.Symmetry, g.Warp,
+					g.Mask, g.Effects, under, frame.Width, frame.Height, s.scale,
 				)
+				if ownedUnder {
+					putRGBA64(under, under.Rect)
+				}
 				if err != nil {
 					if pooled {
 						putRGBA64(buf, buf.Rect)
@@ -834,7 +889,16 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 					s.pass.colorSpace = prevCS
 					return err
 				}
-				if err := s.drawEntry(ctx, target, frame.Entries[i]); err != nil {
+				var ownedUnder bool
+				if effectsNeedUnderneath(frame.Entries[i].Op.Effects) {
+					s.pass.underneath, ownedUnder = snapshotUnderneath(len(groupStack))
+				}
+				err := s.drawEntry(ctx, target, frame.Entries[i])
+				if ownedUnder {
+					putRGBA64(s.pass.underneath, s.pass.underneath.Rect)
+				}
+				s.pass.underneath = nil
+				if err != nil {
 					s.pass.colorSpace = prevCS
 					return err
 				}
@@ -844,7 +908,7 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 		}
 
 		layerOpacity := layer.opacity()
-		cacheable := canCheckpoint(run.sig.entries)
+		cacheable := canCheckpoint(run.sig.entries) && !run.needsUnderneath
 		var compact *image.RGBA64
 		cacheHit := false
 		if cacheable {
@@ -861,33 +925,56 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 			layerBuf := getRGBA64(canvas.Bounds())
 			prevCS := s.pass.colorSpace
 			s.pass.colorSpace = effCS
+			var under *image.RGBA64
+			var ownedUnder bool
+			if run.needsUnderneath {
+				under, ownedUnder = snapshotUnderneath(len(groupStack))
+				s.pass.underneath = under
+			}
 			for i := run.start; i < run.end; i++ {
 				if err := ctx.Err(); err != nil {
 					s.pass.colorSpace = prevCS
+					s.pass.underneath = nil
+					if ownedUnder {
+						putRGBA64(under, under.Rect)
+					}
 					putRGBA64(layerBuf, layerBuf.Rect)
 					return err
 				}
 				if err := s.drawEntry(ctx, layerBuf, frame.Entries[i]); err != nil {
 					s.pass.colorSpace = prevCS
+					s.pass.underneath = nil
+					if ownedUnder {
+						putRGBA64(under, under.Rect)
+					}
 					putRGBA64(layerBuf, layerBuf.Rect)
 					return err
 				}
 			}
 			s.pass.colorSpace = prevCS
+			s.pass.underneath = nil
 			active := rgba64AlphaBounds(layerBuf)
 			pooled := true
 			if !active.Empty() {
 				var err error
-				layerBuf, active, pooled, err = applyBufferPostProcessing(
+				layerBuf, active, pooled, err = applyBufferPostProcessingWithUnderneath(
 					ctx, layerBuf, active, pooled,
-					layer.BlurRadius, layer.Texture, layer.ColorAdjust, layer.Mask, layer.Effects, s.scale,
+					layer.BlurRadius, layer.Texture, layer.ColorAdjust,
+					layer.LineartTint, layer.Symmetry, layer.Warp,
+					layer.Mask, layer.Effects, under, frame.Width, frame.Height, s.scale,
 				)
 				if err != nil {
+					if ownedUnder {
+						putRGBA64(under, under.Rect)
+					}
 					if pooled {
 						putRGBA64(layerBuf, layerBuf.Rect)
 					}
 					return err
 				}
+			}
+			if ownedUnder {
+				putRGBA64(under, under.Rect)
 			}
 			if !active.Empty() {
 				if cacheable || (needClipCapture && !layer.ClipToBelow && layerOpacity > 0) {
@@ -975,7 +1062,33 @@ func colorAdjustCacheKey(c *ColorAdjust) string {
 	if c.IsZero() {
 		return ""
 	}
-	return fmt.Sprintf("%.6g,%.6g,%.6g,%.6g,%.6g", c.HueShift, c.Saturation, c.Lightness, c.Contrast, c.Temperature)
+	var b []byte
+	b = fmt.Appendf(b, "%.6g,%.6g,%.6g,%.6g,%.6g|%.6g:%s",
+		c.HueShift, c.Saturation, c.Lightness, c.Contrast, c.Temperature,
+		c.GradientMapStrength, c.GradientMapSpace)
+	for _, s := range c.GradientMap {
+		b = fmt.Appendf(b, "|%.6g:%s:%d", s.Offset, s.Color, s.opacity())
+	}
+	if !c.Levels.IsZero() {
+		ib, iw, g, ob, ow := c.Levels.effective()
+		b = fmt.Appendf(b, "|L:%.6g,%.6g,%.6g,%.6g,%.6g", ib, iw, g, ob, ow)
+	}
+	if !c.Curves.IsZero() {
+		appendPts := func(tag string, pts []CurvePoint) {
+			if len(pts) == 0 {
+				return
+			}
+			b = fmt.Appendf(b, "|%s:", tag)
+			for _, pt := range pts {
+				b = fmt.Appendf(b, "%.6g,%.6g;", pt.X, pt.Y)
+			}
+		}
+		appendPts("M", c.Curves.Master)
+		appendPts("R", c.Curves.Red)
+		appendPts("G", c.Curves.Green)
+		appendPts("B", c.Curves.Blue)
+	}
+	return string(b)
 }
 
 func effectsCacheKey(effects []LayerEffect) string {
@@ -987,10 +1100,85 @@ func effectsCacheKey(effects []LayerEffect) string {
 		if i > 0 {
 			b = append(b, ';')
 		}
-		b = fmt.Appendf(b, "%s:%s:%d:%.6g,%.6g:%.6g:%.6g",
-			e.Kind, e.Color, e.opacity(), e.OffsetX, e.OffsetY, e.BlurRadius, e.Spread)
+		cx, cy := math.NaN(), math.NaN()
+		if e.CenterX != nil {
+			cx = *e.CenterX
+		}
+		if e.CenterY != nil {
+			cy = *e.CenterY
+		}
+		b = fmt.Appendf(b, "%s:%s:%d:%.6g,%.6g:%.6g:%.6g:%.6g:%.6g:%.6g,%.6g:%s:%.6g",
+			e.Kind, e.Color, e.opacity(), e.OffsetX, e.OffsetY, e.BlurRadius, e.Spread,
+			e.Threshold, e.Angle, cx, cy, e.Mode, e.Strength)
 	}
 	return string(b)
+}
+
+func lineartTintCacheKey(s *LineartTintSpec) string {
+	if s.IsZero() {
+		return ""
+	}
+	return fmt.Sprintf("%.6g,%.6g,%.6g,%.6g,%.6g", s.Radius, s.Darken, s.SaturationBoost, s.HueShift, s.Strength)
+}
+
+func symmetryCacheKey(s *SymmetrySpec) string {
+	if s == nil {
+		return ""
+	}
+	ax, ay := math.NaN(), math.NaN()
+	if s.AxisX != nil {
+		ax = *s.AxisX
+	}
+	if s.AxisY != nil {
+		ay = *s.AxisY
+	}
+	return fmt.Sprintf("%s:%.6g,%.6g:%.6g:%d", s.Kind, ax, ay, s.Angle, s.Folds)
+}
+
+func warpCacheKey(w *WarpSpec) string {
+	if w == nil {
+		return ""
+	}
+	var b []byte
+	b = fmt.Appendf(b, "%s:%dx%d", w.Kind, w.Cols, w.Rows)
+	if w.SrcRect != nil {
+		b = fmt.Appendf(b, ":%.6g,%.6g,%.6g,%.6g", w.SrcRect[0], w.SrcRect[1], w.SrcRect[2], w.SrcRect[3])
+	}
+	for _, pt := range w.DstQuad {
+		b = fmt.Appendf(b, "|%.6g,%.6g", pt[0], pt[1])
+	}
+	for _, pt := range w.Points {
+		b = fmt.Appendf(b, ";%.6g,%.6g", pt[0], pt[1])
+	}
+	return string(b)
+}
+
+func smudgeCacheKey(s *SmudgeBrush) string {
+	if s == nil {
+		return ""
+	}
+	var b []byte
+	b = fmt.Appendf(b, "%s:%.6g:%.6g:%.6g:%.6g:%.6g", s.Path, s.Radius, s.Strength, s.Spacing, s.Hardness, s.Charge)
+	for _, w := range s.PressureWidth {
+		b = fmt.Appendf(b, ",%.6g", w)
+	}
+	return string(b)
+}
+
+func patternCacheKey(p *PatternFill, ops []Operation) string {
+	if p == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s:%.6g,%.6g:%.6g:%.6g:%.6g,%.6g:%s:%s:%.6g:%s:%s:%d",
+		p.Kind, p.TileWidth, p.TileHeight, p.Scale, p.Angle, p.OffsetX, p.OffsetY,
+		p.Foreground, p.Background, p.Density, p.SymbolID, rasterImageCacheKey(p.Image), len(ops))
+}
+
+func stampCacheKey(ops []Operation, img *RasterImageSpec) string {
+	if len(ops) == 0 && img == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d:%s", len(ops), rasterImageCacheKey(img))
 }
 
 func rasterImageCacheKey(img *RasterImageSpec) string {
@@ -1047,6 +1235,11 @@ func makeEntrySig(entry ProgressiveEntry) entrySig {
 		effectsKey:      effectsCacheKey(entry.Op.Effects),
 		imageKey:        rasterImageCacheKey(entry.Op.Image),
 		symbolKey:       symbolCacheKey(entry.Op.Symbol),
+		smudgeKey:       smudgeCacheKey(entry.Op.Smudge),
+		patternKey:      patternCacheKey(entry.Op.Pattern, entry.Op.PatternOps),
+		stampKey:        stampCacheKey(entry.Op.StampOps, entry.Op.StampImage),
+		symmetryKey:     symmetryCacheKey(entry.Op.Symmetry),
+		warpKey:         warpCacheKey(entry.Op.Warp),
 	}
 	if p >= 1 && fade == 0 {
 		sig.progress = 1
@@ -1138,16 +1331,38 @@ func (s *ProgressiveSession) drawEntry(ctx context.Context, dst *image.RGBA64, e
 	}
 	alphaScale := 1 - fade
 
+	// Smudge operations drag live pixels progressively up to p (t=1.0 is exact 0-diff).
+	if entry.Op.Smudge != nil {
+		clip, err := s.pass.operationClip(ctx, dst.Bounds().Size(), entry.Op)
+		if err != nil {
+			return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+		}
+		opMod := entry.Op.opacity()
+		if alphaScale < 1 {
+			opMod = mul16(opMod, scaleQ16(alphaScale))
+		}
+		prog := p
+		if entry.Style == RevealPop {
+			prog = 1.0
+		}
+		if err := s.pass.drawSmudgeOperation(ctx, dst, clip, entry.Op, opMod, prog, s.scale); err != nil {
+			return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+		}
+		return ctx.Err()
+	}
+
 	// DryBrush operations render directly grain-by-grain so t=1.0 is bit-for-bit exact.
 	if entry.Op.isDryStamp() {
 		return s.drawDryEntry(ctx, dst, entry, p, alphaScale)
 	}
 
-	// Operations with mark-level post-processing (Mask/ColorAdjust/Effects), embedded
-	// raster images, symbols, or non-sRGB color space route through drawOperation so
-	// t=1.0 is guaranteed 0-pixel-diff against RenderAtScale.
+	// Operations with mark-level post-processing (Symmetry/Warp/Mask/ColorAdjust/Effects),
+	// Pattern fills, AlongStroke gradients, embedded raster images, symbols, or non-sRGB
+	// color space route through drawOperation so t=1.0 is guaranteed 0-pixel-diff against RenderAtScale.
 	useDirectOp := entry.Op.Image != nil || entry.Op.Symbol != nil || entry.Op.Mask != nil ||
 		!entry.Op.ColorAdjust.IsZero() || len(entry.Op.Effects) > 0 ||
+		entry.Op.Pattern != nil || entry.Op.Symmetry != nil || entry.Op.Warp != nil ||
+		(entry.Op.Gradient != nil && entry.Op.Gradient.AlongStroke) ||
 		(s.pass.colorSpace != "" && s.pass.colorSpace != ColorSpaceSRGB)
 	if useDirectOp {
 		if p >= 1 && fade == 0 {
@@ -1262,9 +1477,11 @@ func (s *ProgressiveSession) drawDryEntry(ctx context.Context, dst *image.RGBA64
 		return ctx.Err()
 	}
 
-	needsStyledDry := entry.Op.BlurRadius > 0 || entry.Op.Gradient != nil ||
+	needsStyledDry := entry.Op.BlurRadius > 0 || entry.Op.Gradient != nil || entry.Op.Pattern != nil ||
+		len(entry.Op.StampOps) > 0 || entry.Op.StampImage != nil ||
 		(entry.Op.Texture != nil && entry.Op.Texture.Strength > 0) || !isNormalBlend(entry.Op.BlendMode) ||
 		entry.Op.Mask != nil || !entry.Op.ColorAdjust.IsZero() || len(entry.Op.Effects) > 0 ||
+		entry.Op.Symmetry != nil || entry.Op.Warp != nil ||
 		(s.pass.colorSpace != "" && s.pass.colorSpace != ColorSpaceSRGB)
 	if needsStyledDry {
 		var partialGrains []DryGrain
@@ -1931,7 +2148,7 @@ func blendCoverageOp(ctx context.Context, dst *image.RGBA64, samples []uint32, r
 			if ctx.Err() != nil {
 				return
 			}
-			drawCoverageRow(dst, samples, size, area, y, clip, opacity, r, g, b, pg, op, scale, hasTex, false, false, "")
+			drawCoverageRow(dst, samples, nil, nil, size, area, y, clip, opacity, r, g, b, pg, nil, op, scale, hasTex, false, false, "")
 		}
 	})
 	return ctx.Err()
@@ -1952,7 +2169,7 @@ func blendCoverageSamples(ctx context.Context, dst *image.RGBA64, samples []uint
 			if ctx.Err() != nil {
 				return
 			}
-			drawCoverageRow(dst, samples, size, area, y, clip, opacity, r, g, b, nil, Operation{}, 1, false, true, false, "")
+			drawCoverageRow(dst, samples, nil, nil, size, area, y, clip, opacity, r, g, b, nil, nil, Operation{}, 1, false, true, false, "")
 		}
 	})
 	return ctx.Err()

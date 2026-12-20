@@ -3,7 +3,7 @@ name: dezirobroso-pet
 description: 用 Dezirobroso 制作桌宠（.dzpet）并调校它的动作与自主行为，以及用项目自带渲染进程录制桌宠演示视频。覆盖动作触发器、绑定与形变经验、宿主行为、演示脚本和验收。
 ---
 
-# 桌宠与演示视频（v0.4.20）
+# 桌宠与演示视频（v0.4.25）
 
 桌宠是带动作控制器的 `.dzpet`：内含 Inochi2D 模型、参数映射、动作、组合修正与可选 2D 骨骼清单（`Controls.Skeleton`），由 `dezirobroso-pet` 宿主实时驱动。动作、骨骼和自主行为都在 `examples/*/plan.json` 的 `inochi_rig` 里声明，改完用 CLI 重建模型，不需要改宿主。演示视频用同一个渲染进程加一个脚本程序生成，不要另找渲染器。
 
@@ -66,6 +66,7 @@ Windows 宿主（`cmd/dezirobroso-pet/main_windows.go`）：拖动超过 4 像�
 ## 验收
 
 - `go test ./internal/... ./cmd/...`、`dezirobroso-pet -selftest`、`rig-audit` 全绿。
+- **双底色边缘杂边与剪影体检（v0.4.25）**：桌宠长期悬浮在深色代码编辑器与浅色桌面壁纸之上，半透明边缘杂边极易露白或发灰；导出 `.dzpet` 前先对原稿运行 `dezirobroso inspect -scope silhouette -dual-bg-out dual-bg.png PROJECT`（或 MCP `workbench_inspect(project, include_silhouette=True, dual_bg_out="dual-bg.png", include_value_check=True)`），确认 `edge_audit.clean_alpha_ok == true`、`dark_bg_halo_risk_pixels` 与 `light_bg_halo_risk_pixels` 无明显白边/黑边，并肉眼核对黑白双底对比图 `dual-bg.png`（必要时加 `-layers ID,...` 抽检单个替换手势层）。
 - 支撑脚打滑：在渲染帧里用拾取找到鞋底像素，换算成世界坐标，支撑期内变化应在几个像素以内。
 - 鞋腿分离：放大步态帧看袜口和鞋的连接处。
 - 换图：对比切换前后两帧的轮廓。

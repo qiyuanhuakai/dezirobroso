@@ -57,9 +57,69 @@ type DryBrush struct {
 	Spacing         float64     `json:"spacing_px,omitempty"`
 	Spread          float64     `json:"spread_px,omitempty"`
 	TangentAlign    bool        `json:"tangent_align,omitempty"`
-	PressureWidth   []float64   `json:"pressure_width,omitempty"`
-	HueJitter       float64     `json:"hue_jitter_deg,omitempty"`
-	ValueJitter     float64     `json:"value_jitter,omitempty"`
+	PressureWidth   []float64        `json:"pressure_width,omitempty"`
+	HueJitter       float64          `json:"hue_jitter_deg,omitempty"`
+	ValueJitter     float64          `json:"value_jitter,omitempty"`
+	StampSymbol     string           `json:"stamp_symbol,omitempty"`
+	StampImage      *RasterImageSpec `json:"stamp_image,omitempty"`
+}
+
+// Clone returns a deep copy of DryBrush.
+func (d *DryBrush) Clone() *DryBrush {
+	if d == nil {
+		return nil
+	}
+	cp := *d
+	if d.Centers != nil {
+		cp.Centers = slices.Clone(d.Centers)
+	}
+	if d.FiberAngle != nil {
+		v := *d.FiberAngle
+		cp.FiberAngle = &v
+	}
+	if d.PressureWidth != nil {
+		cp.PressureWidth = slices.Clone(d.PressureWidth)
+	}
+	cp.StampImage = d.StampImage.Clone()
+	return &cp
+}
+
+// Equal reports whether two DryBrush values are structurally and numerically identical.
+func (d *DryBrush) Equal(other *DryBrush) bool {
+	if d == nil || other == nil {
+		return d == other
+	}
+	angleEq := (d.FiberAngle == nil && other.FiberAngle == nil) ||
+		(d.FiberAngle != nil && other.FiberAngle != nil && *d.FiberAngle == *other.FiberAngle)
+	return d.Generator == other.Generator &&
+		d.Random == other.Random &&
+		d.CoordinateSpace == other.CoordinateSpace &&
+		d.Seed == other.Seed &&
+		d.Epoch == other.Epoch &&
+		slices.Equal(d.Centers, other.Centers) &&
+		d.GrainsPerStamp == other.GrainsPerStamp &&
+		d.Diameter == other.Diameter &&
+		d.Opacity == other.Opacity &&
+		d.FiberAxis == other.FiberAxis &&
+		d.FiberAspect == other.FiberAspect &&
+		angleEq &&
+		d.Path == other.Path &&
+		d.Spacing == other.Spacing &&
+		d.Spread == other.Spread &&
+		d.TangentAlign == other.TangentAlign &&
+		slices.Equal(d.PressureWidth, other.PressureWidth) &&
+		d.HueJitter == other.HueJitter &&
+		d.ValueJitter == other.ValueJitter &&
+		d.StampSymbol == other.StampSymbol &&
+		d.StampImage.Equal(other.StampImage)
+}
+
+// Validate checks the DryBrush recipe including optional custom stamp tip fields.
+func (d *DryBrush) Validate() error {
+	if d == nil {
+		return nil
+	}
+	return d.validate()
 }
 
 // DryGrain stores a circle or fiber on the document's 1/256-pixel grid.
@@ -104,6 +164,17 @@ func (d DryBrush) validate() error {
 	}
 	if !(d.ValueJitter >= 0 && d.ValueJitter <= 0.4) {
 		return errors.New("dry brush value_jitter must be in [0, 0.4]")
+	}
+	if d.StampSymbol != "" && d.StampImage != nil {
+		return errors.New("dry brush cannot specify both stamp_symbol and stamp_image")
+	}
+	if len(d.StampSymbol) > 128 {
+		return errors.New("dry brush stamp_symbol exceeds 128 characters")
+	}
+	if d.StampImage != nil {
+		if err := d.StampImage.Validate(); err != nil {
+			return fmt.Errorf("dry brush stamp_image: %w", err)
+		}
 	}
 	if d.isPathMode() {
 		return d.validatePath()
@@ -584,6 +655,7 @@ func TransformDryBrush(d *DryBrush, fn func(x, y float64) (float64, float64), sc
 	if d.PressureWidth != nil {
 		out.PressureWidth = slices.Clone(d.PressureWidth)
 	}
+	out.StampImage = d.StampImage.Clone()
 	if scaleFactor > 0 && scaleFactor != 1 {
 		out.Diameter = dryClampFloat(out.Diameter*scaleFactor, 0.5, 4)
 	}

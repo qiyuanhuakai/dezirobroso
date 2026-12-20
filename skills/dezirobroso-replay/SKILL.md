@@ -3,13 +3,13 @@ name: dezirobroso-replay
 description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视频：规划语义部件分层与色线对齐原稿、管理多版本操作历史、生成编排/历史/版本时间线与 Cue 表、抽帧验收像素一致性，以及导出高清 MP4 回放。
 ---
 
-# 可回放绘画与 2.5D 拆层爆炸（v0.4.20）
+# 可回放绘画与 2.5D 拆层爆炸（v0.4.25）
 
-用 Dezirobroso 的渐进笔触渲染与时间线引擎，把同一份分层原稿输出为**从辅助线、焦点优先线稿、底色、阴影、高光完稿到 2.5D 拆层爆炸**的高清绘画过程视频。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对 `painting_timeline`、`painting_timeline_explode`、`stroke_vfx` 与 `auto_normal_map` 能力。详细创作与排错清单见[制作与排错指南](references/production-guide.md)。
+用 Dezirobroso 的渐进笔触渲染与时间线引擎，把同一份分层原稿输出为**从辅助线、焦点优先线稿、底色、阴影、高光完稿到 2.5D 拆层爆炸**的高清绘画过程视频。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对 `painting_timeline`、`painting_timeline_explode`、`stroke_vfx`、`auto_normal_map` 及 v0.4.25 绘画能力标志。详细创作与排错清单见[制作与排错指南](references/production-guide.md)。
 
 ## 三种回放模式与 2.5D 拆层尾声
 
-- **`composed`（编排回放）**：面向单版成稿的演出式回放。按「构图辅助线 → 焦点优先线稿（脸/眼/发/衣/臂手/道具/背景，连笔近邻流向）→ 底色 → 阴影 → 质感与高光 → 完稿」自适应分配阶段时长，并按笔画长度控制落笔速率；最终合成顺序严格保持自底向上，原生支持 v0.4.15 线性/径向/圆锥/自由网格渐变、`srgb`/`linear`/`oklab` 色彩空间混合、12 种混合模式（含 `erase` 橡皮擦）、嵌套 `LayerGroup` 图层组离屏栈合成（`opacity_q16` / `clip_to_below` / `blur_radius_px` / `texture` / `ColorAdjust` / `AlphaMask` / `Effects`）、笔画预裁切高斯模糊、沿路径干刷 `dry-path.v1`、收尖/交叉排线、扁头压感笔、多裁剪、`Symbol` 多实例、纯 Go 矢量 `Text` 与嵌入位图 `Image`，保证完稿 `t=1.0` 与 `export -format png` 逐像素零偏差一致。
+- **`composed`（编排回放）**：面向单版成稿的演出式回放。按「构图辅助线 → 焦点优先线稿（脸/眼/发/衣/臂手/道具/背景，连笔近邻流向）→ 底色 → 阴影 → 质感与高光 → 完稿」自适应分配阶段时长，并按笔画长度控制落笔速率；最终合成顺序严格保持自底向上，原生支持全部 v0.4.15 与 **v0.4.25 绘画特性**——线性/径向/圆锥/自由网格渐变及压感笔触沿弧长渐变（`along_stroke`）、`srgb`/`linear`/`oklab`/`pigment` 色彩空间混合、16 种混合模式（含 `erase` 与 4 种非分离 HSL 模式）、嵌套 `LayerGroup` 图层组离屏栈合成与级联 `clip_to_below`、非破坏性 `ColorAdjust`（含 `gradient_map`/`curves`/`levels`）、自动色线 `lineart_tint`、实时 `symmetry` 对称与 `perspective`/`lattice` `warp` 变形、全部 11 种 `Effects`（含 `inner-shadow`/`inner-glow`/`bloom`/`light-wrap`/`motion-blur`/`radial-blur`/`chromatic-aberration`/`wet-edge`）、湿画涂抹 `smudge` 渐进混涂、无缝图案 `pattern`、纯矢量漫画速度线 `speedlines`、沿路径干刷 `dry-path.v1` 与自定义印章笔尖 `stamp_symbol`/`stamp_image`、收尖/交叉排线、扁头压感笔、多裁剪、`Symbol` 多实例、CJK/本地字体/竖排/路径矢量 `Text` 与嵌入位图 `Image`，保证完稿 `t=1.0`（1× 与 2× 缩放）与 `export -format png` 逐像素零偏差一致。
 - **`history`（真实历史）**：读取工作区 `init`/`commit`/`restore` 自动记录的 `timeline/history.jsonl`，还原真实的增删改与撤回过程（缺少日志时自动回退到版本差分）。
 - **`revision`（版本演进）**：按 `r001`→`rNNN` 逐版对比展示阶段推进。
 - **2.5D 拆层爆炸（`-explode`）**：完稿后无缝切入全画幅 2.5D 展开，支持五种风格：`isometric` 等轴、`horizontal` 水平扇展、`cascade` 斜向层叠，以及面向多图层大型工程的 **`sweep`（长卷扫视：70% 平滑扫视窗口 `0.14..0.84` + 大卡间距与虚拟运镜逐层巡礼，适合 20–100+ 原层）** 与 **`shelf`（多排展墙：15–54+ 层自动分 2–4 排单帧全览）**；另支持 `-explode-max-layers N` 按自底向上连续语义合并为 `≤N` 张卡、`-explode-frames` 纤细赛璐珞卡框与外投影、`-explode-reassemble` 展示后合拢复原。搭配 `-cues-out` 输出确定性阶段与拆层时间点，供 MyGo Render / 宣传片音频对齐。

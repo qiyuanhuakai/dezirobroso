@@ -269,6 +269,30 @@ func (s *Server) handleInspect(args map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	includeValue, _, err := optBool(args, "include_value_check", false)
+	if err != nil {
+		return nil, err
+	}
+	includeSil, _, err := optBool(args, "include_silhouette", false)
+	if err != nil {
+		return nil, err
+	}
+	valueOut, _, err := optString(args, "value_out", "")
+	if err != nil {
+		return nil, err
+	}
+	silOut, _, err := optString(args, "silhouette_out", "")
+	if err != nil {
+		return nil, err
+	}
+	dualBgOut, _, err := optString(args, "dual_bg_out", "")
+	if err != nil {
+		return nil, err
+	}
+	silLayers, hasSilLayers, err := optStringSlice(args, "silhouette_layers")
+	if err != nil {
+		return nil, err
+	}
 	path, err := s.Workspace.Path(project)
 	if err != nil {
 		return nil, err
@@ -371,6 +395,48 @@ func (s *Server) handleInspect(args map[string]any) (map[string]any, error) {
 			return nil, err
 		}
 		result["motion_coverage"] = mergeMaps(map[string]any{"report": reportFile}, coverage)
+	}
+	if includeValue || valueOut != "" {
+		flags := []string{"inspect", "-scope", "value", "-rev", revID}
+		if valueOut != "" {
+			resolvedOut, err := s.Workspace.Path(valueOut)
+			if err != nil {
+				return nil, err
+			}
+			flags = append(flags, "-out", resolvedOut)
+		}
+		flags = append(flags, path)
+		valRep, err := s.Workspace.Run(flags...)
+		if err != nil {
+			return nil, err
+		}
+		result["value_check"] = valRep
+	}
+	if includeSil || silOut != "" || dualBgOut != "" || hasSilLayers {
+		flags := []string{"inspect", "-scope", "silhouette", "-rev", revID}
+		if silOut != "" {
+			resolvedOut, err := s.Workspace.Path(silOut)
+			if err != nil {
+				return nil, err
+			}
+			flags = append(flags, "-out", resolvedOut)
+		}
+		if dualBgOut != "" {
+			resolvedDual, err := s.Workspace.Path(dualBgOut)
+			if err != nil {
+				return nil, err
+			}
+			flags = append(flags, "-dual-bg-out", resolvedDual)
+		}
+		if len(silLayers) > 0 {
+			flags = append(flags, "-layers", strings.Join(silLayers, ","))
+		}
+		flags = append(flags, path)
+		silRep, err := s.Workspace.Run(flags...)
+		if err != nil {
+			return nil, err
+		}
+		result["silhouette"] = silRep
 	}
 	return result, nil
 }

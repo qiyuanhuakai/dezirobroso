@@ -9,21 +9,36 @@ import (
 )
 
 const (
-	ColorSpaceSRGB   = "srgb"
-	ColorSpaceLinear = "linear"
-	ColorSpaceOKLab  = "oklab"
+	ColorSpaceSRGB    = "srgb"
+	ColorSpaceLinear  = "linear"
+	ColorSpaceOKLab   = "oklab"
+	ColorSpacePigment = "pigment"
 
-	EffectDropShadow = "drop-shadow"
-	EffectOuterGlow  = "outer-glow"
-	EffectOutline    = "outline"
-	MaxLayerEffects  = 8
-	MaxEffectSpread  = 64
+	EffectDropShadow          = "drop-shadow"
+	EffectOuterGlow           = "outer-glow"
+	EffectOutline             = "outline"
+	EffectInnerShadow         = "inner-shadow"
+	EffectInnerGlow           = "inner-glow"
+	EffectBloom               = "bloom"
+	EffectLightWrap           = "light-wrap"
+	EffectMotionBlur          = "motion-blur"
+	EffectRadialBlur          = "radial-blur"
+	EffectChromaticAberration = "chromatic-aberration"
+	EffectWetEdge             = "wet-edge"
+	MaxLayerEffects           = 8
+	MaxEffectSpread           = 64
+
+	MinGradientMapStops = 2
+	MaxGradientMapStops = 16
+	MinCurvePoints      = 2
+	MaxCurvePoints      = 16
+	curveLUTSize        = 4096
 )
 
 // ValidateColorSpace checks whether cs is empty or one of the supported color spaces.
 func ValidateColorSpace(cs string) error {
 	switch cs {
-	case "", ColorSpaceSRGB, ColorSpaceLinear, ColorSpaceOKLab:
+	case "", ColorSpaceSRGB, ColorSpaceLinear, ColorSpaceOKLab, ColorSpacePigment:
 		return nil
 	default:
 		return fmt.Errorf("unsupported color space %q", cs)
@@ -88,6 +103,224 @@ func OKLabToLinearRGB(L, a, b2 float64) (r, g, b float64) {
 	return r, g, b
 }
 
+// ---------------------------------------------------------------------------
+// Spectral Kubelka-Munk subtractive pigment mixing (ColorSpacePigment)
+// ---------------------------------------------------------------------------
+
+const kmPigmentBands = 12
+
+// kmPigmentT/K/S hold precomputed 12-band CIE 1931 D65 -> linear sRGB projection
+// weights and Kubelka-Munk absorption K(lambda) & scattering S for 5 artist
+// base pigments (Blue, Yellow, Red, Titanium White, Carbon Black).
+var (
+	kmPigmentT [3][kmPigmentBands]float64
+	kmPigmentK [5][kmPigmentBands]float64
+	kmPigmentS = [5]float64{1.0, 1.0, 1.0, 3.0, 0.35}
+)
+
+func init() {
+	// Analytical CIE 1931 2-degree CMF piecewise-Gaussian fit (Wyman/Sloan/Shirley 2013)
+	// sampled across 12 bands from 410nm to 685nm (25nm spacing).
+	cieX := func(w float64) float64 {
+		t1 := w - 442.0
+		if w < 442.0 {
+			t1 *= 0.0624
+		} else {
+			t1 *= 0.0374
+		}
+		t2 := w - 599.8
+		if w < 599.8 {
+			t2 *= 0.0264
+		} else {
+			t2 *= 0.0323
+		}
+		t3 := w - 501.1
+		if w < 501.1 {
+			t3 *= 0.0490
+		} else {
+			t3 *= 0.0382
+		}
+		return 0.362*math.Exp(-0.5*t1*t1) + 1.056*math.Exp(-0.5*t2*t2) - 0.065*math.Exp(-0.5*t3*t3)
+	}
+	cieY := func(w float64) float64 {
+		t1 := w - 568.8
+		if w < 568.8 {
+			t1 *= 0.0213
+		} else {
+			t1 *= 0.0247
+		}
+		t2 := w - 530.9
+		if w < 530.9 {
+			t2 *= 0.0613
+		} else {
+			t2 *= 0.0322
+		}
+		return 0.821*math.Exp(-0.5*t1*t1) + 0.286*math.Exp(-0.5*t2*t2)
+	}
+	cieZ := func(w float64) float64 {
+		t1 := w - 437.0
+		if w < 437.0 {
+			t1 *= 0.0845
+		} else {
+			t1 *= 0.0278
+		}
+		t2 := w - 459.0
+		if w < 459.0 {
+			t2 *= 0.0385
+		} else {
+			t2 *= 0.0725
+		}
+		return 1.217*math.Exp(-0.5*t1*t1) + 0.681*math.Exp(-0.5*t2*t2)
+	}
+
+	var xs, ys, zs [kmPigmentBands]float64
+	var sumX, sumY, sumZ float64
+	for i := range kmPigmentBands {
+		w := 410.0 + float64(i)*25.0
+		xs[i], ys[i], zs[i] = cieX(w), cieY(w), cieZ(w)
+		sumX += xs[i]
+		sumY += ys[i]
+		sumZ += zs[i]
+	}
+	for i := range kmPigmentBands {
+		x := xs[i] * (0.95047 / sumX)
+		y := ys[i] * (1.0 / sumY)
+		z := zs[i] * (1.08883 / sumZ)
+		kmPigmentT[0][i] = 3.2404542*x - 1.5371385*y - 0.4985314*z
+		kmPigmentT[1][i] = -0.9692660*x + 1.8760108*y + 0.0415560*z
+		kmPigmentT[2][i] = 0.0556434*x - 0.2040259*y + 1.0572252*z
+	}
+	for c := range 3 {
+		var s float64
+		for i := range kmPigmentBands {
+			s += kmPigmentT[c][i]
+		}
+		inv := 1.0 / s
+		for i := range kmPigmentBands {
+			kmPigmentT[c][i] *= inv
+		}
+	}
+
+	// Calibrated physical reflectance spectra R(lambda) at 410..685nm (25nm step):
+	// Blue (0), Yellow (1), Red (2), Titanium White (3), Carbon Black (4).
+	pigR := [5][kmPigmentBands]float64{
+		{0.96, 0.96, 0.90, 0.34, 0.38, 0.30, 0.08, 0.08, 0.13, 0.13, 0.13, 0.13},
+		{0.04, 0.05, 0.08, 0.13, 0.70, 0.92, 0.94, 0.89, 0.87, 0.87, 0.87, 0.87},
+		{0.03, 0.03, 0.03, 0.03, 0.03, 0.035, 0.06, 0.36, 0.84, 0.92, 0.94, 0.94},
+		{0.99, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99},
+		{0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02},
+	}
+	for p := range 5 {
+		for i := range kmPigmentBands {
+			r := pigR[p][i]
+			ks := (1.0 - r) * (1.0 - r) / (2.0 * r)
+			kmPigmentK[p][i] = ks * kmPigmentS[p]
+		}
+	}
+}
+
+type pigmentLatent struct {
+	c   [5]float64 // Blue, Yellow, Red, White, Black concentrations
+	res [3]float64 // Linear RGB metamer residual for exact roundtrip & endpoint fidelity
+}
+
+func evalPigmentKM(c [5]float64) (float64, float64, float64) {
+	sMix := c[0]*kmPigmentS[0] + c[1]*kmPigmentS[1] + c[2]*kmPigmentS[2] + c[3]*kmPigmentS[3] + c[4]*kmPigmentS[4]
+	if sMix <= 1e-12 {
+		return 0, 0, 0
+	}
+	invS := 1.0 / sMix
+	var rOut, gOut, bOut float64
+	for i := range kmPigmentBands {
+		kMix := c[0]*kmPigmentK[0][i] + c[1]*kmPigmentK[1][i] + c[2]*kmPigmentK[2][i] + c[3]*kmPigmentK[3][i] + c[4]*kmPigmentK[4][i]
+		ks := kMix * invS
+		// Inverse Kubelka-Munk: R = 1 + (K/S) - sqrt((K/S)^2 + 2*(K/S))
+		ref := 1.0 + ks - math.Sqrt(ks*ks+2.0*ks)
+		rOut += kmPigmentT[0][i] * ref
+		gOut += kmPigmentT[1][i] * ref
+		bOut += kmPigmentT[2][i] * ref
+	}
+	return rOut, gOut, bOut
+}
+
+func linearRGBToPigmentLatent(lr, lg, lb float64) pigmentLatent {
+	r := clamp01(lr)
+	g := clamp01(lg)
+	b := clamp01(lb)
+	mn := min(r, g, b)
+	mx := max(r, g, b)
+	chroma := mx - mn
+
+	// K/S-matched black concentration so bright/mid saturated colors aren't over-dosed with black.
+	const kRef = 8.4035 * 0.35 // ((1-0.02)^2/(2*0.02)) * pigmentS[4] * 0.35
+	var kFrac float64
+	if mx < 1e-6 {
+		kFrac = 1.0
+	} else {
+		kNeed := (1.0 - mx) * (1.0 - mx) / (2.0*mx + 0.04)
+		kFrac = kNeed / (kNeed + kRef)
+	}
+
+	rem := 1.0 - kFrac
+	var wFrac, chFrac float64
+	if mx > 1e-9 {
+		wFrac = rem * (mn / mx)
+		chFrac = rem * (chroma / mx)
+	}
+
+	var cB, cY, cR float64
+	if chroma > 1e-9 {
+		invC := 1.0 / chroma
+		nr := (r - mn) * invC
+		ng := (g - mn) * invC
+		nb := (b - mn) * invC
+
+		if nr >= ng && ng >= nb {
+			cY = ng
+			cR = 1.0 - ng
+		} else if ng >= nr && nr >= nb {
+			cY = 0.5 + 0.5*nr
+			cB = 0.5 * (1.0 - nr)
+		} else if ng >= nb && nb >= nr {
+			cY = 0.5 - 0.30*nb
+			cB = 0.5 + 0.30*nb
+		} else if nb >= ng && ng >= nr {
+			cY = 0.20 * ng
+			cB = 1.0 - 0.20*ng
+		} else if nb >= nr && nr >= ng {
+			cR = 0.50 * nr
+			cB = 1.0 - 0.50*nr
+		} else {
+			cB = 0.50 * nb
+			cR = 1.0 - 0.50*nb
+		}
+		cB *= chFrac
+		cY *= chFrac
+		cR *= chFrac
+	}
+
+	c := [5]float64{cB, cY, cR, wFrac, kFrac}
+	kr, kg, kb := evalPigmentKM(c)
+	return pigmentLatent{
+		c:   c,
+		res: [3]float64{lr - kr, lg - kg, lb - kb},
+	}
+}
+
+func mixPigmentLatentToLinearRGB(a, b pigmentLatent, wa, wb float64) (float64, float64, float64) {
+	c := [5]float64{
+		wa*a.c[0] + wb*b.c[0],
+		wa*a.c[1] + wb*b.c[1],
+		wa*a.c[2] + wb*b.c[2],
+		wa*a.c[3] + wb*b.c[3],
+		wa*a.c[4] + wb*b.c[4],
+	}
+	kr, kg, kb := evalPigmentKM(c)
+	return kr + wa*a.res[0] + wb*b.res[0],
+		kg + wa*a.res[1] + wb*b.res[1],
+		kb + wa*a.res[2] + wb*b.res[2]
+}
+
 // LerpColorSpace linearly interpolates between two straight 16-bit sRGB colors in cs.
 func LerpColorSpace(r0, g0, b0, r1, g1, b1 uint16, t float64, cs string) (uint16, uint16, uint16) {
 	if t <= 0 {
@@ -109,6 +342,11 @@ func LerpColorSpace(r0, g0, b0, r1, g1, b1 uint16, t float64, cs string) (uint16
 		a := a0 + t*(a1-a0)
 		b2 := b0_ + t*(b1_-b0_)
 		lr, lg, lb := OKLabToLinearRGB(L, a, b2)
+		return LinearToSRGB16(lr), LinearToSRGB16(lg), LinearToSRGB16(lb)
+	case ColorSpacePigment:
+		l0 := linearRGBToPigmentLatent(SRGBToLinear16(r0), SRGBToLinear16(g0), SRGBToLinear16(b0))
+		l1 := linearRGBToPigmentLatent(SRGBToLinear16(r1), SRGBToLinear16(g1), SRGBToLinear16(b1))
+		lr, lg, lb := mixPigmentLatentToLinearRGB(l0, l1, 1.0-t, t)
 		return LinearToSRGB16(lr), LinearToSRGB16(lg), LinearToSRGB16(lb)
 	default:
 		r := float64(r0) + t*(float64(r1)-float64(r0))
@@ -180,10 +418,24 @@ func BlendPixelInSpace(dst *image.RGBA64, x, y int, r, g, b, a uint16, mode, cs 
 		outR16 = LinearToSRGB16(lr)
 		outG16 = LinearToSRGB16(lg)
 		outB16 = LinearToSRGB16(lb)
+	} else if cs == ColorSpacePigment && isNormalBlend(mode) {
+		bLat := linearRGBToPigmentLatent(blR, blG, blB)
+		sLat := linearRGBToPigmentLatent(slR, slG, slB)
+		wS := as * invAo
+		wB := abOneMinusAs * invAo
+		lr, lg, lb := mixPigmentLatentToLinearRGB(bLat, sLat, wB, wS)
+		outR16 = LinearToSRGB16(lr)
+		outG16 = LinearToSRGB16(lg)
+		outB16 = LinearToSRGB16(lb)
 	} else {
-		mr := blendChannel(blR, slR, mode)
-		mg := blendChannel(blG, slG, mode)
-		mb := blendChannel(blB, slB, mode)
+		var mr, mg, mb float64
+		if isNonSeparableBlend(mode) {
+			mr, mg, mb = blendNonSeparable(blR, blG, blB, slR, slG, slB, mode)
+		} else {
+			mr = blendChannel(blR, slR, mode)
+			mg = blendChannel(blG, slG, mode)
+			mb = blendChannel(blB, slB, mode)
+		}
 		lr := (asOneMinusAb*slR + asAb*mr + abOneMinusAs*blR) * invAo
 		lg := (asOneMinusAb*slG + asAb*mg + abOneMinusAs*blG) * invAo
 		lb := (asOneMinusAb*slB + asAb*mb + abOneMinusAs*blB) * invAo
@@ -201,13 +453,352 @@ func BlendPixelInSpace(dst *image.RGBA64, x, y int, r, g, b, a uint16, mode, cs 
 	})
 }
 
+// ---------------------------------------------------------------------------
+// Tone Curves, Tone Levels, and ColorAdjust
+// ---------------------------------------------------------------------------
+
+// CurvePoint defines one control knot (X, Y) in [0, 1] for a tone curve.
+type CurvePoint struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// ToneCurves defines per-channel and master monotone Fritsch-Carlson cubic Hermite curves.
+type ToneCurves struct {
+	Master []CurvePoint `json:"master,omitempty"`
+	Red    []CurvePoint `json:"red,omitempty"`
+	Green  []CurvePoint `json:"green,omitempty"`
+	Blue   []CurvePoint `json:"blue,omitempty"`
+}
+
+// Clone returns a deep copy of ToneCurves.
+func (tc *ToneCurves) Clone() *ToneCurves {
+	if tc == nil {
+		return nil
+	}
+	cp := &ToneCurves{}
+	if tc.Master != nil {
+		cp.Master = append([]CurvePoint(nil), tc.Master...)
+	}
+	if tc.Red != nil {
+		cp.Red = append([]CurvePoint(nil), tc.Red...)
+	}
+	if tc.Green != nil {
+		cp.Green = append([]CurvePoint(nil), tc.Green...)
+	}
+	if tc.Blue != nil {
+		cp.Blue = append([]CurvePoint(nil), tc.Blue...)
+	}
+	return cp
+}
+
+func curvePointsEqual(a, b []CurvePoint) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Equal reports whether two ToneCurves values are identical.
+func (tc *ToneCurves) Equal(other *ToneCurves) bool {
+	if tc == nil || other == nil {
+		return tc == other
+	}
+	return curvePointsEqual(tc.Master, other.Master) &&
+		curvePointsEqual(tc.Red, other.Red) &&
+		curvePointsEqual(tc.Green, other.Green) &&
+		curvePointsEqual(tc.Blue, other.Blue)
+}
+
+// IsZero reports whether ToneCurves performs no change.
+func (tc *ToneCurves) IsZero() bool {
+	return tc == nil || (len(tc.Master) == 0 && len(tc.Red) == 0 && len(tc.Green) == 0 && len(tc.Blue) == 0)
+}
+
+func validateCurveChannel(name string, pts []CurvePoint) error {
+	if len(pts) == 0 {
+		return nil
+	}
+	if len(pts) < MinCurvePoints || len(pts) > MaxCurvePoints {
+		return fmt.Errorf("curves.%s requires %d to %d points, got %d", name, MinCurvePoints, MaxCurvePoints, len(pts))
+	}
+	for i, pt := range pts {
+		if math.IsNaN(pt.X) || math.IsInf(pt.X, 0) || pt.X < 0 || pt.X > 1 {
+			return fmt.Errorf("curves.%s[%d].x must be in [0, 1]", name, i)
+		}
+		if math.IsNaN(pt.Y) || math.IsInf(pt.Y, 0) || pt.Y < 0 || pt.Y > 1 {
+			return fmt.Errorf("curves.%s[%d].y must be in [0, 1]", name, i)
+		}
+		if i > 0 && pt.X <= pts[i-1].X {
+			return fmt.Errorf("curves.%s[%d].x (%g) must be strictly greater than previous (%g)", name, i, pt.X, pts[i-1].X)
+		}
+	}
+	return nil
+}
+
+// Validate checks that all non-empty channels have 2..16 ascending-X points in [0, 1].
+func (tc *ToneCurves) Validate() error {
+	if tc == nil {
+		return nil
+	}
+	if err := validateCurveChannel("master", tc.Master); err != nil {
+		return err
+	}
+	if err := validateCurveChannel("red", tc.Red); err != nil {
+		return err
+	}
+	if err := validateCurveChannel("green", tc.Green); err != nil {
+		return err
+	}
+	if err := validateCurveChannel("blue", tc.Blue); err != nil {
+		return err
+	}
+	return nil
+}
+
+// buildFritschCarlsonLUT constructs a 4096-entry monotone cubic Hermite LUT with zero overshoot.
+func buildFritschCarlsonLUT(pts []CurvePoint) [curveLUTSize]float64 {
+	var lut [curveLUTSize]float64
+	n := len(pts)
+	if n < 2 {
+		for i := range curveLUTSize {
+			lut[i] = float64(i) / float64(curveLUTSize-1)
+		}
+		return lut
+	}
+
+	h := make([]float64, n-1)
+	delta := make([]float64, n-1)
+	for k := range n - 1 {
+		h[k] = pts[k+1].X - pts[k].X
+		if h[k] > 0 {
+			delta[k] = (pts[k+1].Y - pts[k].Y) / h[k]
+		}
+	}
+
+	m := make([]float64, n)
+	m[0] = delta[0]
+	m[n-1] = delta[n-2]
+	for k := 1; k < n-1; k++ {
+		if delta[k-1]*delta[k] <= 0 {
+			m[k] = 0
+		} else {
+			w1 := 2.0*h[k] + h[k-1]
+			w2 := h[k] + 2.0*h[k-1]
+			m[k] = (w1 + w2) / (w1/delta[k-1] + w2/delta[k])
+		}
+	}
+
+	// Fritsch-Carlson monotonicity clamp guarantees zero overshoot.
+	for k := range n - 1 {
+		if math.Abs(delta[k]) < 1e-12 {
+			m[k] = 0
+			m[k+1] = 0
+			continue
+		}
+		alpha := m[k] / delta[k]
+		beta := m[k+1] / delta[k]
+		if alpha < 0 {
+			alpha = 0
+			m[k] = 0
+		}
+		if beta < 0 {
+			beta = 0
+			m[k+1] = 0
+		}
+		s := alpha*alpha + beta*beta
+		if s > 9.0 {
+			tau := 3.0 / math.Sqrt(s)
+			m[k] = tau * alpha * delta[k]
+			m[k+1] = tau * beta * delta[k]
+		}
+	}
+
+	seg := 0
+	const invMax = 1.0 / float64(curveLUTSize-1)
+	for i := range curveLUTSize {
+		x := float64(i) * invMax
+		if x <= pts[0].X {
+			lut[i] = clamp01(pts[0].Y)
+			continue
+		}
+		if x >= pts[n-1].X {
+			lut[i] = clamp01(pts[n-1].Y)
+			continue
+		}
+		for seg < n-2 && x > pts[seg+1].X {
+			seg++
+		}
+		hk := h[seg]
+		if hk <= 0 {
+			lut[i] = clamp01(pts[seg].Y)
+			continue
+		}
+		t := (x - pts[seg].X) / hk
+		t2 := t * t
+		t3 := t2 * t
+		h00 := 2.0*t3 - 3.0*t2 + 1.0
+		h10 := t3 - 2.0*t2 + t
+		h01 := -2.0*t3 + 3.0*t2
+		h11 := t3 - t2
+		y := h00*pts[seg].Y + h10*hk*m[seg] + h01*pts[seg+1].Y + h11*hk*m[seg+1]
+		lo := min(pts[seg].Y, pts[seg+1].Y)
+		hi := max(pts[seg].Y, pts[seg+1].Y)
+		lut[i] = clamp01(max(lo, min(hi, y)))
+	}
+	return lut
+}
+
+func sampleLUT4096(lut *[curveLUTSize]float64, v float64) float64 {
+	if v <= 0 {
+		return lut[0]
+	}
+	if v >= 1 {
+		return lut[curveLUTSize-1]
+	}
+	f := v * float64(curveLUTSize-1)
+	idx := int(f)
+	if idx >= curveLUTSize-1 {
+		return lut[curveLUTSize-1]
+	}
+	frac := f - float64(idx)
+	return lut[idx] + frac*(lut[idx+1]-lut[idx])
+}
+
+// ToneLevels specifies input black/white points, midtone gamma, and output black/white range.
+type ToneLevels struct {
+	InBlack  float64 `json:"in_black,omitempty"`
+	InWhite  float64 `json:"in_white,omitempty"`
+	Gamma    float64 `json:"gamma,omitempty"`
+	OutBlack float64 `json:"out_black,omitempty"`
+	OutWhite float64 `json:"out_white,omitempty"`
+}
+
+func (l *ToneLevels) effective() (inBlack, inWhite, gamma, outBlack, outWhite float64) {
+	if l == nil {
+		return 0, 1, 1, 0, 1
+	}
+	inBlack = l.InBlack
+	inWhite = l.InWhite
+	if inWhite == 0 {
+		inWhite = 1.0
+	}
+	gamma = l.Gamma
+	if gamma == 0 {
+		gamma = 1.0
+	}
+	outBlack = l.OutBlack
+	outWhite = l.OutWhite
+	if outWhite == 0 {
+		outWhite = 1.0
+	}
+	return inBlack, inWhite, gamma, outBlack, outWhite
+}
+
+// Clone returns a deep copy of ToneLevels.
+func (l *ToneLevels) Clone() *ToneLevels {
+	if l == nil {
+		return nil
+	}
+	cp := *l
+	return &cp
+}
+
+// Equal reports whether two ToneLevels values are identical.
+func (l *ToneLevels) Equal(other *ToneLevels) bool {
+	if l == nil || other == nil {
+		return l == other
+	}
+	ib1, iw1, g1, ob1, ow1 := l.effective()
+	ib2, iw2, g2, ob2, ow2 := other.effective()
+	return ib1 == ib2 && iw1 == iw2 && g1 == g2 && ob1 == ob2 && ow1 == ow2
+}
+
+// IsZero reports whether ToneLevels performs no change.
+func (l *ToneLevels) IsZero() bool {
+	if l == nil {
+		return true
+	}
+	ib, iw, g, ob, ow := l.effective()
+	return ib == 0 && iw == 1 && g == 1 && ob == 0 && ow == 1
+}
+
+// Validate checks that all levels parameters are finite and within supported bounds.
+func (l *ToneLevels) Validate() error {
+	if l == nil {
+		return nil
+	}
+	vals := []struct {
+		name string
+		v    float64
+	}{
+		{"in_black", l.InBlack},
+		{"in_white", l.InWhite},
+		{"gamma", l.Gamma},
+		{"out_black", l.OutBlack},
+		{"out_white", l.OutWhite},
+	}
+	for _, it := range vals {
+		if math.IsNaN(it.v) || math.IsInf(it.v, 0) {
+			return fmt.Errorf("levels.%s must be finite", it.name)
+		}
+	}
+	if l.InBlack < 0 || l.InBlack > 1 {
+		return fmt.Errorf("levels.in_black must be in [0, 1]")
+	}
+	if l.InWhite < 0 || l.InWhite > 1 {
+		return fmt.Errorf("levels.in_white must be in [0, 1]")
+	}
+	if l.Gamma != 0 && (l.Gamma < 0.1 || l.Gamma > 10.0) {
+		return fmt.Errorf("levels.gamma must be in [0.1, 10]")
+	}
+	if l.OutBlack < 0 || l.OutBlack > 1 {
+		return fmt.Errorf("levels.out_black must be in [0, 1]")
+	}
+	if l.OutWhite < 0 || l.OutWhite > 1 {
+		return fmt.Errorf("levels.out_white must be in [0, 1]")
+	}
+	ib, iw, _, _, _ := l.effective()
+	if iw-ib < 1e-6 {
+		return fmt.Errorf("levels.in_white (%g) must be greater than levels.in_black (%g)", iw, ib)
+	}
+	return nil
+}
+
 // ColorAdjust specifies deterministic per-pixel color grading adjustments.
 type ColorAdjust struct {
-	HueShift    float64 `json:"hue_deg,omitempty"`
-	Saturation  float64 `json:"saturation,omitempty"`
-	Lightness   float64 `json:"lightness,omitempty"`
-	Contrast    float64 `json:"contrast,omitempty"`
-	Temperature float64 `json:"temperature,omitempty"`
+	HueShift            float64        `json:"hue_deg,omitempty"`
+	Saturation          float64        `json:"saturation,omitempty"`
+	Lightness           float64        `json:"lightness,omitempty"`
+	Contrast            float64        `json:"contrast,omitempty"`
+	Temperature         float64        `json:"temperature,omitempty"`
+	GradientMap         []GradientStop `json:"gradient_map,omitempty"`
+	GradientMapStrength float64        `json:"gradient_map_strength,omitempty"`
+	GradientMapSpace    string         `json:"gradient_map_space,omitempty"`
+	Curves              *ToneCurves    `json:"curves,omitempty"`
+	Levels              *ToneLevels    `json:"levels,omitempty"`
+}
+
+func (c *ColorAdjust) effectiveGradientMapStrength() float64 {
+	if c == nil || len(c.GradientMap) == 0 {
+		return 0
+	}
+	if c.GradientMapStrength == 0 {
+		return 1.0
+	}
+	return c.GradientMapStrength
+}
+
+func (c *ColorAdjust) effectiveGradientMapSpace() string {
+	if c == nil || c.GradientMapSpace == "" {
+		return ColorSpaceOKLab
+	}
+	return c.GradientMapSpace
 }
 
 // Clone returns a deep copy of ColorAdjust.
@@ -216,7 +807,31 @@ func (c *ColorAdjust) Clone() *ColorAdjust {
 		return nil
 	}
 	cp := *c
+	if c.GradientMap != nil {
+		cp.GradientMap = make([]GradientStop, len(c.GradientMap))
+		for i, s := range c.GradientMap {
+			cp.GradientMap[i] = s
+			if s.Opacity != nil {
+				v := *s.Opacity
+				cp.GradientMap[i].Opacity = &v
+			}
+		}
+	}
+	cp.Curves = c.Curves.Clone()
+	cp.Levels = c.Levels.Clone()
 	return &cp
+}
+
+func gradientMapStopsEqual(a, b []GradientStop) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Offset != b[i].Offset || a[i].Color != b[i].Color || a[i].opacity() != b[i].opacity() {
+			return false
+		}
+	}
+	return true
 }
 
 // Equal reports whether two ColorAdjust values are identical.
@@ -224,12 +839,39 @@ func (c *ColorAdjust) Equal(other *ColorAdjust) bool {
 	if c == nil || other == nil {
 		return c == other
 	}
-	return *c == *other
+	return c.HueShift == other.HueShift &&
+		c.Saturation == other.Saturation &&
+		c.Lightness == other.Lightness &&
+		c.Contrast == other.Contrast &&
+		c.Temperature == other.Temperature &&
+		c.GradientMapStrength == other.GradientMapStrength &&
+		c.GradientMapSpace == other.GradientMapSpace &&
+		gradientMapStopsEqual(c.GradientMap, other.GradientMap) &&
+		c.Curves.Equal(other.Curves) &&
+		c.Levels.Equal(other.Levels)
 }
 
 // IsZero reports whether ColorAdjust performs no change.
 func (c *ColorAdjust) IsZero() bool {
-	return c == nil || (c.HueShift == 0 && c.Saturation == 0 && c.Lightness == 0 && c.Contrast == 0 && c.Temperature == 0)
+	return c == nil || (c.HueShift == 0 && c.Saturation == 0 && c.Lightness == 0 &&
+		c.Contrast == 0 && c.Temperature == 0 &&
+		len(c.GradientMap) == 0 && c.Curves.IsZero() && c.Levels.IsZero())
+}
+
+// ResolvePalette returns a deep copy of c with "$token" colors in GradientMap expanded against palette.
+func (c *ColorAdjust) ResolvePalette(palette map[string]string) (*ColorAdjust, error) {
+	if c == nil {
+		return nil, nil
+	}
+	out := c.Clone()
+	for i := range out.GradientMap {
+		resolved, err := resolvePaletteColor(palette, out.GradientMap[i].Color)
+		if err != nil {
+			return nil, fmt.Errorf("color_adjust gradient_map stop %d: %w", i, err)
+		}
+		out.GradientMap[i].Color = resolved
+	}
+	return out, nil
 }
 
 // Validate checks that all adjustment values are finite and within supported bounds.
@@ -253,6 +895,36 @@ func (c *ColorAdjust) Validate() error {
 		if math.IsNaN(ch.val) || math.IsInf(ch.val, 0) || ch.val < -1 || ch.val > 1 {
 			return fmt.Errorf("%s must be in [-1, 1]", ch.name)
 		}
+	}
+	if math.IsNaN(c.GradientMapStrength) || math.IsInf(c.GradientMapStrength, 0) || c.GradientMapStrength < 0 || c.GradientMapStrength > 1 {
+		return fmt.Errorf("gradient_map_strength must be in [0, 1]")
+	}
+	if err := ValidateColorSpace(c.GradientMapSpace); err != nil {
+		return fmt.Errorf("gradient_map_space: %w", err)
+	}
+	if len(c.GradientMap) > 0 {
+		if len(c.GradientMap) < MinGradientMapStops || len(c.GradientMap) > MaxGradientMapStops {
+			return fmt.Errorf("gradient_map requires %d to %d stops, got %d", MinGradientMapStops, MaxGradientMapStops, len(c.GradientMap))
+		}
+		prev := -1.0
+		for i, stop := range c.GradientMap {
+			if math.IsNaN(stop.Offset) || math.IsInf(stop.Offset, 0) || stop.Offset < 0 || stop.Offset > 1 {
+				return fmt.Errorf("gradient_map stop %d offset must be in [0, 1]", i)
+			}
+			if stop.Offset < prev {
+				return fmt.Errorf("gradient_map stop %d offset %g is less than previous %g", i, stop.Offset, prev)
+			}
+			if _, err := parseColor(stop.Color); err != nil {
+				return fmt.Errorf("gradient_map stop %d: %w", i, err)
+			}
+			prev = stop.Offset
+		}
+	}
+	if err := c.Curves.Validate(); err != nil {
+		return err
+	}
+	if err := c.Levels.Validate(); err != nil {
+		return err
 	}
 	return nil
 }
@@ -318,7 +990,63 @@ func hslToRGB(h, s, l float64) (r, g, b float64) {
 	return hueToRGB(p, q, h+1.0/3.0), hueToRGB(p, q, h), hueToRGB(p, q, h-1.0/3.0)
 }
 
-// ApplyRGBA64 applies color grading in place to a premultiplied RGBA64 image buffer.
+type gradMapStop16 struct {
+	offset     float64
+	r, g, b    uint16
+}
+
+func buildGradientMapLUT(stops []GradientStop, cs string) ([curveLUTSize][3]float64, bool) {
+	var lut [curveLUTSize][3]float64
+	if len(stops) < MinGradientMapStops {
+		return lut, false
+	}
+	parsed := make([]gradMapStop16, len(stops))
+	for i, s := range stops {
+		rgb, err := parseColor(s.Color)
+		if err != nil {
+			return lut, false
+		}
+		parsed[i] = gradMapStop16{
+			offset: s.Offset,
+			r:      uint16(rgb>>16) * 257,
+			g:      uint16(rgb>>8&255) * 257,
+			b:      uint16(rgb&255) * 257,
+		}
+	}
+	const inv65535 = 1.0 / 65535.0
+	const invMax = 1.0 / float64(curveLUTSize-1)
+	seg := 0
+	for i := range curveLUTSize {
+		lum := float64(i) * invMax
+		var r16, g16, b16 uint16
+		if lum <= parsed[0].offset {
+			r16, g16, b16 = parsed[0].r, parsed[0].g, parsed[0].b
+		} else if lum >= parsed[len(parsed)-1].offset {
+			last := parsed[len(parsed)-1]
+			r16, g16, b16 = last.r, last.g, last.b
+		} else {
+			for seg < len(parsed)-2 && lum > parsed[seg+1].offset {
+				seg++
+			}
+			s0, s1 := parsed[seg], parsed[seg+1]
+			span := s1.offset - s0.offset
+			t := 1.0
+			if span > 1e-12 {
+				t = clamp01((lum - s0.offset) / span)
+			}
+			r16, g16, b16 = LerpColorSpace(s0.r, s0.g, s0.b, s1.r, s1.g, s1.b, t, cs)
+		}
+		lut[i] = [3]float64{
+			float64(r16) * inv65535,
+			float64(g16) * inv65535,
+			float64(b16) * inv65535,
+		}
+	}
+	return lut, true
+}
+
+// ApplyRGBA64 applies color grading in place to a premultiplied RGBA64 image buffer
+// in order: Levels -> Curves -> HSL/Contrast/Temperature -> GradientMap.
 func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 	if img == nil || c.IsZero() {
 		return
@@ -327,6 +1055,53 @@ func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 	if b.Empty() {
 		return
 	}
+
+	doLevels := !c.Levels.IsZero()
+	var inBlack, invInSpan, invGamma, outBlack, outSpan float64
+	if doLevels {
+		var inWhite, gamma, outWhite float64
+		inBlack, inWhite, gamma, outBlack, outWhite = c.Levels.effective()
+		span := inWhite - inBlack
+		if span < 1e-6 {
+			doLevels = false
+		} else {
+			invInSpan = 1.0 / span
+			invGamma = 1.0 / gamma
+			outSpan = outWhite - outBlack
+		}
+	}
+
+	doCurves := !c.Curves.IsZero()
+	var curveRLUT, curveGLUT, curveBLUT [curveLUTSize]float64
+	if doCurves {
+		var masterLUT [curveLUTSize]float64
+		hasMaster := len(c.Curves.Master) >= MinCurvePoints
+		if hasMaster {
+			masterLUT = buildFritschCarlsonLUT(c.Curves.Master)
+		}
+		buildCh := func(pts []CurvePoint) [curveLUTSize]float64 {
+			hasCh := len(pts) >= MinCurvePoints
+			if !hasMaster && !hasCh {
+				return buildFritschCarlsonLUT(nil)
+			}
+			if hasMaster && !hasCh {
+				return masterLUT
+			}
+			chLUT := buildFritschCarlsonLUT(pts)
+			if !hasMaster {
+				return chLUT
+			}
+			var combined [curveLUTSize]float64
+			for i := range curveLUTSize {
+				combined[i] = sampleLUT4096(&chLUT, masterLUT[i])
+			}
+			return combined
+		}
+		curveRLUT = buildCh(c.Curves.Red)
+		curveGLUT = buildCh(c.Curves.Green)
+		curveBLUT = buildCh(c.Curves.Blue)
+	}
+
 	hueDelta := c.HueShift / 360.0
 	satScale := 1.0 + c.Saturation
 	lightShift := c.Lightness
@@ -336,6 +1111,13 @@ func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 	doHSL := c.HueShift != 0 || c.Saturation != 0 || c.Lightness != 0
 	doTemp := c.Temperature != 0
 	doContrast := c.Contrast != 0
+
+	var gradLUT [curveLUTSize][3]float64
+	doGradMap := false
+	gradStrength := c.effectiveGradientMapStrength()
+	if len(c.GradientMap) >= MinGradientMapStops && gradStrength > 0 {
+		gradLUT, doGradMap = buildGradientMapLUT(c.GradientMap, c.effectiveGradientMapSpace())
+	}
 
 	parallelRows(b.Min.Y, b.Max.Y, b.Dx()*4, func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
@@ -352,6 +1134,29 @@ func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 				g := clamp01(float64(uint16(p[2])<<8|uint16(p[3])) * invA)
 				bl := clamp01(float64(uint16(p[4])<<8|uint16(p[5])) * invA)
 
+				// 1. Levels
+				if doLevels {
+					tr := clamp01((r - inBlack) * invInSpan)
+					tg := clamp01((g - inBlack) * invInSpan)
+					tb := clamp01((bl - inBlack) * invInSpan)
+					if invGamma != 1.0 {
+						tr = math.Pow(tr, invGamma)
+						tg = math.Pow(tg, invGamma)
+						tb = math.Pow(tb, invGamma)
+					}
+					r = clamp01(outBlack + tr*outSpan)
+					g = clamp01(outBlack + tg*outSpan)
+					bl = clamp01(outBlack + tb*outSpan)
+				}
+
+				// 2. Curves
+				if doCurves {
+					r = sampleLUT4096(&curveRLUT, r)
+					g = sampleLUT4096(&curveGLUT, g)
+					bl = sampleLUT4096(&curveBLUT, bl)
+				}
+
+				// 3. Temperature / HSL / Contrast (order preserved bit-for-bit with legacy)
 				if doTemp {
 					r = clamp01(r + tempShift)
 					bl = clamp01(bl - tempShift)
@@ -372,6 +1177,31 @@ func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 					bl = clamp01((bl-0.5)*contrastFactor + 0.5)
 				}
 
+				// 4. Gradient Map
+				if doGradMap {
+					lum := clamp01(0.2126*r + 0.7152*g + 0.0722*bl)
+					f := lum * float64(curveLUTSize-1)
+					idx := int(f)
+					var mr, mg, mb float64
+					if idx >= curveLUTSize-1 {
+						cEnd := gradLUT[curveLUTSize-1]
+						mr, mg, mb = cEnd[0], cEnd[1], cEnd[2]
+					} else {
+						frac := f - float64(idx)
+						c0, c1 := gradLUT[idx], gradLUT[idx+1]
+						mr = c0[0] + frac*(c1[0]-c0[0])
+						mg = c0[1] + frac*(c1[1]-c0[1])
+						mb = c0[2] + frac*(c1[2]-c0[2])
+					}
+					if gradStrength >= 1.0 {
+						r, g, bl = mr, mg, mb
+					} else {
+						r = clamp01(r + gradStrength*(mr-r))
+						g = clamp01(g + gradStrength*(mg-g))
+						bl = clamp01(bl + gradStrength*(mb-bl))
+					}
+				}
+
 				af := float64(pa)
 				rOut := min(pa, clampU16Float(r*af))
 				gOut := min(pa, clampU16Float(g*af))
@@ -384,15 +1214,27 @@ func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 	})
 }
 
-// LayerEffect defines a non-destructive drop-shadow, outer-glow, or outline effect.
+// ---------------------------------------------------------------------------
+// LayerEffect
+// ---------------------------------------------------------------------------
+
+// LayerEffect defines a non-destructive layer effect (drop-shadow, outer-glow,
+// outline, inner-shadow, inner-glow, bloom, light-wrap, motion-blur, radial-blur,
+// chromatic-aberration, or wet-edge).
 type LayerEffect struct {
-	Kind       string  `json:"kind"`
-	Color      string  `json:"color"`
-	Opacity    *uint16 `json:"opacity_q16,omitempty"`
-	OffsetX    float32 `json:"offset_x_px,omitempty"`
-	OffsetY    float32 `json:"offset_y_px,omitempty"`
-	BlurRadius float32 `json:"blur_radius_px,omitempty"`
-	Spread     float32 `json:"spread_px,omitempty"`
+	Kind       string   `json:"kind"`
+	Color      string   `json:"color,omitempty"`
+	Opacity    *uint16  `json:"opacity_q16,omitempty"`
+	OffsetX    float32  `json:"offset_x_px,omitempty"`
+	OffsetY    float32  `json:"offset_y_px,omitempty"`
+	BlurRadius float32  `json:"blur_radius_px,omitempty"`
+	Spread     float32  `json:"spread_px,omitempty"`
+	Threshold  float64  `json:"threshold,omitempty"`
+	Angle      float64  `json:"angle_degrees,omitempty"`
+	CenterX    *float64 `json:"center_x,omitempty"`
+	CenterY    *float64 `json:"center_y,omitempty"`
+	Mode       string   `json:"mode,omitempty"`
+	Strength   float64  `json:"strength,omitempty"`
 }
 
 func (e LayerEffect) opacity() uint16 {
@@ -400,6 +1242,15 @@ func (e LayerEffect) opacity() uint16 {
 		return 65535
 	}
 	return *e.Opacity
+}
+
+func effectRequiresColor(kind string) bool {
+	switch kind {
+	case EffectDropShadow, EffectOuterGlow, EffectOutline, EffectInnerShadow, EffectInnerGlow:
+		return true
+	default:
+		return false
+	}
 }
 
 // Clone returns a deep copy of LayerEffect.
@@ -412,7 +1263,22 @@ func (e *LayerEffect) Clone() *LayerEffect {
 		v := *e.Opacity
 		cp.Opacity = &v
 	}
+	if e.CenterX != nil {
+		v := *e.CenterX
+		cp.CenterX = &v
+	}
+	if e.CenterY != nil {
+		v := *e.CenterY
+		cp.CenterY = &v
+	}
 	return &cp
+}
+
+func float64PtrEqual(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // Equal reports whether two LayerEffect values are identical.
@@ -426,18 +1292,28 @@ func (e *LayerEffect) Equal(other *LayerEffect) bool {
 		e.OffsetX == other.OffsetX &&
 		e.OffsetY == other.OffsetY &&
 		e.BlurRadius == other.BlurRadius &&
-		e.Spread == other.Spread
+		e.Spread == other.Spread &&
+		e.Threshold == other.Threshold &&
+		e.Angle == other.Angle &&
+		float64PtrEqual(e.CenterX, other.CenterX) &&
+		float64PtrEqual(e.CenterY, other.CenterY) &&
+		e.Mode == other.Mode &&
+		e.Strength == other.Strength
 }
 
-// Validate checks effect kind, color, offsets, blur radius, and spread.
+// Validate checks effect kind, color, offsets, blur radius, spread, and v0.4.25 effect parameters.
 func (e LayerEffect) Validate() error {
 	switch e.Kind {
-	case EffectDropShadow, EffectOuterGlow, EffectOutline:
+	case EffectDropShadow, EffectOuterGlow, EffectOutline,
+		EffectInnerShadow, EffectInnerGlow, EffectBloom, EffectLightWrap,
+		EffectMotionBlur, EffectRadialBlur, EffectChromaticAberration, EffectWetEdge:
 	default:
 		return fmt.Errorf("unsupported layer effect kind %q", e.Kind)
 	}
-	if _, err := parseColor(e.Color); err != nil {
-		return fmt.Errorf("layer effect color: %w", err)
+	if effectRequiresColor(e.Kind) || e.Color != "" {
+		if _, err := parseColor(e.Color); err != nil {
+			return fmt.Errorf("layer effect color: %w", err)
+		}
 	}
 	if err := ValidateBlurRadius(e.BlurRadius); err != nil {
 		return fmt.Errorf("layer effect: %w", err)
@@ -448,16 +1324,52 @@ func (e LayerEffect) Validate() error {
 	if !finiteCoord(float64(e.OffsetX)) || !finiteCoord(float64(e.OffsetY)) {
 		return fmt.Errorf("layer effect offsets out of range")
 	}
+	if math.IsNaN(e.Threshold) || math.IsInf(e.Threshold, 0) || e.Threshold < 0 || e.Threshold > 1 {
+		return fmt.Errorf("layer effect threshold must be in [0, 1]")
+	}
+	if math.IsNaN(e.Angle) || math.IsInf(e.Angle, 0) || e.Angle < -360 || e.Angle > 360 {
+		return fmt.Errorf("layer effect angle_degrees must be in [-360, 360]")
+	}
+	if e.CenterX != nil && !finiteCoord(*e.CenterX) {
+		return fmt.Errorf("layer effect center_x out of range")
+	}
+	if e.CenterY != nil && !finiteCoord(*e.CenterY) {
+		return fmt.Errorf("layer effect center_y out of range")
+	}
+	if math.IsNaN(e.Strength) || math.IsInf(e.Strength, 0) || e.Strength < 0 || e.Strength > 1 {
+		return fmt.Errorf("layer effect strength must be in [0, 1]")
+	}
+	switch e.Kind {
+	case EffectRadialBlur:
+		switch e.Mode {
+		case "", "zoom", "spin":
+		default:
+			return fmt.Errorf("radial-blur mode must be \"zoom\" or \"spin\", got %q", e.Mode)
+		}
+	case EffectChromaticAberration:
+		switch e.Mode {
+		case "", "radial", "linear":
+		default:
+			return fmt.Errorf("chromatic-aberration mode must be \"radial\" or \"linear\", got %q", e.Mode)
+		}
+	default:
+		if e.Mode != "" {
+			return fmt.Errorf("layer effect %q does not support mode %q", e.Kind, e.Mode)
+		}
+	}
 	return nil
 }
 
 // ResolvePalette returns a copy of e with "$token" color expanded against palette.
 func (e LayerEffect) ResolvePalette(palette map[string]string) (LayerEffect, error) {
+	out := *e.Clone()
+	if e.Color == "" && !effectRequiresColor(e.Kind) {
+		return out, nil
+	}
 	resolved, err := resolvePaletteColor(palette, e.Color)
 	if err != nil {
 		return LayerEffect{}, fmt.Errorf("layer effect color: %w", err)
 	}
-	out := *e.Clone()
 	out.Color = resolved
 	return out, nil
 }
@@ -543,131 +1455,8 @@ func shiftAlpha16(src []uint32, width, height, dx, dy int) []uint32 {
 	return out
 }
 
-// ApplyEffectsToBuffer renders effects behind src and returns a new premultiplied RGBA64 image.
+// ApplyEffectsToBuffer renders effects on src and returns a new premultiplied RGBA64 image.
+// Delegates to ApplyEffectsToBufferWithUnderneath with underneath = nil.
 func ApplyEffectsToBuffer(ctx context.Context, src *image.RGBA64, effects []LayerEffect, scale int) (*image.RGBA64, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-	}
-	if len(effects) > MaxLayerEffects {
-		return nil, fmt.Errorf("too many layer effects: %d (max %d)", len(effects), MaxLayerEffects)
-	}
-	for i, eff := range effects {
-		if err := eff.Validate(); err != nil {
-			return nil, fmt.Errorf("effect %d: %w", i, err)
-		}
-	}
-	if src == nil {
-		return nil, nil
-	}
-	b := src.Bounds()
-	out := image.NewRGBA64(b)
-	if len(effects) == 0 || b.Empty() {
-		copy(out.Pix, src.Pix)
-		return out, nil
-	}
-
-	w, h := b.Dx(), b.Dy()
-	sc := max(1, scale)
-	scf := float64(sc)
-
-	baseAlpha := make([]uint32, w*h)
-	for y := range h {
-		off := src.PixOffset(b.Min.X, b.Min.Y+y)
-		row := src.Pix[off : off+8*w]
-		aRow := baseAlpha[y*w : (y+1)*w]
-		for x := range w {
-			aRow[x] = uint32(row[8*x+6])<<8 | uint32(row[8*x+7])
-		}
-	}
-
-	for _, eff := range effects {
-		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
-		rgb, err := parseColor(eff.Color)
-		if err != nil {
-			return nil, err
-		}
-		er := uint16(rgb>>16) * 257
-		eg := uint16(rgb>>8&255) * 257
-		eb := uint16(rgb&255) * 257
-		eop := eff.opacity()
-		if eop == 0 {
-			continue
-		}
-
-		alpha := baseAlpha
-		dx := int(math.Round(float64(eff.OffsetX) * scf))
-		dy := int(math.Round(float64(eff.OffsetY) * scf))
-		if dx != 0 || dy != 0 {
-			alpha = shiftAlpha16(alpha, w, h, dx, dy)
-		}
-		spreadPx := int(math.Round(float64(eff.Spread) * scf))
-		if spreadPx > 0 {
-			alpha = dilateAlpha16(alpha, w, h, spreadPx)
-		}
-		if eff.BlurRadius > 0 {
-			alpha = blurCoverage16(alpha, w, h, float64(eff.BlurRadius)*scf)
-		}
-
-		parallelRows(0, h, w, func(y0, y1 int) {
-			for y := y0; y < y1; y++ {
-				aRow := alpha[y*w : (y+1)*w]
-				for x := range w {
-					cov := aRow[x]
-					if cov == 0 {
-						continue
-					}
-					a := mul16(uint16(min(65535, cov)), eop)
-					if a == 0 {
-						continue
-					}
-					blendPixel(out, b.Min.X+x, b.Min.Y+y, er, eg, eb, a)
-				}
-			}
-		})
-	}
-
-	// Composite original src on top of all effect layers.
-	parallelRows(b.Min.Y, b.Max.Y, w, func(y0, y1 int) {
-		for y := y0; y < y1; y++ {
-			sOff := src.PixOffset(b.Min.X, y)
-			sRow := src.Pix[sOff : sOff+8*w]
-			dOff := out.PixOffset(b.Min.X, y)
-			dRow := out.Pix[dOff : dOff+8*w]
-			for i := 0; i < 8*w; i += 8 {
-				sp := sRow[i : i+8 : i+8]
-				sa := uint16(sp[6])<<8 | uint16(sp[7])
-				if sa == 0 {
-					continue
-				}
-				dp := dRow[i : i+8 : i+8]
-				if sa == 65535 {
-					copy(dp, sp)
-					continue
-				}
-				inv := 65535 - sa
-				sr := uint16(sp[0])<<8 | uint16(sp[1])
-				sg := uint16(sp[2])<<8 | uint16(sp[3])
-				sb := uint16(sp[4])<<8 | uint16(sp[5])
-				dr := uint16(dp[0])<<8 | uint16(dp[1])
-				dg := uint16(dp[2])<<8 | uint16(dp[3])
-				db := uint16(dp[4])<<8 | uint16(dp[5])
-				da := uint16(dp[6])<<8 | uint16(dp[7])
-				aOut := sa + mul16(da, inv)
-				rOut := min(aOut, sr+mul16(dr, inv))
-				gOut := min(aOut, sg+mul16(dg, inv))
-				bOut := min(aOut, sb+mul16(db, inv))
-				dp[0], dp[1] = uint8(rOut>>8), uint8(rOut)
-				dp[2], dp[3] = uint8(gOut>>8), uint8(gOut)
-				dp[4], dp[5] = uint8(bOut>>8), uint8(bOut)
-				dp[6], dp[7] = uint8(aOut>>8), uint8(aOut)
-			}
-		}
-	})
-	return out, nil
+	return ApplyEffectsToBufferWithUnderneath(ctx, src, nil, effects, scale)
 }

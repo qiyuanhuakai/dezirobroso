@@ -171,6 +171,16 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 			err = e.addSymbol(op)
 		case "remove_symbol":
 			err = e.removeSymbol(op.PartID)
+		case "flood_fill":
+			err = e.floodFill(ctx, before, op)
+		case "expand_stroke":
+			err = e.expandStroke(op)
+		case "warp_layer":
+			err = e.warpLayer(before, op)
+		case "split_symmetry":
+			err = e.splitSymmetry(before, op)
+		case "set_lineart_tint":
+			err = e.setLineartTint(op)
 		}
 		if err != nil {
 			return editEffects{}, err
@@ -269,22 +279,18 @@ func cloneMark(src pilot.Mark) pilot.Mark {
 		}
 		dst.Hatch = &h
 	}
-	if src.Dry != nil {
-		d := *src.Dry
-		d.Centers = slices.Clone(src.Dry.Centers)
-		d.PressureWidth = slices.Clone(src.Dry.PressureWidth)
-		if src.Dry.FiberAngle != nil {
-			a := *src.Dry.FiberAngle
-			d.FiberAngle = &a
-		}
-		dst.Dry = &d
-	}
+	dst.Dry = src.Dry.Clone()
 	dst.Mask = src.Mask.Clone()
 	dst.ColorAdjust = src.ColorAdjust.Clone()
 	dst.Effects = pilot.CloneLayerEffects(src.Effects)
 	dst.Symbol = src.Symbol.Clone()
 	dst.Text = src.Text.Clone()
 	dst.Image = src.Image.Clone()
+	dst.Smudge = src.Smudge.Clone()
+	dst.Pattern = src.Pattern.Clone()
+	dst.Speedlines = src.Speedlines.Clone()
+	dst.Symmetry = src.Symmetry.Clone()
+	dst.Warp = src.Warp.Clone()
 	return dst
 }
 
@@ -623,6 +629,19 @@ func (e editEffects) setLayerStyle(op EditOperation) error {
 			}
 			if st.Mask.Set {
 				layer.Mask = st.Mask.Value.Clone()
+			}
+			if st.LineartTint.Set {
+				if st.LineartTint.Value == nil || st.LineartTint.Value.IsZero() {
+					layer.LineartTint = nil
+				} else {
+					layer.LineartTint = st.LineartTint.Value.Clone()
+				}
+			}
+			if st.Symmetry.Set {
+				layer.Symmetry = st.Symmetry.Value.Clone()
+			}
+			if st.Warp.Set {
+				layer.Warp = st.Warp.Value.Clone()
 			}
 			return nil
 		}
@@ -1069,7 +1088,8 @@ func (e *editEffects) addLayer(op EditOperation) error {
 		ClipToBelow: op.Layer.ClipToBelow, Texture: op.Layer.Texture.Clone(),
 		Group: op.Layer.Group, ColorSpace: op.Layer.ColorSpace,
 		ColorAdjust: op.Layer.ColorAdjust.Clone(), Effects: pilot.CloneLayerEffects(op.Layer.Effects),
-		Mask: op.Layer.Mask.Clone(),
+		Mask: op.Layer.Mask.Clone(), LineartTint: op.Layer.LineartTint.Clone(),
+		Symmetry: op.Layer.Symmetry.Clone(), Warp: op.Layer.Warp.Clone(),
 		Marks: slices.Clone(op.Layer.Marks),
 	})
 	return nil
@@ -1158,7 +1178,8 @@ func layerStyleEqual(a, b pilot.Layer) bool {
 		a.ClipToBelow == b.ClipToBelow && a.Texture.Equal(b.Texture) &&
 		a.Group == b.Group && a.ColorSpace == b.ColorSpace &&
 		a.ColorAdjust.Equal(b.ColorAdjust) && pilot.LayerEffectsEqual(a.Effects, b.Effects) &&
-		a.Mask.Equal(b.Mask)
+		a.Mask.Equal(b.Mask) && a.LineartTint.Equal(b.LineartTint) &&
+		a.Symmetry.Equal(b.Symmetry) && a.Warp.Equal(b.Warp)
 }
 
 func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, effects editEffects) (transition, error) {
@@ -1172,7 +1193,7 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 		!reflect.DeepEqual(after.Brief, wantBrief) || len(after.Shapes) != len(effects.shapes) ||
 		!groupsMatch(after.Groups, effects.groups, after.Shapes, after.Brief.Palette) ||
 		!symbolsEqual(after.Symbols, effects.symbols) ||
-		!reflect.DeepEqual(after.Rig, effects.rig) || !layersMatch(after.Layers, effects.layers, after.Shapes) || !reflect.DeepEqual(after.MotionParts, effects.motionParts) {
+		!reflect.DeepEqual(after.Rig, effects.rig) || !layersMatch(after.Layers, effects.layers, after.Shapes, after.Brief.Palette) || !reflect.DeepEqual(after.MotionParts, effects.motionParts) {
 		return t, errors.New("E_WRITE_SCOPE: candidate changes metadata or drawing structure outside the request")
 	}
 	if err := after.Validate(); err != nil {

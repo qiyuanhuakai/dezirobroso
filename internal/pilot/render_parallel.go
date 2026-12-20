@@ -108,7 +108,9 @@ func (p *offscreenPipeline) stop() {
 }
 
 // renderOffscreenLayer draws one layer's selected marks into a pooled buffer
-// and applies standardized post-processing: Blur -> Texture -> ColorAdjust -> Mask -> Effects.
+// and applies standardized post-processing when the layer does not depend on
+// the live underneath buffer (layers with LineartTint or EffectLightWrap defer
+// post-processing to the sequential compositor loop in render.go).
 // It returns nil when nothing is visible, otherwise the buffer and tight bounds.
 func renderOffscreenLayer(ctx context.Context, pass *rasterPass, rev Revision, layer Layer, start int, mode string, scale int,
 	selectMark func(Layer, int) bool, opts layerRenderOptions, bounds image.Rectangle) (*image.RGBA64, image.Rectangle, error) {
@@ -132,6 +134,7 @@ func renderOffscreenLayer(ctx context.Context, pass *rasterPass, rev Revision, l
 		if mode == "lineart" && mark.Stage != Lineart {
 			op.Color = "#fffcf3"
 			op.Gradient = nil
+			op.Pattern = nil
 			op.BlendMode = ""
 			op.BlurRadius = 0
 			op.Texture = nil
@@ -151,12 +154,14 @@ func renderOffscreenLayer(ctx context.Context, pass *rasterPass, rev Revision, l
 		return nil, image.Rectangle{}, nil
 	}
 	active := rgba64AlphaBounds(layerBuf)
-	if opts.applyLayerEffects && mode != "lineart" && !active.Empty() {
+	if opts.applyLayerEffects && mode != "lineart" && !active.Empty() && !layer.needsUnderneath() {
 		var err error
 		var pooled bool
-		layerBuf, active, pooled, err = applyBufferPostProcessing(
+		layerBuf, active, pooled, err = applyBufferPostProcessingWithUnderneath(
 			ctx, layerBuf, active, true,
-			layer.BlurRadius, layer.Texture, layer.ColorAdjust, layer.Mask, layer.Effects, scale,
+			layer.BlurRadius, layer.Texture, layer.ColorAdjust,
+			layer.LineartTint, layer.Symmetry, layer.Warp,
+			layer.Mask, layer.Effects, nil, rev.Width, rev.Height, scale,
 		)
 		if err != nil {
 			if pooled {

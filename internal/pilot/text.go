@@ -4,6 +4,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,9 +23,11 @@ const (
 	TextAlignCenter = "center"
 	TextAlignRight  = "right"
 
-	FontSans = "sans"
-	FontBold = "bold"
-	FontMono = "mono"
+	FontSans     = "sans"
+	FontBold     = "bold"
+	FontMono     = "mono"
+	FontCJKSans  = "cjk-sans"
+	FontCJKSerif = "cjk-serif"
 
 	MaxTextLength = 1024
 )
@@ -37,6 +43,10 @@ type TextSpec struct {
 	LetterSpacing float64 `json:"letter_spacing_px,omitempty"`
 	Font          string  `json:"font,omitempty"`
 	MaxWidth      float64 `json:"max_width_px,omitempty"`
+	FontFile      string  `json:"font_file,omitempty"`
+	Vertical      bool    `json:"vertical,omitempty"`
+	FollowPath    string  `json:"follow_path,omitempty"`
+	FollowShape   string  `json:"follow_shape,omitempty"`
 }
 
 // Clone returns a copy of TextSpec.
@@ -79,9 +89,26 @@ func (t *TextSpec) Validate() error {
 		return fmt.Errorf("unsupported text align %q", t.Align)
 	}
 	switch t.Font {
-	case "", FontSans, FontBold, FontMono:
+	case "", FontSans, FontBold, FontMono, FontCJKSans, FontCJKSerif:
 	default:
 		return fmt.Errorf("unsupported text font %q", t.Font)
+	}
+	if t.FontFile != "" {
+		if len(t.FontFile) > 1024 || strings.ContainsRune(t.FontFile, 0) {
+			return fmt.Errorf("invalid text font_file path")
+		}
+		ext := strings.ToLower(filepath.Ext(t.FontFile))
+		if ext != ".ttf" && ext != ".ttc" {
+			return fmt.Errorf("text font_file must be a .ttf or .ttc file, got %q", ext)
+		}
+	}
+	if t.FollowPath != "" {
+		if _, err := parseContours(t.FollowPath, true); err != nil {
+			return fmt.Errorf("invalid text follow_path: %w", err)
+		}
+	}
+	if len(t.FollowShape) > 128 {
+		return fmt.Errorf("text follow_shape exceeds 128 characters")
 	}
 	if math.IsNaN(t.LineHeight) || math.IsInf(t.LineHeight, 0) || t.LineHeight < 0 || t.LineHeight > 10 {
 		return fmt.Errorf("text line_height must be in [0, 10]")
@@ -111,6 +138,13 @@ func (t *TextSpec) Transform(dx, dy, sx, sy float64) {
 			t.MaxWidth *= math.Abs(sx)
 		}
 	}
+	if t.FollowPath != "" {
+		if transformed, err := mapPathPoints(t.FollowPath, "transformed", func(p PathPoint) (float64, float64) {
+			return float64(p.X)*sx + dx, float64(p.Y)*sy + dy
+		}); err == nil {
+			t.FollowPath = transformed
+		}
+	}
 }
 
 // Minimal pure-Go TrueType outline parser for embedded gofont TTF data.
@@ -124,6 +158,8 @@ type ttfTable struct {
 type ttfFont struct {
 	data             []byte
 	unitsPerEm       float64
+	ascender         float64
+	descender        float64
 	indexToLocFormat int16
 	numGlyphs        int
 	numHMetrics      int
@@ -172,7 +208,100 @@ var (
 	fontMonoOnce sync.Once
 	fontMonoData *ttfFont
 	fontMonoErr  error
+
+	fontFileCache sync.Map // map[string]*ttfFont
 )
+
+func loadFontForSpec(t *TextSpec) (*ttfFont, error) {
+	if t.FontFile != "" {
+		return loadFontFile(t.FontFile)
+	}
+	return loadBuiltinFont(t.Font)
+}
+
+func loadFontFile(path string) (*ttfFont, error) {
+	clean := filepath.Clean(path)
+	if v, ok := fontFileCache.Load(clean); ok {
+		return v.(*ttfFont), nil
+	}
+	data, err := os.ReadFile(clean)
+	if err != nil {
+		return nil, fmt.Errorf("read font file %q: %w", clean, err)
+	}
+	f, err := parseTTFFont(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse font file %q: %w", clean, err)
+	}
+	actual, _ := fontFileCache.LoadOrStore(clean, f)
+	return actual.(*ttfFont), nil
+}
+
+func cjkFontCandidates(kind string) ([]string, []string) {
+	switch runtime.GOOS {
+	case "windows":
+		dirs := []string{`C:\Windows\Fonts`}
+		if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
+			dirs = append(dirs, filepath.Join(localApp, "Microsoft", "Windows", "Fonts"))
+		}
+		if kind == FontCJKSerif {
+			return dirs, []string{
+				"simsun.ttc", "simkai.ttf", "NotoSerifSC-VF.ttf", "mingliub.ttc", "simfang.ttf", "yumin.ttf",
+			}
+		}
+		return dirs, []string{
+			"simhei.ttf", "Deng.ttf", "msyh.ttc", "NotoSansSC-VF.ttf", "YuGothR.ttc", "malgun.ttf", "meiryo.ttc",
+		}
+	case "darwin":
+		dirs := []string{"/System/Library/Fonts", "/System/Library/Fonts/Supplemental", "/Library/Fonts"}
+		if kind == FontCJKSerif {
+			return dirs, []string{"Songti.ttc", "STSong.ttf", "Hiragino Mincho ProN.ttc"}
+		}
+		return dirs, []string{"PingFang.ttc", "STHeiti Light.ttc", "Hiragino Sans GB.ttc", "NotoSansCJK-Regular.ttc"}
+	default:
+		dirs := []string{"/usr/share/fonts", "/usr/local/share/fonts"}
+		if kind == FontCJKSerif {
+			return dirs, []string{
+				"opentype/noto/NotoSerifCJK-Regular.ttc",
+				"truetype/noto/NotoSerifCJK-Regular.ttc",
+				"truetype/arphic/uming.ttc",
+			}
+		}
+		return dirs, []string{
+			"opentype/noto/NotoSansCJK-Regular.ttc",
+			"truetype/noto/NotoSansCJK-Regular.ttc",
+			"truetype/wqy/wqy-zenhei.ttc",
+			"truetype/droid/DroidSansFallbackFull.ttf",
+		}
+	}
+}
+
+func resolveCJKFont(kind string) (*ttfFont, error) {
+	cacheKey := "builtin:" + kind
+	if v, ok := fontFileCache.Load(cacheKey); ok {
+		return v.(*ttfFont), nil
+	}
+	dirs, names := cjkFontCandidates(kind)
+	var lastErr error
+	for _, dir := range dirs {
+		for _, name := range names {
+			full := filepath.Join(dir, name)
+			info, err := os.Stat(full)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			f, err := loadFontFile(full)
+			if err == nil {
+				actual, _ := fontFileCache.LoadOrStore(cacheKey, f)
+				return actual.(*ttfFont), nil
+			}
+			lastErr = err
+		}
+	}
+	if lastErr != nil {
+		return nil, fmt.Errorf("no usable system font found for %q (last error: %v); specify font_file", kind, lastErr)
+	}
+	return nil, fmt.Errorf("no system CJK font found for %q; specify font_file pointing to a local .ttf or .ttc", kind)
+}
 
 func loadBuiltinFont(name string) (*ttfFont, error) {
 	switch name {
@@ -185,6 +314,8 @@ func loadBuiltinFont(name string) (*ttfFont, error) {
 	case FontMono:
 		fontMonoOnce.Do(func() { fontMonoData, fontMonoErr = parseTTFFont(gomono.TTF) })
 		return fontMonoData, fontMonoErr
+	case FontCJKSans, FontCJKSerif:
+		return resolveCJKFont(name)
 	default:
 		return nil, fmt.Errorf("unsupported text font %q", name)
 	}
@@ -194,13 +325,41 @@ func parseTTFFont(data []byte) (*ttfFont, error) {
 	if len(data) < 12 {
 		return nil, fmt.Errorf("ttf too short")
 	}
-	numTables := int(binary.BigEndian.Uint16(data[4:6]))
-	if len(data) < 12+numTables*16 {
+	// TrueType Collection (.ttc): header tag "ttcf", pick font index 0 (or first TrueType glyf face).
+	if string(data[0:4]) == "ttcf" {
+		numFonts := int(binary.BigEndian.Uint32(data[8:12]))
+		if numFonts <= 0 || uint64(12)+uint64(numFonts)*4 > uint64(len(data)) {
+			return nil, fmt.Errorf("invalid ttc collection header")
+		}
+		limit := min(numFonts, 16)
+		var firstErr error
+		for i := range limit {
+			dirOff := binary.BigEndian.Uint32(data[12+i*4 : 16+i*4])
+			f, err := parseTTFFontAt(data, dirOff)
+			if err == nil {
+				return f, nil
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+		return nil, firstErr
+	}
+	return parseTTFFontAt(data, 0)
+}
+
+func parseTTFFontAt(data []byte, dirOffset uint32) (*ttfFont, error) {
+	base := uint64(dirOffset)
+	if base+12 > uint64(len(data)) {
+		return nil, fmt.Errorf("ttf directory offset out of range")
+	}
+	numTables := int(binary.BigEndian.Uint16(data[base+4 : base+6]))
+	if base+12+uint64(numTables)*16 > uint64(len(data)) {
 		return nil, fmt.Errorf("ttf table directory truncated")
 	}
 	tables := make(map[string]ttfTable, numTables)
 	for i := range numTables {
-		off := 12 + i*16
+		off := base + 12 + uint64(i)*16
 		tag := string(data[off : off+4])
 		tOff := binary.BigEndian.Uint32(data[off+8 : off+12])
 		tLen := binary.BigEndian.Uint32(data[off+12 : off+16])
@@ -245,6 +404,8 @@ func parseTTFFont(data []byte) (*ttfFont, error) {
 	f := &ttfFont{
 		data:             data,
 		unitsPerEm:       float64(binary.BigEndian.Uint16(data[head.offset+18 : head.offset+20])),
+		ascender:         float64(int16(binary.BigEndian.Uint16(data[hhea.offset+4 : hhea.offset+6]))),
+		descender:        float64(int16(binary.BigEndian.Uint16(data[hhea.offset+6 : hhea.offset+8]))),
 		indexToLocFormat: int16(binary.BigEndian.Uint16(data[head.offset+50 : head.offset+52])),
 		numGlyphs:        int(binary.BigEndian.Uint16(data[maxp.offset+4 : maxp.offset+6])),
 		numHMetrics:      int(binary.BigEndian.Uint16(data[hhea.offset+34 : hhea.offset+36])),
@@ -737,7 +898,7 @@ func (f *ttfFont) wrapLines(content string, maxWidth, scale, letterSpacing float
 }
 
 // CompilePath converts TextSpec into a deterministic closed vector path ("M ... Q ... L ... Z")
-// with proper baseline positioning, multi-line wrapping, horizontal alignment, and letter spacing.
+// supporting horizontal, vertical (top-to-bottom right-to-left CJK/manga), and text-on-path layouts.
 func (t *TextSpec) CompilePath() (string, error) {
 	if t == nil {
 		return "", fmt.Errorf("text spec is nil")
@@ -745,7 +906,10 @@ func (t *TextSpec) CompilePath() (string, error) {
 	if err := t.Validate(); err != nil {
 		return "", err
 	}
-	font, err := loadBuiltinFont(t.Font)
+	if t.FollowPath == "" && t.FollowShape != "" {
+		return "", fmt.Errorf("text follow_shape %q must be resolved to follow_path before compiling", t.FollowShape)
+	}
+	font, err := loadFontForSpec(t)
 	if err != nil {
 		return "", err
 	}
@@ -755,6 +919,13 @@ func (t *TextSpec) CompilePath() (string, error) {
 		lineHeight = 1.2
 	}
 	lineStep := t.Size * lineHeight
+
+	if t.FollowPath != "" {
+		return t.compileOnPath(font, scale, lineStep)
+	}
+	if t.Vertical {
+		return t.compileVertical(font, scale, lineStep)
+	}
 
 	lines := font.wrapLines(t.Content, t.MaxWidth, scale, t.LetterSpacing)
 	var out strings.Builder
@@ -790,6 +961,210 @@ func (t *TextSpec) CompilePath() (string, error) {
 			cursorX += font.advanceWidth(gid) * scale
 			if ri < len(runes)-1 {
 				cursorX += t.LetterSpacing
+			}
+		}
+	}
+	if out.Len() == 0 {
+		return "", fmt.Errorf("text produced no visible glyph contours")
+	}
+	return out.String(), nil
+}
+
+func (t *TextSpec) wrapVerticalColumns(content string, maxHeight, glyphStep float64) []string {
+	paragraphs := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	if maxHeight <= 0 || glyphStep <= 0 {
+		return paragraphs
+	}
+	var cols []string
+	for _, para := range paragraphs {
+		if para == "" {
+			cols = append(cols, "")
+			continue
+		}
+		runes := []rune(para)
+		var cur []rune
+		for _, r := range runes {
+			nextH := float64(len(cur)+1)*t.Size + float64(len(cur))*t.LetterSpacing
+			if len(cur) > 0 && nextH > maxHeight {
+				cols = append(cols, string(cur))
+				cur = nil
+			}
+			cur = append(cur, r)
+		}
+		if len(cur) > 0 {
+			cols = append(cols, string(cur))
+		}
+	}
+	return cols
+}
+
+func (t *TextSpec) compileVertical(font *ttfFont, scale, colStep float64) (string, error) {
+	glyphStep := t.Size + t.LetterSpacing
+	if glyphStep < t.Size*0.1 {
+		glyphStep = t.Size * 0.1
+	}
+	cols := t.wrapVerticalColumns(t.Content, t.MaxWidth, glyphStep)
+	ascentPx := font.ascender * scale
+	if ascentPx <= 0 {
+		ascentPx = t.Size * 0.85
+	}
+
+	var out strings.Builder
+	for ci, col := range cols {
+		// Traditional CJK/manga vertical layout: columns flow right-to-left.
+		colX := t.X - float64(ci)*colStep
+		runes := []rune(col)
+		colH := 0.0
+		if len(runes) > 0 {
+			colH = float64(len(runes))*t.Size + float64(len(runes)-1)*t.LetterSpacing
+		}
+		cursorY := t.Y
+		switch t.Align {
+		case TextAlignCenter:
+			cursorY -= colH * 0.5
+		case TextAlignRight:
+			cursorY -= colH
+		}
+
+		for ri, r := range runes {
+			gid := font.glyphIndex(r)
+			advW := font.advanceWidth(gid) * scale
+			gx := colX - advW*0.5
+			gy := cursorY + ascentPx
+			xf := ttfAffine{
+				a: scale,
+				d: -scale,
+				e: gx,
+				f: gy,
+			}
+			var contours [][]ttfPoint
+			font.extractGlyphContours(gid, xf, 0, &contours)
+			for _, c := range contours {
+				if err := writeContourPath(&out, c); err != nil {
+					return "", err
+				}
+			}
+			if ri < len(runes)-1 {
+				cursorY += glyphStep
+			}
+		}
+	}
+	if out.Len() == 0 {
+		return "", fmt.Errorf("text produced no visible glyph contours")
+	}
+	return out.String(), nil
+}
+
+func buildTextPathEdges(pathData string) ([]dryPolyEdge, float64, error) {
+	segments, err := parseContours(pathData, true)
+	if err != nil {
+		return nil, 0, err
+	}
+	subpaths := flattenStrokeSubpaths(segments)
+	var edges []dryPolyEdge
+	var totalLen float64
+	for _, sp := range subpaths {
+		if len(sp.pts) < 2 {
+			continue
+		}
+		pts := sp.pts
+		if sp.closed {
+			pts = append(slices.Clone(sp.pts), sp.pts[0])
+		}
+		for i := 1; i < len(pts); i++ {
+			a, b := pts[i-1], pts[i]
+			dx, dy := float64(b.x)-float64(a.x), float64(b.y)-float64(a.y)
+			l := math.Hypot(dx, dy)
+			if l <= 1e-9 {
+				continue
+			}
+			edges = append(edges, dryPolyEdge{
+				x0: float64(a.x), y0: float64(a.y),
+				ux: dx / l, uy: dy / l,
+				start: totalLen, end: totalLen + l,
+			})
+			totalLen += l
+		}
+	}
+	if len(edges) == 0 || totalLen <= 1e-9 {
+		return nil, 0, fmt.Errorf("text follow_path has zero length")
+	}
+	return edges, totalLen, nil
+}
+
+func sampleTextPathEdge(edges []dryPolyEdge, dist float64) (px, py, tx, ty float64) {
+	if dist <= 0 {
+		e := edges[0]
+		return e.x0 + dist*e.ux, e.y0 + dist*e.uy, e.ux, e.uy
+	}
+	last := edges[len(edges)-1]
+	if dist >= last.end {
+		on := dist - last.start
+		return last.x0 + on*last.ux, last.y0 + on*last.uy, last.ux, last.uy
+	}
+	lo, hi := 0, len(edges)-1
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if dist < edges[mid].end {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	e := edges[lo]
+	on := dist - e.start
+	return e.x0 + on*e.ux, e.y0 + on*e.uy, e.ux, e.uy
+}
+
+func (t *TextSpec) compileOnPath(font *ttfFont, scale, lineStep float64) (string, error) {
+	edges, totalLen, err := buildTextPathEdges(t.FollowPath)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(strings.ReplaceAll(t.Content, "\r\n", "\n"), "\n")
+	var out strings.Builder
+
+	for li, line := range lines {
+		lineW := font.measureLine(line, scale, t.LetterSpacing)
+		cursorDist := 0.0
+		switch t.Align {
+		case TextAlignCenter:
+			cursorDist = (totalLen - lineW) * 0.5
+		case TextAlignRight:
+			cursorDist = totalLen - lineW
+		}
+		normalOff := float64(li) * lineStep
+
+		runes := []rune(line)
+		for ri, r := range runes {
+			gid := font.glyphIndex(r)
+			adv := font.advanceWidth(gid) * scale
+			sampleDist := cursorDist + adv*0.5
+			px, py, tx, ty := sampleTextPathEdge(edges, sampleDist)
+
+			// Downward normal relative to path direction in Y-down document space is (-ty, tx).
+			ox := px + (-ty)*normalOff
+			oy := py + tx*normalOff
+
+			// Rotate glyph around its baseline center (adv*0.5, 0) to align with tangent (tx, ty).
+			xf := ttfAffine{
+				a: scale * tx,
+				b: scale * ty,
+				c: scale * ty,
+				d: -scale * tx,
+				e: ox - 0.5*adv*tx,
+				f: oy - 0.5*adv*ty,
+			}
+			var contours [][]ttfPoint
+			font.extractGlyphContours(gid, xf, 0, &contours)
+			for _, c := range contours {
+				if err := writeContourPath(&out, c); err != nil {
+					return "", err
+				}
+			}
+			cursorDist += adv
+			if ri < len(runes)-1 {
+				cursorDist += t.LetterSpacing
 			}
 		}
 	}

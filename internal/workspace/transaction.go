@@ -71,9 +71,20 @@ type EditOperation struct {
 	GroupStyle     *GroupStyleEdit       `json:"group_style,omitempty"`
 	GroupID        *string               `json:"group_id,omitempty"`
 	Target         string                `json:"target,omitempty"`
-	ColorAdjust    OptionalColorAdjust   `json:"color_adjust,omitzero"`
-	Effects        OptionalEffects       `json:"effects,omitzero"`
-	Symbol         *pilot.Symbol         `json:"symbol,omitempty"`
+	ColorAdjust         OptionalColorAdjust     `json:"color_adjust,omitzero"`
+	Effects             OptionalEffects         `json:"effects,omitzero"`
+	Symbol              *pilot.Symbol           `json:"symbol,omitempty"`
+	FloodFill           *pilot.FloodFillOptions `json:"flood_fill,omitempty"`
+	LayerID             string                  `json:"layer_id,omitempty"`
+	FillMark            *pilot.Mark             `json:"fill_mark,omitempty"`
+	ExpandStroke        *ExpandStrokeSpec       `json:"expand_stroke,omitempty"`
+	Warp                *pilot.WarpSpec         `json:"warp,omitempty"`
+	Destructive         bool                    `json:"destructive,omitempty"`
+	ClearWarp           bool                    `json:"clear_warp,omitempty"`
+	Symmetry            *pilot.SymmetrySpec     `json:"symmetry,omitempty"`
+	TargetLayerName     string                  `json:"target_layer_name,omitempty"`
+	ClearSourceSymmetry bool                    `json:"clear_source_symmetry,omitempty"`
+	LineartTint         OptionalLineartTint     `json:"lineart_tint,omitzero"`
 }
 
 type PathEdit struct {
@@ -209,27 +220,33 @@ type LayerStyleEdit struct {
 	ColorAdjust OptionalColorAdjust `json:"color_adjust,omitzero"`
 	Effects     OptionalEffects     `json:"effects,omitzero"`
 	Mask        OptionalMask        `json:"mask,omitzero"`
+	LineartTint OptionalLineartTint `json:"lineart_tint,omitzero"`
+	Symmetry    OptionalSymmetry    `json:"symmetry,omitzero"`
+	Warp        OptionalWarp        `json:"warp,omitzero"`
 }
 
 type LayerAddition struct {
-	Name         string                `json:"name"`
-	AfterLayerID string                `json:"after_layer_id"`
-	Locked       bool                  `json:"locked,omitempty"`
-	Hidden       bool                  `json:"hidden,omitempty"`
-	Alternate    bool                  `json:"alternate,omitempty"`
-	VariantGroup string                `json:"variant_group,omitempty"`
-	VariantName  string                `json:"variant_name,omitempty"`
-	BlendMode    string                `json:"blend_mode,omitempty"`
-	Opacity      *uint16               `json:"opacity_q16,omitempty"`
-	BlurRadius   float32               `json:"blur_radius_px,omitempty"`
-	ClipToBelow  bool                  `json:"clip_to_below,omitempty"`
-	Texture      *pilot.TextureOverlay `json:"texture,omitempty"`
-	Group        string                `json:"group,omitempty"`
-	ColorSpace   string                `json:"color_space,omitempty"`
-	ColorAdjust  *pilot.ColorAdjust    `json:"color_adjust,omitempty"`
-	Effects      []pilot.LayerEffect   `json:"effects,omitempty"`
-	Mask         *pilot.AlphaMask      `json:"mask,omitempty"`
-	Marks        []pilot.Mark          `json:"marks"`
+	Name         string                 `json:"name"`
+	AfterLayerID string                 `json:"after_layer_id"`
+	Locked       bool                   `json:"locked,omitempty"`
+	Hidden       bool                   `json:"hidden,omitempty"`
+	Alternate    bool                   `json:"alternate,omitempty"`
+	VariantGroup string                 `json:"variant_group,omitempty"`
+	VariantName  string                 `json:"variant_name,omitempty"`
+	BlendMode    string                 `json:"blend_mode,omitempty"`
+	Opacity      *uint16                `json:"opacity_q16,omitempty"`
+	BlurRadius   float32                `json:"blur_radius_px,omitempty"`
+	ClipToBelow  bool                   `json:"clip_to_below,omitempty"`
+	Texture      *pilot.TextureOverlay  `json:"texture,omitempty"`
+	Group        string                 `json:"group,omitempty"`
+	ColorSpace   string                 `json:"color_space,omitempty"`
+	ColorAdjust  *pilot.ColorAdjust     `json:"color_adjust,omitempty"`
+	Effects      []pilot.LayerEffect    `json:"effects,omitempty"`
+	Mask         *pilot.AlphaMask       `json:"mask,omitempty"`
+	LineartTint  *pilot.LineartTintSpec `json:"lineart_tint,omitempty"`
+	Symmetry     *pilot.SymmetrySpec    `json:"symmetry,omitempty"`
+	Warp         *pilot.WarpSpec        `json:"warp,omitempty"`
+	Marks        []pilot.Mark           `json:"marks"`
 }
 
 type LayerVariant struct {
@@ -572,6 +589,11 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 				return err
 			}
 			continue
+		case "flood_fill", "expand_stroke", "warp_layer", "split_symmetry", "set_lineart_tint":
+			if err := validateV0425RequestFields(raw, tag.Op); err != nil {
+				return err
+			}
+			continue
 		case "set_material_rgb":
 		default:
 			return fmt.Errorf("E_UNSUPPORTED_OPERATION: %s", tag.Op)
@@ -753,7 +775,7 @@ func geometryOperationFields(raw []byte, op string) error {
 			keys = append(keys, opt)
 		}
 	}
-	for _, opt := range []string{"color_adjust", "effects", "mask"} {
+	for _, opt := range []string{"color_adjust", "effects", "mask", "lineart_tint", "symmetry", "warp"} {
 		if _, present := layer[opt]; present {
 			keys = append(keys, opt)
 		}
@@ -777,7 +799,7 @@ func gradientFields(data []byte) error {
 	}
 	for key, val := range fields {
 		switch key {
-		case "kind", "start", "end", "radius", "stops", "angle_degrees", "points", "color_space":
+		case "kind", "start", "end", "radius", "stops", "angle_degrees", "points", "color_space", "along_stroke":
 			if string(val) == "null" {
 				return fmt.Errorf("gradient %s cannot be null", key)
 			}
@@ -883,7 +905,7 @@ func layerStyleFields(data []byte) error {
 			if string(val) == "null" {
 				return fmt.Errorf("layer_style %s must be a string", key)
 			}
-		case "color_adjust", "effects", "mask":
+		case "color_adjust", "effects", "mask", "lineart_tint", "symmetry", "warp":
 		default:
 			return fmt.Errorf("unexpected layer_style field %q", key)
 		}
@@ -957,7 +979,8 @@ func markFields(data []byte) error {
 				if err := dryBrushFields(mark[key]); err != nil {
 					return err
 				}
-			case "mask", "color_adjust", "effects", "symbol", "text", "image":
+			case "mask", "color_adjust", "effects", "symbol", "text", "image",
+				"smudge", "pattern", "speedlines", "symmetry", "warp":
 				if string(mark[key]) == "null" {
 					return fmt.Errorf("%s cannot be null", key)
 				}
@@ -989,7 +1012,8 @@ func dryBrushFields(data []byte) error {
 		keys = append(keys, "centers")
 	}
 	for _, key := range []string{"fiber_axis", "fiber_aspect_ratio", "fiber_angle_degrees",
-		"path", "spacing_px", "spread_px", "tangent_align", "pressure_width", "hue_jitter_deg", "value_jitter"} {
+		"path", "spacing_px", "spread_px", "tangent_align", "pressure_width", "hue_jitter_deg", "value_jitter",
+		"stamp_symbol", "stamp_image"} {
 		if raw, present := fields[key]; present {
 			if string(raw) == "null" {
 				return fmt.Errorf("%s cannot be null", key)
@@ -1277,6 +1301,13 @@ func (r Request) validate() error {
 			if !allowed[op.DuplicateLayer.NewID] {
 				return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", op.DuplicateLayer.NewID)
 			}
+		} else if op.Op == "split_symmetry" {
+			if !allowed[op.TargetLayerID] {
+				return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", op.TargetLayerID)
+			}
+			if op.ClearSourceSymmetry && !allowed[op.PartID] {
+				return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", op.PartID)
+			}
 		} else if !allowed[op.PartID] {
 			return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", op.PartID)
 		}
@@ -1334,8 +1365,11 @@ func (op EditOperation) validate() error {
 	if op.AfterLayerID != nil && op.Op != "reorder_layer" {
 		return errors.New("E_SCHEMA: after_layer_id requires reorder_layer")
 	}
-	if (op.TargetLayerID != "" || op.AfterMarkID != nil) && op.Op != "reorder_mark" {
-		return errors.New("E_SCHEMA: target_layer_id and after_mark_id require reorder_mark")
+	if op.TargetLayerID != "" && op.Op != "reorder_mark" && op.Op != "split_symmetry" {
+		return errors.New("E_SCHEMA: target_layer_id requires reorder_mark or split_symmetry")
+	}
+	if op.AfterMarkID != nil && op.Op != "reorder_mark" {
+		return errors.New("E_SCHEMA: after_mark_id requires reorder_mark")
 	}
 	if op.Gradient.Set && op.Op != "set_gradient" {
 		return errors.New("E_SCHEMA: gradient requires set_gradient")
@@ -1606,7 +1640,8 @@ func (op EditOperation) validate() error {
 		st := op.LayerStyle
 		if st.BlendMode == nil && st.Opacity == nil && st.BlurRadius == nil && st.ClipToBelow == nil &&
 			!st.Texture.Set && st.Group == nil && st.ColorSpace == nil &&
-			!st.ColorAdjust.Set && !st.Effects.Set && !st.Mask.Set {
+			!st.ColorAdjust.Set && !st.Effects.Set && !st.Mask.Set &&
+			!st.LineartTint.Set && !st.Symmetry.Set && !st.Warp.Set {
 			return errors.New("E_SCHEMA: set_layer_style requires at least one style field")
 		}
 		if st.BlendMode != nil {
@@ -1633,7 +1668,7 @@ func (op EditOperation) validate() error {
 			}
 		}
 		if st.ColorAdjust.Set && st.ColorAdjust.Value != nil {
-			if err := st.ColorAdjust.Value.Validate(); err != nil {
+			if err := validateEditColorAdjust(st.ColorAdjust.Value); err != nil {
 				return fmt.Errorf("E_SCHEMA: %w", err)
 			}
 		}
@@ -1644,6 +1679,21 @@ func (op EditOperation) validate() error {
 		}
 		if st.Mask.Set && st.Mask.Value != nil {
 			if err := validateEditAlphaMask(st.Mask.Value); err != nil {
+				return fmt.Errorf("E_SCHEMA: %w", err)
+			}
+		}
+		if st.LineartTint.Set && st.LineartTint.Value != nil {
+			if err := st.LineartTint.Value.Validate(); err != nil {
+				return fmt.Errorf("E_SCHEMA: %w", err)
+			}
+		}
+		if st.Symmetry.Set && st.Symmetry.Value != nil {
+			if err := st.Symmetry.Value.Validate(); err != nil {
+				return fmt.Errorf("E_SCHEMA: %w", err)
+			}
+		}
+		if st.Warp.Set && st.Warp.Value != nil {
+			if err := st.Warp.Value.Validate(); err != nil {
 				return fmt.Errorf("E_SCHEMA: %w", err)
 			}
 		}
@@ -1686,13 +1736,22 @@ func (op EditOperation) validate() error {
 		if err := pilot.ValidateColorSpace(op.Layer.ColorSpace); err != nil {
 			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
 		}
-		if err := op.Layer.ColorAdjust.Validate(); err != nil {
+		if err := validateEditColorAdjust(op.Layer.ColorAdjust); err != nil {
 			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
 		}
 		if err := validateEditLayerEffects(op.Layer.Effects); err != nil {
 			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
 		}
 		if err := validateEditAlphaMask(op.Layer.Mask); err != nil {
+			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
+		}
+		if err := op.Layer.LineartTint.Validate(); err != nil {
+			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
+		}
+		if err := op.Layer.Symmetry.Validate(); err != nil {
+			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
+		}
+		if err := op.Layer.Warp.Validate(); err != nil {
 			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
 		}
 		return validateAddedMarks(op.Layer.Marks)
@@ -1745,6 +1804,8 @@ func (op EditOperation) validate() error {
 	case "transform_layer", "boolean_path", "add_group", "remove_group", "set_group_style",
 		"set_layer_group", "set_color_adjust", "set_effects", "add_symbol", "remove_symbol":
 		return validateV0415Op(op)
+	case "flood_fill", "expand_stroke", "warp_layer", "split_symmetry", "set_lineart_tint":
+		return validateV0425Op(op)
 	default:
 		return fmt.Errorf("E_UNSUPPORTED_OPERATION: %q", op.Op)
 	}
@@ -1817,13 +1878,37 @@ func validateAddedMarks(marks []pilot.Mark) error {
 				return fmt.Errorf("E_SCHEMA: paint %q image: %w", mark.ID, err)
 			}
 		}
+		if mark.Smudge != nil {
+			sources++
+			if mark.Stroke != 0 {
+				return fmt.Errorf("E_SCHEMA: smudge %q cannot use a constant stroke", mark.ID)
+			}
+			if err := mark.Smudge.Validate(); err != nil {
+				return fmt.Errorf("E_SCHEMA: paint %q smudge: %w", mark.ID, err)
+			}
+		}
+		if mark.Speedlines != nil {
+			sources++
+			if err := mark.Speedlines.Validate(); err != nil {
+				return fmt.Errorf("E_SCHEMA: paint %q speedlines: %w", mark.ID, err)
+			}
+		}
 		if !validID(mark.ID, 128) || sources != 1 {
 			return fmt.Errorf("E_SCHEMA: paint %q needs exactly one geometry source", mark.ID)
+		}
+		if err := validateEditPatternFill(mark.Pattern); err != nil {
+			return fmt.Errorf("E_SCHEMA: paint %q pattern: %w", mark.ID, err)
+		}
+		if err := mark.Symmetry.Validate(); err != nil {
+			return fmt.Errorf("E_SCHEMA: paint %q symmetry: %w", mark.ID, err)
+		}
+		if err := mark.Warp.Validate(); err != nil {
+			return fmt.Errorf("E_SCHEMA: paint %q warp: %w", mark.ID, err)
 		}
 		if err := validateEditAlphaMask(mark.Mask); err != nil {
 			return fmt.Errorf("E_SCHEMA: paint %q mask: %w", mark.ID, err)
 		}
-		if err := mark.ColorAdjust.Validate(); err != nil {
+		if err := validateEditColorAdjust(mark.ColorAdjust); err != nil {
 			return fmt.Errorf("E_SCHEMA: paint %q color_adjust: %w", mark.ID, err)
 		}
 		if err := validateEditLayerEffects(mark.Effects); err != nil {
