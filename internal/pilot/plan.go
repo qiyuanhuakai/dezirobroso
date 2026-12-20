@@ -12,18 +12,25 @@ import (
 const PlanFormat = "dezirobroso-plan-p0b-v1"
 
 type Plan struct {
-	Format      string           `json:"format"`
-	Canvas      [2]int           `json:"canvas"`
-	Brief       Brief            `json:"brief"`
-	Shapes      map[string]Shape `json:"shapes"`
-	Layers      []Layer          `json:"layers"`
-	Rig         *InochiRig       `json:"inochi_rig,omitempty"`
-	MotionParts []MotionPart     `json:"motion_parts,omitempty"`
+	Format      string            `json:"format"`
+	Canvas      [2]int            `json:"canvas"`
+	Brief       Brief             `json:"brief"`
+	Shapes      map[string]Shape  `json:"shapes"`
+	Groups      []LayerGroup      `json:"groups,omitempty"`
+	Symbols     map[string]Symbol `json:"symbols,omitempty"`
+	Layers      []Layer           `json:"layers"`
+	Rig         *InochiRig        `json:"inochi_rig,omitempty"`
+	MotionParts []MotionPart      `json:"motion_parts,omitempty"`
 }
 
 func (rev Revision) Plan() Plan {
 	return Plan{Format: PlanFormat, Canvas: [2]int{rev.Width, rev.Height}, Brief: rev.Brief,
-		Shapes: rev.Shapes, Layers: rev.Layers, Rig: rev.Rig, MotionParts: rev.MotionParts}
+		Shapes: rev.Shapes, Groups: rev.Groups, Symbols: rev.Symbols, Layers: rev.Layers, Rig: rev.Rig, MotionParts: rev.MotionParts}
+}
+
+// Compile validates and freezes a Plan into an accepted Project revision.
+func (p Plan) Compile() (Project, error) {
+	return projectFromPlan(p)
 }
 
 func ReadPlan(r io.Reader) (Project, error) {
@@ -49,7 +56,7 @@ func projectFromPlan(plan Plan) (Project, error) {
 		return Project{}, err
 	}
 	rev := Revision{ID: "r001", Width: plan.Canvas[0], Height: plan.Canvas[1], Profile: RenderProfile,
-		Brief: plan.Brief, Shapes: shapes, Layers: plan.Layers, Rig: plan.Rig, MotionParts: plan.MotionParts}
+		Brief: plan.Brief, Shapes: shapes, Groups: plan.Groups, Symbols: plan.Symbols, Layers: plan.Layers, Rig: plan.Rig, MotionParts: plan.MotionParts}
 	if plan.Brief.PaintStudy != nil && rev.studyStage() != Lineart {
 		return Project{}, errors.New("E_PAINT_STUDY: start with a lineart-only plan and add color to a saved revision")
 	}
@@ -131,6 +138,9 @@ func (rev Revision) validateBrief() error {
 	if err := validatePalette(rev.Brief.Palette); err != nil {
 		return err
 	}
+	if err := ValidateColorSpace(rev.Brief.ColorSpace); err != nil {
+		return fmt.Errorf("brief color_space: %w", err)
+	}
 	return nil
 }
 
@@ -149,6 +159,29 @@ func validatePaint(op Operation) error {
 	}
 	if err := op.Texture.Validate(); err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.Mask.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.ColorAdjust.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := validateLayerEffects(op.Effects); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.Text.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.Image.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.Symbol.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	for _, subOp := range op.SymbolOps {
+		if err := validatePaint(subOp); err != nil {
+			return fmt.Errorf("operation %q symbol op %q: %w", op.ID, subOp.ID, err)
+		}
 	}
 	if err := ValidateStrokeStyle(op.StrokeCap, op.StrokeJoin, op.StrokeDash); err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)

@@ -43,6 +43,7 @@ type Brief struct {
 	PaintStudy    *PaintStudy       `json:"paint_study,omitempty"`
 	PixelCellSize int               `json:"pixel_cell_size,omitempty"`
 	Palette       map[string]string `json:"palette,omitempty"`
+	ColorSpace    string            `json:"color_space,omitempty"`
 }
 
 type Guide struct {
@@ -82,9 +83,15 @@ type Mark struct {
 	StrokeJoin   string          `json:"stroke_join,omitempty"`
 	StrokeDash   []float32       `json:"stroke_dash,omitempty"`
 	FillRule     string          `json:"fill_rule,omitempty"`
-	Pressure     *PressureStroke `json:"pressure_stroke,omitempty"`
-	Hatch        *Hatch          `json:"hatch,omitempty"`
-	Dry          *DryBrush       `json:"dry_brush,omitempty"`
+	Pressure     *PressureStroke  `json:"pressure_stroke,omitempty"`
+	Hatch        *Hatch           `json:"hatch,omitempty"`
+	Dry          *DryBrush        `json:"dry_brush,omitempty"`
+	Mask         *AlphaMask       `json:"mask,omitempty"`
+	ColorAdjust  *ColorAdjust     `json:"color_adjust,omitempty"`
+	Effects      []LayerEffect    `json:"effects,omitempty"`
+	Symbol       *SymbolStamp     `json:"symbol,omitempty"`
+	Text         *TextSpec        `json:"text,omitempty"`
+	Image        *RasterImageSpec `json:"image,omitempty"`
 }
 
 func (m Mark) DependsOnFringe() bool {
@@ -92,19 +99,23 @@ func (m Mark) DependsOnFringe() bool {
 }
 
 func (m Mark) UsesShape(id string) bool {
-	return id != "" && (m.Source == id || m.Clip == id || slices.Contains(m.Clips, id) || slices.Contains(m.OccludedBy, id))
+	maskUses := m.Mask != nil && m.Mask.Kind == MaskShape && m.Mask.Shape == id
+	return id != "" && (m.Source == id || m.Clip == id || slices.Contains(m.Clips, id) || slices.Contains(m.OccludedBy, id) || maskUses)
 }
 
 func (m Mark) ShapeInputs() []string {
-	inputs := make([]string, 0, 2+len(m.Clips)+len(m.OccludedBy))
+	inputs := make([]string, 0, 3+len(m.Clips)+len(m.OccludedBy))
 	inputs = append(inputs, m.Source, m.Clip)
 	inputs = append(inputs, m.Clips...)
 	inputs = append(inputs, m.OccludedBy...)
+	if m.Mask != nil && m.Mask.Kind == MaskShape && m.Mask.Shape != "" {
+		inputs = append(inputs, m.Mask.Shape)
+	}
 	return inputs
 }
 
 func (m Mark) HasUniformStroke() bool {
-	return m.Stroke > 0 && m.Pressure == nil && m.Hatch == nil && m.Dry == nil
+	return m.Stroke > 0 && m.Pressure == nil && m.Hatch == nil && m.Dry == nil && m.Symbol == nil && m.Image == nil
 }
 
 type Layer struct {
@@ -124,6 +135,11 @@ type Layer struct {
 	BlurRadius   float32         `json:"blur_radius_px,omitempty"`
 	ClipToBelow  bool            `json:"clip_to_below,omitempty"`
 	Texture      *TextureOverlay `json:"texture,omitempty"`
+	Group        string          `json:"group,omitempty"`
+	ColorSpace   string          `json:"color_space,omitempty"`
+	ColorAdjust  *ColorAdjust    `json:"color_adjust,omitempty"`
+	Effects      []LayerEffect   `json:"effects,omitempty"`
+	Mask         *AlphaMask      `json:"mask,omitempty"`
 	Marks        []Mark          `json:"marks"`
 }
 
@@ -144,7 +160,9 @@ func (l Layer) hasEraseMark() bool {
 }
 
 func (l Layer) needsOffscreen() bool {
-	return !isNormalBlend(l.BlendMode) || l.opacity() < 65535 || l.BlurRadius > 0 || l.ClipToBelow || (l.Texture != nil && l.Texture.Strength > 0) || l.hasEraseMark()
+	return !isNormalBlend(l.BlendMode) || l.opacity() < 65535 || l.BlurRadius > 0 || l.ClipToBelow ||
+		(l.Texture != nil && l.Texture.Strength > 0) || l.hasEraseMark() ||
+		!l.ColorAdjust.IsZero() || len(l.Effects) > 0 || l.Mask != nil
 }
 
 type Operation struct {
@@ -169,8 +187,15 @@ type Operation struct {
 	PressureSpans   []PressureSpan  `json:"pressure_spans,omitempty"`
 	HatchBinding    string          `json:"hatch_binding,omitempty"`
 	HatchSlots      []int           `json:"hatch_slots,omitempty"`
-	DryBinding      string          `json:"dry_binding,omitempty"`
-	DryGrains       []DryGrain      `json:"dry_grains,omitempty"`
+	DryBinding      string           `json:"dry_binding,omitempty"`
+	DryGrains       []DryGrain       `json:"dry_grains,omitempty"`
+	Mask            *AlphaMask       `json:"mask,omitempty"`
+	ColorAdjust     *ColorAdjust     `json:"color_adjust,omitempty"`
+	Effects         []LayerEffect    `json:"effects,omitempty"`
+	Symbol          *SymbolStamp     `json:"symbol,omitempty"`
+	SymbolOps       []Operation      `json:"symbol_ops,omitempty"`
+	Text            *TextSpec        `json:"text,omitempty"`
+	Image           *RasterImageSpec `json:"image,omitempty"`
 }
 
 func (op Operation) Equal(other Operation) bool {
@@ -186,7 +211,11 @@ func (op Operation) Equal(other Operation) bool {
 		op.PressureBinding == other.PressureBinding && slices.Equal(op.PressureSpans, other.PressureSpans) &&
 		op.HatchBinding == other.HatchBinding &&
 		slices.Equal(op.HatchSlots, other.HatchSlots) && op.DryBinding == other.DryBinding &&
-		slices.Equal(op.DryGrains, other.DryGrains)
+		slices.Equal(op.DryGrains, other.DryGrains) &&
+		op.Mask.Equal(other.Mask) && op.ColorAdjust.Equal(other.ColorAdjust) &&
+		LayerEffectsEqual(op.Effects, other.Effects) && op.Symbol.Equal(other.Symbol) &&
+		slices.EqualFunc(op.SymbolOps, other.SymbolOps, func(a, b Operation) bool { return a.Equal(b) }) &&
+		op.Text.Equal(other.Text) && op.Image.Equal(other.Image)
 }
 
 func (op Operation) opacity() uint16 {
@@ -214,18 +243,20 @@ type Edit struct {
 }
 
 type Revision struct {
-	ID          string           `json:"id"`
-	Parent      string           `json:"parent,omitempty"`
-	Width       int              `json:"width"`
-	Height      int              `json:"height"`
-	Profile     string           `json:"render_profile"`
-	Brief       Brief            `json:"brief"`
-	Shapes      map[string]Shape `json:"shapes"`
-	Layers      []Layer          `json:"layers"`
-	Rig         *InochiRig       `json:"inochi_rig,omitempty"`
-	MotionParts []MotionPart     `json:"motion_parts,omitempty"`
-	Frozen      []Operation      `json:"frozen"`
-	Edit        *Edit            `json:"edit,omitempty"`
+	ID          string            `json:"id"`
+	Parent      string            `json:"parent,omitempty"`
+	Width       int               `json:"width"`
+	Height      int               `json:"height"`
+	Profile     string            `json:"render_profile"`
+	Brief       Brief             `json:"brief"`
+	Shapes      map[string]Shape  `json:"shapes"`
+	Groups      []LayerGroup      `json:"groups,omitempty"`
+	Symbols     map[string]Symbol `json:"symbols,omitempty"`
+	Layers      []Layer           `json:"layers"`
+	Rig         *InochiRig        `json:"inochi_rig,omitempty"`
+	MotionParts []MotionPart      `json:"motion_parts,omitempty"`
+	Frozen      []Operation       `json:"frozen"`
+	Edit        *Edit             `json:"edit,omitempty"`
 }
 
 type Project struct {
@@ -254,6 +285,51 @@ func (rev *Revision) freezeAll() error {
 }
 
 func (rev *Revision) freezeFrom(previous map[string]Operation) error {
+	if len(rev.Groups) > 0 {
+		resolvedGroups, err := resolveLayerGroups(rev.Groups, rev.Shapes, rev.Brief.Palette)
+		if err != nil {
+			return err
+		}
+		rev.Groups = resolvedGroups
+	}
+	if len(rev.Symbols) > 0 {
+		if err := validateSymbols(rev.Symbols); err != nil {
+			return err
+		}
+	}
+	var layersCopy []Layer
+	for i, layer := range rev.Layers {
+		changed := false
+		if len(layer.Effects) > 0 {
+			resolved, err := ResolveLayerEffects(layer.Effects, rev.Brief.Palette)
+			if err != nil {
+				return fmt.Errorf("layer %q: %w", layer.ID, err)
+			}
+			if !LayerEffectsEqual(resolved, layer.Effects) {
+				layer.Effects = resolved
+				changed = true
+			}
+		}
+		if layer.Mask != nil {
+			resolvedMask, err := resolveAlphaMask(layer.Mask, rev.Shapes)
+			if err != nil {
+				return fmt.Errorf("layer %q: %w", layer.ID, err)
+			}
+			if !resolvedMask.Equal(layer.Mask) {
+				layer.Mask = resolvedMask
+				changed = true
+			}
+		}
+		if changed {
+			if layersCopy == nil {
+				layersCopy = slices.Clone(rev.Layers)
+			}
+			layersCopy[i] = layer
+		}
+	}
+	if layersCopy != nil {
+		rev.Layers = layersCopy
+	}
 	for _, layer := range rev.Layers {
 		for _, mark := range layer.Marks {
 			op, err := compileOperation(*rev, mark, previous[mark.ID])
@@ -404,6 +480,28 @@ func resolve(rev Revision, mark Mark) (Operation, error) {
 }
 
 func compileOperation(rev Revision, mark Mark, prior Operation) (Operation, error) {
+	if mark.Symbol != nil && mark.OverridePath == "" {
+		sym, ok := rev.Symbols[mark.Symbol.SymbolID]
+		if !ok {
+			return Operation{}, fmt.Errorf("symbol operation %q references unknown symbol %q", mark.ID, mark.Symbol.SymbolID)
+		}
+		priorByID := make(map[string]Operation, len(prior.SymbolOps))
+		for _, sop := range prior.SymbolOps {
+			priorByID[sop.ID] = sop
+		}
+		symbolOps := make([]Operation, 0, len(sym.Marks))
+		for _, sm := range sym.Marks {
+			if sm.Symbol != nil {
+				return Operation{}, fmt.Errorf("symbol %q mark %q: nested symbols are not supported", mark.Symbol.SymbolID, sm.ID)
+			}
+			compiled, err := compileOperation(rev, sm, priorByID[sm.ID])
+			if err != nil {
+				return Operation{}, fmt.Errorf("symbol %q mark %q: %w", mark.Symbol.SymbolID, sm.ID, err)
+			}
+			symbolOps = append(symbolOps, compiled)
+		}
+		return bindOperation(rev, mark, Operation{SymbolOps: symbolOps})
+	}
 	if (mark.Pressure == nil && mark.Hatch == nil && mark.Dry == nil) || mark.OverridePath != "" {
 		return bindOperation(rev, mark, Operation{})
 	}
@@ -448,26 +546,103 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 	if err != nil {
 		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
 	}
+	resolvedEffects, err := ResolveLayerEffects(mark.Effects, rev.Brief.Palette)
+	if err != nil {
+		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
+	}
+	resolvedMask, err := resolveAlphaMask(mark.Mask, rev.Shapes)
+	if err != nil {
+		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
+	}
+	if err := mark.ColorAdjust.Validate(); err != nil {
+		return Operation{}, fmt.Errorf("operation %q: %w", mark.ID, err)
+	}
 	op := Operation{
-		ID:         mark.ID,
-		Stage:      mark.Stage,
-		Path:       mark.Path,
-		Color:      resolvedColor,
-		Gradient:   resolvedGrad,
-		Opacity:    mark.Opacity,
-		BlendMode:  mark.BlendMode,
-		BlurRadius: mark.BlurRadius,
-		Texture:    mark.Texture.Clone(),
-		Stroke:     mark.Stroke,
-		StrokeCap:  mark.StrokeCap,
-		StrokeJoin: mark.StrokeJoin,
-		StrokeDash: slices.Clone(mark.StrokeDash),
-		FillRule:   mark.FillRule,
+		ID:          mark.ID,
+		Stage:       mark.Stage,
+		Path:        mark.Path,
+		Color:       resolvedColor,
+		Gradient:    resolvedGrad,
+		Opacity:     mark.Opacity,
+		BlendMode:   mark.BlendMode,
+		BlurRadius:  mark.BlurRadius,
+		Texture:     mark.Texture.Clone(),
+		Stroke:      mark.Stroke,
+		StrokeCap:   mark.StrokeCap,
+		StrokeJoin:  mark.StrokeJoin,
+		StrokeDash:  slices.Clone(mark.StrokeDash),
+		FillRule:    mark.FillRule,
+		Mask:        resolvedMask,
+		ColorAdjust: mark.ColorAdjust.Clone(),
+		Effects:     resolvedEffects,
 	}
 	if mark.Source != "" {
 		op.Path = rev.Shapes[mark.Source].Path
 		if op.Path == "" {
 			return Operation{}, fmt.Errorf("operation %q has no source shape %q", mark.ID, mark.Source)
+		}
+	}
+	if mark.Text != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Image != nil {
+			return Operation{}, fmt.Errorf("text operation %q cannot also declare another geometry source", mark.ID)
+		}
+		if err := mark.Text.Validate(); err != nil {
+			return Operation{}, fmt.Errorf("text operation %q: %w", mark.ID, err)
+		}
+		op.Text = mark.Text.Clone()
+		if mark.OverridePath == "" {
+			compiled, err := mark.Text.CompilePath()
+			if err != nil {
+				return Operation{}, fmt.Errorf("text operation %q: %w", mark.ID, err)
+			}
+			op.Path = compiled
+		}
+	}
+	if mark.Image != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Text != nil {
+			return Operation{}, fmt.Errorf("image operation %q cannot also declare another geometry source", mark.ID)
+		}
+		if err := mark.Image.Validate(); err != nil {
+			return Operation{}, fmt.Errorf("image operation %q: %w", mark.ID, err)
+		}
+		op.Image = mark.Image.Clone()
+		if mark.OverridePath == "" {
+			op.Path = dryEmptyPath
+		}
+	}
+	if mark.Symbol != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Text != nil || mark.Image != nil {
+			return Operation{}, fmt.Errorf("symbol operation %q cannot also declare another geometry source", mark.ID)
+		}
+		sym, ok := rev.Symbols[mark.Symbol.SymbolID]
+		if !ok {
+			return Operation{}, fmt.Errorf("symbol operation %q references unknown symbol %q", mark.ID, mark.Symbol.SymbolID)
+		}
+		resolvedSym, err := mark.Symbol.ResolvePalette(rev.Brief.Palette)
+		if err != nil {
+			return Operation{}, fmt.Errorf("symbol operation %q: %w", mark.ID, err)
+		}
+		if err := resolvedSym.Validate(); err != nil {
+			return Operation{}, fmt.Errorf("symbol operation %q: %w", mark.ID, err)
+		}
+		op.Symbol = resolvedSym
+		if mark.OverridePath == "" {
+			if len(frozen.SymbolOps) != len(sym.Marks) {
+				return Operation{}, fmt.Errorf("symbol operation %q has %d frozen ops, want %d", mark.ID, len(frozen.SymbolOps), len(sym.Marks))
+			}
+			boundOps := make([]Operation, len(sym.Marks))
+			for i, sm := range sym.Marks {
+				if sm.Symbol != nil {
+					return Operation{}, fmt.Errorf("symbol %q mark %q: nested symbols are not supported", mark.Symbol.SymbolID, sm.ID)
+				}
+				bop, err := bindOperation(rev, sm, frozen.SymbolOps[i])
+				if err != nil {
+					return Operation{}, fmt.Errorf("symbol operation %q mark %q: %w", mark.ID, sm.ID, err)
+				}
+				boundOps[i] = bop
+			}
+			op.Path = dryEmptyPath
+			op.SymbolOps = boundOps
 		}
 	}
 	if mark.Pressure != nil {
@@ -597,6 +772,13 @@ func (rev Revision) checkDrawingIndex() error {
 	if len(rev.Layers) == 0 {
 		return errors.New("plan requires drawing layers")
 	}
+	if err := validateLayerGroups(rev.Groups, rev.Shapes, rev.Brief.Palette); err != nil {
+		return err
+	}
+	if err := validateSymbols(rev.Symbols); err != nil {
+		return err
+	}
+	groupsByID := indexLayerGroups(rev.Groups)
 	ids := make(map[string]bool)
 	layerIDs := make(map[string]bool)
 	i := 0
@@ -604,7 +786,15 @@ func (rev Revision) checkDrawingIndex() error {
 		if layer.ID == "" || layerIDs[layer.ID] {
 			return fmt.Errorf("missing or duplicate layer ID %q", layer.ID)
 		}
+		if layer.Group != "" {
+			if _, ok := groupsByID[layer.Group]; !ok {
+				return fmt.Errorf("layer %q references unknown group %q", layer.ID, layer.Group)
+			}
+		}
 		if err := ValidateBlendMode(layer.BlendMode); err != nil {
+			return fmt.Errorf("layer %q: %w", layer.ID, err)
+		}
+		if err := ValidateColorSpace(layer.ColorSpace); err != nil {
 			return fmt.Errorf("layer %q: %w", layer.ID, err)
 		}
 		if err := ValidateBlurRadius(layer.BlurRadius); err != nil {
@@ -612,6 +802,19 @@ func (rev Revision) checkDrawingIndex() error {
 		}
 		if err := layer.Texture.Validate(); err != nil {
 			return fmt.Errorf("layer %q: %w", layer.ID, err)
+		}
+		if err := layer.ColorAdjust.Validate(); err != nil {
+			return fmt.Errorf("layer %q: %w", layer.ID, err)
+		}
+		if len(layer.Effects) > 0 {
+			if _, err := ResolveLayerEffects(layer.Effects, rev.Brief.Palette); err != nil {
+				return fmt.Errorf("layer %q: %w", layer.ID, err)
+			}
+		}
+		if layer.Mask != nil {
+			if _, err := resolveAlphaMask(layer.Mask, rev.Shapes); err != nil {
+				return fmt.Errorf("layer %q: %w", layer.ID, err)
+			}
 		}
 		layerIDs[layer.ID] = true
 		for _, mark := range layer.Marks {

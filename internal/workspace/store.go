@@ -268,7 +268,8 @@ func (s Store) restoreSnapshot(r revisionRecord) (pilot.Revision, error) {
 		return pilot.Revision{}, errors.New("unsupported source plan format")
 	}
 	rev := pilot.Revision{ID: revisionID(r.Number), Profile: r.Profile,
-		Width: plan.Canvas[0], Height: plan.Canvas[1], Brief: plan.Brief, Shapes: plan.Shapes, Layers: plan.Layers,
+		Width: plan.Canvas[0], Height: plan.Canvas[1], Brief: plan.Brief, Shapes: plan.Shapes,
+		Groups: plan.Groups, Symbols: plan.Symbols, Layers: plan.Layers,
 		Rig: plan.Rig, MotionParts: plan.MotionParts, Edit: r.Edit}
 	if r.Parent != nil {
 		rev.Parent = revisionID(r.Parent.Number)

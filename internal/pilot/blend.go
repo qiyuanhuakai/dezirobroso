@@ -252,6 +252,12 @@ func compositeOffscreenLayer(dst, src *image.RGBA64, opacity uint16, mode string
 // depends on itself and read-only inputs, so row bands run in parallel with
 // bit-identical results.
 func compositeOffscreenLayerIn(dst, src *image.RGBA64, srcBounds image.Rectangle, opacity uint16, mode string, clipBelow *image.RGBA64) {
+	compositeOffscreenLayerInSpace(dst, src, srcBounds, opacity, mode, "", clipBelow)
+}
+
+// compositeOffscreenLayerInSpace composites a premultiplied offscreen buffer onto dst
+// in the requested working color space ("", "srgb", "linear", "oklab").
+func compositeOffscreenLayerInSpace(dst, src *image.RGBA64, srcBounds image.Rectangle, opacity uint16, mode, colorSpace string, clipBelow *image.RGBA64) {
 	if opacity == 0 || src == nil {
 		return
 	}
@@ -262,6 +268,7 @@ func compositeOffscreenLayerIn(dst, src *image.RGBA64, srcBounds image.Rectangle
 	if bounds.Empty() {
 		return
 	}
+	useSpace := colorSpace != "" && colorSpace != ColorSpaceSRGB && mode != BlendErase
 	parallelRows(bounds.Min.Y, bounds.Max.Y, bounds.Dx()*4, func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
 			off := src.PixOffset(bounds.Min.X, y)
@@ -296,7 +303,68 @@ func compositeOffscreenLayerIn(dst, src *image.RGBA64, srcBounds image.Rectangle
 				sr := uint16(min(65535, ((uint32(p[0])<<8|uint32(p[1]))*65535+a32/2)/a32))
 				sg := uint16(min(65535, ((uint32(p[2])<<8|uint32(p[3]))*65535+a32/2)/a32))
 				sb := uint16(min(65535, ((uint32(p[4])<<8|uint32(p[5]))*65535+a32/2)/a32))
-				blendPixelMode(dst, bounds.Min.X+i, y, sr, sg, sb, sa, mode)
+				if useSpace {
+					BlendPixelInSpace(dst, bounds.Min.X+i, y, sr, sg, sb, sa, mode, colorSpace)
+				} else {
+					blendPixelMode(dst, bounds.Min.X+i, y, sr, sg, sb, sa, mode)
+				}
+			}
+		}
+	})
+}
+
+// compositeOffscreenLayerMaskedInSpace composites a premultiplied offscreen buffer onto dst
+// with an optional Alpha16 clip mask, opacity, blend mode, and working color space.
+func compositeOffscreenLayerMaskedInSpace(dst, src *image.RGBA64, srcBounds image.Rectangle, opacity uint16, mode, colorSpace string, clip *image.Alpha16) {
+	if opacity == 0 || src == nil {
+		return
+	}
+	bounds := dst.Bounds().Intersect(src.Bounds()).Intersect(srcBounds)
+	if clip != nil {
+		bounds = bounds.Intersect(clip.Rect)
+	}
+	if bounds.Empty() {
+		return
+	}
+	useSpace := colorSpace != "" && colorSpace != ColorSpaceSRGB && mode != BlendErase
+	parallelRows(bounds.Min.Y, bounds.Max.Y, bounds.Dx()*4, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			off := src.PixOffset(bounds.Min.X, y)
+			row := src.Pix[off : off+8*bounds.Dx()]
+			var clipRow []byte
+			if clip != nil {
+				coff := clip.PixOffset(bounds.Min.X, y)
+				clipRow = clip.Pix[coff : coff+2*bounds.Dx()]
+			}
+			for i := range bounds.Dx() {
+				p := row[8*i : 8*i+8 : 8*i+8]
+				spA := uint16(p[6])<<8 | uint16(p[7])
+				if spA == 0 {
+					continue
+				}
+				sa := spA
+				if opacity != 65535 {
+					sa = mul16(sa, opacity)
+				}
+				if clipRow != nil {
+					ca := uint16(clipRow[2*i])<<8 | uint16(clipRow[2*i+1])
+					if ca == 0 {
+						continue
+					}
+					sa = mul16(sa, ca)
+				}
+				if sa == 0 {
+					continue
+				}
+				a32 := uint32(spA)
+				sr := uint16(min(65535, ((uint32(p[0])<<8|uint32(p[1]))*65535+a32/2)/a32))
+				sg := uint16(min(65535, ((uint32(p[2])<<8|uint32(p[3]))*65535+a32/2)/a32))
+				sb := uint16(min(65535, ((uint32(p[4])<<8|uint32(p[5]))*65535+a32/2)/a32))
+				if useSpace {
+					BlendPixelInSpace(dst, bounds.Min.X+i, y, sr, sg, sb, sa, mode, colorSpace)
+				} else {
+					blendPixelMode(dst, bounds.Min.X+i, y, sr, sg, sb, sa, mode)
+				}
 			}
 		}
 	})

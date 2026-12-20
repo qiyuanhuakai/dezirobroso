@@ -57,10 +57,12 @@ type PlaybackEngine struct {
 	guideAlpha   float64
 	finalRev     pilot.Revision
 	guideRev     pilot.Revision
-	revMarks     map[string]map[string]indexedMark
-	revOrder     map[string][]indexedMark
-	revLayerMeta map[string]map[string]pilot.Layer
-	layerMeta    map[string]pilot.Layer
+	revMarks      map[string]map[string]indexedMark
+	revOrder      map[string][]indexedMark
+	revLayerMeta  map[string]map[string]pilot.Layer
+	revGroups     map[string][]pilot.LayerGroup
+	revColorSpace map[string]string
+	layerMeta     map[string]pilot.Layer
 	variantSlots []variantSlotWindow
 	session      *pilot.ProgressiveSession
 
@@ -133,6 +135,8 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 	revMarks := make(map[string]map[string]indexedMark, len(proj.Revisions))
 	revOrder := make(map[string][]indexedMark, len(proj.Revisions))
 	revLayerMeta := make(map[string]map[string]pilot.Layer, len(proj.Revisions))
+	revGroups := make(map[string][]pilot.LayerGroup, len(proj.Revisions))
+	revColorSpace := make(map[string]string, len(proj.Revisions))
 	for _, rev := range proj.Revisions {
 		mMap := make(map[string]indexedMark, len(rev.Frozen))
 		order := make([]indexedMark, 0, len(rev.Frozen))
@@ -140,7 +144,7 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 		frozenIdx := 0
 		for lIdx, layer := range rev.Layers {
 			lMeta[layer.ID] = layer
-			allowed := layerAllowedWithVariants(layer, filter, tl.IncludeVariants)
+			allowed := layerAllowedWithVariants(layer, filter, tl.IncludeVariants) && !rev.IsGroupHidden(layer.Group)
 			for mIdx, mark := range layer.Marks {
 				if frozenIdx >= len(rev.Frozen) {
 					break
@@ -164,27 +168,31 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 		revMarks[rev.ID] = mMap
 		revOrder[rev.ID] = order
 		revLayerMeta[rev.ID] = lMeta
+		revGroups[rev.ID] = rev.Groups
+		revColorSpace[rev.ID] = rev.Brief.ColorSpace
 	}
 
 	variantSlots := buildVariantSlotWindows(tl, layerMeta)
 
 	return &PlaybackEngine{
-		proj:         proj,
-		tl:           tl,
-		opts:         opts,
-		scale:        scale,
-		layerFilter:  filter,
-		showGuides:   showGuides,
-		guideColor:   guideColor,
-		guideAlpha:   guideAlpha,
-		finalRev:     finalRev,
-		guideRev:     guideRev,
-		revMarks:     revMarks,
-		revOrder:     revOrder,
-		revLayerMeta: revLayerMeta,
-		layerMeta:    layerMeta,
-		variantSlots: variantSlots,
-		session:      session,
+		proj:          proj,
+		tl:            tl,
+		opts:          opts,
+		scale:         scale,
+		layerFilter:   filter,
+		showGuides:    showGuides,
+		guideColor:    guideColor,
+		guideAlpha:    guideAlpha,
+		finalRev:      finalRev,
+		guideRev:      guideRev,
+		revMarks:      revMarks,
+		revOrder:      revOrder,
+		revLayerMeta:  revLayerMeta,
+		revGroups:     revGroups,
+		revColorSpace: revColorSpace,
+		layerMeta:     layerMeta,
+		variantSlots:  variantSlots,
+		session:       session,
 	}, nil
 }
 
@@ -558,13 +566,17 @@ func (e *PlaybackEngine) Evaluate(timeMS int64) (pilot.ProgressiveFrame, FrameIn
 	if activeLayers == nil {
 		activeLayers = e.layerMeta
 	}
+	activeGroups := e.revGroups[activeRevID]
+	activeColorSpace := e.revColorSpace[activeRevID]
 	frame := pilot.ProgressiveFrame{
-		Width:   e.finalRev.Width,
-		Height:  e.finalRev.Height,
-		Scale:   e.scale,
-		Entries: entries,
-		Guides:  guides,
-		Layers:  activeLayers,
+		Width:      e.finalRev.Width,
+		Height:     e.finalRev.Height,
+		Scale:      e.scale,
+		Entries:    entries,
+		Guides:     guides,
+		Layers:     activeLayers,
+		Groups:     activeGroups,
+		ColorSpace: activeColorSpace,
 	}
 	return frame, info, nil
 }
@@ -720,7 +732,13 @@ func isColorOrOpacityOnlyChange(a, b pilot.Operation) bool {
 		a.HatchBinding == b.HatchBinding &&
 		slices.Equal(a.HatchSlots, b.HatchSlots) &&
 		a.DryBinding == b.DryBinding &&
-		slices.Equal(a.DryGrains, b.DryGrains)
+		slices.Equal(a.DryGrains, b.DryGrains) &&
+		a.Mask.Equal(b.Mask) &&
+		a.ColorAdjust.Equal(b.ColorAdjust) &&
+		pilot.LayerEffectsEqual(a.Effects, b.Effects) &&
+		a.Symbol.Equal(b.Symbol) &&
+		a.Text.Equal(b.Text) &&
+		a.Image.Equal(b.Image)
 }
 
 func interpolateOpColorOpacity(a, b pilot.Operation, t float64) pilot.Operation {

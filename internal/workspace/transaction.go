@@ -64,7 +64,16 @@ type EditOperation struct {
 	ExpectedEpoch *uint32               `json:"expected_epoch,omitempty"`
 	NewEpoch      *uint32               `json:"new_epoch,omitempty"`
 	Rig           *pilot.InochiRig      `json:"inochi_rig,omitempty"`
-	MotionParts   *[]pilot.MotionPart   `json:"motion_parts,omitempty"`
+	MotionParts    *[]pilot.MotionPart   `json:"motion_parts,omitempty"`
+	Transform      *LayerTransform       `json:"transform,omitempty"`
+	Boolean        *BooleanOpSpec        `json:"boolean,omitempty"`
+	Group          *pilot.LayerGroup     `json:"group,omitempty"`
+	GroupStyle     *GroupStyleEdit       `json:"group_style,omitempty"`
+	GroupID        *string               `json:"group_id,omitempty"`
+	Target         string                `json:"target,omitempty"`
+	ColorAdjust    OptionalColorAdjust   `json:"color_adjust,omitzero"`
+	Effects        OptionalEffects       `json:"effects,omitzero"`
+	Symbol         *pilot.Symbol         `json:"symbol,omitempty"`
 }
 
 type PathEdit struct {
@@ -190,11 +199,16 @@ func (o OptionalTexture) MarshalJSON() ([]byte, error) {
 }
 
 type LayerStyleEdit struct {
-	BlendMode   *string         `json:"blend_mode,omitempty"`
-	Opacity     *uint16         `json:"opacity_q16,omitempty"`
-	BlurRadius  *float32        `json:"blur_radius_px,omitempty"`
-	ClipToBelow *bool           `json:"clip_to_below,omitempty"`
-	Texture     OptionalTexture `json:"texture,omitzero"`
+	BlendMode   *string             `json:"blend_mode,omitempty"`
+	Opacity     *uint16             `json:"opacity_q16,omitempty"`
+	BlurRadius  *float32            `json:"blur_radius_px,omitempty"`
+	ClipToBelow *bool               `json:"clip_to_below,omitempty"`
+	Texture     OptionalTexture     `json:"texture,omitzero"`
+	Group       *string             `json:"group,omitempty"`
+	ColorSpace  *string             `json:"color_space,omitempty"`
+	ColorAdjust OptionalColorAdjust `json:"color_adjust,omitzero"`
+	Effects     OptionalEffects     `json:"effects,omitzero"`
+	Mask        OptionalMask        `json:"mask,omitzero"`
 }
 
 type LayerAddition struct {
@@ -210,6 +224,11 @@ type LayerAddition struct {
 	BlurRadius   float32               `json:"blur_radius_px,omitempty"`
 	ClipToBelow  bool                  `json:"clip_to_below,omitempty"`
 	Texture      *pilot.TextureOverlay `json:"texture,omitempty"`
+	Group        string                `json:"group,omitempty"`
+	ColorSpace   string                `json:"color_space,omitempty"`
+	ColorAdjust  *pilot.ColorAdjust    `json:"color_adjust,omitempty"`
+	Effects      []pilot.LayerEffect   `json:"effects,omitempty"`
+	Mask         *pilot.AlphaMask      `json:"mask,omitempty"`
 	Marks        []pilot.Mark          `json:"marks"`
 }
 
@@ -547,6 +566,12 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 				return err
 			}
 			continue
+		case "transform_layer", "boolean_path", "add_group", "remove_group", "set_group_style",
+			"set_layer_group", "set_color_adjust", "set_effects", "add_symbol", "remove_symbol":
+			if err := validateV0415RequestFields(raw, tag.Op); err != nil {
+				return err
+			}
+			continue
 		case "set_material_rgb":
 		default:
 			return fmt.Errorf("E_UNSUPPORTED_OPERATION: %s", tag.Op)
@@ -720,6 +745,19 @@ func geometryOperationFields(raw []byte, op string) error {
 		}
 		keys = append(keys, "texture")
 	}
+	for _, opt := range []string{"group", "color_space"} {
+		if v, present := layer[opt]; present {
+			if string(v) == "null" {
+				return fmt.Errorf("%s must be a string", opt)
+			}
+			keys = append(keys, opt)
+		}
+	}
+	for _, opt := range []string{"color_adjust", "effects", "mask"} {
+		if _, present := layer[opt]; present {
+			keys = append(keys, opt)
+		}
+	}
 	if err := requireObjectFields(layer, keys...); err != nil {
 		return err
 	}
@@ -739,7 +777,7 @@ func gradientFields(data []byte) error {
 	}
 	for key, val := range fields {
 		switch key {
-		case "kind", "start", "end", "radius", "stops":
+		case "kind", "start", "end", "radius", "stops", "angle_degrees", "points", "color_space":
 			if string(val) == "null" {
 				return fmt.Errorf("gradient %s cannot be null", key)
 			}
@@ -747,7 +785,18 @@ func gradientFields(data []byte) error {
 			return fmt.Errorf("unexpected gradient field %q", key)
 		}
 	}
-	if fields["kind"] == nil || fields["start"] == nil || fields["stops"] == nil {
+	var kind string
+	_ = json.Unmarshal(fields["kind"], &kind)
+	if kind == "" {
+		return errors.New("gradient requires kind")
+	}
+	if kind == pilot.GradientMesh {
+		if fields["points"] == nil {
+			return errors.New("mesh gradient requires points")
+		}
+		return nil
+	}
+	if fields["start"] == nil || fields["stops"] == nil {
 		return errors.New("gradient requires kind, start, and stops")
 	}
 	var stops []map[string]json.RawMessage
@@ -830,6 +879,11 @@ func layerStyleFields(data []byte) error {
 					return err
 				}
 			}
+		case "group", "color_space":
+			if string(val) == "null" {
+				return fmt.Errorf("layer_style %s must be a string", key)
+			}
+		case "color_adjust", "effects", "mask":
 		default:
 			return fmt.Errorf("unexpected layer_style field %q", key)
 		}
@@ -903,6 +957,10 @@ func markFields(data []byte) error {
 				if err := dryBrushFields(mark[key]); err != nil {
 					return err
 				}
+			case "mask", "color_adjust", "effects", "symbol", "text", "image":
+				if string(mark[key]) == "null" {
+					return fmt.Errorf("%s cannot be null", key)
+				}
 			default:
 				return fmt.Errorf("unexpected paint field %q", key)
 			}
@@ -917,8 +975,21 @@ func dryBrushFields(data []byte) error {
 		return err
 	}
 	keys := []string{"generator", "random_algorithm", "coordinate_space", "seed",
-		"random_epoch", "centers", "grains_per_stamp", "grain_diameter_px", "opacity_q16"}
-	for _, key := range []string{"fiber_axis", "fiber_aspect_ratio", "fiber_angle_degrees"} {
+		"random_epoch", "grains_per_stamp", "grain_diameter_px", "opacity_q16"}
+	var gen string
+	_ = json.Unmarshal(fields["generator"], &gen)
+	if gen == pilot.DryPathGenerator {
+		if raw, present := fields["centers"]; present {
+			if string(raw) == "null" {
+				return errors.New("centers cannot be null")
+			}
+			keys = append(keys, "centers")
+		}
+	} else {
+		keys = append(keys, "centers")
+	}
+	for _, key := range []string{"fiber_axis", "fiber_aspect_ratio", "fiber_angle_degrees",
+		"path", "spacing_px", "spread_px", "tangent_align", "pressure_width", "hue_jitter_deg", "value_jitter"} {
 		if raw, present := fields[key]; present {
 			if string(raw) == "null" {
 				return fmt.Errorf("%s cannot be null", key)
@@ -934,17 +1005,19 @@ func dryBrushFields(data []byte) error {
 			return fmt.Errorf("%s must be numeric", key)
 		}
 	}
-	var centers []json.RawMessage
-	if err := json.Unmarshal(fields["centers"], &centers); err != nil {
-		return err
-	}
-	for _, raw := range centers {
-		center, err := objectFields(raw, "id", "x", "y", "spread_px")
-		if err != nil {
+	if rawCenters, ok := fields["centers"]; ok {
+		var centers []json.RawMessage
+		if err := json.Unmarshal(rawCenters, &centers); err != nil {
 			return err
 		}
-		if string(center["x"]) == "null" || string(center["y"]) == "null" {
-			return errors.New("dry brush center requires numeric x and y")
+		for _, raw := range centers {
+			center, err := objectFields(raw, "id", "x", "y", "spread_px")
+			if err != nil {
+				return err
+			}
+			if string(center["x"]) == "null" || string(center["y"]) == "null" {
+				return errors.New("dry brush center requires numeric x and y")
+			}
 		}
 	}
 	return nil
@@ -956,6 +1029,14 @@ func hatchFields(data []byte) error {
 		return err
 	}
 	common := []string{"generator", "coordinate_space", "subdivisions", "line_width_px"}
+	for _, opt := range []string{"taper_start", "taper_end", "cross_angle_degrees", "cross_spacing_px"} {
+		if raw, present := fields[opt]; present {
+			if string(raw) == "null" {
+				return fmt.Errorf("%s cannot be null", opt)
+			}
+			common = append(common, opt)
+		}
+	}
 	guide := []string{"guide", "base_spacing_px", "angle_degrees", "line_length_px"}
 	if raw, ok := fields["band"]; ok {
 		keys := append(common, "band")
@@ -1523,7 +1604,9 @@ func (op EditOperation) validate() error {
 			return errors.New("E_SCHEMA: set_layer_style requires layer_style")
 		}
 		st := op.LayerStyle
-		if st.BlendMode == nil && st.Opacity == nil && st.BlurRadius == nil && st.ClipToBelow == nil && !st.Texture.Set {
+		if st.BlendMode == nil && st.Opacity == nil && st.BlurRadius == nil && st.ClipToBelow == nil &&
+			!st.Texture.Set && st.Group == nil && st.ColorSpace == nil &&
+			!st.ColorAdjust.Set && !st.Effects.Set && !st.Mask.Set {
 			return errors.New("E_SCHEMA: set_layer_style requires at least one style field")
 		}
 		if st.BlendMode != nil {
@@ -1538,6 +1621,29 @@ func (op EditOperation) validate() error {
 		}
 		if st.Texture.Set && st.Texture.Value != nil {
 			if err := st.Texture.Value.Validate(); err != nil {
+				return fmt.Errorf("E_SCHEMA: %w", err)
+			}
+		}
+		if st.Group != nil && *st.Group != "" && !validID(*st.Group, 128) {
+			return errors.New("E_SCHEMA: invalid layer_style group")
+		}
+		if st.ColorSpace != nil {
+			if err := pilot.ValidateColorSpace(*st.ColorSpace); err != nil {
+				return fmt.Errorf("E_SCHEMA: %w", err)
+			}
+		}
+		if st.ColorAdjust.Set && st.ColorAdjust.Value != nil {
+			if err := st.ColorAdjust.Value.Validate(); err != nil {
+				return fmt.Errorf("E_SCHEMA: %w", err)
+			}
+		}
+		if st.Effects.Set {
+			if err := validateEditLayerEffects(st.Effects.Value); err != nil {
+				return fmt.Errorf("E_SCHEMA: %w", err)
+			}
+		}
+		if st.Mask.Set && st.Mask.Value != nil {
+			if err := validateEditAlphaMask(st.Mask.Value); err != nil {
 				return fmt.Errorf("E_SCHEMA: %w", err)
 			}
 		}
@@ -1572,6 +1678,21 @@ func (op EditOperation) validate() error {
 			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
 		}
 		if err := op.Layer.Texture.Validate(); err != nil {
+			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
+		}
+		if op.Layer.Group != "" && !validID(op.Layer.Group, 128) {
+			return errors.New("E_SCHEMA: invalid add_layer group")
+		}
+		if err := pilot.ValidateColorSpace(op.Layer.ColorSpace); err != nil {
+			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
+		}
+		if err := op.Layer.ColorAdjust.Validate(); err != nil {
+			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
+		}
+		if err := validateEditLayerEffects(op.Layer.Effects); err != nil {
+			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
+		}
+		if err := validateEditAlphaMask(op.Layer.Mask); err != nil {
 			return fmt.Errorf("E_SCHEMA: add_layer: %w", err)
 		}
 		return validateAddedMarks(op.Layer.Marks)
@@ -1621,6 +1742,9 @@ func (op EditOperation) validate() error {
 				return errors.New("E_SCHEMA: motion part needs a mark_ids array")
 			}
 		}
+	case "transform_layer", "boolean_path", "add_group", "remove_group", "set_group_style",
+		"set_layer_group", "set_color_adjust", "set_effects", "add_symbol", "remove_symbol":
+		return validateV0415Op(op)
 	default:
 		return fmt.Errorf("E_UNSUPPORTED_OPERATION: %q", op.Op)
 	}
@@ -1663,8 +1787,47 @@ func validateAddedMarks(marks []pilot.Mark) error {
 				return protocolError(err)
 			}
 		}
+		if mark.Symbol != nil {
+			sources++
+			if mark.Stroke != 0 {
+				return fmt.Errorf("E_SCHEMA: symbol %q cannot use a constant stroke", mark.ID)
+			}
+			cp := mark.Symbol.Clone()
+			for i := range cp.Instances {
+				if strings.HasPrefix(cp.Instances[i].Tint, "$") && len(cp.Instances[i].Tint) > 1 {
+					cp.Instances[i].Tint = "#000000"
+				}
+			}
+			if err := cp.Validate(); err != nil {
+				return protocolError(err)
+			}
+		}
+		if mark.Text != nil {
+			sources++
+			if err := mark.Text.Validate(); err != nil {
+				return fmt.Errorf("E_SCHEMA: paint %q text: %w", mark.ID, err)
+			}
+		}
+		if mark.Image != nil {
+			sources++
+			if mark.Stroke != 0 {
+				return fmt.Errorf("E_SCHEMA: image %q cannot use a constant stroke", mark.ID)
+			}
+			if err := mark.Image.Validate(); err != nil {
+				return fmt.Errorf("E_SCHEMA: paint %q image: %w", mark.ID, err)
+			}
+		}
 		if !validID(mark.ID, 128) || sources != 1 {
 			return fmt.Errorf("E_SCHEMA: paint %q needs exactly one geometry source", mark.ID)
+		}
+		if err := validateEditAlphaMask(mark.Mask); err != nil {
+			return fmt.Errorf("E_SCHEMA: paint %q mask: %w", mark.ID, err)
+		}
+		if err := mark.ColorAdjust.Validate(); err != nil {
+			return fmt.Errorf("E_SCHEMA: paint %q color_adjust: %w", mark.ID, err)
+		}
+		if err := validateEditLayerEffects(mark.Effects); err != nil {
+			return fmt.Errorf("E_SCHEMA: paint %q: %w", mark.ID, err)
 		}
 		if mark.OverridePath != "" {
 			validate := pilot.ValidatePath
@@ -1708,6 +1871,11 @@ func validateEditGradient(g *pilot.Gradient) error {
 	for i := range cp.Stops {
 		if strings.HasPrefix(cp.Stops[i].Color, "$") && len(cp.Stops[i].Color) > 1 {
 			cp.Stops[i].Color = "#000000"
+		}
+	}
+	for i := range cp.Points {
+		if strings.HasPrefix(cp.Points[i].Color, "$") && len(cp.Points[i].Color) > 1 {
+			cp.Points[i].Color = "#000000"
 		}
 	}
 	return cp.Validate()
@@ -1777,6 +1945,12 @@ func (s Store) Plan(ctx context.Context, request Request) (Proposal, error) {
 	baseForRebuild := before
 	if effects.paletteChanged {
 		baseForRebuild.Brief.Palette = effects.palette
+	}
+	if effects.groupsChanged {
+		baseForRebuild.Groups = effects.groups
+	}
+	if effects.symbolsChanged {
+		baseForRebuild.Symbols = effects.symbols
 	}
 	after, err := baseForRebuild.RebuildDrawing(shapes, effects.layers)
 	if err != nil {

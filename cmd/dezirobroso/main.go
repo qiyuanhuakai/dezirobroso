@@ -217,7 +217,7 @@ func run(args []string) error {
 		argc = 1
 		command.StringVar(&options.revision, "rev", "", "revision (default current)")
 		if args[0] == "inspect" {
-			command.StringVar(&options.scope, "scope", "", "inspect workflow, motion mapping, motion bounds or coverage")
+			command.StringVar(&options.scope, "scope", "", "inspect workflow, geometry, motion mapping, motion bounds or coverage")
 			command.StringVar(&options.from, "from", "", "baseline revision for workflow impact")
 			command.IntVar(&options.scale, "scale", 1, "raster scale for -scope motion-bounds (1..4)")
 		}
@@ -235,7 +235,7 @@ func run(args []string) error {
 	}
 	in, out := command.Arg(0), command.Arg(1)
 	options.out = out
-	if options.scope != "" && options.scope != "workflow" && options.scope != "motion" && options.scope != "motion-bounds" && options.scope != "motion-coverage" {
+	if options.scope != "" && options.scope != "workflow" && options.scope != "geometry" && options.scope != "motion" && options.scope != "motion-bounds" && options.scope != "motion-coverage" {
 		return fmt.Errorf("unsupported inspection scope %q", options.scope)
 	}
 	if command.Name() == "diff" && options.from == "" {
@@ -313,6 +313,9 @@ func runReadCommand(name string, rev pilot.Revision, options readOptions, head *
 	case "inspect":
 		if options.scope == "workflow" {
 			return printWorkflow(rev, head, snapshot, nil, nil)
+		}
+		if options.scope == "geometry" {
+			return printJSON(pilot.InspectGeometry(rev))
 		}
 		if options.scope == "motion" {
 			return printMotionMapping(rev, head, snapshot)

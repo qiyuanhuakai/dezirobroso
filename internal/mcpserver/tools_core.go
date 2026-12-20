@@ -252,6 +252,10 @@ func (s *Server) handleInspect(args map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	includeGeo, _, err := optBool(args, "include_geometry", false)
+	if err != nil {
+		return nil, err
+	}
 	includeCov, _, err := optBool(args, "include_motion_coverage", false)
 	if err != nil {
 		return nil, err
@@ -283,6 +287,13 @@ func (s *Server) handleInspect(args map[string]any) (map[string]any, error) {
 			"render_profile", "export_ready", "stages", "paint_study", "paint_study_stage"),
 		fieldsMap(motion, "motion_parts", "inochi_rig"),
 	)
+	if includeGeo {
+		geo, err := s.Workspace.Run("inspect", "-scope", "geometry", "-rev", revID, path)
+		if err != nil {
+			return nil, err
+		}
+		result["geometry"] = geo
+	}
 	if includeCov || hasOmit {
 		pinned, err := s.Workspace.Run("inspect", "-scope", "motion-coverage", "-rev", revID, path)
 		if err != nil {

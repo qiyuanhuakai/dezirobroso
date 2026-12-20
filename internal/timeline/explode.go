@@ -213,7 +213,7 @@ func (e *PlaybackEngine) ensureExplodeCache(ctx context.Context) error {
 
 	var allowedLayers []pilot.Layer
 	for _, layer := range e.finalRev.Layers {
-		if layerAllowedWithVariants(layer, e.layerFilter, e.tl.IncludeVariants) {
+		if layerAllowedWithVariants(layer, e.layerFilter, e.tl.IncludeVariants) && !e.finalRev.IsGroupHidden(layer.Group) {
 			allowedLayers = append(allowedLayers, layer)
 		}
 	}

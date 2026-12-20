@@ -110,8 +110,39 @@ func WritePSDAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 		doc.baseSize += len(doc.mergedRLE) - 4*merged.Rect.Dx()*merged.Rect.Dy()
 	}
 	groups := rev.paintExportGroups()
+	layerGroupsByID := indexLayerGroups(rev.Groups)
+	useLayerGroups := len(rev.Groups) > 0
 	var active PaintStudyObject
 	var firstLayer int
+	type psdOpenGroup struct {
+		group      LayerGroup
+		key        string
+		firstLayer int
+	}
+	var openGroups []psdOpenGroup
+	groupOcc := make(map[string]int)
+	closePSDGroupsTo := func(targetLen int) error {
+		for len(openGroups) > targetLen {
+			og := openGroups[len(openGroups)-1]
+			openGroups = openGroups[:len(openGroups)-1]
+			g := og.group
+			gName := g.Name
+			if gName == "" {
+				gName = g.ID
+			}
+			fileID := psdFileID("drawing-group", og.key)
+			op8 := uint8((uint32(g.opacity())*255 + 32767) / 65535)
+			if err := doc.addSectionStyled(og.key, gName, fileID, psdFolder, g.Hidden, g.BlendMode, op8); err != nil {
+				return err
+			}
+			info := PSDDrawingGroupInfo{ObjectID: g.ID, Name: gName, FileID: fileID}
+			for _, l := range doc.report.Layers[og.firstLayer:] {
+				info.LayerIDs = append(info.LayerIDs, l.LayerID)
+			}
+			doc.report.Groups = append(doc.report.Groups, info)
+		}
+		return nil
+	}
 	// PSD records are stored from bottom to top, as drawn by the project.
 	var exportLayers []Layer
 	for _, layer := range rev.Layers {
@@ -189,7 +220,30 @@ func WritePSDAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 		if err := ctx.Err(); err != nil {
 			return PSDReport{}, err
 		}
-		if group := groups[layer.ID]; group != active {
+		if useLayerGroups {
+			chain := groupChain(layer.Group, layerGroupsByID)
+			lcp := 0
+			for lcp < len(openGroups) && lcp < len(chain) && openGroups[lcp].group.ID == chain[lcp] {
+				lcp++
+			}
+			if err := closePSDGroupsTo(lcp); err != nil {
+				return PSDReport{}, err
+			}
+			for _, gid := range chain[lcp:] {
+				g := layerGroupsByID[gid]
+				occ := groupOcc[gid]
+				groupOcc[gid] = occ + 1
+				key := gid
+				if occ > 0 {
+					key = fmt.Sprintf("%s#%d", gid, occ)
+				}
+				divID := psdFileID("drawing-group-divider", key)
+				if err := doc.addSection(key+"-divider", "</Layer group>", divID, psdBoundary); err != nil {
+					return PSDReport{}, err
+				}
+				openGroups = append(openGroups, psdOpenGroup{group: g, key: key, firstLayer: len(doc.report.Layers)})
+			}
+		} else if group := groups[layer.ID]; group != active {
 			if active.ID != "" {
 				if err := doc.closeDrawingGroup(active, firstLayer); err != nil {
 					return PSDReport{}, err
@@ -208,7 +262,11 @@ func WritePSDAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 		}
 		doc.report.Layers = append(doc.report.Layers, prepared[k].info)
 	}
-	if active.ID != "" {
+	if useLayerGroups {
+		if err := closePSDGroupsTo(0); err != nil {
+			return PSDReport{}, err
+		}
+	} else if active.ID != "" {
 		if err := doc.closeDrawingGroup(active, firstLayer); err != nil {
 			return PSDReport{}, err
 		}
@@ -296,10 +354,14 @@ func (doc *psdDocument) addRecord(id string, fileID uint32, layer psdLayer, chan
 }
 
 func (doc *psdDocument) addSection(objectID, name string, fileID uint32, kind psdSectionKind) error {
+	return doc.addSectionStyled(objectID, name, fileID, kind, false, "", 255)
+}
+
+func (doc *psdDocument) addSectionStyled(objectID, name string, fileID uint32, kind psdSectionKind, hidden bool, blendMode string, opacity byte) error {
 	// Empty channels consist of their two-byte compression selector only.
 	const channelBytes = 2
 	empty := image.Rectangle{}
-	record := psdLayerRecord(empty, name, fileID, [4]int{channelBytes, channelBytes, channelBytes, channelBytes}, kind, false, "", 255, false)
+	record := psdLayerRecord(empty, name, fileID, [4]int{channelBytes, channelBytes, channelBytes, channelBytes}, kind, hidden, blendMode, opacity, false)
 	return doc.addRecord(objectID, fileID, psdLayer{pixels: image.NewNRGBA(empty), record: record}, 4*channelBytes)
 }
 
@@ -397,7 +459,7 @@ func psdLayerRecord(r image.Rectangle, name string, fileID uint32, channelSizes 
 		record = be.AppendUint32(record, uint32(channelSizes[index]))
 	}
 	blendKey := "norm"
-	if section == psdPaintLayer {
+	if section == psdPaintLayer || section == psdFolder {
 		blendKey = psdBlendKey(blendMode)
 	}
 	record = append(record, "8BIM"...)
@@ -407,7 +469,7 @@ func psdLayerRecord(r image.Rectangle, name string, fileID uint32, channelSizes 
 		flags |= 2
 	}
 	if section != psdPaintLayer {
-		flags = 0x18 // Flag validity and pixel data irrelevant for a section record.
+		flags |= 0x18 // Flag validity and pixel data irrelevant for a section record.
 	}
 	clipping := byte(0)
 	if section == psdPaintLayer && clipToBelow {
@@ -440,7 +502,8 @@ func psdLayerRecord(r image.Rectangle, name string, fileID uint32, channelSizes 
 		extra = append(extra, "8BIMlsct"...)
 		extra = be.AppendUint32(extra, 12)
 		extra = be.AppendUint32(extra, uint32(section))
-		extra = append(extra, "8BIMnorm"...) // Isolate the object like its OpenRaster group.
+		extra = append(extra, "8BIM"...)
+		extra = append(extra, blendKey...)
 	}
 	record = be.AppendUint32(record, uint32(len(extra)))
 	return append(record, extra...)

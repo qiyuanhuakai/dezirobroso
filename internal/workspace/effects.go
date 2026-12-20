@@ -14,6 +14,10 @@ import (
 
 type editEffects struct {
 	shapes          map[string]pilot.Shape
+	groups          []pilot.LayerGroup
+	groupsChanged   bool
+	symbols         map[string]pilot.Symbol
+	symbolsChanged  bool
 	layers          []pilot.Layer
 	palette         map[string]string
 	paletteChanged  bool
@@ -26,7 +30,14 @@ type editEffects struct {
 }
 
 func requestedEffects(ctx context.Context, before pilot.Revision, request Request) (editEffects, error) {
-	e := editEffects{shapes: maps.Clone(before.Shapes), layers: slices.Clone(before.Layers), rig: before.Rig, motionParts: before.MotionParts}
+	e := editEffects{
+		shapes:      maps.Clone(before.Shapes),
+		groups:      cloneGroups(before.Groups),
+		symbols:     cloneSymbols(before.Symbols),
+		layers:      slices.Clone(before.Layers),
+		rig:         before.Rig,
+		motionParts: before.MotionParts,
+	}
 	for i := range e.layers {
 		e.layers[i].Marks = slices.Clone(e.layers[i].Marks)
 	}
@@ -138,7 +149,28 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 		case "set_inochi_rig", "clear_inochi_rig":
 			e.rig = op.Rig
 		case "set_motion_parts":
+			err = nil
 			e.motionParts = copyMotionParts(*op.MotionParts)
+		case "transform_layer":
+			err = e.transformLayer(before, op)
+		case "boolean_path":
+			err = e.booleanPath(op)
+		case "add_group":
+			err = e.addGroup(op)
+		case "remove_group":
+			err = e.removeGroup(op.PartID)
+		case "set_group_style":
+			err = e.setGroupStyle(op)
+		case "set_layer_group":
+			err = e.setLayerGroup(op)
+		case "set_color_adjust":
+			err = e.setColorAdjust(op)
+		case "set_effects":
+			err = e.setEffects(op)
+		case "add_symbol":
+			err = e.addSymbol(op)
+		case "remove_symbol":
+			err = e.removeSymbol(op.PartID)
 		}
 		if err != nil {
 			return editEffects{}, err
@@ -148,6 +180,12 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 		baseForRebuild := before
 		if e.paletteChanged {
 			baseForRebuild.Brief.Palette = e.palette
+		}
+		if e.groupsChanged {
+			baseForRebuild.Groups = e.groups
+		}
+		if e.symbolsChanged {
+			baseForRebuild.Symbols = e.symbols
 		}
 		rev, err := baseForRebuild.RebuildDrawing(e.shapes, e.layers)
 		if err != nil {
@@ -225,17 +263,28 @@ func cloneMark(src pilot.Mark) pilot.Mark {
 			b.Stations = slices.Clone(src.Hatch.Band.Stations)
 			h.Band = &b
 		}
+		if src.Hatch.CrossAngle != nil {
+			a := *src.Hatch.CrossAngle
+			h.CrossAngle = &a
+		}
 		dst.Hatch = &h
 	}
 	if src.Dry != nil {
 		d := *src.Dry
 		d.Centers = slices.Clone(src.Dry.Centers)
+		d.PressureWidth = slices.Clone(src.Dry.PressureWidth)
 		if src.Dry.FiberAngle != nil {
 			a := *src.Dry.FiberAngle
 			d.FiberAngle = &a
 		}
 		dst.Dry = &d
 	}
+	dst.Mask = src.Mask.Clone()
+	dst.ColorAdjust = src.ColorAdjust.Clone()
+	dst.Effects = pilot.CloneLayerEffects(src.Effects)
+	dst.Symbol = src.Symbol.Clone()
+	dst.Text = src.Text.Clone()
+	dst.Image = src.Image.Clone()
 	return dst
 }
 
@@ -543,6 +592,37 @@ func (e editEffects) setLayerStyle(op EditOperation) error {
 			}
 			if st.Texture.Set {
 				layer.Texture = st.Texture.Value.Clone()
+			}
+			if st.Group != nil {
+				if *st.Group != "" {
+					found := false
+					for _, g := range e.groups {
+						if g.ID == *st.Group {
+							found = true
+							break
+						}
+					}
+					if !found {
+						return fmt.Errorf("E_ID: group %q does not exist", *st.Group)
+					}
+				}
+				layer.Group = *st.Group
+			}
+			if st.ColorSpace != nil {
+				layer.ColorSpace = *st.ColorSpace
+			}
+			if st.ColorAdjust.Set {
+				if st.ColorAdjust.Value == nil || st.ColorAdjust.Value.IsZero() {
+					layer.ColorAdjust = nil
+				} else {
+					layer.ColorAdjust = st.ColorAdjust.Value.Clone()
+				}
+			}
+			if st.Effects.Set {
+				layer.Effects = pilot.CloneLayerEffects(st.Effects.Value)
+			}
+			if st.Mask.Set {
+				layer.Mask = st.Mask.Value.Clone()
 			}
 			return nil
 		}
@@ -987,6 +1067,9 @@ func (e *editEffects) addLayer(op EditOperation) error {
 		Alternate: op.Layer.Alternate, VariantGroup: op.Layer.VariantGroup, VariantName: op.Layer.VariantName,
 		BlendMode: op.Layer.BlendMode, Opacity: layerOpacity, BlurRadius: op.Layer.BlurRadius,
 		ClipToBelow: op.Layer.ClipToBelow, Texture: op.Layer.Texture.Clone(),
+		Group: op.Layer.Group, ColorSpace: op.Layer.ColorSpace,
+		ColorAdjust: op.Layer.ColorAdjust.Clone(), Effects: pilot.CloneLayerEffects(op.Layer.Effects),
+		Mask: op.Layer.Mask.Clone(),
 		Marks: slices.Clone(op.Layer.Marks),
 	})
 	return nil
@@ -1072,7 +1155,10 @@ func layerStyleEqual(a, b pilot.Layer) bool {
 		opB = *b.Opacity
 	}
 	return a.BlendMode == b.BlendMode && opA == opB && a.BlurRadius == b.BlurRadius &&
-		a.ClipToBelow == b.ClipToBelow && a.Texture.Equal(b.Texture)
+		a.ClipToBelow == b.ClipToBelow && a.Texture.Equal(b.Texture) &&
+		a.Group == b.Group && a.ColorSpace == b.ColorSpace &&
+		a.ColorAdjust.Equal(b.ColorAdjust) && pilot.LayerEffectsEqual(a.Effects, b.Effects) &&
+		a.Mask.Equal(b.Mask)
 }
 
 func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, effects editEffects) (transition, error) {
@@ -1084,7 +1170,9 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 	if after.ID != revisionID(req.BaseRevision+1) || after.Parent != before.ID ||
 		after.Width != before.Width || after.Height != before.Height || after.Profile != before.Profile ||
 		!reflect.DeepEqual(after.Brief, wantBrief) || len(after.Shapes) != len(effects.shapes) ||
-		!reflect.DeepEqual(after.Rig, effects.rig) || !reflect.DeepEqual(after.Layers, effects.layers) || !reflect.DeepEqual(after.MotionParts, effects.motionParts) {
+		!groupsMatch(after.Groups, effects.groups, after.Shapes, after.Brief.Palette) ||
+		!symbolsEqual(after.Symbols, effects.symbols) ||
+		!reflect.DeepEqual(after.Rig, effects.rig) || !layersMatch(after.Layers, effects.layers, after.Shapes) || !reflect.DeepEqual(after.MotionParts, effects.motionParts) {
 		return t, errors.New("E_WRITE_SCOPE: candidate changes metadata or drawing structure outside the request")
 	}
 	if err := after.Validate(); err != nil {
@@ -1140,6 +1228,56 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 				t.writes = append(t.writes, "palette:"+tok)
 				if summary.Request == "" {
 					summary.Request = "edit palette"
+				}
+			}
+		}
+	}
+	if !groupsMatch(after.Groups, before.Groups, after.Shapes, after.Brief.Palette) {
+		oldG := make(map[string]pilot.LayerGroup, len(before.Groups))
+		newG := make(map[string]pilot.LayerGroup, len(after.Groups))
+		for _, g := range before.Groups {
+			oldG[g.ID] = g
+		}
+		for _, g := range after.Groups {
+			newG[g.ID] = g
+		}
+		allG := make(map[string]bool, len(oldG)+len(newG))
+		for id := range oldG {
+			allG[id] = true
+		}
+		for id := range newG {
+			allG[id] = true
+		}
+		for _, id := range slices.Sorted(maps.Keys(allG)) {
+			ga, okA := oldG[id]
+			gb, okB := newG[id]
+			if okA != okB || !ga.Equal(gb) {
+				if !slices.Contains(t.writes, id) {
+					t.writes = append(t.writes, id)
+				}
+				if summary.Request == "" {
+					summary.Request = "edit layer groups"
+				}
+			}
+		}
+	}
+	if !symbolsEqual(after.Symbols, before.Symbols) {
+		allS := make(map[string]bool, len(before.Symbols)+len(after.Symbols))
+		for id := range before.Symbols {
+			allS[id] = true
+		}
+		for id := range after.Symbols {
+			allS[id] = true
+		}
+		for _, id := range slices.Sorted(maps.Keys(allS)) {
+			sa, okA := before.Symbols[id]
+			sb, okB := after.Symbols[id]
+			if okA != okB || !symbolsEqual(map[string]pilot.Symbol{id: sa}, map[string]pilot.Symbol{id: sb}) {
+				if !slices.Contains(t.writes, id) {
+					t.writes = append(t.writes, id)
+				}
+				if summary.Request == "" {
+					summary.Request = "edit symbols"
 				}
 			}
 		}

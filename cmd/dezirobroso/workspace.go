@@ -347,6 +347,17 @@ func runWorkspace(args []string) error {
 			PrimitiveShapes               []string             `json:"primitive_shapes"`
 			PathArcCommand                bool                 `json:"path_arc_command"`
 			GradientKinds                 []string             `json:"gradient_kinds"`
+			ColorSpaces                   []string             `json:"color_spaces"`
+			MaskKinds                     []string             `json:"mask_kinds"`
+			BooleanOps                    []string             `json:"boolean_ops"`
+			LayerGroups                   bool                 `json:"layer_groups"`
+			ColorAdjust                   bool                 `json:"color_adjust"`
+			LayerEffects                  []string             `json:"layer_effects"`
+			HatchTaperCross               bool                 `json:"hatch_taper_cross"`
+			Symbols                       bool                 `json:"symbols"`
+			TextPrimitive                 bool                 `json:"text_primitive"`
+			RasterImagePrimitive          bool                 `json:"raster_image_primitive"`
+			GeometryInspect               bool                 `json:"geometry_inspect"`
 			TextureKinds                  []string             `json:"texture_kinds"`
 			MaxBlurRadius                 int                  `json:"max_blur_radius_px"`
 			FillRules                     []string             `json:"fill_rules"`
@@ -357,6 +368,7 @@ func runWorkspace(args []string) error {
 			HatchLineLimit                int                  `json:"hatch_line_limit"`
 			DryGenerator                  string               `json:"dry_generator"`
 			DryFiberGenerator             string               `json:"dry_fiber_generator"`
+			DryPathGenerator              string               `json:"dry_path_generator"`
 			DryRandom                     string               `json:"dry_random_algorithm"`
 			DryGrainLimit                 int                  `json:"dry_grain_limit"`
 			ObservationScopes             []string             `json:"observation_scopes"`
@@ -422,6 +434,10 @@ func runWorkspace(args []string) error {
 				"set_layer_lock", "set_layer_variant", "set_layer_style",
 				"set_gradient", "set_blend_mode", "set_blur", "set_texture", "set_palette_color",
 				"set_pressure_stroke", "set_hatch", "set_dry_brush", "reseed",
+				"transform_layer", "boolean_path",
+				"add_group", "remove_group", "set_group_style", "set_layer_group",
+				"set_color_adjust", "set_effects",
+				"add_symbol", "remove_symbol",
 				"set_motion_parts", "set_inochi_rig", "clear_inochi_rig",
 			},
 			RequestOperationLimit: workspace.MaxRequestOperations, DeclaredWriteIDLimit: workspace.MaxDeclaredWriteIDs,
@@ -444,17 +460,29 @@ func runWorkspace(args []string) error {
 				pilot.PrimitiveRect, pilot.PrimitiveCircle, pilot.PrimitiveEllipse,
 				pilot.PrimitivePolygon, pilot.PrimitiveStar,
 			},
-			PathArcCommand: true,
-			GradientKinds:  []string{pilot.GradientLinear, pilot.GradientRadial},
-			TextureKinds:   []string{pilot.TexturePaperGrain, pilot.TextureNoise, pilot.TextureHalftone},
-			MaxBlurRadius:  pilot.MaxBlurRadius,
-			FillRules:      []string{pilot.FillRuleNonZero, pilot.FillRuleEvenOdd},
-			MaxClipShapes:  pilot.MaxClipShapes,
-			PaletteTokens:  true,
-			HatchGenerator: pilot.HatchGenerator, HatchBandGenerator: pilot.HatchBandGenerator,
-			HatchLineLimit: pilot.MaxHatchLines,
-			DryGenerator:   pilot.DryGenerator, DryFiberGenerator: pilot.DryFiberGenerator,
-			DryRandom: pilot.DryRandom, DryGrainLimit: pilot.MaxDryGrains,
+			PathArcCommand:       true,
+			GradientKinds:        []string{pilot.GradientLinear, pilot.GradientRadial, pilot.GradientConic, pilot.GradientMesh},
+			ColorSpaces:          []string{pilot.ColorSpaceSRGB, pilot.ColorSpaceLinear, pilot.ColorSpaceOKLab},
+			MaskKinds:            []string{pilot.MaskLinear, pilot.MaskRadial, pilot.MaskShape},
+			BooleanOps:           []string{pilot.BoolUnion, pilot.BoolSubtract, pilot.BoolIntersect, pilot.BoolXOR},
+			LayerGroups:          true,
+			ColorAdjust:          true,
+			LayerEffects:         []string{pilot.EffectDropShadow, pilot.EffectOuterGlow, pilot.EffectOutline},
+			HatchTaperCross:      true,
+			Symbols:              true,
+			TextPrimitive:        true,
+			RasterImagePrimitive: true,
+			GeometryInspect:      true,
+			TextureKinds:         []string{pilot.TexturePaperGrain, pilot.TextureNoise, pilot.TextureHalftone},
+			MaxBlurRadius:        pilot.MaxBlurRadius,
+			FillRules:            []string{pilot.FillRuleNonZero, pilot.FillRuleEvenOdd},
+			MaxClipShapes:        pilot.MaxClipShapes,
+			PaletteTokens:        true,
+			HatchGenerator:       pilot.HatchGenerator, HatchBandGenerator: pilot.HatchBandGenerator,
+			HatchLineLimit:    pilot.MaxHatchLines,
+			DryGenerator:      pilot.DryGenerator, DryFiberGenerator: pilot.DryFiberGenerator,
+			DryPathGenerator:  pilot.DryPathGenerator,
+			DryRandom:         pilot.DryRandom, DryGrainLimit: pilot.MaxDryGrains,
 			ObservationScopes: []string{"layer", "shape", "mark"}, ObservationMaxMargin: pilot.MaxObservationContext,
 			PixelPickMaxHits:        pilot.MaxPixelPickHits,
 			PixelPickMaxPoints:      pilot.MaxPixelPickPoints,
@@ -463,7 +491,7 @@ func runWorkspace(args []string) error {
 			PickColorSampling:       true,
 			PickSampleRadiusMax:     pilot.MaxPixelSampleRadius,
 			PixelGuard:              pixelGuardCapability{[]string{"allowed_rect_xywh", "allowed_mask_shape_id"}, pilot.RenderProfile},
-			InspectionScopes:        []string{"workflow", "motion", "motion-coverage"},
+			InspectionScopes:        []string{"workflow", "geometry", "motion", "motion-coverage"},
 			StagedPaintStudy:        true,
 			WorkflowComparison:      true,
 			AnimationBackend:        "inochi2d",

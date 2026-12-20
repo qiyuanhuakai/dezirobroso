@@ -56,27 +56,34 @@ type ProgressiveFrame struct {
 	Entries []ProgressiveEntry
 	Guides  []GuideProgress
 	// Layers optionally provides layer-level compositing properties (opacity,
-	// blend_mode, blur_radius_px, clip_to_below, texture) keyed by Layer.ID.
+	// blend_mode, blur_radius_px, clip_to_below, texture, group, color_space,
+	// color_adjust, effects, mask) keyed by Layer.ID.
 	Layers map[string]Layer
+	// Groups optionally provides nested LayerGroup definitions.
+	Groups []LayerGroup
+	// ColorSpace optionally provides document-level working color space ("", "srgb", "linear", "oklab").
+	ColorSpace string
 }
 
 // ProgressiveFrameFromRevision builds a ProgressiveFrame for all visible non-reference,
-// non-alternate layers of rev at uniform progress in [0, 1], preserving layer compositing settings.
+// non-alternate layers of rev at uniform progress in [0, 1], preserving layer and group compositing settings.
 func ProgressiveFrameFromRevision(rev Revision, scale int, progress float64) ProgressiveFrame {
 	if scale == 0 {
 		scale = 1
 	}
 	frame := ProgressiveFrame{
-		Width:  rev.Width,
-		Height: rev.Height,
-		Scale:  scale,
-		Layers: make(map[string]Layer, len(rev.Layers)),
+		Width:      rev.Width,
+		Height:     rev.Height,
+		Scale:      scale,
+		Layers:     make(map[string]Layer, len(rev.Layers)),
+		Groups:     rev.Groups,
+		ColorSpace: rev.Brief.ColorSpace,
 	}
 	index := 0
 	for _, layer := range rev.Layers {
 		ops := rev.Frozen[index : index+len(layer.Marks)]
 		index += len(layer.Marks)
-		if layer.ReferenceOnly || layer.Alternate || layer.Hidden {
+		if layer.ReferenceOnly || rev.isLayerEffectivelyHidden(layer) {
 			continue
 		}
 		frame.Layers[layer.ID] = layer
@@ -211,6 +218,11 @@ type entrySig struct {
 	pressureSpans   int
 	dryBinding      string
 	dryCount        int
+	maskKey         string
+	colorAdjustKey  string
+	effectsKey      string
+	imageKey        string
+	symbolKey       string
 }
 
 type prefixCheckpoint struct {
@@ -220,10 +232,14 @@ type prefixCheckpoint struct {
 }
 
 type layerEffectSig struct {
-	layerID    string
-	blurRadius float32
-	textureKey string
-	scale      int
+	layerID        string
+	blurRadius     float32
+	textureKey     string
+	colorAdjustKey string
+	effectsKey     string
+	maskKey        string
+	colorSpace     string
+	scale          int
 }
 
 type layerRunSig struct {
@@ -231,6 +247,7 @@ type layerRunSig struct {
 	opacity     uint16
 	blendMode   string
 	clipToBelow bool
+	group       string
 	entries     []entrySig
 }
 
@@ -239,6 +256,7 @@ func (a layerRunSig) equal(b layerRunSig) bool {
 		a.opacity == b.opacity &&
 		a.blendMode == b.blendMode &&
 		a.clipToBelow == b.clipToBelow &&
+		a.group == b.group &&
 		slices.Equal(a.entries, b.entries)
 }
 
@@ -343,11 +361,13 @@ func (s *ProgressiveSession) RenderFrame(ctx context.Context, frame ProgressiveF
 			frame.Width, frame.Height, scale, s.width, s.height, s.scale)
 	}
 
-	hasOffscreenLayers := false
-	for _, layer := range frame.Layers {
-		if layer.needsOffscreen() {
-			hasOffscreenLayers = true
-			break
+	hasOffscreenLayers := len(frame.Groups) > 0 || (frame.ColorSpace != "" && frame.ColorSpace != ColorSpaceSRGB)
+	if !hasOffscreenLayers {
+		for _, layer := range frame.Layers {
+			if layer.needsOffscreen() || (layer.ColorSpace != "" && layer.ColorSpace != ColorSpaceSRGB) {
+				hasOffscreenLayers = true
+				break
+			}
 		}
 	}
 	if !hasOffscreenLayers {
@@ -596,6 +616,9 @@ func (s *ProgressiveSession) saveLayerCheckpoint(runs []layerRunSig, canvas *ima
 }
 
 func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas *image.RGBA64, frame ProgressiveFrame) error {
+	groupsByID := indexLayerGroups(frame.Groups)
+	useGroups := len(frame.Groups) > 0
+
 	type layerRun struct {
 		layerID     string
 		cacheKey    string
@@ -633,11 +656,16 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 	for ri := range runs {
 		run := &runs[ri]
 		layer := frame.Layers[run.layerID]
+		effCS := effectiveColorSpaceForLayer(layer, groupsByID, frame.ColorSpace)
 		eff := layerEffectSig{
-			layerID:    run.layerID,
-			blurRadius: layer.BlurRadius,
-			textureKey: textureCacheKey(layer.Texture),
-			scale:      s.scale,
+			layerID:        run.layerID,
+			blurRadius:     layer.BlurRadius,
+			textureKey:     textureCacheKey(layer.Texture),
+			colorAdjustKey: colorAdjustCacheKey(layer.ColorAdjust),
+			effectsKey:     effectsCacheKey(layer.Effects),
+			maskKey:        maskCacheKey(layer.Mask),
+			colorSpace:     effCS,
+			scale:          s.scale,
 		}
 		var visibleSigs []entrySig
 		for i := run.start; i < run.end; i++ {
@@ -663,31 +691,110 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 			opacity:     layer.opacity(),
 			blendMode:   layer.BlendMode,
 			clipToBelow: layer.ClipToBelow,
+			group:       layer.Group,
 			entries:     visibleSigs,
 		}
 		runSigs[ri] = run.sig
 	}
 
 	startRun := 0
-	var clipBase *image.RGBA64
-	if cp := s.matchLayerCheckpoint(runSigs); cp != nil {
-		copy(canvas.Pix, cp.canvas.Pix)
-		clipBase = cp.clipBase
-		startRun = len(cp.runs)
-		s.tick++
-		cp.lastUsed = s.tick
+	var topClipBase *image.RGBA64
+	if !useGroups {
+		if cp := s.matchLayerCheckpoint(runSigs); cp != nil {
+			copy(canvas.Pix, cp.canvas.Pix)
+			topClipBase = cp.clipBase
+			startRun = len(cp.runs)
+			s.tick++
+			cp.lastUsed = s.tick
+		} else {
+			clear(canvas.Pix)
+		}
 	} else {
 		clear(canvas.Pix)
 	}
 
 	saveRun := -1
-	if firstActiveRun > startRun {
-		saveRun = firstActiveRun
-	} else if firstActiveRun < 0 && len(runs) > startRun {
-		saveRun = len(runs)
+	if !useGroups {
+		if firstActiveRun > startRun {
+			saveRun = firstActiveRun
+		} else if firstActiveRun < 0 && len(runs) > startRun {
+			saveRun = len(runs)
+		}
+		if saveRun > 0 && !canCheckpointRuns(runSigs[:saveRun]) {
+			saveRun = -1
+		}
 	}
-	if saveRun > 0 && !canCheckpointRuns(runSigs[:saveRun]) {
-		saveRun = -1
+
+	type progGroupFrame struct {
+		group    LayerGroup
+		buf      *image.RGBA64
+		clipBase *image.RGBA64
+	}
+	var groupStack []progGroupFrame
+	defer func() {
+		for i := range groupStack {
+			if groupStack[i].buf != nil {
+				putRGBA64(groupStack[i].buf, groupStack[i].buf.Rect)
+			}
+		}
+	}()
+	ensureTarget := func() *image.RGBA64 {
+		if len(groupStack) == 0 {
+			return canvas
+		}
+		top := &groupStack[len(groupStack)-1]
+		if top.buf == nil {
+			top.buf = getRGBA64(canvas.Bounds())
+		}
+		return top.buf
+	}
+	getClipBase := func() *image.RGBA64 {
+		if len(groupStack) == 0 {
+			return topClipBase
+		}
+		return groupStack[len(groupStack)-1].clipBase
+	}
+	setClipBase := func(cb *image.RGBA64) {
+		if len(groupStack) == 0 {
+			topClipBase = cb
+			return
+		}
+		groupStack[len(groupStack)-1].clipBase = cb
+	}
+	closeGroupsTo := func(targetLen int) error {
+		for len(groupStack) > targetLen {
+			gf := groupStack[len(groupStack)-1]
+			groupStack = groupStack[:len(groupStack)-1]
+			if gf.buf == nil {
+				continue
+			}
+			g := gf.group
+			active := rgba64AlphaBounds(gf.buf)
+			buf := gf.buf
+			pooled := true
+			if !active.Empty() && g.hasPostProcess() {
+				var err error
+				buf, active, pooled, err = applyBufferPostProcessing(
+					ctx, buf, active, pooled,
+					g.BlurRadius, nil, g.ColorAdjust, g.Mask, g.Effects, s.scale,
+				)
+				if err != nil {
+					if pooled {
+						putRGBA64(buf, buf.Rect)
+					}
+					return fmt.Errorf("group %q: %w", g.ID, err)
+				}
+			}
+			if !active.Empty() {
+				groupCS := effectiveColorSpaceForGroup(g.ID, groupsByID, frame.ColorSpace)
+				parentTarget := ensureTarget()
+				compositeOffscreenLayerInSpace(parentTarget, buf, active, g.opacity(), g.BlendMode, groupCS, nil)
+			}
+			if pooled {
+				putRGBA64(buf, active)
+			}
+		}
+		return nil
 	}
 
 	for ri := startRun; ri < len(runs); ri++ {
@@ -695,23 +802,44 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 			return err
 		}
 		if ri == saveRun {
-			s.saveLayerCheckpoint(runSigs[:ri], canvas, clipBase)
+			s.saveLayerCheckpoint(runSigs[:ri], canvas, topClipBase)
 		}
 		run := runs[ri]
 		if !run.hasVisible {
 			continue
 		}
 		layer := frame.Layers[run.layerID]
+		if useGroups {
+			chain := groupChain(layer.Group, groupsByID)
+			lcp := 0
+			for lcp < len(groupStack) && lcp < len(chain) && groupStack[lcp].group.ID == chain[lcp] {
+				lcp++
+			}
+			if err := closeGroupsTo(lcp); err != nil {
+				return err
+			}
+			for _, gid := range chain[lcp:] {
+				groupStack = append(groupStack, progGroupFrame{group: groupsByID[gid]})
+			}
+		}
+
+		effCS := effectiveColorSpaceForLayer(layer, groupsByID, frame.ColorSpace)
 		needClipCapture := ri < lastClipRun && !layer.ClipToBelow
 		if !layer.needsOffscreen() && !run.runHasErase && !needClipCapture {
+			target := ensureTarget()
+			prevCS := s.pass.colorSpace
+			s.pass.colorSpace = effCS
 			for i := run.start; i < run.end; i++ {
 				if err := ctx.Err(); err != nil {
+					s.pass.colorSpace = prevCS
 					return err
 				}
-				if err := s.drawEntry(ctx, canvas, frame.Entries[i]); err != nil {
+				if err := s.drawEntry(ctx, target, frame.Entries[i]); err != nil {
+					s.pass.colorSpace = prevCS
 					return err
 				}
 			}
+			s.pass.colorSpace = prevCS
 			continue
 		}
 
@@ -731,44 +859,57 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 		}
 		if !cacheHit {
 			layerBuf := getRGBA64(canvas.Bounds())
+			prevCS := s.pass.colorSpace
+			s.pass.colorSpace = effCS
 			for i := run.start; i < run.end; i++ {
 				if err := ctx.Err(); err != nil {
+					s.pass.colorSpace = prevCS
 					putRGBA64(layerBuf, layerBuf.Rect)
 					return err
 				}
 				if err := s.drawEntry(ctx, layerBuf, frame.Entries[i]); err != nil {
+					s.pass.colorSpace = prevCS
 					putRGBA64(layerBuf, layerBuf.Rect)
 					return err
 				}
 			}
+			s.pass.colorSpace = prevCS
 			active := rgba64AlphaBounds(layerBuf)
-			dirty := active
+			pooled := true
 			if !active.Empty() {
-				if layer.BlurRadius > 0 {
-					active = blurRGBA64In(layerBuf, active, float64(layer.BlurRadius)*float64(max(1, s.scale)))
-					dirty = dirty.Union(active)
+				var err error
+				layerBuf, active, pooled, err = applyBufferPostProcessing(
+					ctx, layerBuf, active, pooled,
+					layer.BlurRadius, layer.Texture, layer.ColorAdjust, layer.Mask, layer.Effects, s.scale,
+				)
+				if err != nil {
+					if pooled {
+						putRGBA64(layerBuf, layerBuf.Rect)
+					}
+					return err
 				}
-				if layer.Texture != nil && layer.Texture.Strength > 0 {
-					applyTextureRGBA64In(layerBuf, active, layer.Texture, s.scale)
-				}
-				active = rgba64AlphaBoundsIn(layerBuf, dirty)
 			}
 			if !active.Empty() {
 				if cacheable || (needClipCapture && !layer.ClipToBelow && layerOpacity > 0) {
 					compact = compactRGBA64(layerBuf, active)
 				} else {
+					target := ensureTarget()
 					if layer.ClipToBelow {
-						if clipBase != nil {
-							compositeOffscreenLayerIn(canvas, layerBuf, active, layerOpacity, layer.BlendMode, clipBase)
+						if cb := getClipBase(); cb != nil {
+							compositeOffscreenLayerInSpace(target, layerBuf, active, layerOpacity, layer.BlendMode, effCS, cb)
 						}
 					} else {
-						compositeOffscreenLayerIn(canvas, layerBuf, active, layerOpacity, layer.BlendMode, nil)
+						compositeOffscreenLayerInSpace(target, layerBuf, active, layerOpacity, layer.BlendMode, effCS, nil)
 					}
-					putRGBA64(layerBuf, dirty)
+					if pooled {
+						putRGBA64(layerBuf, active)
+					}
 					continue
 				}
 			}
-			putRGBA64(layerBuf, dirty)
+			if pooled {
+				putRGBA64(layerBuf, active)
+			}
 			if cacheable {
 				s.putCachedLayer(run.cacheKey, run.sig.effect, run.sig.entries, compact)
 			}
@@ -776,25 +917,29 @@ func (s *ProgressiveSession) renderEntriesWithLayers(ctx context.Context, canvas
 		if compact == nil {
 			continue
 		}
+		target := ensureTarget()
 		if layer.ClipToBelow {
-			if clipBase != nil {
-				compositeOffscreenLayerIn(canvas, compact, compact.Rect, layerOpacity, layer.BlendMode, clipBase)
+			if cb := getClipBase(); cb != nil {
+				compositeOffscreenLayerInSpace(target, compact, compact.Rect, layerOpacity, layer.BlendMode, effCS, cb)
 			}
 		} else {
-			compositeOffscreenLayerIn(canvas, compact, compact.Rect, layerOpacity, layer.BlendMode, nil)
+			compositeOffscreenLayerInSpace(target, compact, compact.Rect, layerOpacity, layer.BlendMode, effCS, nil)
 			if needClipCapture && layerOpacity > 0 {
 				if layerOpacity < 65535 {
 					scaled := cloneRGBA64(compact)
 					applyLayerOpacityRGBA64In(scaled, scaled.Rect, layerOpacity)
-					clipBase = scaled
+					setClipBase(scaled)
 				} else {
-					clipBase = compact
+					setClipBase(compact)
 				}
 			}
 		}
 	}
-	if saveRun == len(runs) && saveRun > startRun {
-		s.saveLayerCheckpoint(runSigs[:saveRun], canvas, clipBase)
+	if err := closeGroupsTo(0); err != nil {
+		return err
+	}
+	if !useGroups && saveRun == len(runs) && saveRun > startRun {
+		s.saveLayerCheckpoint(runSigs[:saveRun], canvas, topClipBase)
 	}
 	return ctx.Err()
 }
@@ -811,6 +956,62 @@ func strokeDashCacheKey(dash []float32) string {
 		b.WriteString(strconv.FormatFloat(float64(v), 'g', -1, 32))
 	}
 	return b.String()
+}
+
+func maskCacheKey(m *AlphaMask) string {
+	if m == nil {
+		return ""
+	}
+	var b []byte
+	b = fmt.Appendf(b, "%s:%.6g,%.6g:%.6g,%.6g:%.6g:%s:%s:%.6g:%t",
+		m.Kind, m.Start[0], m.Start[1], m.End[0], m.End[1], m.Radius, m.Shape, m.Path, m.Feather, m.Invert)
+	for _, s := range m.Stops {
+		b = fmt.Appendf(b, "|%.6g:%.6g", s.Offset, s.Alpha)
+	}
+	return string(b)
+}
+
+func colorAdjustCacheKey(c *ColorAdjust) string {
+	if c.IsZero() {
+		return ""
+	}
+	return fmt.Sprintf("%.6g,%.6g,%.6g,%.6g,%.6g", c.HueShift, c.Saturation, c.Lightness, c.Contrast, c.Temperature)
+}
+
+func effectsCacheKey(effects []LayerEffect) string {
+	if len(effects) == 0 {
+		return ""
+	}
+	var b []byte
+	for i, e := range effects {
+		if i > 0 {
+			b = append(b, ';')
+		}
+		b = fmt.Appendf(b, "%s:%s:%d:%.6g,%.6g:%.6g:%.6g",
+			e.Kind, e.Color, e.opacity(), e.OffsetX, e.OffsetY, e.BlurRadius, e.Spread)
+	}
+	return string(b)
+}
+
+func rasterImageCacheKey(img *RasterImageSpec) string {
+	if img == nil {
+		return ""
+	}
+	return fmt.Sprintf("%.6g,%.6g,%.6g,%.6g,%.6g:%s:%d",
+		img.X, img.Y, img.Width, img.Height, img.Angle, img.Filter, len(img.DataBase64))
+}
+
+func symbolCacheKey(s *SymbolStamp) string {
+	if s == nil {
+		return ""
+	}
+	var b []byte
+	b = fmt.Appendf(b, "%s:%d", s.SymbolID, len(s.Instances))
+	for _, inst := range s.Instances {
+		b = fmt.Appendf(b, "|%.6g,%.6g,%.6g,%.6g,%.6g,%d,%s",
+			inst.X, inst.Y, inst.scaleX(), inst.scaleY(), inst.Angle, inst.opacity(), inst.Tint)
+	}
+	return string(b)
 }
 
 func makeEntrySig(entry ProgressiveEntry) entrySig {
@@ -841,6 +1042,11 @@ func makeEntrySig(entry ProgressiveEntry) entrySig {
 		pressureSpans:   len(entry.Op.PressureSpans),
 		dryBinding:      entry.Op.DryBinding,
 		dryCount:        len(entry.Op.DryGrains),
+		maskKey:         maskCacheKey(entry.Op.Mask),
+		colorAdjustKey:  colorAdjustCacheKey(entry.Op.ColorAdjust),
+		effectsKey:      effectsCacheKey(entry.Op.Effects),
+		imageKey:        rasterImageCacheKey(entry.Op.Image),
+		symbolKey:       symbolCacheKey(entry.Op.Symbol),
 	}
 	if p >= 1 && fade == 0 {
 		sig.progress = 1
@@ -937,6 +1143,42 @@ func (s *ProgressiveSession) drawEntry(ctx context.Context, dst *image.RGBA64, e
 		return s.drawDryEntry(ctx, dst, entry, p, alphaScale)
 	}
 
+	// Operations with mark-level post-processing (Mask/ColorAdjust/Effects), embedded
+	// raster images, symbols, or non-sRGB color space route through drawOperation so
+	// t=1.0 is guaranteed 0-pixel-diff against RenderAtScale.
+	useDirectOp := entry.Op.Image != nil || entry.Op.Symbol != nil || entry.Op.Mask != nil ||
+		!entry.Op.ColorAdjust.IsZero() || len(entry.Op.Effects) > 0 ||
+		(s.pass.colorSpace != "" && s.pass.colorSpace != ColorSpaceSRGB)
+	if useDirectOp {
+		if p >= 1 && fade == 0 {
+			if err := s.pass.drawOperation(ctx, dst, entry.Op); err != nil {
+				return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+			}
+			return ctx.Err()
+		}
+		tmp := getRGBA64(dst.Bounds())
+		tmpOp := entry.Op
+		tmpOp.BlendMode = ""
+		prevCS := s.pass.colorSpace
+		s.pass.colorSpace = ""
+		err := s.pass.drawOperation(ctx, tmp, tmpOp)
+		s.pass.colorSpace = prevCS
+		if err != nil {
+			putRGBA64(tmp, tmp.Rect)
+			return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+		}
+		active := rgba64AlphaBounds(tmp)
+		if !active.Empty() {
+			mod := alphaScale
+			if p < 1 && entry.Style != RevealPop {
+				mod *= p
+			}
+			compositeOffscreenLayerInSpace(dst, tmp, active, scaleQ16(mod), entry.Op.BlendMode, prevCS, nil)
+		}
+		putRGBA64(tmp, active)
+		return ctx.Err()
+	}
+
 	// Full completion with zero fade uses exact cached compact mask (bit-for-bit identical to drawOperation).
 	if p >= 1 && fade == 0 {
 		mask, err := s.markMask(ctx, entry.Key, entry.Op)
@@ -1021,7 +1263,9 @@ func (s *ProgressiveSession) drawDryEntry(ctx context.Context, dst *image.RGBA64
 	}
 
 	needsStyledDry := entry.Op.BlurRadius > 0 || entry.Op.Gradient != nil ||
-		(entry.Op.Texture != nil && entry.Op.Texture.Strength > 0) || !isNormalBlend(entry.Op.BlendMode)
+		(entry.Op.Texture != nil && entry.Op.Texture.Strength > 0) || !isNormalBlend(entry.Op.BlendMode) ||
+		entry.Op.Mask != nil || !entry.Op.ColorAdjust.IsZero() || len(entry.Op.Effects) > 0 ||
+		(s.pass.colorSpace != "" && s.pass.colorSpace != ColorSpaceSRGB)
 	if needsStyledDry {
 		var partialGrains []DryGrain
 		alphaQ16 := scaleQ16(alphaScale)
@@ -1687,7 +1931,7 @@ func blendCoverageOp(ctx context.Context, dst *image.RGBA64, samples []uint32, r
 			if ctx.Err() != nil {
 				return
 			}
-			drawCoverageRow(dst, samples, size, area, y, clip, opacity, r, g, b, pg, op, scale, hasTex, false)
+			drawCoverageRow(dst, samples, size, area, y, clip, opacity, r, g, b, pg, op, scale, hasTex, false, false, "")
 		}
 	})
 	return ctx.Err()
@@ -1708,7 +1952,7 @@ func blendCoverageSamples(ctx context.Context, dst *image.RGBA64, samples []uint
 			if ctx.Err() != nil {
 				return
 			}
-			drawCoverageRow(dst, samples, size, area, y, clip, opacity, r, g, b, nil, Operation{}, 1, false, true)
+			drawCoverageRow(dst, samples, size, area, y, clip, opacity, r, g, b, nil, Operation{}, 1, false, true, false, "")
 		}
 	})
 	return ctx.Err()

@@ -108,10 +108,18 @@ func (p *offscreenPipeline) stop() {
 }
 
 // renderOffscreenLayer draws one layer's selected marks into a pooled buffer
-// and applies its blur and texture. It returns nil when nothing is visible,
-// otherwise the buffer and the tight bounds of its non-zero pixels.
+// and applies standardized post-processing: Blur -> Texture -> ColorAdjust -> Mask -> Effects.
+// It returns nil when nothing is visible, otherwise the buffer and tight bounds.
 func renderOffscreenLayer(ctx context.Context, pass *rasterPass, rev Revision, layer Layer, start int, mode string, scale int,
 	selectMark func(Layer, int) bool, opts layerRenderOptions, bounds image.Rectangle) (*image.RGBA64, image.Rectangle, error) {
+	prevCS := pass.colorSpace
+	if mode != "lineart" {
+		pass.colorSpace = rev.effectiveColorSpace(layer)
+	} else {
+		pass.colorSpace = ""
+	}
+	defer func() { pass.colorSpace = prevCS }()
+
 	var layerBuf *image.RGBA64
 	index := start
 	for _, mark := range layer.Marks {
@@ -127,6 +135,9 @@ func renderOffscreenLayer(ctx context.Context, pass *rasterPass, rev Revision, l
 			op.BlendMode = ""
 			op.BlurRadius = 0
 			op.Texture = nil
+			op.Mask = nil
+			op.ColorAdjust = nil
+			op.Effects = nil
 		}
 		if layerBuf == nil {
 			layerBuf = getRGBA64(bounds)
@@ -141,16 +152,22 @@ func renderOffscreenLayer(ctx context.Context, pass *rasterPass, rev Revision, l
 	}
 	active := rgba64AlphaBounds(layerBuf)
 	if opts.applyLayerEffects && mode != "lineart" && !active.Empty() {
-		if layer.BlurRadius > 0 {
-			active = blurRGBA64In(layerBuf, active, float64(layer.BlurRadius)*float64(max(1, scale)))
+		var err error
+		var pooled bool
+		layerBuf, active, pooled, err = applyBufferPostProcessing(
+			ctx, layerBuf, active, true,
+			layer.BlurRadius, layer.Texture, layer.ColorAdjust, layer.Mask, layer.Effects, scale,
+		)
+		if err != nil {
+			if pooled {
+				putRGBA64(layerBuf, layerBuf.Rect)
+			}
+			return nil, image.Rectangle{}, err
 		}
-		if layer.Texture != nil && layer.Texture.Strength > 0 {
-			applyTextureRGBA64In(layerBuf, active, layer.Texture, scale)
-		}
-		dirty := active
-		active = rgba64AlphaBoundsIn(layerBuf, dirty)
 		if active.Empty() {
-			putRGBA64(layerBuf, dirty)
+			if pooled {
+				putRGBA64(layerBuf, layerBuf.Rect)
+			}
 			return nil, image.Rectangle{}, nil
 		}
 	}

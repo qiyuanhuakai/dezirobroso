@@ -136,7 +136,7 @@ func TestV04GradientsLinearRadialSVGAndValidation(t *testing.T) {
 
 	// Validation errors.
 	badGrads := []*Gradient{
-		{Kind: "conic", Stops: []GradientStop{{Offset: 0, Color: "#000000"}, {Offset: 1, Color: "#ffffff"}}},
+		{Kind: "spiral", Stops: []GradientStop{{Offset: 0, Color: "#000000"}, {Offset: 1, Color: "#ffffff"}}},
 		{Kind: GradientLinear, Stops: []GradientStop{{Offset: 0, Color: "#000000"}}},
 		{Kind: GradientLinear, Stops: []GradientStop{{Offset: 0.7, Color: "#000000"}, {Offset: 0.3, Color: "#ffffff"}}},
 		{Kind: GradientRadial, Radius: 0, Stops: []GradientStop{{Offset: 0, Color: "#000000"}, {Offset: 1, Color: "#ffffff"}}},

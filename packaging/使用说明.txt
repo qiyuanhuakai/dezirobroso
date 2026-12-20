@@ -1,4 +1,4 @@
-Dezirobroso v0.4.12 | Windows x64
+Dezirobroso v0.4.15 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -13,17 +13,26 @@ Dezirobroso v0.4.12 | Windows x64
 也可以正常关闭工作台后让安装器继续。命令行同样支持直接检查、下载并安装更新：
 dezirobroso update [-check] [-release vX.Y.Z|URL] [-apply] [-restart]
 
-绘画引擎
-支持线性/径向多段渐变、12 种混合模式（含 erase 橡皮擦）、图层独立隐藏开关（hidden）与
-离屏合成（不透明度、混合模式、模糊、向下剪贴蒙版 clip_to_below 与质感叠加，导出
-ORA/PSD/SVG 保真）、SVG 圆弧 A 与声明式基础图形 Shape.primitive（rect/circle/ellipse/
-polygon/star）、预裁切高斯模糊（0-128 px，腮红与柔影不溢边）、零素材程序化纸纹/噪点/
-网点、扁头压感画笔 pressure-flat.v1、压感透明度映射（opacity_pressure）、线端/拐角/
-虚线与 128 px 描边、奇偶填充、多形状交集裁剪、brief.palette 命名配色令牌（$token）
-及 pick -sample-color / workbench_pick 吸管取色。修订命令与 MCP 支持 rotate_path、
-flip_path、offset_path、duplicate_mark、duplicate_layer、rename_layer、
-set_layer_hidden、reorder_layer、reorder_mark、set_gradient、set_blend_mode、
-set_blur、set_texture、set_layer_style 与 set_palette_color。
+绘画引擎（v0.4.15）
+支持线性/径向/圆锥（conic）/自由网格（mesh，2-16 点）渐变与 srgb/linear/oklab 色彩空间混合、
+12 种混合模式（含 erase 橡皮擦）、最多 8 层嵌套图层组（LayerGroup，导出 ORA/PSD 文件夹）、
+软透明/渐变/羽化/反向蒙版（mask：linear/radial/shape）、非破坏性调色（color_adjust：
+hue_deg/saturation/lightness/contrast/temperature）与效果（effects：drop-shadow/outer-glow/
+outline）。固定管线顺序：模糊 → 质感 → 调色 → 蒙版 → 效果 → 混合合成。
+支持图层独立隐藏开关（hidden）、向下剪贴蒙版（clip_to_below）、SVG 圆弧 A 与 2D 路径布尔运算
+（boolean_path：union/subtract/intersect/xor）、声明式基础图形 Shape.primitive、预裁切高斯模糊
+（0-128 px）、程序化纸纹/噪点/网点、沿路径干刷生成器 dry-path.v1（最多 8192 粒，支持切线对齐、
+压感宽度与色相/明度抖动）、收尖与交叉排线（taper_start/taper_end、cross_angle_degrees/
+cross_spacing_px）、扁头压感画笔 pressure-flat.v1、压感透明度映射（opacity_pressure）、
+线端/拐角/虚线与 128 px 描边、奇偶填充、多形状交集裁剪、可复用符号与多实例散布（symbols /
+Mark.symbol，最多 512 实例）、纯 Go 矢量文字（Mark.text：sans/bold/mono）、嵌入 Base64 位图
+（Mark.image：bilinear/nearest）、brief.palette 命名配色令牌（$token）及吸管取色。
+几何边界与质心检查使用 dezirobroso inspect -scope geometry（MCP：workbench_inspect include_geometry=True）。
+修订命令与 MCP 在原有操作之外新增 10 项 v0.4.15 操作：transform_layer（默认以图层质心为原点）、
+boolean_path、add_group、remove_group、set_group_style、set_layer_group、set_color_adjust、
+set_effects、add_symbol 与 remove_symbol（保留 rotate_path、flip_path、offset_path、duplicate_mark、
+duplicate_layer、rename_layer、set_layer_hidden、reorder_layer、reorder_mark、set_gradient、
+set_blend_mode、set_blur、set_texture、set_layer_style 与 set_palette_color）。
 渲染与导出管线支持多核并行图层合成与 ORA/PSD/INP 并发导出、回放完成层缓存，以及 Windows 零 CGO
 Direct3D 11 GPU 高斯模糊加速（export / painting-replay 支持 -gpu auto|on|off 或环境变量 DEZIROBROSO_GPU）
 与流水线硬件 H.264 编码（painting-replay 支持 -hw-encode auto|on|off，自动探测 h264_nvenc/h264_qsv/h264_amf
@@ -64,7 +73,7 @@ Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 在 MCP 客户端添加 stdio 服务。command 填入安装目录下
 dezirobroso-mcp\dezirobroso-mcp.exe 的完整路径。
 args 填入两个参数：--workspace 和画稿工作区的完整路径。
-MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 46 个整合工具（含 16 个 Inochi2D / 桌宠工具，新增 workbench_measure_layers、workbench_auto_rig_inochi，并在 workbench_capabilities 返回 nijilive_renderer_available），覆盖分层绘画、参考与差分审计、像素动画、回放配乐和 Inochi2D/桌宠验证。Inochi2D 验证组件随安装包分发。
+MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 46 个整合工具（含 16 个 Inochi2D / 桌宠工具，新增 workbench_measure_layers、workbench_auto_rig_inochi，workbench_inspect 支持 include_geometry=True，workbench_capabilities 返回 nijilive_renderer_available），覆盖分层绘画、几何检查、参考与差分审计、像素动画、回放配乐和 Inochi2D/桌宠验证。Inochi2D 验证组件随安装包分发。
 从 v0.1.0 升级时，把命令和参数替换为以上配置。
 工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
 布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置

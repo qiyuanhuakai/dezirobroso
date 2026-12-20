@@ -3,13 +3,13 @@ name: dezirobroso
 description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿、拆分 OpenRaster（ORA），以及生成绘画回放时间线与导出过程视频。也用于查找工作台功能和选择专项流程。
 ---
 
-# 分层绘画与参考临摹（v0.4.12）
+# 分层绘画与参考临摹（v0.4.15）
 
-通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.12`，共 46 项 MCP 工具，其中含 16 项 Inochi2D/桌宠工具与 `nijilive_renderer_available` 检测）的能力和输入限制。工程操作、参考诊断、自动绑定与多目标导出、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
+通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.15`，共 46 项 MCP 工具，其中含 16 项 Inochi2D/桌宠工具与 `nijilive_renderer_available` 检测）的能力和输入限制。工程操作、几何检查、参考诊断、自动绑定与多目标导出、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
 
 ## 从参考到可编辑原稿
 
-1. 检查工程版本、图层顺序、可见性和边界。用拾取工具（`dezirobroso pick -sample-color [-sample-radius 0..16]` 或 MCP 的 `workbench_pick(..., sample_color=True, sample_radius=...)`）同时确认该位置由哪些笔画/形状构成，并作为吸管采样精确像素及邻域均色。
+1. 检查工程版本、图层顺序、可见性与几何边界（`dezirobroso inspect -scope geometry` 或 MCP `workbench_inspect(..., include_geometry=True)` 获取精确包围盒与质心）。用拾取工具（`dezirobroso pick -sample-color [-sample-radius 0..16]` 或 MCP 的 `workbench_pick(..., sample_color=True, sample_radius=...)`）同时确认该位置由哪些笔画/形状构成，并作为吸管采样精确像素及邻域均色。
 2. 对齐原图与画布，按构图、结构、线稿、底色、细节依次推进。临摹时把参考图留在对照视图中，可用 `dezirobroso ref-audit -ref REFERENCE.png -out DIR [-propose req.json] PROJECT`（或 MCP 的 `workbench_ref_audit`）按图层可见区域审计 ΔE / IoU、排查遮挡泄露、后发外缘裸露平涂色块（`flat_color_slab`）与锯齿/镂空缺陷并生成遮挡安全的调色提案，检查交付合成图是否混入参考像素。
 3. 上色前按目标输出尺寸检查线稿。分别诊断缺失的结构、笔触疏密与粗细、配色和阴影。复杂区域先局部复查，再回到全图确认风格一致。
 4. 按独立编辑或运动需求分层。要活动的部件需补画遮挡区，保留连接处的重叠。核对当前版本和候选预览，检查修改区域及周围接缝，再提交已通过检查的改动。
@@ -17,12 +17,13 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 
 ## 绘画原语与图层合成
 
-- **渐变与调色板令牌**：用 `Mark.gradient`（`linear`/`radial`，2–32 停靠点）绘制顺滑明暗与辉光，替代手工多层色带；在 `brief.palette` 定义主色令牌并在笔画/渐变中引用 `"$token"`，全局换色时通过 `set_palette_color` 一次同步全部关联笔画。
-- **混合模式、橡皮擦与图层样式**：笔画与图层均支持 12 种混合模式（`normal`/`multiply`/`screen`/`overlay`/`soft-light`/`hard-light`/`add`/`darken`/`lighten`/`color-dodge`/`color-burn`/`erase`）；阴影层优先用 `multiply`，高光/氛围层用 `screen`/`add`/`overlay`。笔画级 `blend_mode: "erase"` 自动触发离屏图层合成，仅擦除本层内容不穿透下层（允许 `color: ""`），图层级 `blend_mode: "erase"` 通过 `destination-out` 反向镂空下层。图层支持 `hidden` 独立隐藏开关（默认合成、拾取与回放跳过，显式 `-layer ID` 仍可单独渲染），以及 `opacity_q16`、`blur_radius_px`、`clip_to_below`、`texture`（或用 `set_layer_style` / `set_layer_hidden` 调整），导出 ORA/PSD/SVG 自动保留（SVG 的 `erase` 需使用 `hybrid` 配置）。
-- **基础图形与圆弧路径**：路径语法原生支持 SVG 椭圆弧命令 `A rx ry rot large-arc sweep x y`（确定性转为三次贝塞尔，通用填充、描边、裁剪、几何变换、SVG 导出与回放）；形状支持声明式 `Shape.primitive`（`rect`/`circle`/`ellipse`/`polygon`/`star`，`sides` 3–64），自动编译为闭合路径，`add_shape` 支持 `path` 或 `primitive` 二选一。
-- **预裁切柔边与程序化质感**：腮红、环境反射与柔影用 `Mark.blur_radius_px`（0–128 px），模糊在裁剪与遮挡掩码之前生效，边缘紧贴轮廓不溢色；需要画纸肌理或网点阴影时用确定性 `texture`（`paper-grain`/`noise`/`halftone`）。
-- **笔触、压感透明度、镂空与多裁剪**：描边支持 `stroke_cap`、`stroke_join`、`stroke_dash` 与最高 `128 px` 线宽；书法与丝带笔触可用扁头压感画笔 `pressure-flat.v1`（`tip_aspect`、`tip_angle`）；`pressure_stroke` 支持压感透明度映射（`opacity_pressure`、`opacity_min` `[0,1]`、`opacity_curve` `[0.25,4.0]`），以单次最大覆盖率缓冲绘制出无珠串平滑过渡；带孔洞轮廓用 `fill_rule: "evenodd"`，复杂交集区域用 `clips`（最多 8 个形状求交）。
-- **结构与样式修订**：直接通过声明式编辑操作调整已有元素，包括 `rotate_path`、`flip_path`、`offset_path`、`duplicate_mark`、`duplicate_layer`、`rename_layer`、`set_layer_hidden`、`reorder_layer`、`reorder_mark`、`set_gradient`、`set_blend_mode`、`set_blur`、`set_texture`、`set_layer_style` 和 `set_palette_color`（详细字段见[操作示例](references/workflows.md)）。
+- **四类渐变、色彩空间与调色板令牌**：用 `Mark.gradient`（`linear`/`radial`/`conic`/`mesh`，其中 `conic` 支持 `angle_degrees`，`mesh` 支持 2–16 个带权重 `points`）绘制顺滑明暗、色环与多点柔彩；`Brief`、`Layer`、`LayerGroup` 与 `Gradient` 支持 `color_space`（`srgb`/`linear`/`oklab`）；在 `brief.palette` 定义主色令牌并在笔画、渐变、网格点、图层效果与符号实例 `tint` 中引用 `"$token"`，全局换色时通过 `set_palette_color` 一次同步全部关联元素。
+- **混合模式、橡皮擦、嵌套图层组、蒙版与非破坏性效果**：笔画与图层均支持 12 种混合模式（`normal`/`multiply`/`screen`/`overlay`/`soft-light`/`hard-light`/`add`/`darken`/`lighten`/`color-dodge`/`color-burn`/`erase`）；阴影层优先用 `multiply`，高光/氛围层用 `screen`/`add`/`overlay`。支持最多 8 层嵌套的 `groups` / `LayerGroup`（导出 ORA `<stack>` 与 PSD 文件夹，父组隐藏时自动跳过子层），以及可挂在标记、图层和图层组上的柔边/渐变/羽化/反向蒙版（`mask`：`linear`/`radial`/`shape`、`feather_px`、`invert`）、非破坏性调色（`color_adjust`：`hue_deg`/`saturation`/`lightness`/`contrast`/`temperature`）与效果（`effects`：`drop-shadow`/`outer-glow`/`outline`，最多 8 项）。固定处理顺序为 `BlurRadius` → `Texture` → `ColorAdjust` → `Mask` → `Effects` → `Opacity`/`BlendMode`/`ColorSpace` 合成。SVG `strict-vector` 仅允许纯矢量（含纯矢量 `Text` 与无着色纯矢量 `Symbol`），涉及 `conic`/`mesh`/非 `srgb` 渐变、`mask`、`color_adjust`、`effects`、`image`、着色或含位图的 `symbol`、`erase` 及非 `srgb` 色彩空间时返回 `E_SVG_RASTER_REQUIRED`，须改用 `hybrid` 就地栅格化。
+- **基础图形、圆弧路径与 2D 路径布尔**：路径语法原生支持 SVG 椭圆弧命令 `A rx ry rot large-arc sweep x y`（确定性转为三次贝塞尔）；形状支持声明式 `Shape.primitive`（`rect`/`circle`/`ellipse`/`polygon`/`star`，`sides` 3–64）自动编译为闭合路径；通过 `boolean_path` 支持 `union`/`subtract`/`intersect`/`xor` 2D 路径布尔运算。
+- **预裁切柔边、程序化质感、沿路径干刷与收尖交叉排线**：腮红、环境反射与柔影用 `blur_radius_px`（0–128 px）；纸纹或网点阴影用确定性 `texture`（`paper-grain`/`noise`/`halftone`）；干刷新增沿路径散布生成器 `dry-path.v1`（`path`/`spacing_px`/`spread_px`/`tangent_align`/`pressure_width`/`hue_jitter_deg`/`value_jitter`，上限 `8192` 粒）；排线支持起止收尖（`taper_start`/`taper_end`）与交叉排线（`cross_angle_degrees`/`cross_spacing_px`）。
+- **笔触、压感透明度、镂空与多裁剪**：描边支持 `stroke_cap`、`stroke_join`、`stroke_dash` 与最高 `128 px` 线宽；书法与丝带笔触可用扁头压感画笔 `pressure-flat.v1`；`pressure_stroke` 支持压感透明度映射（`opacity_pressure`/`opacity_min`/`opacity_curve`）；带孔洞轮廓用 `fill_rule: "evenodd"`，复杂交集区域用 `clips`（最多 8 个形状求交）。
+- **可复用符号、纯 Go 矢量文字与嵌入位图**：通过 `symbols` 与 `Mark.symbol` 定义和散布多实例符号（最多 512 实例，支持缩放、旋转、不透明度与 `tint`）；`Mark.text` 为内置纯 Go 矢量文字（`sans`/`bold`/`mono`，编译为闭合贝塞尔路径，`strict-vector` SVG 兼容）；`Mark.image` 支持嵌入 Base64 位图（`bilinear`/`nearest` 滤波、旋转与缩放）。
+- **结构与样式修订**：`plan` / `preview` / `commit` 与 MCP 在原有编辑操作之外新增 10 项 v0.4.15 操作：`transform_layer`（默认以图层质心为原点，自动安全解耦共享形状）、`boolean_path`、`add_group`、`remove_group`、`set_group_style`、`set_layer_group`、`set_color_adjust`、`set_effects`、`add_symbol` 与 `remove_symbol`（保留原有 `rotate_path`、`flip_path`、`offset_path`、`duplicate_mark`、`duplicate_layer`、`rename_layer`、`set_layer_hidden`、`reorder_layer`、`reorder_mark`、`set_gradient`、`set_blend_mode`、`set_blur`、`set_texture`、`set_layer_style` 与 `set_palette_color`；详细字段见[操作示例](references/workflows.md)）。
 
 ## 原生换图差分与一致性审计
 

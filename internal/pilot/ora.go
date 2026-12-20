@@ -85,6 +85,13 @@ func WriteORAAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 	doc := oraImage{Version: "0.0.6", Name: rev.Brief.Title, Width: size.X, Height: size.Y}
 	var root oraStack
 	groups := rev.paintExportGroups()
+	layerGroupsByID := indexLayerGroups(rev.Groups)
+	useLayerGroups := len(rev.Groups) > 0
+	type openORAStack struct {
+		groupID string
+		node    *oraItem
+	}
+	var openStacks []openORAStack
 	var lastGroup PaintStudyObject
 	var groupNode *oraItem
 	// ORA lists the frontmost layer first. The source project paints it last.
@@ -171,19 +178,64 @@ func WriteORAAtScale(ctx context.Context, w io.Writer, rev Revision, scale int) 
 		if layer.Alternate || layer.Hidden {
 			entryLayer.Visibility = "hidden"
 		}
-		group := groups[layer.ID]
-		if group.ID == "" {
-			root.Items = append(root.Items, entryLayer)
-		} else {
-			// Group contiguous layers only. Moving one past another layer
-			// would change how the image looks when independently composited.
-			if group != lastGroup {
-				groupNode = &oraItem{XMLName: xml.Name{Local: "stack"}, Name: group.Name, Isolation: "isolate"}
-				root.Items = append(root.Items, groupNode)
+		if useLayerGroups {
+			chain := groupChain(layer.Group, layerGroupsByID)
+			lcp := 0
+			for lcp < len(openStacks) && lcp < len(chain) && openStacks[lcp].groupID == chain[lcp] {
+				lcp++
 			}
-			groupNode.Items = append(groupNode.Items, entryLayer)
+			openStacks = openStacks[:lcp]
+			for _, gid := range chain[lcp:] {
+				g := layerGroupsByID[gid]
+				gOpacity := "1.0"
+				if opQ16 := g.opacity(); opQ16 != 65535 {
+					gOpacity = strconv.FormatFloat(float64(opQ16)/65535.0, 'f', -1, 64)
+				}
+				vis := "visible"
+				if g.Hidden {
+					vis = "hidden"
+				}
+				gName := g.Name
+				if gName == "" {
+					gName = g.ID
+				}
+				node := &oraItem{
+					XMLName:     xml.Name{Local: "stack"},
+					Name:        gName,
+					Opacity:     gOpacity,
+					Visibility:  vis,
+					CompositeOp: oraCompositeOp(g.BlendMode),
+					Isolation:   "isolate",
+				}
+				if len(openStacks) == 0 {
+					root.Items = append(root.Items, node)
+				} else {
+					parent := openStacks[len(openStacks)-1].node
+					parent.Items = append(parent.Items, node)
+				}
+				openStacks = append(openStacks, openORAStack{groupID: gid, node: node})
+			}
+			if len(openStacks) == 0 {
+				root.Items = append(root.Items, entryLayer)
+			} else {
+				parent := openStacks[len(openStacks)-1].node
+				parent.Items = append(parent.Items, entryLayer)
+			}
+		} else {
+			group := groups[layer.ID]
+			if group.ID == "" {
+				root.Items = append(root.Items, entryLayer)
+			} else {
+				// Group contiguous layers only. Moving one past another layer
+				// would change how the image looks when independently composited.
+				if group != lastGroup {
+					groupNode = &oraItem{XMLName: xml.Name{Local: "stack"}, Name: group.Name, Isolation: "isolate"}
+					root.Items = append(root.Items, groupNode)
+				}
+				groupNode.Items = append(groupNode.Items, entryLayer)
+			}
+			lastGroup = group
 		}
-		lastGroup = group
 	}
 	if err := ctx.Err(); err != nil {
 		return err

@@ -257,7 +257,7 @@ func TestStdioJSONRPCRoundTripAndToolCount(t *testing.T) {
 		t.Fatalf("protocolVersion = %v", initRes["protocolVersion"])
 	}
 	info := initRes["serverInfo"].(map[string]any)
-	if info["name"] != ServerName || info["version"] != ServerVersion {
+	if info["name"] != ServerName || info["version"] != ServerVersion || ServerVersion != "0.4.15" {
 		t.Fatalf("serverInfo = %v", info)
 	}
 
@@ -508,10 +508,14 @@ func TestInspectPickExportRefAuditVariant(t *testing.T) {
 	if _, hasCov := info["motion_coverage"]; hasCov {
 		t.Fatalf("unexpected motion_coverage when not requested")
 	}
-	covered := mustCall(t, srv, "workbench_inspect", map[string]any{"project": builtin, "include_motion_coverage": true})
+	covered := mustCall(t, srv, "workbench_inspect", map[string]any{"project": builtin, "include_motion_coverage": true, "include_geometry": true})
 	mc := covered["motion_coverage"].(map[string]any)
 	if !fileExists(asStr(mc["report"])) {
 		t.Fatalf("motion_coverage report missing")
+	}
+	geo, ok := covered["geometry"].(map[string]any)
+	if !ok || geo["shapes"] == nil || geo["layers"] == nil {
+		t.Fatalf("expected geometry report in workbench_inspect, got %v", covered["geometry"])
 	}
 	mustFailContaining(t, srv, "workbench_inspect", map[string]any{
 		"project": builtin, "expected_omission_layers": []string{"no-such-layer"},

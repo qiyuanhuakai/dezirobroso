@@ -142,10 +142,11 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_inspect",
-		Description: "Inspect a saved revision, its drawing readiness, ordered motion parts, and optional motion coverage.",
+		Description: "Inspect a saved revision, its drawing readiness, ordered motion parts, optional geometry bounds/centroids, and optional motion coverage.",
 		InputSchema: objSchema(map[string]any{
 			"project":                  strProp(),
 			"revision":                 strProp(),
+			"include_geometry":         boolProp(false),
 			"include_motion_coverage":  boolProp(false),
 			"expected_omission_layers": arrProp("string"),
 		}, "project"),
@@ -170,7 +171,7 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_plan_edit",
-		Description: "Dry-run an edit request against the current revision to verify write scope and stage impact.",
+		Description: "Dry-run an edit request against the current revision to verify write scope and stage impact. Supports v0.4.15 ops: transform_layer, boolean_path, add_group, remove_group, set_group_style, set_layer_group, set_color_adjust, set_effects, add_symbol, remove_symbol.",
 		InputSchema: objSchema(map[string]any{
 			"project": strProp(),
 			"request": mapProp(nil),
@@ -179,7 +180,7 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_preview_edit",
-		Description: "Preview an explicit workbench edit request, returning the frozen proposal and rendered preview PNG.",
+		Description: "Preview an explicit workbench edit request, returning the frozen proposal and rendered preview PNG. Supports v0.4.15 ops: transform_layer, boolean_path, add_group, remove_group, set_group_style, set_layer_group, set_color_adjust, set_effects, add_symbol, remove_symbol.",
 		InputSchema: objSchema(map[string]any{
 			"project": strProp(),
 			"request": mapProp(nil),
