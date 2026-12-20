@@ -28,10 +28,55 @@ import (
 // Feature #1: Auto 2.5D Normal Map & Cel/Rim Relighting Preview
 // ============================================================================
 
-// GenerateRevisionNormalMaps rasterizes every enabled MotionPart (or every
-// visible non-reference layer when no MotionParts are defined) and generates
-// its 2.5D tangent-space normal map and normalized heightfield.
+// NormalMapRevisionOptions configures unified composite normal-map synthesis
+// and anime-safe 2.5D relighting on a Revision.
+type NormalMapRevisionOptions struct {
+	Composite     normalmap.CompositeOptions
+	Light         normalmap.LightConfig
+	IncludeHidden bool       // false (default) excludes hidden, alternate, zero-opacity, and resting-off swap parts
+	Rig           *InochiRig // optional rig override; defaults to rev.Rig when nil
+}
+
+// RevisionNormalMapResult holds the unified character normal map, seam-aware
+// per-part normal maps, and any resting-hidden swap parts that were skipped.
+type RevisionNormalMapResult struct {
+	Composite          *normalmap.CompositeResult
+	PerPart            map[string]*normalmap.Result
+	SkippedHiddenParts []string
+}
+
+// RevisionRelightResult holds the relit composite preview, the underlying
+// composite normal/protection result, and any resting-hidden swap parts skipped.
+type RevisionRelightResult struct {
+	Image              *image.NRGBA
+	Composite          *normalmap.CompositeResult
+	SkippedHiddenParts []string
+}
+
+// GenerateRevisionNormalMaps rasterizes every resting-visible enabled MotionPart
+// (or every visible non-reference layer when no MotionParts are defined) and
+// generates seam-aware 2.5D tangent-space normal maps with face-safe NPR
+// protection.
 func GenerateRevisionNormalMaps(ctx context.Context, rev *Revision, opts normalmap.Options) (map[string]*normalmap.Result, error) {
+	compOpts := normalmap.DefaultCompositeOptions()
+	compOpts.BaseOptions = opts
+	res, err := GenerateRevisionCompositeNormals(ctx, rev, NormalMapRevisionOptions{
+		Composite: compOpts,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.PerPart, nil
+}
+
+// GenerateRevisionCompositeNormals builds unified composite-silhouette normal
+// maps, face/feature protection masks, and seam-aware per-part normals while
+// filtering resting-hidden / alternate / swap layers by default.
+func GenerateRevisionCompositeNormals(
+	ctx context.Context,
+	rev *Revision,
+	opts NormalMapRevisionOptions,
+) (*RevisionNormalMapResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -45,106 +90,762 @@ func GenerateRevisionNormalMaps(ctx context.Context, rev *Revision, opts normalm
 		return nil, fmt.Errorf("E_STALE: %w", err)
 	}
 
-	results := make(map[string]*normalmap.Result)
+	inputs, skipped, err := collectRevisionNormalLayerInputs(ctx, rev, opts)
+	if err != nil {
+		return nil, err
+	}
+	perPart := make(map[string]*normalmap.Result, len(inputs))
+	if len(inputs) == 0 {
+		emptyNorm := image.NewNRGBA(image.Rect(0, 0, rev.Width, rev.Height))
+		emptyAlbedo := image.NewNRGBA(image.Rect(0, 0, rev.Width, rev.Height))
+		return &RevisionNormalMapResult{
+			Composite: &normalmap.CompositeResult{
+				Normal:          emptyNorm,
+				Albedo:          emptyAlbedo,
+				Protection:      make([]float32, rev.Width*rev.Height),
+				PerLayerNormals: map[string]*image.NRGBA{},
+			},
+			PerPart:            perPart,
+			SkippedHiddenParts: skipped,
+		}, nil
+	}
+
+	comp, err := normalmap.GenerateComposite(inputs, opts.Composite)
+	if err != nil {
+		return nil, err
+	}
+	for _, in := range inputs {
+		if normImg := comp.PerLayerNormals[in.Name]; normImg != nil {
+			perPart[in.Name] = &normalmap.Result{Normal: normImg}
+		}
+	}
+	return &RevisionNormalMapResult{
+		Composite:          comp,
+		PerPart:            perPart,
+		SkippedHiddenParts: skipped,
+	}, nil
+}
+
+// RelightRevisionPreview generates unified composite 2.5D normal maps for the
+// resting-visible layers/parts of rev, protects anime face features, and
+// relights the composited artwork deterministically with lightCfg.
+func RelightRevisionPreview(ctx context.Context, rev *Revision, normOpts normalmap.Options, lightCfg normalmap.LightConfig) (*image.NRGBA, error) {
+	compOpts := normalmap.DefaultCompositeOptions()
+	compOpts.BaseOptions = normOpts
+	res, err := RelightRevisionPreviewWithOptions(ctx, rev, NormalMapRevisionOptions{
+		Composite: compOpts,
+		Light:     lightCfg,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Image, nil
+}
+
+// RelightRevisionPreviewWithOptions generates unified composite normals and
+// relights resting-visible layers/parts using full NormalMapRevisionOptions,
+// returning the relit image, composite normals/protection, and skipped hidden IDs.
+func RelightRevisionPreviewWithOptions(
+	ctx context.Context,
+	rev *Revision,
+	opts NormalMapRevisionOptions,
+) (*RevisionRelightResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if rev == nil {
+		return nil, errors.New("E_SCHEMA: revision is nil")
+	}
+	if err := rev.checkDrawingIndex(); err != nil {
+		return nil, fmt.Errorf("E_STALE: %w", err)
+	}
+
+	inputs, skipped, err := collectRevisionNormalLayerInputs(ctx, rev, opts)
+	if err != nil {
+		return nil, err
+	}
+	if len(inputs) == 0 {
+		empty := image.NewNRGBA(image.Rect(0, 0, rev.Width, rev.Height))
+		return &RevisionRelightResult{
+			Image:              empty,
+			SkippedHiddenParts: skipped,
+		}, nil
+	}
+
+	lit, comp, err := normalmap.RelightComposite(inputs, opts.Composite, opts.Light)
+	if err != nil {
+		return nil, err
+	}
+	return &RevisionRelightResult{
+		Image:              lit,
+		Composite:          comp,
+		SkippedHiddenParts: skipped,
+	}, nil
+}
+
+// collectRevisionNormalLayerInputs rasterizes either MotionParts or individual
+// non-reference Layers back-to-front, filtering resting-hidden / alternate /
+// zero-opacity / resting-off swap parts unless opts.IncludeHidden is true,
+// applying clips/masks/opacity, and tagging each layer with its canonical role.
+func collectRevisionNormalLayerInputs(
+	ctx context.Context,
+	rev *Revision,
+	opts NormalMapRevisionOptions,
+) ([]normalmap.LayerInput, []string, error) {
+	groupByID := indexLayerGroups(rev.Groups)
+
 	if len(rev.MotionParts) > 0 {
 		layout, err := rev.resolveMotion()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		if len(layout.drawings) == 0 {
+			return nil, nil, nil
+		}
+
+		rig := opts.Rig
+		if rig == nil {
+			rig = rev.Rig
+		}
+		vis := filterRestingMotionDrawings(rev, layout, rig)
+
+		selected := vis.visible
+		var skipped []string
+		if opts.IncludeHidden {
+			selected = vis.all
+		} else {
+			skipped = vis.hiddenIDs
+		}
+
+		drawingByPartID := make(map[string]motionDrawing, len(layout.drawings))
+		for _, d := range layout.drawings {
+			drawingByPartID[d.part.ID] = d
+		}
+
 		pass := rasterPass{scale: 1}
-		for _, drawing := range layout.drawings {
-			img, err := renderMotionTexture(ctx, *rev, drawing, &pass, nil)
+		rawPartImgs := make(map[string]*image.NRGBA, len(layout.drawings))
+		getRawPartImg := func(partID string) (*image.NRGBA, error) {
+			if img, ok := rawPartImgs[partID]; ok {
+				return img, nil
+			}
+			d, ok := drawingByPartID[partID]
+			if !ok {
+				return nil, nil
+			}
+			img, err := renderMotionTexture(ctx, *rev, d, &pass, nil)
 			if err != nil {
 				return nil, err
 			}
-			res, err := normalmap.Generate(img, opts)
-			if err != nil {
-				return nil, fmt.Errorf("normalmap part %q: %w", drawing.part.ID, err)
-			}
-			results[drawing.part.ID] = res
+			rawPartImgs[partID] = img
+			return img, nil
 		}
-		return results, nil
+
+		inputs := make([]normalmap.LayerInput, 0, len(selected))
+		for _, item := range selected {
+			partImg, err := renderMotionTexture(ctx, *rev, item.drawing, &pass, nil)
+			if err != nil {
+				return nil, nil, err
+			}
+			// Keep an unmasked copy for downstream Clip / Rig.Masks targets.
+			rawPartImgs[item.drawing.part.ID] = cloneNRGBA(partImg)
+
+			if item.drawing.part.Clip != nil {
+				maskImg, err := getRawPartImg(item.drawing.part.Clip.TargetPartID)
+				if err != nil {
+					return nil, nil, err
+				}
+				if maskImg != nil {
+					applyAlphaMaskInPlace(partImg, maskImg)
+				}
+			}
+			if rig != nil && len(rig.Masks[item.drawing.part.ID]) > 0 {
+				if err := applyInochiMasksInPlace(partImg, rig.Masks[item.drawing.part.ID], getRawPartImg); err != nil {
+					return nil, nil, err
+				}
+			}
+			if item.opacity < 1.0 {
+				applyOpacityInPlace(partImg, item.opacity)
+			}
+
+			inputs = append(inputs, normalmap.LayerInput{
+				Name:  item.drawing.part.ID,
+				Role:  item.role,
+				Image: partImg,
+			})
+		}
+		return inputs, skipped, nil
 	}
 
+	// Non-MotionParts path: render layer-by-layer so semantic roles (face, eyes,
+	// iris, blush, mouth) are preserved for FaceMode NPR protection and composite
+	// silhouette fusion.
+	var inputs []normalmap.LayerInput
+	var skipped []string
+	var prevBase *image.NRGBA
+
 	for _, layer := range rev.Layers {
-		if layer.ReferenceOnly || rev.isLayerEffectivelyHidden(layer) {
+		if layer.ReferenceOnly {
+			continue
+		}
+		hidden, _, groupOpacity, groupPath := isLayerZeroOpacityOrHidden(layer, groupByID)
+		if !opts.IncludeHidden && hidden {
+			skipped = append(skipped, layer.ID)
 			continue
 		}
 		img, err := RenderDrawingAtScale(ctx, *rev, layer.ID, 1)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		res, err := normalmap.Generate(img, opts)
-		if err != nil {
-			return nil, fmt.Errorf("normalmap layer %q: %w", layer.ID, err)
+		// RenderDrawingAtScale with an explicit layerID applies layer.Opacity
+		// but not ancestor LayerGroup opacity or ClipToBelow; apply them here.
+		if groupOpacity < 1.0 {
+			applyOpacityInPlace(img, groupOpacity)
 		}
-		results[layer.ID] = res
+		if layer.ClipToBelow && prevBase != nil {
+			applyAlphaMaskInPlace(img, prevBase)
+		} else {
+			prevBase = cloneNRGBA(img)
+		}
+		role := classifyRevisionPartRole(layer.Name, layer.ID, groupPath)
+		inputs = append(inputs, normalmap.LayerInput{
+			Name:  layer.ID,
+			Role:  role,
+			Image: img,
+		})
 	}
-	return results, nil
+	return inputs, skipped, nil
 }
 
-// RelightRevisionPreview generates 2.5D normal maps per part (or composite
-// layer stack when no MotionParts exist), relights each layer deterministically
-// with lightCfg, and composites the result back-to-front preserving alpha.
-func RelightRevisionPreview(ctx context.Context, rev *Revision, normOpts normalmap.Options, lightCfg normalmap.LightConfig) (*image.NRGBA, error) {
-	if ctx == nil {
-		ctx = context.Background()
+type restingMotionPart struct {
+	drawing motionDrawing
+	opacity float64
+	role    string
+}
+
+type restingMotionFilterResult struct {
+	visible   []restingMotionPart
+	all       []restingMotionPart
+	hiddenIDs []string
+	hiddenSet map[string]bool
+	partRoles map[string]string
+}
+
+// isLayerZeroOpacityOrHidden evaluates whether a Layer is excluded from the
+// resting artwork composite (matching Revision.Render: ReferenceOnly, Hidden,
+// Alternate, ancestor LayerGroup.Hidden, layer.opacity()==0, or ancestor
+// LayerGroup.opacity()==0), and returns its combined opacity, ancestor-only
+// group opacity, and ancestor group name path.
+func isLayerZeroOpacityOrHidden(
+	layer Layer,
+	groupByID map[string]LayerGroup,
+) (hidden bool, effOpacity float64, groupOpacity float64, groupPath []string) {
+	groupOpacity = 1.0
+	if layer.Group != "" && len(groupByID) > 0 {
+		chain := groupChain(layer.Group, groupByID)
+		groupPath = make([]string, 0, len(chain))
+		for _, gid := range chain {
+			g, ok := groupByID[gid]
+			if !ok {
+				continue
+			}
+			if g.Name != "" {
+				groupPath = append(groupPath, g.Name)
+			}
+			if g.Hidden || g.opacity() == 0 {
+				hidden = true
+			}
+			groupOpacity *= float64(g.opacity()) / 65535.0
+		}
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	layerOp := float64(layer.opacity()) / 65535.0
+	effOpacity = layerOp * groupOpacity
+	if layer.ReferenceOnly || layer.Hidden || layer.Alternate || layer.opacity() == 0 || effOpacity <= 0 {
+		hidden = true
 	}
-	if rev == nil {
-		return nil, errors.New("E_SCHEMA: revision is nil")
+	return hidden, effOpacity, groupOpacity, groupPath
+}
+
+// filterRestingMotionDrawings applies the 3-step resting-pose visibility filter
+// to resolved MotionParts:
+//  1. Exclude marks/parts originating from ReferenceOnly, Hidden, Alternate,
+//     hidden LayerGroup, zero-opacity Layer, or zero-opacity ancestor LayerGroup.
+//  2. Exclude parts with static InochiPartStyle.Opacity <= 0 or ancestor
+//     Composite InochiGroup.Opacity <= 0.
+//  3. For InochiRig parameter "opacity" channels evaluated at default
+//     (Default, DefaultY), skip any parameter that assigns default opacity > 0
+//     to a Step-1 layer-hidden/alternate part (protecting alternate-pose rigs
+//     like shell-notes Relax/MouthOpen), and hide parts whose evaluated default
+//     opacity <= 0 for all other parameters (hiding default-off swaps such as
+//     tide-light BlinkLeft/BlinkRight closed eyes or unflagged swap hands).
+func filterRestingMotionDrawings(rev *Revision, layout motionLayout, rig *InochiRig) restingMotionFilterResult {
+	res := restingMotionFilterResult{
+		hiddenSet: make(map[string]bool),
+		partRoles: make(map[string]string, len(layout.drawings)),
 	}
-	if err := rev.checkDrawingIndex(); err != nil {
-		return nil, fmt.Errorf("E_STALE: %w", err)
+	if rev == nil || len(layout.drawings) == 0 {
+		return res
 	}
 
-	if len(rev.MotionParts) == 0 {
-		comp, err := RenderDrawingAtScale(ctx, *rev, "", 1)
-		if err != nil {
-			return nil, err
+	groupByID := indexLayerGroups(rev.Groups)
+
+	type markLayerMeta struct {
+		hidden     bool
+		effOpacity float64
+		layerName  string
+		layerID    string
+		groupPath  []string
+	}
+	markMeta := make(map[string]markLayerMeta)
+	for _, layer := range rev.Layers {
+		hidden, effOpacity, _, groupPath := isLayerZeroOpacityOrHidden(layer, groupByID)
+		meta := markLayerMeta{
+			hidden:     hidden,
+			effOpacity: effOpacity,
+			layerName:  layer.Name,
+			layerID:    layer.ID,
+			groupPath:  groupPath,
 		}
-		normRes, err := normalmap.Generate(comp, normOpts)
-		if err != nil {
-			return nil, err
+		for _, m := range layer.Marks {
+			markMeta[m.ID] = meta
 		}
-		return normalmap.Relight(comp, normRes.Normal, lightCfg)
 	}
 
-	layout, err := rev.resolveMotion()
-	if err != nil {
-		return nil, err
-	}
-	if len(layout.drawings) == 0 {
-		return image.NewNRGBA(image.Rect(0, 0, rev.Width, rev.Height)), nil
-	}
+	// Step 1: layer-level visibility & semantic role classification.
+	layerHiddenSet := make(map[string]bool)
+	partOpacities := make(map[string]float64, len(layout.drawings))
+	filteredDrawings := make([]motionDrawing, len(layout.drawings))
 
-	out := image.NewNRGBA(image.Rect(0, 0, rev.Width, rev.Height))
-	pass := rasterPass{scale: 1}
-	partAlphas := make(map[string]*image.NRGBA, len(layout.drawings))
-	for _, drawing := range layout.drawings {
-		partImg, err := renderMotionTexture(ctx, *rev, drawing, &pass, nil)
-		if err != nil {
-			return nil, err
-		}
-		partAlphas[drawing.part.ID] = partImg
-		normRes, err := normalmap.Generate(partImg, normOpts)
-		if err != nil {
-			return nil, fmt.Errorf("normalmap part %q: %w", drawing.part.ID, err)
-		}
-		lit, err := normalmap.Relight(partImg, normRes.Normal, lightCfg)
-		if err != nil {
-			return nil, fmt.Errorf("relight part %q: %w", drawing.part.ID, err)
-		}
-		if drawing.part.Clip != nil {
-			if maskImg := partAlphas[drawing.part.Clip.TargetPartID]; maskImg != nil {
-				applyAlphaMaskInPlace(lit, maskImg)
+	for i, d := range layout.drawings {
+		part := d.part
+		var visibleIndices []int
+		var firstLayerName, firstLayerID string
+		var firstGroupPath []string
+		maxVisOp := 0.0
+		maxAnyOp := 0.0
+
+		for _, idx := range d.indices {
+			if idx < 0 || idx >= len(rev.Frozen) {
+				continue
+			}
+			markID := rev.Frozen[idx].ID
+			meta, ok := markMeta[markID]
+			if !ok {
+				visibleIndices = append(visibleIndices, idx)
+				if maxVisOp < 1.0 {
+					maxVisOp = 1.0
+				}
+				if maxAnyOp < 1.0 {
+					maxAnyOp = 1.0
+				}
+				continue
+			}
+			if firstLayerName == "" && meta.layerName != "" {
+				firstLayerName = meta.layerName
+				firstLayerID = meta.layerID
+				firstGroupPath = meta.groupPath
+			}
+			if meta.effOpacity > maxAnyOp {
+				maxAnyOp = meta.effOpacity
+			}
+			if !meta.hidden {
+				visibleIndices = append(visibleIndices, idx)
+				if meta.effOpacity > maxVisOp {
+					maxVisOp = meta.effOpacity
+				}
 			}
 		}
-		compositeNRGBASrcOver(out, lit)
+
+		role := classifyRevisionPartRole(part.Name, firstLayerName, firstGroupPath)
+		if role == "" && firstLayerID != "" {
+			role = classifyRevisionPartRole(firstLayerID, "", firstGroupPath)
+		}
+		res.partRoles[part.ID] = role
+
+		if len(visibleIndices) == 0 {
+			layerHiddenSet[part.ID] = true
+			if maxAnyOp <= 0 {
+				maxAnyOp = 1.0
+			}
+			partOpacities[part.ID] = maxAnyOp
+			filteredDrawings[i] = d
+		} else {
+			if maxVisOp <= 0 {
+				maxVisOp = 1.0
+			}
+			partOpacities[part.ID] = maxVisOp
+			fd := d
+			fd.indices = visibleIndices
+			filteredDrawings[i] = fd
+		}
 	}
-	return out, nil
+
+	// Step 2: static rig opacity (PartStyle.Opacity & ancestor Composite InochiGroup.Opacity).
+	staticHiddenSet := make(map[string]bool)
+	var groupByRigID map[string]InochiGroup
+	var groupByRigName map[string]string
+	var groupMembers map[string][]string
+
+	if rig != nil {
+		for _, style := range rig.PartStyles {
+			if style.Opacity == nil {
+				continue
+			}
+			if *style.Opacity <= 1e-4 {
+				staticHiddenSet[style.PartID] = true
+			} else if cur, ok := partOpacities[style.PartID]; ok {
+				partOpacities[style.PartID] = cur * (*style.Opacity)
+			}
+		}
+
+		if len(rig.Groups) > 0 {
+			groupByRigID = make(map[string]InochiGroup, len(rig.Groups))
+			groupByRigName = make(map[string]string, len(rig.Groups))
+			partParentGroup := make(map[string]string)
+			childGroups := make(map[string][]string)
+
+			for _, g := range rig.Groups {
+				groupByRigID[g.ID] = g
+				if g.Name != "" {
+					groupByRigName[g.Name] = g.ID
+				}
+				if g.Parent != "" {
+					childGroups[g.Parent] = append(childGroups[g.Parent], g.ID)
+				}
+				for _, pid := range g.Parts {
+					partParentGroup[pid] = g.ID
+				}
+			}
+
+			// Collect descendant parts for each group (for Composite opacity channels).
+			groupMembers = make(map[string][]string, len(rig.Groups))
+			var collectMembers func(gid string, depth int) []string
+			collectMembers = func(gid string, depth int) []string {
+				if depth > len(rig.Groups)+1 {
+					return nil
+				}
+				if cached, ok := groupMembers[gid]; ok {
+					return cached
+				}
+				g, ok := groupByRigID[gid]
+				if !ok {
+					return nil
+				}
+				members := append([]string(nil), g.Parts...)
+				for _, cg := range childGroups[gid] {
+					members = append(members, collectMembers(cg, depth+1)...)
+				}
+				groupMembers[gid] = members
+				return members
+			}
+			for _, g := range rig.Groups {
+				collectMembers(g.ID, 0)
+			}
+
+			for _, d := range layout.drawings {
+				pid := d.part.ID
+				cur := partParentGroup[pid]
+				for step := 0; cur != "" && step <= len(rig.Groups); step++ {
+					g, ok := groupByRigID[cur]
+					if !ok {
+						break
+					}
+					if normalizeInochiGroupKind(g.Kind) == "Composite" && g.Opacity != nil {
+						if *g.Opacity <= 1e-4 {
+							staticHiddenSet[pid] = true
+						} else if curOp, ok := partOpacities[pid]; ok {
+							partOpacities[pid] = curOp * (*g.Opacity)
+						}
+					}
+					cur = g.Parent
+				}
+			}
+		}
+	}
+
+	// Step 3: rig parameter "opacity" channels evaluated at resting default.
+	paramHiddenSet := make(map[string]bool)
+	if rig != nil && len(rig.Parameters) > 0 {
+		partIDSet := make(map[string]bool, len(layout.drawings))
+		partByName := make(map[string]string, len(layout.drawings))
+		for _, d := range layout.drawings {
+			partIDSet[d.part.ID] = true
+			if d.part.Name != "" {
+				partByName[d.part.Name] = d.part.ID
+			}
+		}
+
+		resolveChannelParts := func(targetID string) []string {
+			if partIDSet[targetID] {
+				return []string{targetID}
+			}
+			if pid, ok := partByName[targetID]; ok {
+				return []string{pid}
+			}
+			if members, ok := groupMembers[targetID]; ok {
+				return members
+			}
+			if gid, ok := groupByRigName[targetID]; ok {
+				return groupMembers[gid]
+			}
+			return nil
+		}
+
+		for _, param := range rig.Parameters {
+			type evaluatedOp struct {
+				partIDs []string
+				val     float32
+			}
+			var ops []evaluatedOp
+			enablesLayerHidden := false
+
+			keysX := param.Keys
+			if len(keysX) == 0 {
+				keysX = []float32{-1, 0, 1}
+			}
+			defX := float32(0)
+			if param.Default != nil {
+				defX = *param.Default
+			}
+			keysY := param.KeysY
+			defY := float32(0)
+			if param.DefaultY != nil {
+				defY = *param.DefaultY
+			}
+
+			for _, ch := range param.Channels {
+				if !strings.EqualFold(strings.TrimSpace(ch.Property), "opacity") {
+					continue
+				}
+				interp := ch.InterpolateMode
+				if interp == "" {
+					interp = param.InterpolateMode
+				}
+				val, ok := evalInochiChannelAtDefault(ch.Values, keysX, keysY, defX, defY, interp)
+				if !ok {
+					continue
+				}
+				pids := resolveChannelParts(ch.PartID)
+				if len(pids) == 0 {
+					continue
+				}
+				if val > 1e-4 {
+					for _, pid := range pids {
+						if layerHiddenSet[pid] {
+							enablesLayerHidden = true
+							break
+						}
+					}
+				}
+				ops = append(ops, evaluatedOp{partIDs: pids, val: val})
+			}
+
+			// Skip parameters whose default pose activates an alternate/hidden
+			// layer (e.g. shell-notes Relax / MouthOpen), preventing false hiding
+			// of resting artwork.
+			if enablesLayerHidden {
+				continue
+			}
+			for _, op := range ops {
+				if op.val <= 1e-4 {
+					for _, pid := range op.partIDs {
+						paramHiddenSet[pid] = true
+					}
+				}
+			}
+		}
+	}
+
+	for i, d := range layout.drawings {
+		pid := d.part.ID
+		op := clampUnit(partOpacities[pid])
+		role := res.partRoles[pid]
+
+		res.all = append(res.all, restingMotionPart{
+			drawing: d,
+			opacity: op,
+			role:    role,
+		})
+
+		if layerHiddenSet[pid] || staticHiddenSet[pid] || paramHiddenSet[pid] {
+			res.hiddenSet[pid] = true
+			res.hiddenIDs = append(res.hiddenIDs, pid)
+			continue
+		}
+		res.visible = append(res.visible, restingMotionPart{
+			drawing: filteredDrawings[i],
+			opacity: op,
+			role:    role,
+		})
+	}
+	return res
+}
+
+func evalInochiChannelAtDefault(values, keysX, keysY []float32, defX, defY float32, interp string) (float32, bool) {
+	nx := len(keysX)
+	if nx == 0 {
+		return 0, false
+	}
+	ny := len(keysY)
+	if ny == 0 {
+		if len(values) != nx {
+			return 0, false
+		}
+		i0, i1, t := sampleAxisBracket(keysX, defX)
+		return interpFloat32(values[i0], values[i1], t, interp), true
+	}
+	if len(values) != nx*ny {
+		return 0, false
+	}
+	ix0, ix1, tx := sampleAxisBracket(keysX, defX)
+	iy0, iy1, ty := sampleAxisBracket(keysY, defY)
+	v00 := values[ix0*ny+iy0]
+	v01 := values[ix0*ny+iy1]
+	v10 := values[ix1*ny+iy0]
+	v11 := values[ix1*ny+iy1]
+	v0 := interpFloat32(v00, v01, ty, interp)
+	v1 := interpFloat32(v10, v11, ty, interp)
+	return interpFloat32(v0, v1, tx, interp), true
+}
+
+func sampleAxisBracket(keys []float32, v float32) (i0, i1 int, t float32) {
+	n := len(keys)
+	if n <= 1 || v <= keys[0] {
+		return 0, 0, 0
+	}
+	if v >= keys[n-1] {
+		return n - 1, n - 1, 0
+	}
+	for i := 0; i < n-1; i++ {
+		if v >= keys[i] && v <= keys[i+1] {
+			span := keys[i+1] - keys[i]
+			if span <= 0 {
+				return i, i, 0
+			}
+			return i, i + 1, (v - keys[i]) / span
+		}
+	}
+	return n - 1, n - 1, 0
+}
+
+func interpFloat32(a, b, t float32, mode string) float32 {
+	switch mode {
+	case "Stepped":
+		return a
+	case "Nearest":
+		if t >= 0.5 {
+			return b
+		}
+		return a
+	default:
+		return a + (b-a)*t
+	}
+}
+
+func classifyRevisionPartRole(primaryName, fallbackName string, groupPath []string) string {
+	if role := autorig.ClassifyLayer(primaryName, groupPath, nil); role != autorig.RoleUnknown {
+		return string(role)
+	}
+	if fallbackName != "" && fallbackName != primaryName {
+		if role := autorig.ClassifyLayer(fallbackName, groupPath, nil); role != autorig.RoleUnknown {
+			return string(role)
+		}
+	}
+	return ""
+}
+
+func applyOpacityInPlace(img *image.NRGBA, opacity float64) {
+	if img == nil || opacity >= 1.0 {
+		return
+	}
+	if opacity <= 0 {
+		clear(img.Pix)
+		return
+	}
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		row := img.PixOffset(b.Min.X, y)
+		for x := 0; x < b.Dx(); x++ {
+			off := row + x*4 + 3
+			img.Pix[off] = uint8(math.Round(float64(img.Pix[off]) * opacity))
+		}
+	}
+}
+
+func applyInochiMasksInPlace(
+	dst *image.NRGBA,
+	masks []InochiMaskSource,
+	getMask func(partID string) (*image.NRGBA, error),
+) error {
+	if dst == nil || len(masks) == 0 {
+		return nil
+	}
+	b := dst.Bounds()
+	w, h := b.Dx(), b.Dy()
+	n := w * h
+	hasPositiveMask := false
+	for _, m := range masks {
+		if m.Mode == "Mask" {
+			hasPositiveMask = true
+			break
+		}
+	}
+	coverage := make([]uint8, n)
+	if !hasPositiveMask {
+		for i := range coverage {
+			coverage[i] = 255
+		}
+	}
+
+	for _, m := range masks {
+		src, err := getMask(m.Part)
+		if err != nil {
+			return err
+		}
+		if src == nil {
+			continue
+		}
+		ib := b.Intersect(src.Bounds())
+		for y := ib.Min.Y; y < ib.Max.Y; y++ {
+			sRow := src.PixOffset(ib.Min.X, y)
+			cRow := (y - b.Min.Y) * w
+			dx0 := ib.Min.X - b.Min.X
+			for x := 0; x < ib.Dx(); x++ {
+				sa := src.Pix[sRow+x*4+3]
+				idx := cRow + dx0 + x
+				switch m.Mode {
+				case "Mask":
+					if sa > coverage[idx] {
+						coverage[idx] = sa
+					}
+				case "DodgeMask":
+					coverage[idx] = uint8((uint32(coverage[idx])*uint32(255-sa) + 127) / 255)
+				}
+			}
+		}
+	}
+
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		dRow := dst.PixOffset(b.Min.X, y)
+		cRow := (y - b.Min.Y) * w
+		for x := 0; x < w; x++ {
+			da := uint32(dst.Pix[dRow+x*4+3])
+			ma := uint32(coverage[cRow+x])
+			dst.Pix[dRow+x*4+3] = uint8((da*ma + 127) / 255)
+		}
+	}
+	return nil
+}
+
+func cloneNRGBA(src *image.NRGBA) *image.NRGBA {
+	if src == nil {
+		return nil
+	}
+	dst := image.NewNRGBA(src.Bounds())
+	copy(dst.Pix, src.Pix)
+	return dst
 }
 
 func applyAlphaMaskInPlace(dst, mask *image.NRGBA) {

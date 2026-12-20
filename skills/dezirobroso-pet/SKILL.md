@@ -3,7 +3,7 @@ name: dezirobroso-pet
 description: 用 Dezirobroso 制作桌宠（.dzpet）并调校它的动作与自主行为，以及用项目自带渲染进程录制桌宠演示视频。覆盖动作触发器、绑定与形变经验、宿主行为、演示脚本和验收。
 ---
 
-# 桌宠与演示视频（v0.4.25）
+# 桌宠与演示视频（v0.4.26）
 
 桌宠是带动作控制器的 `.dzpet`：内含 Inochi2D 模型、参数映射、动作、组合修正与可选 2D 骨骼清单（`Controls.Skeleton`），由 `dezirobroso-pet` 宿主实时驱动。动作、骨骼和自主行为都在 `examples/*/plan.json` 的 `inochi_rig` 里声明，改完用 CLI 重建模型，不需要改宿主。演示视频用同一个渲染进程加一个脚本程序生成，不要另找渲染器。
 
@@ -46,7 +46,7 @@ Windows 宿主（`cmd/dezirobroso-pet/main_windows.go`）：拖动超过 4 像�
 - **`.dzpet` 骨骼清单与 `DZI5` 三阶段混合运行时**：`.dzpet` 的 `manifest.json` 新增可选 `Controls.Skeleton`（`petpack.OpenWithControls` 读取）。运行时通过 `internal/inochi.SkeletonPlayer` 与 `DZI5` 协议（`FLAG_DEFORM_OVERRIDES = 16`、`Renderer.RenderWithDeforms`）按三阶段实时驱动：① 静止空间参数形变（表情/微调）→ ② `internal/skeleton` 骨骼 FK / 2-Bone & FABRIK IK + 保体积 DQS/LBS 蒙皮 + `PathDeformer`/RBF/`Weld` 输出部件顶点覆写 → ③ 通过 `ClothAnchorTargets` 将后蒙皮世界坐标喂给下游 XPBD 布料解算器，不修改上游 Inochi2D SDK 源码。
 - **纯 Go 直播控制器模块（`internal/pet/`）**：均支持独立解算参数并通过 `ApplyPose(inochi.Pose)` 叠加驱动：
   - **`MotionSyncProcessor`（`motionsync.go`）**：Hann 窗 Goertzel 共振峰频带 + RMS/ZCR 擦音抑制的音频口型同步，驱动 `MouthOpen`、`MouthForm` 与元音 `VowelA/I/U/E/O`。
-  - **`DisplayLightController`（`display_light.go`）**：采样屏幕色彩或色温，经 EMA 平滑与亮度/饱和度限幅输出 Multiply（`tint.r/g/b`）与 Screen（`screenTint.r/g/b`）环境补光参数；搭配 v0.4.20 `export -format dzpet|inp -auto-normal` 生成的分部件 2.5D 法线贴图或 `dezirobroso normal-map -project PROJECT -relight -cel-steps 3 -out relight.png`（MCP `workbench_generate_normal_map`），可获得立体受光与轮廓光预览。
+  - **`DisplayLightController`（`display_light.go`）**：采样屏幕色彩或色温，经 EMA 平滑与亮度/饱和度限幅输出 Multiply（`tint.r/g/b`）与 Screen（`screenTint.r/g/b`）环境补光参数；搭配 `export -format dzpet|inp -auto-normal [-normal-profile pillow|dome|bevel|cylinder|flat|face_sdf] [-normal-mode composite|per_layer] [-normal-face-mode flat|sdf_shadow|rim_only|dome]` 生成的无接缝面部安全 2.5D 法线贴图，或 `dezirobroso normal-map -project PROJECT -relight [-light-mode anime|rim_only|physical] [-face-mode flat|sdf_shadow|rim_only|dome] [-variant GROUP=NAME,...] -out relight.png`（MCP `workbench_generate_normal_map`），可在自动过滤隐藏/差分/默认 `opacity=0` 替换件（如闭眼/挥手换图）的前提下获得二次元保色受光与轮廓光预览。
   - **`VBridgerMixer`（`vbridger.go`）**：支持 52 项 ARKit FACS 混合形状及 JSON / OSC（`#bundle`、`/VMC/Ext/Blend/Val`、`/VBridger/Blend`、`/ARKit/<name>`）解码与非对称交叉口颊眉眼映射。
   - **`MediaPipeController`（`mediapipe_osc.go`）**：解析面部混合形状、左右手 21 关键点与 5 类手势（`open_palm`/`peace`/`fist`/`thumbs_up`/`point`）及 2D IK 目标（`IKHandL`/`IKHandR`/`IKLookAt`），支持平滑目标锁定（`PinTarget`/`PinCurrent`/`SetPinWeight`/`UnpinTarget`）。
 - **双后端自动路由**：`internal/inochi` 按模型特性自动选择 `dezirobroso-inochi`（默认 `stock-inochi-0.8`）或按需独立 sidecar `dezirobroso-nijilive`（`nijilive-ext`，需通过 `workbench_capabilities` 的 `nijilive_renderer_available` 确认已安装；缺失时显式报错 `ErrNijiliveNotInstalled`，不静默降级）。

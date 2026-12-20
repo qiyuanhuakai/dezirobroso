@@ -293,7 +293,17 @@ func WriteInochiWithOptions(ctx context.Context, w io.Writer, rev Revision, rig 
 	}
 	opts.Scale = scale
 	opts.StageZoom = stageZoom
-	return writeInochiFromBaked(ctx, w, rev.Brief.Title, rev.Width, rev.Height, layout, baked, rig, opts)
+	vis := filterRestingMotionDrawings(&rev, layout, &rig)
+	anCtx := inochiAutoNormalContext{
+		hiddenParts: vis.hiddenSet,
+		partRoles:   vis.partRoles,
+	}
+	return writeInochiFromBaked(ctx, w, rev.Brief.Title, rev.Width, rev.Height, layout, baked, rig, opts, anCtx)
+}
+
+type inochiAutoNormalContext struct {
+	hiddenParts map[string]bool
+	partRoles   map[string]string
 }
 
 func premultiplyAndEncodePart(ctx context.Context, rgba *image.NRGBA, bounds image.Rectangle) (bakedInochiPart, error) {
@@ -328,7 +338,7 @@ func premultiplyAndEncodePart(ctx context.Context, rgba *image.NRGBA, bounds ima
 	return bakedInochiPart{bounds: bounds, maxResidue: maxResidue, png: pngBuf.Bytes(), straight: straight}, nil
 }
 
-func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width, height int, layout motionLayout, baked []bakedInochiPart, rig InochiRig, opts InochiWriteOptions) (InochiReport, error) {
+func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width, height int, layout motionLayout, baked []bakedInochiPart, rig InochiRig, opts InochiWriteOptions, anCtx inochiAutoNormalContext) (InochiReport, error) {
 	scale := opts.Scale
 	if scale == 0 {
 		scale = 1
@@ -394,6 +404,10 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 		textures.WriteByte(0)
 		textures.Write(pngBytes)
 		return slot, nil
+	}
+	compositePartNormals, err := buildInochiCompositeAutoNormals(layout, baked, scene.styles, opts.AutoNormalMap, anCtx, report.Canvas[0], report.Canvas[1])
+	if err != nil {
+		return InochiReport{}, err
 	}
 	partBounds := make(map[string]image.Rectangle, len(layout.drawings))
 	partOrder := make(map[string]int, len(layout.drawings))
@@ -489,11 +503,24 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 			}
 		}
 		if bumpSlot == inochiUnsetID && effectiveAutoNormal != nil && effectiveAutoNormal.Enabled && baked[index].straight != nil {
-			normRes, err := normalmap.Generate(baked[index].straight, effectiveAutoNormal.toNormalMapOptions())
-			if err != nil {
-				return InochiReport{}, fmt.Errorf("E_INOCHI_RIG: part %q auto_normal: %w", part.ID, err)
+			var normImg *image.NRGBA
+			if compositeNorm, ok := compositePartNormals[part.ID]; ok && compositeNorm != nil &&
+				normalmap.CompositeMode(effectiveAutoNormal.Mode) != normalmap.CompositeModePerLayer {
+				normImg = compositeNorm
+			} else {
+				role := resolveInochiPartRole(part.ID, part.Name, anCtx)
+				partCompOpts := effectiveAutoNormal.toCompositeOptions()
+				partCompRes, err := normalmap.GenerateComposite([]normalmap.LayerInput{{
+					Name:  part.ID,
+					Role:  role,
+					Image: baked[index].straight,
+				}}, partCompOpts)
+				if err != nil {
+					return InochiReport{}, fmt.Errorf("E_INOCHI_RIG: part %q auto_normal: %w", part.ID, err)
+				}
+				normImg = partCompRes.PerLayerNormals[part.ID]
 			}
-			bumpBytes, err := normalmap.EncodePNG(normRes.Normal)
+			bumpBytes, err := normalmap.EncodePNG(normImg)
 			if err != nil {
 				return InochiReport{}, fmt.Errorf("E_INOCHI_RIG: part %q auto_normal encode: %w", part.ID, err)
 			}
@@ -587,6 +614,149 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 	}
 	_, err = textures.WriteTo(w)
 	return report, err
+}
+
+func resolveInochiPartRole(partID, partName string, anCtx inochiAutoNormalContext) string {
+	if role := anCtx.partRoles[partID]; role != "" {
+		return role
+	}
+	return classifyRevisionPartRole(partName, "", nil)
+}
+
+func buildInochiCompositeAutoNormals(
+	layout motionLayout,
+	baked []bakedInochiPart,
+	styles map[string]InochiPartStyle,
+	globalCfg *InochiAutoNormal,
+	anCtx inochiAutoNormalContext,
+	canvasW, canvasH int,
+) (map[string]*image.NRGBA, error) {
+	if canvasW <= 0 || canvasH <= 0 || len(layout.drawings) == 0 {
+		return nil, nil
+	}
+	if globalCfg != nil && normalmap.CompositeMode(globalCfg.Mode) == normalmap.CompositeModePerLayer {
+		return nil, nil
+	}
+
+	// Only run the full-canvas composite pre-pass when at least one resting-visible
+	// part needs auto-normal generation (respecting BumpPNG > PartStyle.AutoNormal > Global).
+	needAny := false
+	for index, drawing := range layout.drawings {
+		part := drawing.part
+		if anCtx.hiddenParts[part.ID] || baked[index].straight == nil {
+			continue
+		}
+		eff := globalCfg
+		if style, styled := styles[part.ID]; styled {
+			if style.BumpPNG != "" {
+				eff = nil
+			} else if style.AutoNormal != nil {
+				eff = style.AutoNormal
+			}
+		}
+		if eff != nil && eff.Enabled && normalmap.CompositeMode(eff.Mode) != normalmap.CompositeModePerLayer {
+			needAny = true
+			break
+		}
+	}
+	if !needAny {
+		return nil, nil
+	}
+
+	compOpts := globalCfg.toCompositeOptions()
+	if compOpts.Mode == normalmap.CompositeModePerLayer {
+		return nil, nil
+	}
+
+	inputs := make([]normalmap.LayerInput, 0, len(layout.drawings))
+	partBoundsByID := make(map[string]image.Rectangle, len(layout.drawings))
+	for index, drawing := range layout.drawings {
+		part := drawing.part
+		if anCtx.hiddenParts[part.ID] || baked[index].straight == nil {
+			continue
+		}
+		full := placeStraightPartOnCanvas(baked[index].straight, baked[index].bounds, canvasW, canvasH)
+		in := normalmap.LayerInput{
+			Name:  part.ID,
+			Role:  resolveInochiPartRole(part.ID, part.Name, anCtx),
+			Image: full,
+		}
+		if style, styled := styles[part.ID]; styled && style.BumpPNG == "" && style.AutoNormal != nil && style.AutoNormal.Enabled {
+			po := style.AutoNormal.toNormalMapOptions()
+			in.NormalOpts = &po
+		}
+		inputs = append(inputs, in)
+		partBoundsByID[part.ID] = baked[index].bounds
+	}
+	if len(inputs) == 0 {
+		return nil, nil
+	}
+
+	compRes, err := normalmap.GenerateComposite(inputs, compOpts)
+	if err != nil {
+		return nil, fmt.Errorf("E_INOCHI_RIG: composite auto_normal: %w", err)
+	}
+
+	cropped := make(map[string]*image.NRGBA, len(inputs))
+	for partID, bounds := range partBoundsByID {
+		fullNorm := compRes.PerLayerNormals[partID]
+		if fullNorm == nil {
+			continue
+		}
+		cropped[partID] = cropNRGBAToZeroOrigin(fullNorm, bounds)
+	}
+	return cropped, nil
+}
+
+func placeStraightPartOnCanvas(straight *image.NRGBA, bounds image.Rectangle, canvasW, canvasH int) *image.NRGBA {
+	canvas := image.NewNRGBA(image.Rect(0, 0, canvasW, canvasH))
+	if straight == nil || bounds.Empty() {
+		return canvas
+	}
+	sb := straight.Bounds()
+	copyW := min(bounds.Dx(), sb.Dx())
+	copyH := min(bounds.Dy(), sb.Dy())
+	for y := 0; y < copyH; y++ {
+		dy := bounds.Min.Y + y
+		if dy < 0 || dy >= canvasH {
+			continue
+		}
+		srcRow := straight.PixOffset(sb.Min.X, sb.Min.Y+y)
+		for x := 0; x < copyW; x++ {
+			dx := bounds.Min.X + x
+			if dx < 0 || dx >= canvasW {
+				continue
+			}
+			so := srcRow + x*4
+			do := canvas.PixOffset(dx, dy)
+			copy(canvas.Pix[do:do+4], straight.Pix[so:so+4])
+		}
+	}
+	return canvas
+}
+
+func cropNRGBAToZeroOrigin(src *image.NRGBA, bounds image.Rectangle) *image.NRGBA {
+	dst := image.NewNRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+	if src == nil || bounds.Empty() {
+		return dst
+	}
+	sb := src.Bounds()
+	for y := 0; y < bounds.Dy(); y++ {
+		sy := bounds.Min.Y + y
+		if sy < sb.Min.Y || sy >= sb.Max.Y {
+			continue
+		}
+		for x := 0; x < bounds.Dx(); x++ {
+			sx := bounds.Min.X + x
+			if sx < sb.Min.X || sx >= sb.Max.X {
+				continue
+			}
+			so := src.PixOffset(sx, sy)
+			do := dst.PixOffset(x, y)
+			copy(dst.Pix[do:do+4], src.Pix[so:so+4])
+		}
+	}
+	return dst
 }
 
 func readInochiExtraPNG(path string) ([]byte, error) {

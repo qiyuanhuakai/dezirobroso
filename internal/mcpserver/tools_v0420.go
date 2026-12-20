@@ -143,20 +143,69 @@ func (s *Server) handleGenerateNormalMap(args map[string]any) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
-	profile, _, err := optString(args, "profile", "dome")
+	profile, _, err := optString(args, "profile", "pillow")
 	if err != nil {
 		return nil, err
 	}
-	if !validateEnum(profile, "dome", "pillow", "bevel", "cylinder") {
+	if !validateEnum(profile, "dome", "pillow", "bevel", "cylinder", "flat", "face_sdf") {
 		return nil, fmt.Errorf("Unsupported normal map profile: %q", profile)
+	}
+	mode, _, err := optString(args, "mode", "composite")
+	if err != nil {
+		return nil, err
+	}
+	if !validateEnum(mode, "composite", "per_layer") {
+		return nil, fmt.Errorf("Unsupported normal map mode: %q", mode)
+	}
+	faceMode, _, err := optString(args, "face_mode", "flat")
+	if err != nil {
+		return nil, err
+	}
+	if !validateEnum(faceMode, "flat", "sdf_shadow", "rim_only", "dome") {
+		return nil, fmt.Errorf("Unsupported face_mode: %q", faceMode)
+	}
+	lightMode, _, err := optString(args, "light_mode", "anime")
+	if err != nil {
+		return nil, err
+	}
+	if !validateEnum(lightMode, "anime", "rim_only", "physical") {
+		return nil, fmt.Errorf("Unsupported light_mode: %q", lightMode)
 	}
 	radius, _, err := optFloat(args, "radius", 0)
 	if err != nil {
 		return nil, err
 	}
-	strength, _, err := optFloat(args, "strength", 1.0)
+	strength, _, err := optFloat(args, "strength", 0)
 	if err != nil {
 		return nil, err
+	}
+	doubleShadowGuard, hasDoubleShadowGuard, err := optFloat(args, "double_shadow_guard", -1)
+	if err != nil {
+		return nil, err
+	}
+	if hasDoubleShadowGuard && (doubleShadowGuard < 0 || doubleShadowGuard > 1) {
+		return nil, errors.New("double_shadow_guard must be in [0, 1]")
+	}
+	silhouetteWeight, hasSilhouetteWeight, err := optFloat(args, "silhouette_weight", -1)
+	if err != nil {
+		return nil, err
+	}
+	if hasSilhouetteWeight && (silhouetteWeight < 0 || silhouetteWeight > 1) {
+		return nil, errors.New("silhouette_weight must be in [0, 1]")
+	}
+	localRelief, hasLocalRelief, err := optFloat(args, "local_relief", -1)
+	if err != nil {
+		return nil, err
+	}
+	if hasLocalRelief && (localRelief < 0 || localRelief > 1) {
+		return nil, errors.New("local_relief must be in [0, 1]")
+	}
+	rimStrength, hasRimStrength, err := optFloat(args, "rim_strength", -1)
+	if err != nil {
+		return nil, err
+	}
+	if hasRimStrength && rimStrength < 0 {
+		return nil, errors.New("rim_strength must be >= 0")
 	}
 	invertY, _, err := optBool(args, "invert_y", false)
 	if err != nil {
@@ -170,6 +219,18 @@ func (s *Server) handleGenerateNormalMap(args map[string]any) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
+	variant, hasVariant, err := optStringMap(args, "variant")
+	if err != nil {
+		return nil, err
+	}
+	rigArg, _, err := optString(args, "rig", "")
+	if err != nil {
+		return nil, err
+	}
+	includeHidden, _, err := optBool(args, "include_hidden", false)
+	if err != nil {
+		return nil, err
+	}
 
 	projPath, err := s.Workspace.Path(project)
 	if err != nil {
@@ -180,6 +241,23 @@ func (s *Server) handleGenerateNormalMap(args map[string]any) (map[string]any, e
 		return nil, err
 	}
 	rev := snap.Revision
+	if hasVariant && len(variant) > 0 {
+		rev, err = rev.ApplyVariants(pilot.VariantSelection(variant))
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var rigPtr *pilot.InochiRig
+	if strings.TrimSpace(rigArg) != "" {
+		rigPtr, err = s.loadRigForMCP(rigArg, rev)
+		if err != nil {
+			return nil, err
+		}
+	} else if rev.Rig != nil {
+		r := *rev.Rig
+		rigPtr = &r
+	}
 
 	outDir, err := s.Workspace.Output("normal-map")
 	if err != nil {
@@ -187,26 +265,67 @@ func (s *Server) handleGenerateNormalMap(args map[string]any) (map[string]any, e
 	}
 
 	ctx := context.Background()
-	normOpts := normalmap.Options{
+	compOpts := normalmap.DefaultCompositeOptions()
+	compOpts.Mode = normalmap.CompositeMode(mode)
+	compOpts.FaceMode = normalmap.FaceMode(faceMode)
+	if hasSilhouetteWeight {
+		compOpts.SilhouetteWeight = silhouetteWeight
+	}
+	if hasLocalRelief {
+		if localRelief == 0 {
+			compOpts.LocalReliefStrength = -1
+		} else {
+			compOpts.LocalReliefStrength = localRelief
+		}
+	}
+	compOpts.BaseOptions = normalmap.Options{
 		Profile:  normalmap.Profile(profile),
 		RadiusPx: radius,
 		Strength: strength,
 		InvertY:  invertY,
 	}
 
-	results, err := pilot.GenerateRevisionNormalMaps(ctx, &rev, normOpts)
+	var lightCfg normalmap.LightConfig
+	switch normalmap.LightMode(lightMode) {
+	case normalmap.LightModeRimOnly:
+		lightCfg = normalmap.LightConfig{Mode: normalmap.LightModeRimOnly}
+	case normalmap.LightModePhysical:
+		lightCfg = normalmap.LightConfig{
+			Mode:        normalmap.LightModePhysical,
+			RimStrength: 0.28,
+			RimPower:    3.0,
+		}
+	default:
+		lightCfg = normalmap.DefaultLightConfig()
+	}
+	lightCfg.CelSteps = celSteps
+	if hasDoubleShadowGuard {
+		lightCfg.DoubleShadowGuard = doubleShadowGuard
+	}
+	if hasRimStrength {
+		lightCfg.RimStrength = rimStrength
+	}
+
+	revOpts := pilot.NormalMapRevisionOptions{
+		Composite:     compOpts,
+		Light:         lightCfg,
+		IncludeHidden: includeHidden,
+		Rig:           rigPtr,
+	}
+
+	nmRes, err := pilot.GenerateRevisionCompositeNormals(ctx, &rev, revOpts)
 	if err != nil {
 		return nil, err
 	}
-	partIDs := make([]string, 0, len(results))
-	for id := range results {
+	partIDs := make([]string, 0, len(nmRes.PerPart))
+	for id := range nmRes.PerPart {
 		partIDs = append(partIDs, id)
 	}
 	sort.Strings(partIDs)
 
 	partFiles := make(map[string]string, len(partIDs))
 	for _, id := range partIDs {
-		pngBytes, err := normalmap.EncodePNG(results[id].Normal)
+		pngBytes, err := normalmap.EncodePNG(nmRes.PerPart[id].Normal)
 		if err != nil {
 			return nil, err
 		}
@@ -217,31 +336,38 @@ func (s *Server) handleGenerateNormalMap(args map[string]any) (map[string]any, e
 		partFiles[id] = dst
 	}
 
+	skipped := nmRes.SkippedHiddenParts
+	if skipped == nil {
+		skipped = []string{}
+	}
+
 	resp := map[string]any{
-		"status":      "ok",
-		"project":     projPath,
-		"revision_id": rev.ID,
-		"profile":     profile,
-		"out_dir":     outDir,
-		"part_count":  len(partFiles),
-		"parts":       partFiles,
+		"status":               "ok",
+		"project":              projPath,
+		"revision_id":          rev.ID,
+		"profile":              profile,
+		"mode":                 mode,
+		"face_mode":            faceMode,
+		"light_mode":           lightMode,
+		"out_dir":              outDir,
+		"part_count":           len(partFiles),
+		"parts":                partFiles,
+		"skipped_hidden_parts": skipped,
 	}
 
 	if relight {
-		lightCfg := normalmap.DefaultLightConfig()
-		lightCfg.CelSteps = celSteps
-		litImg, err := pilot.RelightRevisionPreview(ctx, &rev, normOpts, lightCfg)
+		rlRes, err := pilot.RelightRevisionPreviewWithOptions(ctx, &rev, revOpts)
 		if err != nil {
 			return nil, err
 		}
 		relightPath := filepath.Join(outDir, "relight_preview.png")
-		if err := writePNGArtifact(relightPath, litImg); err != nil {
+		if err := writePNGArtifact(relightPath, rlRes.Image); err != nil {
 			return nil, err
 		}
 		resp["relight_path"] = relightPath
 		resp["cel_steps"] = celSteps
-		resp["width"] = litImg.Bounds().Dx()
-		resp["height"] = litImg.Bounds().Dy()
+		resp["width"] = rlRes.Image.Bounds().Dx()
+		resp["height"] = rlRes.Image.Bounds().Dy()
 	}
 
 	return resp, nil

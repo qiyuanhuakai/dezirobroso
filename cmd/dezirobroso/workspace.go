@@ -61,6 +61,8 @@ func runWorkspace(args []string) error {
 	var autoNormal bool
 	var normalProfile string
 	var normalStrength float64
+	var normalMode string
+	var normalFaceMode string
 	var margin int
 	var pickAt string
 	var pickPoints string
@@ -110,8 +112,10 @@ func runWorkspace(args []string) error {
 		cmd.StringVar(&export.InochiRig, "inochi-rig", "", "JSON with Inochi2D pose keys and Session tracking")
 		cmd.IntVar(&export.InochiStageZoom, "inochi-stage-zoom", 1, "Inochi Session stage zoom, 1 or 2")
 		cmd.BoolVar(&autoNormal, "auto-normal", false, "auto-generate 2.5D normal maps into INP textures[2]")
-		cmd.StringVar(&normalProfile, "normal-profile", "", "2.5D normal profile for -auto-normal: dome, pillow, bevel or cylinder")
+		cmd.StringVar(&normalProfile, "normal-profile", "pillow", "2.5D normal profile for -auto-normal: dome, pillow, bevel, cylinder, flat or face_sdf")
 		cmd.Float64Var(&normalStrength, "normal-strength", 0, "2.5D normal map strength multiplier for -auto-normal")
+		cmd.StringVar(&normalMode, "normal-mode", "composite", "2.5D normal fusion mode for -auto-normal: composite or per_layer")
+		cmd.StringVar(&normalFaceMode, "normal-face-mode", "flat", "anime face NPR mode for -auto-normal: flat, sdf_shadow, rim_only or dome")
 		cmd.StringVar(&export.Layer, "layer", "", "drawing layer for PNG or SVG")
 		cmd.StringVar(&export.Variants, "variant", "", "comma-separated swap variants as GROUP=NAME,...")
 		cmd.StringVar(&export.MotionPart, "motion-part", "", "export one enabled motion part texture as a full-canvas PNG")
@@ -616,6 +620,8 @@ func runWorkspace(args []string) error {
 				Enabled:  true,
 				Profile:  normalProfile,
 				Strength: normalStrength,
+				Mode:     normalMode,
+				FaceMode: normalFaceMode,
 			}
 		}
 		return exportFile(ctx, cmd.Arg(0), export)

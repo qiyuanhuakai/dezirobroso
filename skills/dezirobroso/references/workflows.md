@@ -1,4 +1,4 @@
-# Workbench workflows (v0.4.25)
+# Workbench workflows (v0.4.26)
 
 ## Locate the tool
 
@@ -120,16 +120,17 @@ In MCP, use `workbench_variant(project, action="list"|"sheet"|"audit", revision=
   - `dezirobroso auto-rig -project DIR_OR_PLAN [-rev ID] [-measure-only] [-out-rig FILE.json] [-apply] [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]` — measure or generate an `InochiRig` for an existing project (`-apply` transactionally commits `set_inochi_rig` on directory projects).
   - MCP equivalents: `workbench_measure_layers` (`psd_path` or `project`, `revision`, `role_overrides`, `alpha_threshold`) and `workbench_auto_rig_inochi` (`psd_path` or `project`, `revision`, `enable_arkit52`, `enable_vbridger`, `enable_skeleton`, `disable_physics`, `mesh_mode`, `role_overrides`, `commit`).
 - **Multi-format rig export & profiles (`export`)**:
-  - `dezirobroso export -format inp|zip|dzpet|spine|godot [-profile stock-inochi-0.8|inochi2d-0.8|nijilive-ext] [-auto-normal] [-normal-profile dome|pillow|bevel|cylinder] [-normal-strength F] -out FILE_OR_DIR PROJECT`
-  - Default `-format inp` uses `stock-inochi-0.8` (100% compatible with official Inochi2D v0.8.7 / Inochi Creator / Inochi Session, automatically baking `InochiRig.Skeleton` joints/IK via `internal/skeleton`); `-auto-normal` synthesizes 2.5D normal maps into `TEX_SECT` slot 2 (`textures[2]`); `-profile nijilive-ext` emits native `PathDeformer`/`GridDeformer`/`welded` fields and routes to the on-demand `dezirobroso-nijilive` sidecar (`nijilive_renderer_available` in `workbench_capabilities`).
+  - `dezirobroso export -format inp|zip|dzpet|spine|godot [-profile stock-inochi-0.8|inochi2d-0.8|nijilive-ext] [-auto-normal] [-normal-profile pillow|dome|bevel|cylinder|flat|face_sdf] [-normal-mode composite|per_layer] [-normal-face-mode flat|sdf_shadow|rim_only|dome] [-normal-strength F] -out FILE_OR_DIR PROJECT`
+  - Default `-format inp` uses `stock-inochi-0.8` (100% compatible with official Inochi2D v0.8.7 / Inochi Creator / Inochi Session, automatically baking `InochiRig.Skeleton` joints/IK via `internal/skeleton`); `-auto-normal` synthesizes seam-free, face-safe 2.5D normal maps into `TEX_SECT` slot 2 (`textures[2]`) using unified `composite` silhouette fusion (default `pillow` + `face_mode=flat`) while automatically excluding hidden/alternate/default-`opacity=0` swap parts from the main silhouette (swap parts receive standalone role-aware normals); `-profile nijilive-ext` emits native `PathDeformer`/`GridDeformer`/`welded` fields and routes to the on-demand `dezirobroso-nijilive` sidecar (`nijilive_renderer_available` in `workbench_capabilities`).
   - `-format spine` exports Spine 4.1 JSON + `.atlas` + packed atlas PNG + `images/*.png` (compatible with Spine 4.x and MIT Bone-2D); `-format godot` exports a Godot 4 `.tscn` (`Skeleton2D` + `Bone2D` + `Polygon2D`) + `textures/*.png`.
-  - MCP equivalent: `workbench_export_inochi(project, format="inp"|"zip"|"dzpet"|"spine"|"godot", profile="stock-inochi-0.8"|"inochi2d-0.8"|"nijilive-ext", auto_normal_map=..., normal_profile=..., normal_strength=..., ...)`.
+  - MCP equivalent: `workbench_export_inochi(project, format="inp"|"zip"|"dzpet"|"spine"|"godot", profile="stock-inochi-0.8"|"inochi2d-0.8"|"nijilive-ext", auto_normal_map=..., normal_profile=..., normal_mode=..., normal_face_mode=..., normal_strength=..., ...)`.
 
 ## v0.4.20 cross-domain workflows (Normal Map, Rig Transfer, Pixel Compile, Mesh Opt & Stroke VFX)
 
-- **2.5D normal map & cel/rim relight (`normal-map`)**:
-  - `dezirobroso normal-map -project DIR_OR_PLAN [-rev ID] [-profile dome|pillow|bevel|cylinder] [-radius N] [-strength F] [-invert-y] [-relight] [-cel-steps N] -out DIR_OR_PNG`
-  - MCP: `workbench_generate_normal_map(project, revision?, profile?, radius?, strength?, invert_y?, relight?, cel_steps?)`.
+- **2.5D normal map & anime-safe relight (`normal-map`)**:
+  - `dezirobroso normal-map -project DIR_OR_PLAN [-rev ID] [-profile pillow|dome|bevel|cylinder|flat|face_sdf] [-mode composite|per_layer] [-face-mode flat|sdf_shadow|rim_only|dome] [-light-mode anime|rim_only|physical] [-double-shadow-guard F] [-silhouette-weight F] [-local-relief F] [-rim-strength F] [-radius N] [-strength F] [-invert-y] [-relight] [-cel-steps N] [-variant GROUP=NAME,...] [-rig FILE.json] [-include-hidden] -out DIR_OR_PNG`
+  - Defaults are tuned for painted anime artwork: `light_mode="anime"` (warm ambient `[0.84, 0.80, 0.82]`, warm peach shadow tint, `double_shadow_guard=0.75` to avoid muddying painted shadows; alternatives `rim_only`, `physical`), `mode="composite"` (unified outer silhouette SDF fusion eliminating per-layer balloon seams; alternative `per_layer`), `face_mode="flat"` (Genshin/NPR frontal interior + eye/iris/mouth/blush protection + subtle outer cheek/jaw rim; alternatives `sdf_shadow`, `rim_only`, `dome`), and `profile="pillow"`. Automatically skips hidden layers/groups, `alternate` swap variants, and rig default-`opacity=0` swap parts (reporting `skipped_hidden_parts`); use `-variant GROUP=NAME,...` to preview a specific swap or `-include-hidden` to include all parts.
+  - MCP: `workbench_generate_normal_map(project, revision?, profile?, mode?, face_mode?, light_mode?, double_shadow_guard?, silhouette_weight?, local_relief?, rim_strength?, radius?, strength?, invert_y?, relight?, cel_steps?, variant?, rig?, include_hidden?)` (returns `mode`, `face_mode`, `light_mode`, `skipped_hidden_parts`).
 - **Lossless art-to-rig transfer (`transfer-rig`)**:
   - `dezirobroso transfer-rig -old DIR_OR_PLAN [-old-rev ID] -new DIR_OR_PLAN [-new-rev ID] [-rig FILE.json] [-method hybrid|mvc|rbf] [-cage-samples N] [-preserve-magnitude] [-repair-folds=true] [-out-rig FILE.json] [-apply]`
   - MCP: `workbench_transfer_rig(project, source_project?, source_revision?, target_revision?, rig?, method?, cage_samples?, preserve_magnitude?, repair_folds?, out_rig?, commit?)`.

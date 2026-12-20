@@ -439,8 +439,9 @@ func TestRelightSmoothCelAndRim(t *testing.T) {
 		return 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
 	}
 
-	// 1. Smooth Lambert relighting: light from left (-X, 0, +Z) brightens left side vs right side.
+	// 1. Smooth Lambert relighting (physical mode): light from left (-X, 0, +Z) brightens left side vs right side.
 	smoothCfg := LightConfig{
+		Mode:         LightModePhysical,
 		Dir:          [3]float64{-1.0, 0.0, 0.6},
 		LightColor:   [3]float64{0.85, 0.85, 0.85},
 		AmbientColor: [3]float64{0.20, 0.20, 0.25},
@@ -599,5 +600,397 @@ func TestEmptyTransparentHandlingAndDeterminism(t *testing.T) {
 	}
 	if !bytes.Equal(l1.Pix, l2.Pix) {
 		t.Fatal("Relight output is not deterministic")
+	}
+}
+
+func testLuma(c color.NRGBA) float64 {
+	return 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+}
+
+func TestFlatAndFaceSDFProfiles(t *testing.T) {
+	const w, h = 80, 80
+	cx, cy, r := 40, 40, 28
+	faceDisk := makeDiskNRGBA(w, h, cx, cy, r, color.NRGBA{255, 216, 196, 255})
+
+	// 1. ProfileFlat: exact (0,0,1) across interior beyond RimWidthPx, crisp bevel on outer rim.
+	flatRes, err := Generate(faceDisk, Options{
+		Profile:    ProfileFlat,
+		RimWidthPx: 6,
+		Strength:   1.0,
+		BlurPasses: 1,
+	})
+	if err != nil {
+		t.Fatalf("Generate ProfileFlat: %v", err)
+	}
+	for _, pt := range [][2]int{{cx, cy}, {cx - 10, cy - 8}, {cx + 10, cy + 8}, {cx, cy - 14}, {cx, cy + 14}} {
+		nx, ny, nz := decodeNormal(flatRes.Normal.NRGBAAt(pt[0], pt[1]))
+		if math.Abs(nx) > 0.02 || math.Abs(ny) > 0.02 || nz < 0.99 {
+			t.Fatalf("ProfileFlat interior (%d,%d) expected frontal (0,0,1), got (%f,%f,%f)", pt[0], pt[1], nx, ny, nz)
+		}
+	}
+	rimLX, _, rimLZ := decodeNormal(flatRes.Normal.NRGBAAt(cx-r+1, cy))
+	rimRX, _, _ := decodeNormal(flatRes.Normal.NRGBAAt(cx+r-1, cy))
+	if rimLX >= -0.35 || rimLZ >= 0.92 {
+		t.Fatalf("ProfileFlat left outer rim expected outward bevel, got nx=%f nz=%f", rimLX, rimLZ)
+	}
+	if rimRX <= 0.35 {
+		t.Fatalf("ProfileFlat right outer rim expected outward bevel, got nx=%f", rimRX)
+	}
+
+	// 2. ProfileFaceSDF: symmetric horizontal left-right plane + zero vertical egg curvature in interior.
+	sdfRes, err := Generate(faceDisk, Options{
+		Profile:    ProfileFaceSDF,
+		RimWidthPx: 6,
+		Strength:   1.0,
+		BlurPasses: 1,
+	})
+	if err != nil {
+		t.Fatalf("Generate ProfileFaceSDF: %v", err)
+	}
+	// Vertical centerline (forehead, center, chin): zero vertical Y normal curvature!
+	for _, y := range []int{cy - 14, cy - 6, cy, cy + 6, cy + 14} {
+		nx, ny, nz := decodeNormal(sdfRes.Normal.NRGBAAt(cx, y))
+		if math.Abs(nx) > 0.03 || math.Abs(ny) > 0.02 || nz < 0.99 {
+			t.Fatalf("ProfileFaceSDF centerline (cx,%d) should have zero vertical curvature, got (%f,%f,%f)", y, nx, ny, nz)
+		}
+	}
+	// Symmetric left-right horizontal plane across cheeks with zero vertical slope.
+	lx, ly, _ := decodeNormal(sdfRes.Normal.NRGBAAt(cx-12, cy))
+	rx, ry, _ := decodeNormal(sdfRes.Normal.NRGBAAt(cx+12, cy))
+	if lx >= -0.10 || rx <= 0.10 {
+		t.Fatalf("ProfileFaceSDF cheeks expected opposite horizontal ramp: left=%f right=%f", lx, rx)
+	}
+	if math.Abs(lx+rx) > 0.03 {
+		t.Fatalf("ProfileFaceSDF cheeks should be horizontally symmetric: left=%f right=%f", lx, rx)
+	}
+	if math.Abs(ly) > 0.02 || math.Abs(ry) > 0.02 {
+		t.Fatalf("ProfileFaceSDF cheeks should have zero vertical slope: ly=%f ry=%f", ly, ry)
+	}
+}
+
+func TestAnimeDefaultPreservesWarmPeachSkin(t *testing.T) {
+	const w, h = 80, 80
+	cx, cy, r := 40, 40, 28
+	// Warm anime peach skin #FFD8C4 = (255, 216, 196).
+	skin := color.NRGBA{R: 0xFF, G: 0xD8, B: 0xC4, A: 255}
+	origLuma := testLuma(skin)
+	src := makeDiskNRGBA(w, h, cx, cy, r, skin)
+
+	normRes, err := Generate(src, Options{
+		Profile:    ProfilePillow,
+		Strength:   0.55,
+		BlurPasses: 2,
+	})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+
+	defCfg := DefaultLightConfig()
+	if defCfg.Mode != LightModeAnime {
+		t.Fatalf("DefaultLightConfig().Mode = %q, want %q", defCfg.Mode, LightModeAnime)
+	}
+	lit, err := Relight(src, normRes.Normal, defCfg)
+	if err != nil {
+		t.Fatalf("Relight: %v", err)
+	}
+
+	var sumLuma float64
+	count := 0
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if src.NRGBAAt(x, y).A < 255 {
+				continue
+			}
+			sumLuma += testLuma(lit.NRGBAAt(x, y))
+			count++
+		}
+	}
+	meanLuma := sumLuma / float64(count)
+	ratio := meanLuma / origLuma
+	if ratio < 0.80 {
+		t.Fatalf("warm peach skin mean luminance ratio = %.3f (mean=%.1f orig=%.1f), want >= 0.80",
+			ratio, meanLuma, origLuma)
+	}
+
+	// Shadow side (lower-right opposite upper-left light) must stay warm (R > B), not cold grey.
+	shadowPx := lit.NRGBAAt(cx+18, cy+16)
+	if shadowPx.R <= shadowPx.B+20 {
+		t.Fatalf("shadow-side skin should stay warm (R > B+20), got RGBA=%+v", shadowPx)
+	}
+	if testLuma(shadowPx) < origLuma*0.65 {
+		t.Fatalf("shadow-side skin crushed too dark: luma=%.1f orig=%.1f (RGBA=%+v)",
+			testLuma(shadowPx), origLuma, shadowPx)
+	}
+
+	// Verify empty LightConfig{} defaults cleanly to anime mode and preserves brightness too.
+	emptyLit, err := Relight(src, normRes.Normal, LightConfig{})
+	if err != nil {
+		t.Fatalf("Relight empty config: %v", err)
+	}
+	if centerRatio := testLuma(emptyLit.NRGBAAt(cx, cy)) / origLuma; centerRatio < 0.85 {
+		t.Fatalf("empty LightConfig center luma ratio = %.3f, want >= 0.85", centerRatio)
+	}
+
+	t.Logf("WarmPeachSkin: origLuma=%.1f meanLuma=%.1f ratio=%.3f shadowRGBA=%+v",
+		origLuma, meanLuma, ratio, shadowPx)
+}
+
+func TestDoubleShadowGuardPreventsMuddying(t *testing.T) {
+	const w, h = 64, 64
+	// Construct a single uniform shadow-facing normal (tilted away from upper-left light)
+	// so every pixel receives the exact same ndotl = 0 shadow test.
+	normImg := image.NewNRGBA(image.Rect(0, 0, w, h))
+	// Normal pointing (+0.707, -0.707, 0.0) -> directly opposite light (-0.5, +0.5, +0.707).
+	nxB := encodeNormalByte(0.65)
+	nyB := encodeNormalByte(-0.65)
+	nzB := encodeNormalByte(0.39)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			normImg.SetNRGBA(x, y, color.NRGBA{R: nxB, G: nyB, B: nzB, A: 255})
+		}
+	}
+
+	// Left half: bright unshaded peach (lum ~ 0.88).
+	// Right half: already-painted dark shadow tone (lum ~ 0.24).
+	brightCol := color.NRGBA{R: 255, G: 216, B: 196, A: 255}
+	darkCol := color.NRGBA{R: 82, G: 54, B: 62, A: 255}
+	albedo := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if x < w/2 {
+				albedo.SetNRGBA(x, y, brightCol)
+			} else {
+				albedo.SetNRGBA(x, y, darkCol)
+			}
+		}
+	}
+
+	guardedCfg := DefaultLightConfig()
+	guardedCfg.RimStrength = 0
+	guarded, err := Relight(albedo, normImg, guardedCfg)
+	if err != nil {
+		t.Fatalf("Relight guarded: %v", err)
+	}
+
+	unguardedCfg := guardedCfg
+	unguardedCfg.DoubleShadowGuard = 0
+	unguarded, err := Relight(albedo, normImg, unguardedCfg)
+	if err != nil {
+		t.Fatalf("Relight unguarded: %v", err)
+	}
+
+	brightOrig := testLuma(brightCol)
+	darkOrig := testLuma(darkCol)
+
+	brightDarkeningFrac := 1.0 - testLuma(guarded.NRGBAAt(16, 32))/brightOrig
+	darkDarkeningFrac := 1.0 - testLuma(guarded.NRGBAAt(48, 32))/darkOrig
+	darkUnguardedFrac := 1.0 - testLuma(unguarded.NRGBAAt(48, 32))/darkOrig
+
+	if darkDarkeningFrac >= brightDarkeningFrac*0.5 {
+		t.Fatalf("DoubleShadowGuard failed: painted shadow darkened by %.1f%% vs bright %.1f%% (want < half)",
+			darkDarkeningFrac*100, brightDarkeningFrac*100)
+	}
+	if darkDarkeningFrac >= darkUnguardedFrac*0.5 {
+		t.Fatalf("DoubleShadowGuard should sharply reduce shadow muddying: guarded=%.1f%% unguarded=%.1f%%",
+			darkDarkeningFrac*100, darkUnguardedFrac*100)
+	}
+
+	t.Logf("DoubleShadowGuard: brightDarkening=%.1f%% darkGuarded=%.1f%% darkUnguarded=%.1f%%",
+		brightDarkeningFrac*100, darkDarkeningFrac*100, darkUnguardedFrac*100)
+}
+
+func TestCompositeEliminatesBalloonSeams(t *testing.T) {
+	const w, h = 140, 100
+	// Two connected overlapping body/sleeve layers sharing the same fabric color
+	// so any lighting discontinuity at the internal overlap seam (x = 64..76) is
+	// purely caused by balloon normal pinching!
+	fabric := color.NRGBA{R: 224, G: 204, B: 196, A: 255}
+	torso := makeRectNRGBA(w, h, 16, 20, 76, 80, fabric)
+	sleeve := makeRectNRGBA(w, h, 64, 20, 124, 80, fabric)
+
+	layers := []LayerInput{
+		{Name: "torso", Role: "torso", Image: torso},
+		{Name: "sleeve", Role: "arm_R", Image: sleeve},
+	}
+
+	// Right-to-left side light stresses the left-facing internal edge of sleeve (x = 65)
+	// and right-facing internal edge of torso (x = 63).
+	lightCfg := DefaultLightConfig()
+	lightCfg.Dir = [3]float64{0.75, 0.25, 0.61}
+
+	compLit, compRes, err := RelightComposite(layers, DefaultCompositeOptions(), lightCfg)
+	if err != nil {
+		t.Fatalf("RelightComposite unified: %v", err)
+	}
+
+	// Legacy per-layer dome baseline (reproduces the v0.4.25 balloon-sausage defect).
+	legacyOpts := CompositeOptions{
+		Mode:     CompositeModePerLayer,
+		FaceMode: FaceModeDome,
+		BaseOptions: Options{
+			Profile:    ProfileDome,
+			Strength:   1.0,
+			BlurPasses: 1,
+		},
+	}
+	legacyLit, legacyRes, err := RelightComposite(layers, legacyOpts, lightCfg)
+	if err != nil {
+		t.Fatalf("RelightComposite legacy per_layer: %v", err)
+	}
+
+	// Measure internal seam drop around x in [62..68] vs interior reference at x = 46 and x = 94.
+	measureSeamDrop := func(img *image.NRGBA) (drop float64, minSeamLuma, refLuma float64) {
+		refLuma = 0.5 * (testLuma(img.NRGBAAt(46, 50)) + testLuma(img.NRGBAAt(94, 50)))
+		minSeamLuma = math.MaxFloat64
+		for x := 61; x <= 70; x++ {
+			l := testLuma(img.NRGBAAt(x, 50))
+			if l < minSeamLuma {
+				minSeamLuma = l
+			}
+		}
+		return refLuma - minSeamLuma, minSeamLuma, refLuma
+	}
+
+	compDrop, compMin, compRef := measureSeamDrop(compLit)
+	legacyDrop, legacyMin, legacyRef := measureSeamDrop(legacyLit)
+
+	if legacyDrop < 15.0 {
+		t.Fatalf("expected legacy per_layer dome to exhibit measurable seam darkening, got drop=%.2f", legacyDrop)
+	}
+	if compDrop >= legacyDrop*0.30 {
+		t.Fatalf("composite fusion did not eliminate balloon seam darkening: compDrop=%.2f vs legacyDrop=%.2f",
+			compDrop, legacyDrop)
+	}
+
+	// Verify PerLayerNormals["sleeve"] (for .inp BumpPNG export) is also seam-attenuated at x=65.
+	sleeveCompN := compRes.PerLayerNormals["sleeve"]
+	sleeveLegacyN := legacyRes.PerLayerNormals["sleeve"]
+	if sleeveCompN == nil || sleeveLegacyN == nil {
+		t.Fatal("missing PerLayerNormals for sleeve")
+	}
+	compNX, _, _ := decodeNormal(sleeveCompN.NRGBAAt(65, 50))
+	legNX, _, _ := decodeNormal(sleeveLegacyN.NRGBAAt(65, 50))
+	if math.Abs(compNX) >= math.Abs(legNX)*0.30 {
+		t.Fatalf("PerLayerNormals seam slope not attenuated: comp|nx|=%.3f vs legacy|nx|=%.3f",
+			math.Abs(compNX), math.Abs(legNX))
+	}
+
+	t.Logf("BalloonSeam: legacyDrop=%.2f (min=%.1f ref=%.1f) -> compDrop=%.2f (min=%.1f ref=%.1f), sleeveSeam|nx| %.3f -> %.3f",
+		legacyDrop, legacyMin, legacyRef, compDrop, compMin, compRef, math.Abs(legNX), math.Abs(compNX))
+}
+
+func TestFaceSafeNPRProtectsFaceAndEyes(t *testing.T) {
+	const w, h = 100, 100
+	cx, cy, r := 50, 50, 34
+
+	skin := color.NRGBA{R: 255, G: 218, B: 198, A: 255}
+	sclera := color.NRGBA{R: 248, G: 248, B: 252, A: 255}
+	irisCol := color.NRGBA{R: 92, G: 132, B: 216, A: 255}
+	eyeHighlight := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+
+	faceImg := makeDiskNRGBA(w, h, cx, cy, r, skin)
+	eyeImg := makeDiskNRGBA(w, h, cx-12, cy-2, 7, sclera)
+	irisImg := makeDiskNRGBA(w, h, cx-12, cy-2, 4, irisCol)
+	// Pure white specular highlight inside the iris.
+	irisImg.SetNRGBA(cx-13, cy-3, eyeHighlight)
+
+	layers := []LayerInput{
+		{Name: "face", Role: "face", Image: faceImg},
+		{Name: "eye_L", Role: "eye_L", Image: eyeImg},
+		{Name: "iris_L", Role: "iris_L", Image: irisImg},
+	}
+
+	// Strong upper-left light so left outer cheek (cx-r+1, cy) faces the light
+	// and right outer cheek (cx+r-1, cy) faces away from the light.
+	lightCfg := DefaultLightConfig()
+	lightCfg.Dir = [3]float64{-0.85, 0.25, 0.46}
+	lightCfg.RimStrength = 0.45
+
+	skinOrigLuma := testLuma(skin)
+	irisOrigLuma := testLuma(irisCol)
+
+	for _, fm := range []FaceMode{FaceModeFlat, FaceModeSDFShadow, FaceModeRimOnly} {
+		t.Run(string(fm), func(t *testing.T) {
+			compOpts := DefaultCompositeOptions()
+			compOpts.FaceMode = fm
+
+			lit, comp, err := RelightComposite(layers, compOpts, lightCfg)
+			if err != nil {
+				t.Fatalf("RelightComposite(%s): %v", fm, err)
+			}
+
+			// 1. Eye highlight stays pure white (255,255,255) and iris stays completely untouched.
+			hl := lit.NRGBAAt(cx-13, cy-3)
+			if hl.R < 254 || hl.G < 254 || hl.B < 254 {
+				t.Fatalf("%s: eye highlight dulled to %+v", fm, hl)
+			}
+			irisLit := lit.NRGBAAt(cx-11, cy-1)
+			if math.Abs(testLuma(irisLit)-irisOrigLuma) > 1.5 {
+				t.Fatalf("%s: iris color shifted: got %+v (luma=%.1f) want luma=%.1f",
+					fm, irisLit, testLuma(irisLit), irisOrigLuma)
+			}
+
+			// 2. Center face brightness stays clean (no egg-head darkening) and
+			//    forehead vs chin along vertical centerline have zero egg-head gradient.
+			centerLuma := testLuma(lit.NRGBAAt(cx, cy))
+			foreheadLuma := testLuma(lit.NRGBAAt(cx, cy-18))
+			chinLuma := testLuma(lit.NRGBAAt(cx, cy+18))
+			if centerLuma < skinOrigLuma*0.92 {
+				t.Fatalf("%s: center face darkened: %.1f vs orig %.1f", fm, centerLuma, skinOrigLuma)
+			}
+			if math.Abs(foreheadLuma-chinLuma) > 2.0 {
+				t.Fatalf("%s: vertical egg-head gradient detected: forehead=%.1f chin=%.1f",
+					fm, foreheadLuma, chinLuma)
+			}
+
+			// 3. Light-facing outer cheek silhouette receives clean directional rim light,
+			//    strictly brighter than interior face and shadow-facing outer cheek.
+			leftRimLuma := testLuma(lit.NRGBAAt(cx-r+1, cy))
+			rightRimLuma := testLuma(lit.NRGBAAt(cx+r-1, cy))
+			if leftRimLuma <= centerLuma+4.0 {
+				t.Fatalf("%s: light-facing outer cheek rim (%.1f) should brighten over center (%.1f)",
+					fm, leftRimLuma, centerLuma)
+			}
+			if leftRimLuma <= rightRimLuma+4.0 {
+				t.Fatalf("%s: rim light should be directional (left=%.1f > right=%.1f)",
+					fm, leftRimLuma, rightRimLuma)
+			}
+
+			// 4. Verify protection mask is set to 1.0 on eyes/irises.
+			if p := comp.Protection[(cy-2)*w+(cx-12)]; p < 0.99 {
+				t.Fatalf("%s: expected full protection (1.0) on iris pixel, got %f", fm, p)
+			}
+
+			// 5. FaceModeRimOnly must leave shadow-side cheek interior and shadow rim un-darkened.
+			if fm == FaceModeRimOnly {
+				if math.Abs(rightRimLuma-skinOrigLuma) > 1.5 {
+					t.Fatalf("FaceModeRimOnly darkened shadow-side cheek rim: got %.1f want %.1f",
+						rightRimLuma, skinOrigLuma)
+				}
+			}
+
+			t.Logf("FaceMode=%s: center=%.1f forehead=%.1f chin=%.1f leftRim=%.1f rightRim=%.1f irisLuma=%.1f",
+				fm, centerLuma, foreheadLuma, chinLuma, leftRimLuma, rightRimLuma, testLuma(irisLit))
+		})
+	}
+
+	// Verify LightModeRimOnly directly on Relight as well.
+	flatNorm, err := Generate(faceImg, Options{Profile: ProfileFlat, RimWidthPx: 6, Strength: 0.85, BlurPasses: 1})
+	if err != nil {
+		t.Fatalf("Generate ProfileFlat: %v", err)
+	}
+	rimOnlyImg, err := Relight(faceImg, flatNorm.Normal, LightConfig{
+		Mode: LightModeRimOnly,
+		Dir:  [3]float64{-0.85, 0.25, 0.46},
+	})
+	if err != nil {
+		t.Fatalf("Relight LightModeRimOnly: %v", err)
+	}
+	if got := rimOnlyImg.NRGBAAt(cx, cy); got != skin {
+		t.Fatalf("LightModeRimOnly modified interior pixel: got %+v want %+v", got, skin)
+	}
+	if testLuma(rimOnlyImg.NRGBAAt(cx-r+1, cy)) <= skinOrigLuma+4.0 {
+		t.Fatalf("LightModeRimOnly did not brighten light-facing edge: got %.1f orig %.1f",
+			testLuma(rimOnlyImg.NRGBAAt(cx-r+1, cy)), skinOrigLuma)
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -113,7 +114,7 @@ func TestV0420_CLI_AllFiveFeaturesAndExportAutoNormal(t *testing.T) {
 
 	// 1a. export -format inp -auto-normal embeds 2.5D normal maps into valid .inp.
 	inpPath := filepath.Join(tmp, "auto-normal.inp")
-	expRes := captureRunJSON(t, "export", "-format", "inp", "-auto-normal", "-normal-profile", "pillow", "-normal-strength", "1.2", "-allow-controller-loss", "-out", inpPath, projOld)
+	expRes := captureRunJSON(t, "export", "-format", "inp", "-auto-normal", "-normal-profile", "pillow", "-normal-strength", "1.2", "-normal-mode", "composite", "-normal-face-mode", "flat", "-allow-controller-loss", "-out", inpPath, projOld)
 	if expRes["status"] != "ok" {
 		t.Fatalf("export -auto-normal status=%v", expRes["status"])
 	}
@@ -128,12 +129,13 @@ func TestV0420_CLI_AllFiveFeaturesAndExportAutoNormal(t *testing.T) {
 	// 1b. normal-map (per-part PNGs + relight preview PNG).
 	normDir := filepath.Join(tmp, "normals")
 	nmRes := captureRunJSON(t, "normal-map", "-project", projOld, "-profile", "dome", "-strength", "1.1", "-out", normDir)
-	if nmRes["status"] != "ok" || int(nmRes["part_count"].(float64)) < 2 {
+	if nmRes["status"] != "ok" || nmRes["mode"] != "composite" || nmRes["face_mode"] != "flat" || int(nmRes["part_count"].(float64)) < 2 {
 		t.Fatalf("normal-map result unexpected: %+v", nmRes)
 	}
 	relightPNG := filepath.Join(tmp, "relight.png")
 	rlRes := captureRunJSON(t, "normal-map", "-project", projOld, "-relight", "-cel-steps", "3", "-out", relightPNG)
-	if rlRes["status"] != "ok" || rlRes["mode"] != "relight" {
+	if rlRes["status"] != "ok" || rlRes["action"] != "relight" || rlRes["relight"] != true ||
+		rlRes["mode"] != "composite" || rlRes["face_mode"] != "flat" || rlRes["light_mode"] != "anime" || rlRes["profile"] != "pillow" {
 		t.Fatalf("normal-map -relight unexpected: %+v", rlRes)
 	}
 	if _, err := os.Stat(relightPNG); err != nil {
@@ -229,5 +231,158 @@ func TestV0420_CLI_AllFiveFeaturesAndExportAutoNormal(t *testing.T) {
 	}
 	if _, err := os.Stat(boilRig); err != nil {
 		t.Fatalf("boil rig missing: %v", err)
+	}
+}
+
+func makeHiddenSwapNormalProject(t *testing.T, dir string) (string, string, string, string) {
+	t.Helper()
+	proj := pilot.New()
+	faceID := "11111111-1111-4111-8111-111111111111"
+	handDefID := "22222222-2222-4222-8222-222222222222"
+	handMicID := "33333333-3333-4333-8333-333333333333"
+	micPropID := "44444444-4444-4444-8444-444444444444"
+
+	rev, err := proj.Revisions[0].RebuildDrawing(nil, []pilot.Layer{
+		{ID: "face-layer", Name: "face", Marks: []pilot.Mark{
+			{ID: "face-m", Stage: pilot.Base, Path: "M 40 20 L 120 20 L 120 100 L 40 100 Z", Color: "#ffd8c4"},
+		}},
+		{ID: "hand-def-layer", Name: "arm_L", VariantGroup: "hand", VariantName: "default", Marks: []pilot.Mark{
+			{ID: "hand-def-m", Stage: pilot.Base, Path: "M 10 105 L 45 105 L 45 150 L 10 150 Z", Color: "#f0c4b0"},
+		}},
+		{ID: "hand-mic-layer", Name: "arm_L_mic", Alternate: true, VariantGroup: "hand", VariantName: "mic", Marks: []pilot.Mark{
+			{ID: "hand-mic-m", Stage: pilot.Base, Path: "M 115 105 L 150 105 L 150 150 L 115 150 Z", Color: "#d48872"},
+		}},
+		{ID: "mic-prop-layer", Name: "mic_prop", Marks: []pilot.Mark{
+			{ID: "mic-prop-m", Stage: pilot.Base, Path: "M 65 110 L 95 110 L 95 150 L 65 150 Z", Color: "#303848"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("RebuildDrawing: %v", err)
+	}
+	rev.Width = 160
+	rev.Height = 160
+	rev.Brief.Anchors = nil
+	rev.MotionParts = []pilot.MotionPart{
+		{ID: faceID, Name: "face", Marks: []string{"face-m"}, ExportEnabled: true},
+		{ID: handDefID, Name: "arm_L", Marks: []string{"hand-def-m"}, ExportEnabled: true},
+		{ID: handMicID, Name: "arm_L_mic", Marks: []string{"hand-mic-m"}, ExportEnabled: true},
+		{ID: micPropID, Name: "mic_prop", Marks: []string{"mic-prop-m"}, ExportEnabled: true},
+	}
+	defZero := float32(0)
+	rawRig := pilot.InochiRig{
+		Parameters: []pilot.InochiParameter{
+			{
+				Name:    "MicToggle",
+				Keys:    []float32{0, 1},
+				Default: &defZero,
+				Channels: []pilot.InochiChannel{
+					{PartID: micPropID, Property: "opacity", Values: []float32{0, 1}},
+				},
+			},
+		},
+	}
+	boundRig, err := rev.BindInochiRig(context.Background(), rawRig)
+	if err != nil {
+		t.Fatalf("BindInochiRig: %v", err)
+	}
+	rev.Rig = boundRig
+	proj.Revisions[0] = rev
+	if _, err := (workspace.Store{Dir: dir}).Init(proj); err != nil {
+		t.Fatalf("workspace Init: %v", err)
+	}
+	return dir, handDefID, handMicID, micPropID
+}
+
+func decodePNGFile(t *testing.T, path string) *image.NRGBA {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read PNG %q: %v", path, err)
+	}
+	img, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("decode PNG %q: %v", path, err)
+	}
+	b := img.Bounds()
+	out := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			out.Set(x-b.Min.X, y-b.Min.Y, img.At(x, y))
+		}
+	}
+	return out
+}
+
+func toStringSet(raw any) map[string]bool {
+	out := map[string]bool{}
+	list, _ := raw.([]any)
+	for _, item := range list {
+		if s, ok := item.(string); ok {
+			out[s] = true
+		}
+	}
+	return out
+}
+
+func TestV0426_CLI_NormalMapVisibilityAndAnimeDefaults(t *testing.T) {
+	tmp := t.TempDir()
+	projDir, handDefID, handMicID, micPropID := makeHiddenSwapNormalProject(t, filepath.Join(tmp, "proj"))
+
+	// 1. Default relight: anime light mode, flat face mode, composite mode, skips alternate hand & opacity-0 mic prop.
+	relightPNG := filepath.Join(tmp, "relight-default.png")
+	rlRes := captureRunJSON(t, "normal-map", "-project", projDir, "-relight", "-out", relightPNG)
+	if rlRes["mode"] != "composite" || rlRes["face_mode"] != "flat" || rlRes["light_mode"] != "anime" || rlRes["profile"] != "pillow" {
+		t.Fatalf("unexpected defaults in normal-map -relight: %+v", rlRes)
+	}
+	skipped := toStringSet(rlRes["skipped_hidden_parts"])
+	if !skipped[handMicID] || !skipped[micPropID] || skipped[handDefID] {
+		t.Fatalf("unexpected skipped_hidden_parts=%v (want %s and %s, not %s)", rlRes["skipped_hidden_parts"], handMicID, micPropID, handDefID)
+	}
+	img := decodePNGFile(t, relightPNG)
+	if got := img.NRGBAAt(132, 128).A; got != 0 {
+		t.Fatalf("alternate mic hand leaked into default relight: alpha=%d", got)
+	}
+	if got := img.NRGBAAt(80, 130).A; got != 0 {
+		t.Fatalf("rig opacity-0 mic prop leaked into default relight: alpha=%d", got)
+	}
+	if got := img.NRGBAAt(28, 128).A; got == 0 {
+		t.Fatal("default resting hand should be visible")
+	}
+	facePx := img.NRGBAAt(80, 60)
+	faceLuma := 0.299*float64(facePx.R) + 0.587*float64(facePx.G) + 0.114*float64(facePx.B)
+	if faceLuma < 185 {
+		t.Fatalf("anime default relight crushed warm peach face skin: rgba=%v luma=%.1f", facePx, faceLuma)
+	}
+
+	// 2. Explicit -variant hand=mic swaps visibility cleanly.
+	varPNG := filepath.Join(tmp, "relight-mic-variant.png")
+	varRes := captureRunJSON(t, "normal-map", "-project", projDir, "-variant", "hand=mic", "-light-mode", "rim_only", "-face-mode", "sdf_shadow", "-relight", "-out", varPNG)
+	if varRes["light_mode"] != "rim_only" || varRes["face_mode"] != "sdf_shadow" {
+		t.Fatalf("unexpected variant relight metadata: %+v", varRes)
+	}
+	varSkipped := toStringSet(varRes["skipped_hidden_parts"])
+	if !varSkipped[handDefID] || varSkipped[handMicID] {
+		t.Fatalf("variant hand=mic skipped_hidden_parts=%v, expected %s skipped and %s visible", varRes["skipped_hidden_parts"], handDefID, handMicID)
+	}
+	varImg := decodePNGFile(t, varPNG)
+	if got := varImg.NRGBAAt(132, 128).A; got == 0 {
+		t.Fatal("variant hand=mic should render alternate mic hand")
+	}
+	if got := varImg.NRGBAAt(28, 128).A; got != 0 {
+		t.Fatalf("variant hand=mic should hide default hand, got alpha=%d", got)
+	}
+
+	// 3. -include-hidden + per_layer + tuning flags include all 4 parts.
+	allDir := filepath.Join(tmp, "normals-all")
+	allRes := captureRunJSON(t, "normal-map", "-project", projDir,
+		"-profile", "face_sdf", "-mode", "per_layer", "-face-mode", "rim_only",
+		"-light-mode", "physical", "-double-shadow-guard", "0.5",
+		"-silhouette-weight", "0.8", "-local-relief", "0.25", "-rim-strength", "0.35",
+		"-include-hidden", "-out", allDir)
+	if allRes["mode"] != "per_layer" || allRes["face_mode"] != "rim_only" || allRes["light_mode"] != "physical" || int(allRes["part_count"].(float64)) != 4 {
+		t.Fatalf("unexpected -include-hidden normal-map result: %+v", allRes)
+	}
+	if len(toStringSet(allRes["skipped_hidden_parts"])) != 0 {
+		t.Fatalf("expected 0 skipped parts with -include-hidden, got %v", allRes["skipped_hidden_parts"])
 	}
 }

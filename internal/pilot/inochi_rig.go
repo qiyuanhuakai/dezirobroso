@@ -33,15 +33,19 @@ type InochiRig struct {
 // InochiAutoNormal configures automatic 2.5D tangent-space normal/bump map
 // generation for an enabled Part (embedded into INP TEX_SECT slot 2).
 type InochiAutoNormal struct {
-	Enabled        bool    `json:"enabled"`
-	Profile        string  `json:"profile,omitempty"`
-	RadiusPx       float64 `json:"radius_px,omitempty"`
-	Strength       float64 `json:"strength,omitempty"`
-	InvertY        bool    `json:"invert_y,omitempty"`
-	StrokeAngleDeg float64 `json:"stroke_angle_deg,omitempty"`
-	Anisotropy     float64 `json:"anisotropy,omitempty"`
-	DepthBias      float64 `json:"depth_bias,omitempty"`
-	BlurPasses     int     `json:"blur_passes,omitempty"`
+	Enabled             bool    `json:"enabled"`
+	Profile             string  `json:"profile,omitempty"`
+	Mode                string  `json:"mode,omitempty"`
+	FaceMode            string  `json:"face_mode,omitempty"`
+	SilhouetteWeight    float64 `json:"silhouette_weight,omitempty"`
+	LocalReliefStrength float64 `json:"local_relief_strength,omitempty"`
+	RadiusPx            float64 `json:"radius_px,omitempty"`
+	Strength            float64 `json:"strength,omitempty"`
+	InvertY             bool    `json:"invert_y,omitempty"`
+	StrokeAngleDeg      float64 `json:"stroke_angle_deg,omitempty"`
+	Anisotropy          float64 `json:"anisotropy,omitempty"`
+	DepthBias           float64 `json:"depth_bias,omitempty"`
+	BlurPasses          int     `json:"blur_passes,omitempty"`
 }
 
 func validateInochiAutoNormal(label string, cfg *InochiAutoNormal) error {
@@ -49,9 +53,26 @@ func validateInochiAutoNormal(label string, cfg *InochiAutoNormal) error {
 		return nil
 	}
 	switch normalmap.Profile(cfg.Profile) {
-	case "", normalmap.ProfileDome, normalmap.ProfilePillow, normalmap.ProfileBevel, normalmap.ProfileCylinder:
+	case "", normalmap.ProfileDome, normalmap.ProfilePillow, normalmap.ProfileBevel,
+		normalmap.ProfileCylinder, normalmap.ProfileFlat, normalmap.ProfileFaceSDF:
 	default:
 		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal has unknown profile %q", label, cfg.Profile)
+	}
+	switch normalmap.CompositeMode(cfg.Mode) {
+	case "", normalmap.CompositeModeUnified, normalmap.CompositeModePerLayer:
+	default:
+		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal has unknown mode %q", label, cfg.Mode)
+	}
+	switch normalmap.FaceMode(cfg.FaceMode) {
+	case "", normalmap.FaceModeFlat, normalmap.FaceModeSDFShadow, normalmap.FaceModeRimOnly, normalmap.FaceModeDome:
+	default:
+		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal has unknown face_mode %q", label, cfg.FaceMode)
+	}
+	if !finiteInochi64(cfg.SilhouetteWeight) || cfg.SilhouetteWeight < 0 || cfg.SilhouetteWeight > 1 {
+		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal silhouette_weight must be in [0, 1]", label)
+	}
+	if !finiteInochi64(cfg.LocalReliefStrength) || cfg.LocalReliefStrength < 0 || cfg.LocalReliefStrength > 1 {
+		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal local_relief_strength must be in [0, 1]", label)
 	}
 	if !finiteInochi64(cfg.RadiusPx) || cfg.RadiusPx < 0 || cfg.RadiusPx > float64(MaxCanvasDimension) {
 		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal radius_px must be in [0, %d]", label, MaxCanvasDimension)
@@ -76,9 +97,42 @@ func validateInochiAutoNormal(label string, cfg *InochiAutoNormal) error {
 
 func (cfg *InochiAutoNormal) toNormalMapOptions() normalmap.Options {
 	if cfg == nil {
-		return normalmap.Options{Profile: normalmap.ProfileDome}
+		return normalmap.Options{Profile: normalmap.ProfilePillow}
+	}
+	profile := normalmap.Profile(cfg.Profile)
+	if profile == "" {
+		profile = normalmap.ProfilePillow
 	}
 	return normalmap.Options{
+		Profile:        profile,
+		RadiusPx:       cfg.RadiusPx,
+		Strength:       cfg.Strength,
+		InvertY:        cfg.InvertY,
+		StrokeAngleRad: cfg.StrokeAngleDeg * math.Pi / 180.0,
+		Anisotropy:     cfg.Anisotropy,
+		DepthBias:      cfg.DepthBias,
+		BlurPasses:     cfg.BlurPasses,
+	}
+}
+
+func (cfg *InochiAutoNormal) toCompositeOptions() normalmap.CompositeOptions {
+	out := normalmap.DefaultCompositeOptions()
+	if cfg == nil {
+		return out
+	}
+	if cfg.Mode != "" {
+		out.Mode = normalmap.CompositeMode(cfg.Mode)
+	}
+	if cfg.FaceMode != "" {
+		out.FaceMode = normalmap.FaceMode(cfg.FaceMode)
+	}
+	if cfg.SilhouetteWeight > 0 {
+		out.SilhouetteWeight = cfg.SilhouetteWeight
+	}
+	if cfg.LocalReliefStrength > 0 {
+		out.LocalReliefStrength = cfg.LocalReliefStrength
+	}
+	out.BaseOptions = normalmap.Options{
 		Profile:        normalmap.Profile(cfg.Profile),
 		RadiusPx:       cfg.RadiusPx,
 		Strength:       cfg.Strength,
@@ -88,6 +142,7 @@ func (cfg *InochiAutoNormal) toNormalMapOptions() normalmap.Options {
 		DepthBias:      cfg.DepthBias,
 		BlurPasses:     cfg.BlurPasses,
 	}
+	return out
 }
 
 // InochiPartStyle configures static stock Inochi2D v0.8.7 appearance properties

@@ -11,25 +11,33 @@
 
 从任意带透明通道的 2D 分层原画部件自动推导 2.5D 体积高度场与切线空间法线贴图，并可直接嵌入官方 Inochi2D v0.8.7 `.inp` 的 `TEX_SECT` 贴图槽位 2（`textures[2]`，即 `BumpPNG`），无需手工绘制法线图。
 
-- **核心算法**：
+- **核心算法（面向已上色二次元原画默认优化）**：
   - 精确 $O(W \cdot H)$ Felzenszwalb-Huttenlocher 可分离平方欧氏有向距离场（`ComputeSignedDistance`）。
-  - 四种 2.5D 高度轮廓：`dome`（球面穹顶）、`pillow`（平滑鼓包）、`bevel`（斜角倒边）、`cylinder`（柱面）；支持 `RadiusPx`、`Strength`、`InvertY`（OpenGL `+Y up` / DirectX `+Y down`）、笔触方向各向异性（`StrokeAngleRad`/`Anisotropy`）、`DepthBias` 与平滑滤波（`BlurPasses`）。
-  - 内置 2.5D 重打光渲染器（`Relight`），支持平滑 Lambert 或量化赛璐璐阶梯（`CelSteps`）与边缘光（`RimStrength`/`RimPower`）。
+  - 六种 2.5D 高度轮廓：`pillow`（**默认**，平滑鼓包）、`dome`（球面穹顶）、`bevel`（斜角倒边）、`cylinder`（柱面）、`flat`（面部安全：内部精确正面 `(0,0,1)` + 仅外轮廓 `RimWidthPx` 默认 `6px` 微妙边缘倒角）、`face_sdf`（Genshin/NPR 风格水平左右脸面法线过渡 + 外缘倒角，零额头/下巴纵向蛋壳梯度）；支持 `RadiusPx`、`RimWidthPx`、`Strength`（composite 默认 `0.55`）、`InvertY`（OpenGL `+Y up` / DirectX `+Y down`）、笔触方向各向异性（`StrokeAngleRad`/`Anisotropy`）、`DepthBias` 与平滑滤波（`BlurPasses`）。
+  - **整体外轮廓融合（`mode=composite`，默认）**：`GenerateComposite` 将角色统一外剪影 SDF（默认权重 `silhouette_weight=0.72`）与接缝处自动衰减的局部起伏（`local_relief=0.35`）融合，彻底消除逐层独立 `dome` 在臂↔袖、躯干↔披肩、颈↔胸等内部接缝处产生的「气球香肠」鼓包与黑边，同时输出无接缝的 `PerLayerNormals` 供 `.inp` `BumpPNG` 导出；另保留 `mode=per_layer` 兼容模式。
+  - **面部安全 NPR 保护（`face_mode=flat`，默认）**：按 `autorig.ClassifyLayer` 语义角色自动识别 `face`/`eye_*`/`iris_*`/`blush`/`mouth` 等五官层并生成保护掩膜（`Protection`），使脸心、眼白、虹膜与高光免受球面法线压暗，同时在受光侧脸颊/下颌外轮廓保留干净的方向性边缘光；另支持 `face_mode=sdf_shadow`（水平柔影）、`rim_only`（零内部明暗，仅外缘光）与显式 `dome`。
+  - **二次元保色重打光（`light_mode=anime`，默认）**：`DefaultLightConfig()` 与 `RelightWithProtection` 采用高亮度暖环境底色（`AmbientColor=[0.84, 0.80, 0.82]`）、暖桃粉阴影色偏（`ShadowTint=[0.96, 0.84, 0.88]`）、柔和肩部高光滚降、`double_shadow_guard=0.75`（自动识别原画已绘制阴影 `lum < 0.55` 并抑制二次压暗发脏）与仅作用于受光外缘的方向性轮廓光（`RimStrength=0.28`、`RimPower=2.5`）；另提供 `light_mode=rim_only`（100% 保留原画内部色彩，仅加受光外缘光）与经典物理漫反射 `light_mode=physical`。
+  - **自动静止态可见性过滤**：`normal-map` / `workbench_generate_normal_map` 与 `export -auto-normal` 默认自动跳过隐藏图层、隐藏图层组、零透明度层、`alternate` 差分替换层以及 `InochiRig` 中默认 `opacity=0` 的替换部件（如举麦替换手、眨眼闭眼层），并在结果中汇报 `skipped_hidden_parts`；需要预览特定差分组合时传入 `-variant GROUP=NAME,...`，需包含全部隐藏部件时显式传入 `-include-hidden`。
 - **Inochi2D 集成**：
-  - `InochiPartStyle` 新增可选字段 `auto_normal`（`InochiAutoNormal`）；全局导出支持 `InochiWriteOptions.AutoNormalMap`（显式 `BumpPNG` 优先）。
-  - 导出时自动写入标准 `.inp` `textures[2]`，完全兼容 `stock-inochi-0.8` 并通过 `inoverify.VerifyINPBytes`。
+  - `InochiPartStyle` 支持可选字段 `auto_normal`（`InochiAutoNormal`，含 `mode`、`face_mode`、`silhouette_weight`、`local_relief_strength` 等）；全局导出支持 `InochiWriteOptions.AutoNormalMap`（优先级 `BumpPNG > PartStyle.AutoNormal > Global`）。
+  - 导出时对静止可见部件执行全画布 `GenerateComposite` 预通道裁切输出无接缝 `textures[2]`，对静止隐藏替换部件单独生成角色感知法线，完全兼容 `stock-inochi-0.8` 并通过 `inoverify.VerifyINPBytes`。
 - **CLI**：
   ```powershell
-  # 导出 .inp 时自动为部件生成并嵌入 2.5D 法线贴图
-  dezirobroso export -format inp -auto-normal -normal-profile dome -normal-strength 1.0 -out model.inp PROJECT
+  # 导出 .inp 时自动生成并嵌入无接缝 + 面部安全 2.5D 法线贴图（默认 pillow + composite + flat）
+  dezirobroso export -format inp -auto-normal [-normal-profile pillow|dome|bevel|cylinder|flat|face_sdf] `
+    [-normal-mode composite|per_layer] [-normal-face-mode flat|sdf_shadow|rim_only|dome] [-normal-strength F] -out model.inp PROJECT
 
-  # 单独导出各部件法线贴图或渲染 2.5D 重打光预览
-  dezirobroso normal-map -project PROJECT [-rev ID] [-profile dome|pillow|bevel|cylinder] [-radius N] [-strength F] [-invert-y] -out out/normals
-  dezirobroso normal-map -project PROJECT [-rev ID] [-profile pillow] [-relight] [-cel-steps 3] -out relight.png
+  # 单独导出各部件无接缝法线贴图或渲染二次元安全 2.5D 重打光预览（自动跳过隐藏/差分/默认隐藏替换件）
+  dezirobroso normal-map -project PROJECT [-rev ID] [-profile pillow|dome|bevel|cylinder|flat|face_sdf] `
+    [-mode composite|per_layer] [-face-mode flat|sdf_shadow|rim_only|dome] [-silhouette-weight F] [-local-relief F] `
+    [-radius N] [-strength F] [-invert-y] [-variant GROUP=NAME,...] [-rig rig.json] [-include-hidden] -out out/normals
+  dezirobroso normal-map -project PROJECT [-rev ID] [-relight] [-light-mode anime|rim_only|physical] `
+    [-face-mode flat|sdf_shadow|rim_only|dome] [-double-shadow-guard F] [-rim-strength F] [-cel-steps N] `
+    [-variant GROUP=NAME,...] [-rig rig.json] [-include-hidden] -out relight.png
   ```
 - **MCP**：
-  - `workbench_generate_normal_map`（必填：`project`；可选：`revision`、`profile`、`radius`、`strength`、`invert_y`、`relight`、`cel_steps`）。
-  - `workbench_export_inochi` 新增可选参数：`auto_normal_map`（bool）、`normal_profile`（`dome|pillow|bevel|cylinder`）、`normal_strength`（number）。
+  - `workbench_generate_normal_map`（必填：`project`；可选：`revision`、`profile`（含 `flat`/`face_sdf`）、`mode`（`composite|per_layer`）、`face_mode`（`flat|sdf_shadow|rim_only|dome`）、`light_mode`（`anime|rim_only|physical`）、`double_shadow_guard`、`silhouette_weight`、`local_relief`、`rim_strength`、`radius`、`strength`、`invert_y`、`relight`、`cel_steps`、`variant`、`rig`、`include_hidden`；返回 `mode`、`face_mode`、`light_mode`、`skipped_hidden_parts`）。
+  - `workbench_export_inochi` 可选参数：`auto_normal_map`（bool）、`normal_profile`（`pillow|dome|bevel|cylinder|flat|face_sdf`）、`normal_mode`（`composite|per_layer`）、`normal_face_mode`（`flat|sdf_shadow|rim_only|dome`）、`normal_strength`（number）。
 
 ---
 

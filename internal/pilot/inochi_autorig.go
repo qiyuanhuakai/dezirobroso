@@ -122,12 +122,26 @@ func AutoRigPSDToINP(psdPath, outINPPath string, opts autorig.RigOptions) (*auto
 	if title == "" {
 		title = "AutoRig"
 	}
+	anCtx := inochiAutoNormalContext{
+		hiddenParts: make(map[string]bool),
+		partRoles:   make(map[string]string, len(plan.Parts)),
+	}
+	for _, part := range plan.Parts {
+		if m, ok := metricsByID[part.ID]; ok {
+			if m.Hidden {
+				anCtx.hiddenParts[part.ID] = true
+			}
+			if m.Role != "" && m.Role != autorig.RoleUnknown {
+				anCtx.partRoles[part.ID] = string(m.Role)
+			}
+		}
+	}
 	var out bytes.Buffer
 	if _, err := writeInochiFromBaked(ctx, &out, title, report.CanvasWidth, report.CanvasHeight, layout, baked, rig, InochiWriteOptions{
 		Scale:     1,
 		StageZoom: 1,
 		Profile:   ProfileStockInochi08,
-	}); err != nil {
+	}, anCtx); err != nil {
 		return nil, report, err
 	}
 	if err := os.MkdirAll(filepath.Dir(outINPPath), 0o755); err != nil {

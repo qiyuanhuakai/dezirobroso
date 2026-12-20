@@ -3,9 +3,9 @@ name: dezirobroso
 description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿、拆分 OpenRaster（ORA），以及生成绘画回放时间线与导出过程视频。也用于查找工作台功能和选择专项流程。
 ---
 
-# 分层绘画与参考临摹（v0.4.25）
+# 分层绘画与参考临摹（v0.4.26）
 
-通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.25`，共 51 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具、`nijilive_renderer_available` 检测及 v0.4.25 八大绘画工具能力标志）的能力和输入限制。工程操作、几何/明度/剪影检查、参考诊断、自动绑定与多目标导出、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 完整 2D 绘画原语与 5 项新编辑操作、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
+通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.26`，共 51 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具、`nijilive_renderer_available` 检测及 v0.4.25 八大绘画工具能力标志）的能力和输入限制。工程操作、几何/明度/剪影检查、参考诊断、自动绑定与多目标导出、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 完整 2D 绘画原语与 5 项新编辑操作、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
 
 ## 从参考到可编辑原稿
 
@@ -43,7 +43,7 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 
 ## v0.4.20 跨域创作升级
 
-- **2.5D 法线/凹凸贴图与重打光预览**：`dezirobroso normal-map -project DIR_OR_PLAN [-profile dome|pillow|bevel|cylinder] [-relight] [-cel-steps N] -out DIR_OR_PNG`（MCP `workbench_generate_normal_map`），以及 `export -format inp -auto-normal [-normal-profile P] [-normal-strength F]`（MCP `workbench_export_inochi(..., auto_normal_map=True)`）直接生成并嵌入 `.inp` `TEX_SECT` 槽位 2（`BumpPNG`）。
+- **2.5D 法线/凹凸贴图与二次元安全重打光预览**：`dezirobroso normal-map -project DIR_OR_PLAN [-profile pillow|dome|bevel|cylinder|flat|face_sdf] [-mode composite|per_layer] [-face-mode flat|sdf_shadow|rim_only|dome] [-relight] [-light-mode anime|rim_only|physical] [-double-shadow-guard F] [-silhouette-weight F] [-local-relief F] [-rim-strength F] [-cel-steps N] [-variant GROUP=NAME,...] [-rig FILE.json] [-include-hidden] -out DIR_OR_PNG`（MCP `workbench_generate_normal_map`），以及 `export -format inp -auto-normal [-normal-profile P] [-normal-mode composite|per_layer] [-normal-face-mode flat|sdf_shadow|rim_only|dome] [-normal-strength F]`（MCP `workbench_export_inochi(..., auto_normal_map=True)`）直接生成并嵌入 `.inp` `TEX_SECT` 槽位 2（`BumpPNG`）。默认针对已上色二次元原画优化：`light_mode=anime`（暖环境 `[0.84, 0.80, 0.82]`、暖桃阴影与 `double_shadow_guard=0.75` 防二次压暗发脏）、`mode=composite`（整体外轮廓融合消除气球接缝）、`face_mode=flat`（正面平坦保护脸/眼/虹膜/腮红/口 + 受光侧轮廓光），并自动跳过隐藏层/组、`alternate` 差分与默认 `opacity=0` 替换件（回报 `skipped_hidden_parts`）。
 - **矢量换稿/换装无损绑定迁移**：`dezirobroso transfer-rig -old OLD -new NEW [-method hybrid|mvc|rbf] [-repair-folds=true] [-out-rig FILE.json] [-apply]`（MCP `workbench_transfer_rig`），通过 MVC + 薄板样条 RBF 将旧版网格形变、骨骼权重与布料锚点无损迁移至新版拓扑或加宽衣袖。
 - **语义矢量/骨骼直出纯净像素场景**：`dezirobroso pixel-compile -project DIR_OR_PLAN -width N -height N -out DIR [-max-colors N] [-clean-outline=true] [-remove-orphans=true] [-auto-outline] [-dither F] [-aseprite=true] [-frames N]`（MCP `workbench_compile_pixel`），以 OKLab 锁色输出 `dezirobroso-pixel-scene-v1` 与分层 `.aseprite`。
 - **2D ARAP 网格自愈与关节自动补肉**：`dezirobroso mesh-opt -mode arap|bleed ...`（MCP `workbench_optimize_mesh`），支持一键 ARAP 消除翻折与过拉伸，以及避开深色描边的方向性/全向遮挡补肉。

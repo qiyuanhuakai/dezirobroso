@@ -161,19 +161,29 @@ func sanitizePartFilename(id string) string {
 
 func runNormalMap(args []string) error {
 	fs := flag.NewFlagSet("normal-map", flag.ContinueOnError)
-	var projectPath, revID, profile, outPath string
-	var radius, strength float64
-	var invertY, relight bool
+	var projectPath, revID, profile, mode, faceMode, lightMode, variantSpec, rigPath, outPath string
+	var radius, strength, doubleShadowGuard, silhouetteWeight, localRelief, rimStrength float64
+	var invertY, relight, includeHidden bool
 	var celSteps int
 
 	fs.StringVar(&projectPath, "project", "", "project directory or plan JSON file")
 	fs.StringVar(&revID, "rev", "", "revision ID (default current)")
-	fs.StringVar(&profile, "profile", "dome", "2.5D profile: dome, pillow, bevel or cylinder")
+	fs.StringVar(&profile, "profile", "pillow", "2.5D profile: dome, pillow, bevel, cylinder, flat or face_sdf")
 	fs.Float64Var(&radius, "radius", 0, "max SDF ramp radius in pixels (0 = auto)")
-	fs.Float64Var(&strength, "strength", 1.0, "normal map XY slope strength multiplier")
+	fs.Float64Var(&strength, "strength", 0, "normal map XY slope strength multiplier (0 = engine default 0.55)")
 	fs.BoolVar(&invertY, "invert-y", false, "invert green channel for DirectX (+Y down)")
-	fs.BoolVar(&relight, "relight", false, "render a 2.5D cel/rim-light relit preview PNG")
-	fs.IntVar(&celSteps, "cel-steps", 0, "quantized cel shading steps when -relight is set (0 = smooth Lambert)")
+	fs.StringVar(&mode, "mode", "composite", "normal synthesis mode: composite or per_layer")
+	fs.StringVar(&faceMode, "face-mode", "flat", "anime face NPR mode: flat, sdf_shadow, rim_only or dome")
+	fs.StringVar(&lightMode, "light-mode", "anime", "relighting model: anime, rim_only or physical")
+	fs.Float64Var(&doubleShadowGuard, "double-shadow-guard", -1, "anime double-shadow luminance guard in [0, 1] (-1 = mode default 0.75)")
+	fs.Float64Var(&silhouetteWeight, "silhouette-weight", -1, "unified silhouette normal blend weight in [0, 1] (-1 = default 0.72)")
+	fs.Float64Var(&localRelief, "local-relief", -1, "seam-attenuated local depth relief in [0, 1] (-1 = default 0.35)")
+	fs.Float64Var(&rimStrength, "rim-strength", -1, "silhouette rim light intensity (-1 = default 0.28)")
+	fs.BoolVar(&relight, "relight", false, "render a 2.5D anime/cel/rim-light relit preview PNG")
+	fs.IntVar(&celSteps, "cel-steps", 0, "quantized cel shading steps when -relight is set (0 = smooth)")
+	fs.StringVar(&variantSpec, "variant", "", "comma-separated swap variants as GROUP=NAME,...")
+	fs.StringVar(&rigPath, "rig", "", "optional InochiRig JSON file (default uses saved project inochi-rig)")
+	fs.BoolVar(&includeHidden, "include-hidden", false, "include hidden, alternate, and resting-off swap parts")
 	fs.StringVar(&outPath, "out", "", "output directory (normal maps) or PNG file (-relight)")
 
 	if err := fs.Parse(args); err != nil {
@@ -183,10 +193,42 @@ func runNormalMap(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: normal-map -project DIR_OR_PLAN [-rev ID] [-profile dome|pillow|bevel|cylinder] [-radius N] [-strength F] [-relight] [-cel-steps N] -out DIR_OR_PNG")
+		return errors.New("usage: normal-map -project DIR_OR_PLAN [-rev ID] [-profile dome|pillow|bevel|cylinder|flat|face_sdf] [-mode composite|per_layer] [-face-mode flat|sdf_shadow|rim_only|dome] [-light-mode anime|rim_only|physical] [-radius N] [-strength F] [-double-shadow-guard F] [-silhouette-weight F] [-local-relief F] [-rim-strength F] [-variant GROUP=NAME,...] [-rig FILE.json] [-include-hidden] [-relight] [-cel-steps N] -out DIR_OR_PNG")
 	}
 	if strings.TrimSpace(projectPath) == "" || strings.TrimSpace(outPath) == "" {
 		return errors.New("E_SCHEMA: normal-map requires -project and -out")
+	}
+	switch normalmap.Profile(profile) {
+	case normalmap.ProfileDome, normalmap.ProfilePillow, normalmap.ProfileBevel, normalmap.ProfileCylinder, normalmap.ProfileFlat, normalmap.ProfileFaceSDF:
+	default:
+		return fmt.Errorf("E_SCHEMA: unsupported normal-map -profile %q", profile)
+	}
+	switch normalmap.CompositeMode(mode) {
+	case normalmap.CompositeModeUnified, normalmap.CompositeModePerLayer:
+	default:
+		return fmt.Errorf("E_SCHEMA: unsupported normal-map -mode %q (expected composite or per_layer)", mode)
+	}
+	switch normalmap.FaceMode(faceMode) {
+	case normalmap.FaceModeFlat, normalmap.FaceModeSDFShadow, normalmap.FaceModeRimOnly, normalmap.FaceModeDome:
+	default:
+		return fmt.Errorf("E_SCHEMA: unsupported normal-map -face-mode %q (expected flat, sdf_shadow, rim_only or dome)", faceMode)
+	}
+	switch normalmap.LightMode(lightMode) {
+	case normalmap.LightModeAnime, normalmap.LightModeRimOnly, normalmap.LightModePhysical:
+	default:
+		return fmt.Errorf("E_SCHEMA: unsupported normal-map -light-mode %q (expected anime, rim_only or physical)", lightMode)
+	}
+	if doubleShadowGuard != -1 && (doubleShadowGuard < 0 || doubleShadowGuard > 1) {
+		return errors.New("E_SCHEMA: -double-shadow-guard must be in [0, 1]")
+	}
+	if silhouetteWeight != -1 && (silhouetteWeight < 0 || silhouetteWeight > 1) {
+		return errors.New("E_SCHEMA: -silhouette-weight must be in [0, 1]")
+	}
+	if localRelief != -1 && (localRelief < 0 || localRelief > 1) {
+		return errors.New("E_SCHEMA: -local-relief must be in [0, 1]")
+	}
+	if rimStrength != -1 && rimStrength < 0 {
+		return errors.New("E_SCHEMA: -rim-strength must be >= 0")
 	}
 
 	ctx := context.Background()
@@ -194,53 +236,122 @@ func runNormalMap(args []string) error {
 	if err != nil {
 		return err
 	}
+	if strings.TrimSpace(variantSpec) != "" {
+		sel, err := pilot.ParseVariantSelection(variantSpec)
+		if err != nil {
+			return err
+		}
+		rev, err = rev.ApplyVariants(sel)
+		if err != nil {
+			return err
+		}
+	}
+	var rigPtr *pilot.InochiRig
+	if strings.TrimSpace(rigPath) != "" {
+		rigPtr, err = loadRigOrFromRev(rigPath, rev)
+		if err != nil {
+			return err
+		}
+	} else if rev.Rig != nil {
+		r := *rev.Rig
+		rigPtr = &r
+	}
 
-	normOpts := normalmap.Options{
+	compOpts := normalmap.DefaultCompositeOptions()
+	compOpts.Mode = normalmap.CompositeMode(mode)
+	compOpts.FaceMode = normalmap.FaceMode(faceMode)
+	if silhouetteWeight >= 0 {
+		compOpts.SilhouetteWeight = silhouetteWeight
+	}
+	if localRelief >= 0 {
+		if localRelief == 0 {
+			compOpts.LocalReliefStrength = -1
+		} else {
+			compOpts.LocalReliefStrength = localRelief
+		}
+	}
+	compOpts.BaseOptions = normalmap.Options{
 		Profile:  normalmap.Profile(profile),
 		RadiusPx: radius,
 		Strength: strength,
 		InvertY:  invertY,
 	}
 
+	var lightCfg normalmap.LightConfig
+	switch normalmap.LightMode(lightMode) {
+	case normalmap.LightModeRimOnly:
+		lightCfg = normalmap.LightConfig{Mode: normalmap.LightModeRimOnly}
+	case normalmap.LightModePhysical:
+		lightCfg = normalmap.LightConfig{
+			Mode:        normalmap.LightModePhysical,
+			RimStrength: 0.28,
+			RimPower:    3.0,
+		}
+	default:
+		lightCfg = normalmap.DefaultLightConfig()
+	}
+	lightCfg.CelSteps = celSteps
+	if doubleShadowGuard >= 0 {
+		lightCfg.DoubleShadowGuard = doubleShadowGuard
+	}
+	if rimStrength >= 0 {
+		lightCfg.RimStrength = rimStrength
+	}
+
+	revOpts := pilot.NormalMapRevisionOptions{
+		Composite:     compOpts,
+		Light:         lightCfg,
+		IncludeHidden: includeHidden,
+		Rig:           rigPtr,
+	}
+
 	if relight {
-		lightCfg := normalmap.DefaultLightConfig()
-		lightCfg.CelSteps = celSteps
-		img, err := pilot.RelightRevisionPreview(ctx, &rev, normOpts, lightCfg)
+		rlRes, err := pilot.RelightRevisionPreviewWithOptions(ctx, &rev, revOpts)
 		if err != nil {
 			return err
 		}
-		if err := writePNGImageFile(outPath, img); err != nil {
+		if err := writePNGImageFile(outPath, rlRes.Image); err != nil {
 			return err
 		}
 		return printJSON(struct {
-			Status     string `json:"status"`
-			Mode       string `json:"mode"`
-			Project    string `json:"project"`
-			RevisionID string `json:"revision_id"`
-			Profile    string `json:"profile"`
-			CelSteps   int    `json:"cel_steps"`
-			Out        string `json:"out"`
-			Width      int    `json:"width"`
-			Height     int    `json:"height"`
+			Status             string   `json:"status"`
+			Action             string   `json:"action"`
+			Relight            bool     `json:"relight"`
+			Mode               string   `json:"mode"`
+			FaceMode           string   `json:"face_mode"`
+			LightMode          string   `json:"light_mode"`
+			Project            string   `json:"project"`
+			RevisionID         string   `json:"revision_id"`
+			Profile            string   `json:"profile"`
+			CelSteps           int      `json:"cel_steps"`
+			Out                string   `json:"out"`
+			Width              int      `json:"width"`
+			Height             int      `json:"height"`
+			SkippedHiddenParts []string `json:"skipped_hidden_parts"`
 		}{
-			Status:     "ok",
-			Mode:       "relight",
-			Project:    projectPath,
-			RevisionID: rev.ID,
-			Profile:    profile,
-			CelSteps:   celSteps,
-			Out:        outPath,
-			Width:      img.Bounds().Dx(),
-			Height:     img.Bounds().Dy(),
+			Status:             "ok",
+			Action:             "relight",
+			Relight:            true,
+			Mode:               mode,
+			FaceMode:           faceMode,
+			LightMode:          lightMode,
+			Project:            projectPath,
+			RevisionID:         rev.ID,
+			Profile:            profile,
+			CelSteps:           celSteps,
+			Out:                outPath,
+			Width:              rlRes.Image.Bounds().Dx(),
+			Height:             rlRes.Image.Bounds().Dy(),
+			SkippedHiddenParts: nonNilStrings(rlRes.SkippedHiddenParts),
 		})
 	}
 
-	results, err := pilot.GenerateRevisionNormalMaps(ctx, &rev, normOpts)
+	nmRes, err := pilot.GenerateRevisionCompositeNormals(ctx, &rev, revOpts)
 	if err != nil {
 		return err
 	}
-	partIDs := make([]string, 0, len(results))
-	for id := range results {
+	partIDs := make([]string, 0, len(nmRes.PerPart))
+	for id := range nmRes.PerPart {
 		partIDs = append(partIDs, id)
 	}
 	sort.Strings(partIDs)
@@ -253,7 +364,7 @@ func runNormalMap(args []string) error {
 		}
 	}
 	for _, id := range partIDs {
-		res := results[id]
+		res := nmRes.PerPart[id]
 		pngBytes, err := normalmap.EncodePNG(res.Normal)
 		if err != nil {
 			return err
@@ -271,24 +382,39 @@ func runNormalMap(args []string) error {
 	}
 
 	return printJSON(struct {
-		Status     string            `json:"status"`
-		Mode       string            `json:"mode"`
-		Project    string            `json:"project"`
-		RevisionID string            `json:"revision_id"`
-		Profile    string            `json:"profile"`
-		Out        string            `json:"out"`
-		PartCount  int               `json:"part_count"`
-		Parts      map[string]string `json:"parts"`
+		Status             string            `json:"status"`
+		Action             string            `json:"action"`
+		Mode               string            `json:"mode"`
+		FaceMode           string            `json:"face_mode"`
+		LightMode          string            `json:"light_mode"`
+		Project            string            `json:"project"`
+		RevisionID         string            `json:"revision_id"`
+		Profile            string            `json:"profile"`
+		Out                string            `json:"out"`
+		PartCount          int               `json:"part_count"`
+		Parts              map[string]string `json:"parts"`
+		SkippedHiddenParts []string          `json:"skipped_hidden_parts"`
 	}{
-		Status:     "ok",
-		Mode:       "normal_map",
-		Project:    projectPath,
-		RevisionID: rev.ID,
-		Profile:    profile,
-		Out:        outPath,
-		PartCount:  len(written),
-		Parts:      written,
+		Status:             "ok",
+		Action:             "normal_map",
+		Mode:               mode,
+		FaceMode:           faceMode,
+		LightMode:          lightMode,
+		Project:            projectPath,
+		RevisionID:         rev.ID,
+		Profile:            profile,
+		Out:                outPath,
+		PartCount:          len(written),
+		Parts:              written,
+		SkippedHiddenParts: nonNilStrings(nmRes.SkippedHiddenParts),
 	})
+}
+
+func nonNilStrings(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
 }
 
 // ---------------------------------------------------------------------------

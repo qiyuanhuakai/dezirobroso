@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -66,9 +67,9 @@ func makeRiggedMCPProject(t *testing.T, dir string, widenHair bool) string {
 func TestV0420_MCP_AllFiveToolsAndCapabilities(t *testing.T) {
 	root, _, srv := makeTestServer(t)
 
-	// Verify 51 tools registered and ServerVersion == 0.4.25.
-	if ServerVersion != "0.4.25" {
-		t.Fatalf("ServerVersion = %q, want 0.4.25", ServerVersion)
+	// Verify 51 tools registered and ServerVersion == 0.4.26.
+	if ServerVersion != "0.4.26" {
+		t.Fatalf("ServerVersion = %q, want 0.4.26", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 51 {
 		t.Fatalf("registered tool count = %d, want 51", got)
@@ -103,21 +104,24 @@ func TestV0420_MCP_AllFiveToolsAndCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatalf("workbench_generate_normal_map: %v", err)
 	}
-	if nmRes["status"] != "ok" || asStr(nmRes["relight_path"]) == "" {
+	if nmRes["status"] != "ok" || asStr(nmRes["relight_path"]) == "" ||
+		nmRes["mode"] != "composite" || nmRes["face_mode"] != "flat" || nmRes["light_mode"] != "anime" {
 		t.Fatalf("unexpected normal map response: %+v", nmRes)
 	}
 	if _, err := os.Stat(asStr(nmRes["relight_path"])); err != nil {
 		t.Fatalf("relight_path missing: %v", err)
 	}
 
-	// 1b. workbench_export_inochi with auto_normal_map=true.
+	// 1b. workbench_export_inochi with auto_normal_map=true and composite/face-safe flags.
 	expRes, err := srv.CallTool("workbench_export_inochi", map[string]any{
 		"project":               projOld,
 		"format":                "inp",
 		"allow_controller_loss": true,
 		"auto_normal_map":       true,
-		"normal_profile":        "dome",
+		"normal_profile":        "face_sdf",
 		"normal_strength":       1.1,
+		"normal_mode":           "composite",
+		"normal_face_mode":      "flat",
 	})
 	if err != nil {
 		t.Fatalf("workbench_export_inochi(auto_normal_map): %v", err)
@@ -275,5 +279,150 @@ func TestV0420_MCP_AllFiveToolsAndCapabilities(t *testing.T) {
 	}
 	if bakeRes["status"] != "ok" || bakeRes["committed"] != true {
 		t.Fatalf("unexpected bake_boil response: %+v", bakeRes)
+	}
+}
+
+func makeHiddenSwapMCPProject(t *testing.T, dir string) (string, string, string, string) {
+	t.Helper()
+	proj := pilot.New()
+	faceID := "11111111-1111-4111-8111-111111111111"
+	handDefID := "22222222-2222-4222-8222-222222222222"
+	handMicID := "33333333-3333-4333-8333-333333333333"
+	micPropID := "44444444-4444-4444-8444-444444444444"
+
+	rev, err := proj.Revisions[0].RebuildDrawing(nil, []pilot.Layer{
+		{ID: "face-layer", Name: "face", Marks: []pilot.Mark{
+			{ID: "face-m", Stage: pilot.Base, Path: "M 40 20 L 120 20 L 120 100 L 40 100 Z", Color: "#ffd8c4"},
+		}},
+		{ID: "hand-def-layer", Name: "arm_L", VariantGroup: "hand", VariantName: "default", Marks: []pilot.Mark{
+			{ID: "hand-def-m", Stage: pilot.Base, Path: "M 10 105 L 45 105 L 45 150 L 10 150 Z", Color: "#f0c4b0"},
+		}},
+		{ID: "hand-mic-layer", Name: "arm_L_mic", Alternate: true, VariantGroup: "hand", VariantName: "mic", Marks: []pilot.Mark{
+			{ID: "hand-mic-m", Stage: pilot.Base, Path: "M 115 105 L 150 105 L 150 150 L 115 150 Z", Color: "#d48872"},
+		}},
+		{ID: "mic-prop-layer", Name: "mic_prop", Marks: []pilot.Mark{
+			{ID: "mic-prop-m", Stage: pilot.Base, Path: "M 65 110 L 95 110 L 95 150 L 65 150 Z", Color: "#303848"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("RebuildDrawing: %v", err)
+	}
+	rev.Width = 160
+	rev.Height = 160
+	rev.Brief.Anchors = nil
+	rev.MotionParts = []pilot.MotionPart{
+		{ID: faceID, Name: "face", Marks: []string{"face-m"}, ExportEnabled: true},
+		{ID: handDefID, Name: "arm_L", Marks: []string{"hand-def-m"}, ExportEnabled: true},
+		{ID: handMicID, Name: "arm_L_mic", Marks: []string{"hand-mic-m"}, ExportEnabled: true},
+		{ID: micPropID, Name: "mic_prop", Marks: []string{"mic-prop-m"}, ExportEnabled: true},
+	}
+	defZero := float32(0)
+	rawRig := pilot.InochiRig{
+		Parameters: []pilot.InochiParameter{
+			{
+				Name:    "MicToggle",
+				Keys:    []float32{0, 1},
+				Default: &defZero,
+				Channels: []pilot.InochiChannel{
+					{PartID: micPropID, Property: "opacity", Values: []float32{0, 1}},
+				},
+			},
+		},
+	}
+	boundRig, err := rev.BindInochiRig(context.Background(), rawRig)
+	if err != nil {
+		t.Fatalf("BindInochiRig: %v", err)
+	}
+	rev.Rig = boundRig
+	proj.Revisions[0] = rev
+	if _, err := (workspace.Store{Dir: dir}).Init(proj); err != nil {
+		t.Fatalf("workspace Init: %v", err)
+	}
+	return dir, handDefID, handMicID, micPropID
+}
+
+func TestV0426_MCP_NormalMapVisibilityAndAnimeDefaults(t *testing.T) {
+	root, _, srv := makeTestServer(t)
+	projDir, handDefID, handMicID, micPropID := makeHiddenSwapMCPProject(t, filepath.Join(root, "proj-hidden-hand"))
+
+	toSet := func(raw any) map[string]bool {
+		out := map[string]bool{}
+		switch list := raw.(type) {
+		case []string:
+			for _, s := range list {
+				out[s] = true
+			}
+		case []any:
+			for _, item := range list {
+				if s, ok := item.(string); ok {
+					out[s] = true
+				}
+			}
+		}
+		return out
+	}
+
+	// 1. Default MCP call: composite + flat + anime + pillow, skips alternate hand & rig opacity-0 mic prop.
+	res, err := srv.CallTool("workbench_generate_normal_map", map[string]any{
+		"project": projDir,
+		"relight": true,
+	})
+	if err != nil {
+		t.Fatalf("workbench_generate_normal_map default: %v", err)
+	}
+	if res["mode"] != "composite" || res["face_mode"] != "flat" || res["light_mode"] != "anime" || res["profile"] != "pillow" {
+		t.Fatalf("unexpected MCP defaults: %+v", res)
+	}
+	skipped := toSet(res["skipped_hidden_parts"])
+	if !skipped[handMicID] || !skipped[micPropID] || skipped[handDefID] {
+		t.Fatalf("unexpected skipped_hidden_parts=%v", res["skipped_hidden_parts"])
+	}
+	rawPNG, err := os.ReadFile(asStr(res["relight_path"]))
+	if err != nil {
+		t.Fatalf("read relight_path: %v", err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(rawPNG))
+	if err != nil {
+		t.Fatalf("decode relight_path: %v", err)
+	}
+	if _, _, _, a := decoded.At(132, 128).RGBA(); a != 0 {
+		t.Fatalf("alternate mic hand leaked into MCP relight: alpha=%d", a)
+	}
+	if _, _, _, a := decoded.At(80, 130).RGBA(); a != 0 {
+		t.Fatalf("rig opacity-0 mic prop leaked into MCP relight: alpha=%d", a)
+	}
+
+	// 2. Variant swap via MCP variant map.
+	varRes, err := srv.CallTool("workbench_generate_normal_map", map[string]any{
+		"project":             projDir,
+		"relight":             true,
+		"variant":             map[string]any{"hand": "mic"},
+		"light_mode":          "rim_only",
+		"face_mode":           "sdf_shadow",
+		"double_shadow_guard": 0.6,
+		"silhouette_weight":   0.75,
+		"local_relief":        0.3,
+		"rim_strength":        0.25,
+	})
+	if err != nil {
+		t.Fatalf("workbench_generate_normal_map variant: %v", err)
+	}
+	varSkipped := toSet(varRes["skipped_hidden_parts"])
+	if !varSkipped[handDefID] || varSkipped[handMicID] {
+		t.Fatalf("unexpected variant skipped_hidden_parts=%v", varRes["skipped_hidden_parts"])
+	}
+
+	// 3. include_hidden=true + mode="per_layer" returns all 4 parts with 0 skipped.
+	allRes, err := srv.CallTool("workbench_generate_normal_map", map[string]any{
+		"project":        projDir,
+		"mode":           "per_layer",
+		"profile":        "flat",
+		"include_hidden": true,
+	})
+	if err != nil {
+		t.Fatalf("workbench_generate_normal_map include_hidden: %v", err)
+	}
+	if allRes["part_count"] != 4 || len(toSet(allRes["skipped_hidden_parts"])) != 0 {
+		t.Fatalf("expected 4 parts and 0 skipped with include_hidden=true, got %+v", allRes)
 	}
 }

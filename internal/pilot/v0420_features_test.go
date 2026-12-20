@@ -582,3 +582,345 @@ func TestV0420_LineBoilStrokeGrowthAndBakeRig(t *testing.T) {
 		t.Fatalf("boiled INP failed verification: %+v", ver)
 	}
 }
+
+func loadExamplePlanRevision(t *testing.T, relPath string) Revision {
+	t.Helper()
+	f, err := os.Open(relPath)
+	if err != nil {
+		t.Fatalf("open %s: %v", relPath, err)
+	}
+	defer f.Close()
+	proj, err := ReadPlan(f)
+	if err != nil {
+		t.Fatalf("ReadPlan(%s): %v", relPath, err)
+	}
+	if len(proj.Revisions) == 0 {
+		t.Fatalf("ReadPlan(%s) produced zero revisions", relPath)
+	}
+	return proj.Revisions[len(proj.Revisions)-1]
+}
+
+func TestV0426_ShellNotesRestingVisibilitySkipsAll11Alternates(t *testing.T) {
+	ctx := context.Background()
+	rev := loadExamplePlanRevision(t, filepath.Join("..", "..", "examples", "shell-notes", "plan.json"))
+
+	// Identify the exact MotionPart IDs backed by the 11 alternate layers in shell-notes.
+	altMarkIDs := make(map[string]bool)
+	altLayerCount := 0
+	for _, layer := range rev.Layers {
+		if layer.Alternate || layer.Hidden {
+			altLayerCount++
+			for _, m := range layer.Marks {
+				altMarkIDs[m.ID] = true
+			}
+		}
+	}
+	if altLayerCount != 11 {
+		t.Fatalf("expected 11 alternate layers in shell-notes, got %d", altLayerCount)
+	}
+	expectedSkipped := make(map[string]bool)
+	for _, part := range rev.MotionParts {
+		if !part.ExportEnabled {
+			continue
+		}
+		allAlt := len(part.Marks) > 0
+		for _, mid := range part.Marks {
+			if !altMarkIDs[mid] {
+				allAlt = false
+				break
+			}
+		}
+		if allAlt {
+			expectedSkipped[part.ID] = true
+		}
+	}
+	if len(expectedSkipped) != 11 {
+		t.Fatalf("expected 11 alternate MotionParts in shell-notes, got %d", len(expectedSkipped))
+	}
+
+	normRes, err := GenerateRevisionCompositeNormals(ctx, &rev, NormalMapRevisionOptions{})
+	if err != nil {
+		t.Fatalf("GenerateRevisionCompositeNormals(shell-notes): %v", err)
+	}
+	skippedSet := make(map[string]bool, len(normRes.SkippedHiddenParts))
+	for _, id := range normRes.SkippedHiddenParts {
+		skippedSet[id] = true
+	}
+	if len(skippedSet) != len(expectedSkipped) {
+		t.Fatalf("expected %d skipped hidden parts, got %d (%v)",
+			len(expectedSkipped), len(skippedSet), normRes.SkippedHiddenParts)
+	}
+	for id := range expectedSkipped {
+		if !skippedSet[id] {
+			t.Fatalf("alternate part %q was NOT skipped", id)
+		}
+		if _, leaked := normRes.PerPart[id]; leaked {
+			t.Fatalf("alternate part %q leaked into PerPart", id)
+		}
+	}
+
+	// Verify resting hands (c365200e..., 47762ee2...) and resting smile (6bb8e700...)
+	// remain visible despite Relax / MouthOpen default-0 opacity channels on alternates!
+	for _, prefix := range []string{"c365200e", "47762ee2", "6bb8e700"} {
+		found := false
+		for pid := range normRes.PerPart {
+			if strings.HasPrefix(pid, prefix) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("resting part with prefix %q was falsely hidden by rig parameters", prefix)
+		}
+	}
+
+	// Verify RelightRevisionPreviewWithOptions succeeds cleanly and reports the same 11 skipped parts.
+	relightRes, err := RelightRevisionPreviewWithOptions(ctx, &rev, NormalMapRevisionOptions{
+		Composite: normalmap.DefaultCompositeOptions(),
+		Light:     normalmap.DefaultLightConfig(),
+	})
+	if err != nil {
+		t.Fatalf("RelightRevisionPreviewWithOptions(shell-notes): %v", err)
+	}
+	if len(relightRes.SkippedHiddenParts) != 11 {
+		t.Fatalf("relight expected 11 skipped alternate parts, got %d", len(relightRes.SkippedHiddenParts))
+	}
+	if relightRes.Image.Bounds() != image.Rect(0, 0, rev.Width, rev.Height) {
+		t.Fatalf("unexpected shell-notes relight bounds: %v", relightRes.Image.Bounds())
+	}
+
+	// IncludeHidden=true includes all enabled MotionParts and skips zero.
+	allRes, err := GenerateRevisionCompositeNormals(ctx, &rev, NormalMapRevisionOptions{IncludeHidden: true})
+	if err != nil {
+		t.Fatalf("GenerateRevisionCompositeNormals(IncludeHidden=true): %v", err)
+	}
+	if len(allRes.SkippedHiddenParts) != 0 {
+		t.Fatalf("expected 0 skipped parts when IncludeHidden=true, got %d", len(allRes.SkippedHiddenParts))
+	}
+	if len(allRes.PerPart) != len(normRes.PerPart)+11 {
+		t.Fatalf("IncludeHidden=true part count=%d, want %d", len(allRes.PerPart), len(normRes.PerPart)+11)
+	}
+}
+
+func TestV0426_TideLightRestingVisibilitySkipsDefaultOffClosedEyes(t *testing.T) {
+	ctx := context.Background()
+	rev := loadExamplePlanRevision(t, filepath.Join("..", "..", "examples", "tide-light", "plan.json"))
+
+	res, err := RelightRevisionPreviewWithOptions(ctx, &rev, NormalMapRevisionOptions{
+		Composite: normalmap.DefaultCompositeOptions(),
+		Light:     normalmap.DefaultLightConfig(),
+	})
+	if err != nil {
+		t.Fatalf("RelightRevisionPreviewWithOptions(tide-light): %v", err)
+	}
+	skippedSet := make(map[string]bool, len(res.SkippedHiddenParts))
+	for _, id := range res.SkippedHiddenParts {
+		skippedSet[id] = true
+	}
+
+	// closedLeft (67d7342a...) and closedRight (0ceb0a53...) have alternate=false, hidden=false
+	// and are hidden ONLY by BlinkLeft/BlinkRight default opacity=0.
+	for _, closedPrefix := range []string{"67d7342a", "0ceb0a53"} {
+		matched := false
+		for pid := range skippedSet {
+			if strings.HasPrefix(pid, closedPrefix) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			t.Fatalf("tide-light closed eye %q was NOT skipped (skipped=%v)", closedPrefix, res.SkippedHiddenParts)
+		}
+	}
+
+	// Open eyes (08d85232..., 79976658...) must remain visible in Composite.PerLayerNormals.
+	for _, openPrefix := range []string{"08d85232", "79976658"} {
+		matched := false
+		for pid := range res.Composite.PerLayerNormals {
+			if strings.HasPrefix(pid, openPrefix) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			t.Fatalf("tide-light open eye %q was falsely hidden", openPrefix)
+		}
+	}
+}
+
+func TestV0426_SyntheticHiddenMicHandZeroLeakageAndFaceSafeRelight(t *testing.T) {
+	ctx := context.Background()
+	rev := New().Revisions[0]
+	rev.Width = 128
+	rev.Height = 128
+	rev.Brief.Title = "anime-face-hidden-mic"
+	rev.Brief.Anchors = map[string][2]int{"center": {64, 64}}
+	rev.Brief.Guides = nil
+	rev.Brief.Palette = map[string]string{
+		"skin":      "#ffd8c4",
+		"sclera":    "#f8f8fc",
+		"iris":      "#5c84d8",
+		"highlight": "#ffffff",
+		"torso":     "#c8a8c0",
+		"neon_mic":  "#00ff00",
+		"neon_alt":  "#ff00ff",
+	}
+
+	rebuilt, err := rev.RebuildDrawing(
+		map[string]Shape{
+			"torso":     {Path: "M 32 82 L 96 82 L 96 124 L 32 124 Z"},
+			"face":      {Path: "M 32 20 L 96 20 L 96 84 L 32 84 Z"},
+			"eye_l":     {Path: "M 42 42 L 56 42 L 56 54 L 42 54 Z"},
+			"iris_l":    {Path: "M 45 44 L 53 44 L 53 52 L 45 52 Z"},
+			"hl_l":      {Path: "M 46 45 L 49 45 L 49 48 L 46 48 Z"},
+			"mic_hand":  {Path: "M 10 30 L 30 30 L 30 70 L 10 70 Z"},
+			"alt_stick": {Path: "M 98 30 L 118 30 L 118 70 L 98 70 Z"},
+		},
+		[]Layer{
+			{ID: "torso-layer", Name: "Torso", Marks: []Mark{fill("torso-fill", "torso", "$torso")}},
+			{ID: "face-layer", Name: "Face", Marks: []Mark{fill("face-fill", "face", "$skin")}},
+			{ID: "eye-layer", Name: "Eye_L", Marks: []Mark{fill("eye-fill", "eye_l", "$sclera")}},
+			{ID: "iris-layer", Name: "Iris_L", Marks: []Mark{
+				fill("iris-fill", "iris_l", "$iris"),
+				fill("hl-fill", "hl_l", "$highlight"),
+			}},
+			// Unflagged swap part hidden solely via rig parameter default opacity=0.
+			{ID: "mic-layer", Name: "MicHand", Marks: []Mark{fill("mic-fill", "mic_hand", "$neon_mic")}},
+			// Alternate sticker hidden via Layer.Alternate.
+			{ID: "alt-layer", Name: "AltSticker", Alternate: true, Marks: []Mark{fill("alt-fill", "alt_stick", "$neon_alt")}},
+		},
+	)
+	if err != nil {
+		t.Fatalf("RebuildDrawing: %v", err)
+	}
+
+	const (
+		torsoID = "11111111-1111-4111-8111-111111111111"
+		faceID  = "22222222-2222-4222-8222-222222222222"
+		eyeID   = "33333333-3333-4333-8333-333333333333"
+		irisID  = "44444444-4444-4444-8444-444444444444"
+		micID   = "55555555-5555-4555-8555-555555555555"
+		altID   = "66666666-6666-4666-8666-666666666666"
+	)
+	rebuilt.MotionParts = []MotionPart{
+		{ID: torsoID, Name: "Torso", ExportEnabled: true, Marks: []string{"torso-fill"}},
+		{ID: faceID, Name: "Face", ExportEnabled: true, Marks: []string{"face-fill"}},
+		{ID: eyeID, Name: "Eye_L", ExportEnabled: true, Marks: []string{"eye-fill"}},
+		{ID: irisID, Name: "Iris_L", ExportEnabled: true, Marks: []string{"iris-fill", "hl-fill"}},
+		{ID: micID, Name: "MicHand", ExportEnabled: true, Marks: []string{"mic-fill"}},
+		{ID: altID, Name: "AltSticker", ExportEnabled: true, Marks: []string{"alt-fill"}},
+	}
+	defZero := float32(0)
+	rebuilt.Rig = &InochiRig{
+		Parameters: []InochiParameter{
+			{
+				Name:    "MicHandToggle",
+				Keys:    []float32{0, 1},
+				Default: &defZero,
+				Channels: []InochiChannel{
+					{PartID: micID, Property: "opacity", Values: []float32{0, 1}},
+				},
+			},
+		},
+	}
+
+	res, err := RelightRevisionPreviewWithOptions(ctx, &rebuilt, NormalMapRevisionOptions{
+		Composite: normalmap.DefaultCompositeOptions(),
+		Light:     normalmap.DefaultLightConfig(),
+	})
+	if err != nil {
+		t.Fatalf("RelightRevisionPreviewWithOptions: %v", err)
+	}
+
+	// 1. Both MicHand (rig default-off) and AltSticker (Layer.Alternate) must be skipped.
+	skipped := map[string]bool{}
+	for _, id := range res.SkippedHiddenParts {
+		skipped[id] = true
+	}
+	if !skipped[micID] || !skipped[altID] || len(skipped) != 2 {
+		t.Fatalf("expected exactly MicHand and AltSticker skipped, got %v", res.SkippedHiddenParts)
+	}
+
+	// 2. ZERO hidden pixels leaked at MicHand (20, 50) or AltSticker (108, 50).
+	if c := res.Image.NRGBAAt(20, 50); c.A != 0 {
+		t.Fatalf("hidden MicHand leaked opaque pixel at (20,50): %+v", c)
+	}
+	if c := res.Image.NRGBAAt(108, 50); c.A != 0 {
+		t.Fatalf("hidden AltSticker leaked opaque pixel at (108,50): %+v", c)
+	}
+
+	// 3. Warm peach face stays bright (no muddy crush, no vertical egg-head gradient)
+	//    and eye specular highlight stays pure white.
+	luma := func(c color.NRGBA) float64 {
+		return 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+	}
+	origSkin := color.NRGBA{R: 0xFF, G: 0xD8, B: 0xC4, A: 255}
+	centerPx := res.Image.NRGBAAt(68, 52)
+	foreheadPx := res.Image.NRGBAAt(68, 34)
+	chinPx := res.Image.NRGBAAt(68, 70)
+	if ratio := luma(centerPx) / luma(origSkin); ratio < 0.90 {
+		t.Fatalf("face center crushed: ratio=%.3f px=%+v", ratio, centerPx)
+	}
+	if math.Abs(luma(foreheadPx)-luma(chinPx)) > 2.0 {
+		t.Fatalf("vertical egg-head gradient on face: forehead=%+v chin=%+v", foreheadPx, chinPx)
+	}
+	if hl := res.Image.NRGBAAt(47, 46); hl.R < 254 || hl.G < 254 || hl.B < 254 {
+		t.Fatalf("eye highlight dulled: %+v", hl)
+	}
+
+	// 4. InochiAutoNormal new JSON fields round-trip + composite auto-normal INP export verifies cleanly.
+	rigWithAuto := *rebuilt.Rig
+	rigWithAuto.PartStyles = []InochiPartStyle{{
+		PartID: faceID,
+		AutoNormal: &InochiAutoNormal{
+			Enabled:             true,
+			Profile:             "face_sdf",
+			Mode:                "composite",
+			FaceMode:            "sdf_shadow",
+			SilhouetteWeight:    0.75,
+			LocalReliefStrength: 0.30,
+		},
+	}}
+	rawRig, err := json.Marshal(rigWithAuto)
+	if err != nil {
+		t.Fatalf("marshal rigWithAuto: %v", err)
+	}
+	parsedRig, err := ReadInochiRig(bytes.NewReader(rawRig))
+	if err != nil {
+		t.Fatalf("ReadInochiRig(rigWithAuto): %v", err)
+	}
+	if parsedRig.PartStyles[0].AutoNormal.FaceMode != "sdf_shadow" || parsedRig.PartStyles[0].AutoNormal.Mode != "composite" {
+		t.Fatalf("new InochiAutoNormal fields lost in round-trip: %+v", parsedRig.PartStyles[0].AutoNormal)
+	}
+
+	var inpBuf bytes.Buffer
+	_, err = WriteInochiWithOptions(ctx, &inpBuf, rebuilt, parsedRig, InochiWriteOptions{
+		Scale:     1,
+		StageZoom: 1,
+		Profile:   ProfileStockInochi08,
+		AutoNormalMap: &InochiAutoNormal{
+			Enabled:  true,
+			Mode:     "composite",
+			FaceMode: "flat",
+		},
+	})
+	if err != nil {
+		t.Fatalf("WriteInochiWithOptions(composite auto-normal): %v", err)
+	}
+	ver, err := inoverify.VerifyINPBytes(inpBuf.Bytes())
+	if err != nil || !ver["ok"].(bool) {
+		t.Fatalf("composite auto-normal INP failed verification: err=%v ver=%+v", err, ver)
+	}
+	// 6 parts * (1 albedo + 1 bump) = 12 embedded textures (hidden swap parts get standalone role-aware normals too!).
+	if texCount, _ := ver["textures"].(int); texCount != 12 {
+		t.Fatalf("expected 12 textures (6 albedo + 6 bump), got %v", ver["textures"])
+	}
+
+	// 5. Validation rejects invalid mode / face_mode.
+	if err := validateInochiAutoNormal("test", &InochiAutoNormal{Enabled: true, Mode: "bogus"}); err == nil {
+		t.Fatal("expected error for invalid auto_normal mode")
+	}
+	if err := validateInochiAutoNormal("test", &InochiAutoNormal{Enabled: true, FaceMode: "bogus"}); err == nil {
+		t.Fatal("expected error for invalid auto_normal face_mode")
+	}
+}

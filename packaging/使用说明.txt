@@ -1,4 +1,4 @@
-Dezirobroso v0.4.25 | Windows x64
+Dezirobroso v0.4.26 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、

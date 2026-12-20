@@ -299,12 +299,26 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
-	if hasNormalProfile && normalProfile != "" && !validateEnum(normalProfile, "dome", "pillow", "bevel", "cylinder") {
+	if hasNormalProfile && normalProfile != "" && !validateEnum(normalProfile, "dome", "pillow", "bevel", "cylinder", "flat", "face_sdf") {
 		return nil, fmt.Errorf("Unsupported normal_profile: %q", normalProfile)
 	}
 	normalStrength, hasNormalStrength, err := optFloat(args, "normal_strength", 0)
 	if err != nil {
 		return nil, err
+	}
+	normalMode, hasNormalMode, err := optString(args, "normal_mode", "")
+	if err != nil {
+		return nil, err
+	}
+	if hasNormalMode && normalMode != "" && !validateEnum(normalMode, "composite", "per_layer") {
+		return nil, fmt.Errorf("Unsupported normal_mode: %q", normalMode)
+	}
+	normalFaceMode, hasNormalFaceMode, err := optString(args, "normal_face_mode", "")
+	if err != nil {
+		return nil, err
+	}
+	if hasNormalFaceMode && normalFaceMode != "" && !validateEnum(normalFaceMode, "flat", "sdf_shadow", "rim_only", "dome") {
+		return nil, fmt.Errorf("Unsupported normal_face_mode: %q", normalFaceMode)
 	}
 	render, _, err := optBool(args, "render", false)
 	if err != nil {
@@ -392,6 +406,12 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 		}
 		if hasNormalStrength && normalStrength > 0 {
 			flags = append(flags, "-normal-strength", strconv.FormatFloat(normalStrength, 'f', -1, 64))
+		}
+		if hasNormalMode && normalMode != "" {
+			flags = append(flags, "-normal-mode", normalMode)
+		}
+		if hasNormalFaceMode && normalFaceMode != "" {
+			flags = append(flags, "-normal-face-mode", normalFaceMode)
 		}
 	}
 	flags = append(flags, "-out", filepath.Join(out, fileMap[effFormat]), projPath)

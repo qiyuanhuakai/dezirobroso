@@ -22,12 +22,20 @@ const (
 	ProfileBevel Profile = "bevel"
 	// ProfileCylinder produces a cylindrical limb/hair profile along StrokeAngleRad.
 	ProfileCylinder Profile = "cylinder"
+	// ProfileFlat produces a frontal (0, 0, 1) interior with only a subtle outer
+	// silhouette rim bevel (RimWidthPx, default 6px) — ideal for anime faces & eyes.
+	ProfileFlat Profile = "flat"
+	// ProfileFaceSDF produces a Genshin-style directional horizontal face plane
+	// (soft symmetric left-right X normal ramp + subtle outer jaw/cheek rim bevel,
+	// with zero vertical forehead/chin egg curvature).
+	ProfileFaceSDF Profile = "face_sdf"
 )
 
 // Options controls 2.5D normal map and heightfield synthesis.
 type Options struct {
 	Profile        Profile
 	RadiusPx       float64 // <= 0 auto-derives from max interior SDF clamped to [4, 64]
+	RimWidthPx     float64 // <= 0 defaults to 6px; outer silhouette rim bevel width for flat/face_sdf profiles
 	Strength       float64 // <= 0 defaults to 1.0
 	InvertY        bool    // false = OpenGL (+Y up), true = DirectX (+Y down)
 	AlphaThreshold uint8   // 0 defaults to 16
@@ -48,6 +56,7 @@ type Result struct {
 const (
 	defaultAutoRadiusMin = 4.0
 	defaultAutoRadiusMax = 64.0
+	defaultRimWidthPx    = 6.0
 	defaultAlphaThresh   = uint8(16)
 	bevelRampFraction    = 0.5
 )
@@ -64,7 +73,7 @@ func Generate(src *image.NRGBA, opts Options) (*Result, error) {
 		profile = ProfileDome
 	}
 	switch profile {
-	case ProfileDome, ProfilePillow, ProfileBevel, ProfileCylinder:
+	case ProfileDome, ProfilePillow, ProfileBevel, ProfileCylinder, ProfileFlat, ProfileFaceSDF:
 	default:
 		return nil, fmt.Errorf("normalmap: unknown profile %q", profile)
 	}
@@ -132,6 +141,10 @@ func Generate(src *image.NRGBA, opts Options) (*Result, error) {
 	if radius <= 0 {
 		radius = clampFloat64(float64(maxSDF), defaultAutoRadiusMin, defaultAutoRadiusMax)
 	}
+	rimWidth := opts.RimWidthPx
+	if rimWidth <= 0 {
+		rimWidth = defaultRimWidthPx
+	}
 
 	// Select distance basis: isotropic 2D SDF or cross-section distance for cylinders.
 	distField := sdf
@@ -148,6 +161,14 @@ func Generate(src *image.NRGBA, opts Options) (*Result, error) {
 				radius = clampFloat64(float64(maxPerp), defaultAutoRadiusMin, defaultAutoRadiusMax)
 			}
 		}
+	}
+
+	// For face-safe NPR profiles (ProfileFlat and ProfileFaceSDF), synthesize a
+	// flat-plateau heightfield with a crisp outer silhouette rim bevel of width
+	// rimWidth, plus (for ProfileFaceSDF) a symmetric horizontal face plane with
+	// zero vertical egg curvature.
+	if profile == ProfileFlat || profile == ProfileFaceSDF {
+		return generateFaceSafeProfile(alpha, sdf, w, h, threshold, maxSDF, rimWidth, profile, strength, depthBias, blurPasses, opts.InvertY), nil
 	}
 
 	// Map distance to normalized height [0, 1].
@@ -232,6 +253,123 @@ func Generate(src *image.NRGBA, opts Options) (*Result, error) {
 		Height:      heightOut,
 		MaxRadiusPx: maxSDF,
 	}, nil
+}
+
+// generateFaceSafeProfile produces tangent-space normals for ProfileFlat and
+// ProfileFaceSDF:
+//   - ProfileFlat keeps exact (0, 0, 1) across the entire interior beyond the
+//     outer rimWidth bevel, eliminating egg-head curvature on anime faces & eyes.
+//   - ProfileFaceSDF adds a Genshin-style symmetric horizontal left-right normal
+//     ramp with zero vertical forehead/chin curvature plus the outer rim bevel.
+func generateFaceSafeProfile(
+	alpha []uint8,
+	sdf []float32,
+	w, h int,
+	threshold uint8,
+	maxSDF float32,
+	rimWidth float64,
+	profile Profile,
+	strength, depthBias float64,
+	blurPasses int,
+	invertY bool,
+) *Result {
+	n := w * h
+	normalImg := image.NewNRGBA(image.Rect(0, 0, w, h))
+	heightOut := make([]float32, n)
+
+	// Build flat-plateau rim heightfield: hemisphere bevel over [0, rimWidth],
+	// exact constant 1.0 across the entire interior.
+	rimH := make([]float64, n)
+	minX, maxX := w, -1
+	for y := 0; y < h; y++ {
+		row := y * w
+		for x := 0; x < w; x++ {
+			idx := row + x
+			if alpha[idx] < threshold || sdf[idx] <= 0 {
+				continue
+			}
+			if x < minX {
+				minX = x
+			}
+			if x > maxX {
+				maxX = x
+			}
+			t := clampFloat64(float64(sdf[idx])/rimWidth, 0, 1)
+			hv := evalProfile(ProfileDome, t)
+			if depthBias != 0 {
+				hv = clampFloat64(hv+depthBias, 0, 1)
+			}
+			rimH[idx] = hv
+		}
+	}
+
+	if blurPasses > 0 {
+		blurFieldSeparable(rimH, w, h, blurPasses)
+	}
+
+	// Horizontal face symmetry axis for ProfileFaceSDF.
+	cx := 0.5 * float64(minX+maxX)
+	halfW := 0.5 * float64(maxX-minX)
+	if halfW < 1.0 {
+		halfW = 1.0
+	}
+	planeStrength := clampFloat64(0.45*strength, 0, 0.75)
+
+	// Scale rim slope proportionally to rimWidth so the outer 1..3px silhouette
+	// bevel reaches crisp rim normals while interior plateau stays exact (0,0,1).
+	rimScale := rimWidth * 1.5 * strength
+
+	for y := 0; y < h; y++ {
+		row := y * w
+		for x := 0; x < w; x++ {
+			idx := row + x
+			a := alpha[idx]
+			if a < threshold {
+				normalImg.SetNRGBA(x, y, color.NRGBA{R: 128, G: 128, B: 255, A: a})
+				continue
+			}
+
+			heightOut[idx] = float32(clampFloat64(rimH[idx], 0, 1))
+
+			// Interior pixels well past the rim bevel have zero rim gradient.
+			var nx, ny float64
+			gx, gy := scharrGradient(rimH, w, h, x, y)
+			if gx != 0 || gy != 0 {
+				nx = -gx * rimScale
+				ny = gy * rimScale
+			}
+
+			if profile == ProfileFaceSDF {
+				// Symmetric horizontal left-right face plane with zero vertical
+				// (Y) curvature across forehead, eyes, nose, cheeks, and chin.
+				u := clampFloat64((float64(x)-cx)/halfW, -1, 1)
+				nx += u * planeStrength
+			}
+
+			if invertY {
+				ny = -ny
+			}
+			nz := 1.0
+
+			invLen := 1.0 / math.Sqrt(nx*nx+ny*ny+nz*nz)
+			nx *= invLen
+			ny *= invLen
+			nz *= invLen
+
+			normalImg.SetNRGBA(x, y, color.NRGBA{
+				R: encodeNormalByte(nx),
+				G: encodeNormalByte(ny),
+				B: encodeNormalByte(nz),
+				A: a,
+			})
+		}
+	}
+
+	return &Result{
+		Normal:      normalImg,
+		Height:      heightOut,
+		MaxRadiusPx: maxSDF,
+	}
 }
 
 // EncodePNG encodes an NRGBA image deterministically to PNG bytes
