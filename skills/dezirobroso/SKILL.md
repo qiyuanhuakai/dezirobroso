@@ -3,9 +3,9 @@ name: dezirobroso
 description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿、拆分 OpenRaster（ORA），以及生成绘画回放时间线与导出过程视频。也用于查找工作台功能和选择专项流程。
 ---
 
-# 分层绘画与参考临摹（v0.4.15）
+# 分层绘画与参考临摹（v0.4.20）
 
-通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.15`，共 46 项 MCP 工具，其中含 16 项 Inochi2D/桌宠工具与 `nijilive_renderer_available` 检测）的能力和输入限制。工程操作、几何检查、参考诊断、自动绑定与多目标导出、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
+通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.20`，共 51 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具与 `nijilive_renderer_available` 检测）的能力和输入限制。工程操作、几何检查、参考诊断、自动绑定与多目标导出、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
 
 ## 从参考到可编辑原稿
 
@@ -40,6 +40,14 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 3. 可先生成并按需调整 `painting-timeline.json`（可附带阶段 cue 表，以及 `-explode` 画完后 2.5D 拆层爆炸尾声），抽帧核对关键进度，确认完稿帧与最终成稿像素一致，再导出 MP4（需要 PATH 中有 FFmpeg）。
 4. 节奏不理想时用 `-phase-duration id=8s` 钉住某个步骤的时长、`-phase-merge a+b` 把相邻步骤合成一个阶段、`-auto-compress` 自动压缩不显眼的步骤；`generate` 的 JSON 摘要会回显每阶段时长。
 5. 需要配乐时用 `painting-soundtrack synth`（或 MCP 的 `workbench_soundtrack`）按同一份时间线合成（改时间线必须重新合成），或 `painting-replay -music FILE`（MCP `workbench_replay_export(..., music=...)`）导出后直接混流。
+
+## v0.4.20 跨域创作升级
+
+- **2.5D 法线/凹凸贴图与重打光预览**：`dezirobroso normal-map -project DIR_OR_PLAN [-profile dome|pillow|bevel|cylinder] [-relight] [-cel-steps N] -out DIR_OR_PNG`（MCP `workbench_generate_normal_map`），以及 `export -format inp -auto-normal [-normal-profile P] [-normal-strength F]`（MCP `workbench_export_inochi(..., auto_normal_map=True)`）直接生成并嵌入 `.inp` `TEX_SECT` 槽位 2（`BumpPNG`）。
+- **矢量换稿/换装无损绑定迁移**：`dezirobroso transfer-rig -old OLD -new NEW [-method hybrid|mvc|rbf] [-repair-folds=true] [-out-rig FILE.json] [-apply]`（MCP `workbench_transfer_rig`），通过 MVC + 薄板样条 RBF 将旧版网格形变、骨骼权重与布料锚点无损迁移至新版拓扑或加宽衣袖。
+- **语义矢量/骨骼直出纯净像素场景**：`dezirobroso pixel-compile -project DIR_OR_PLAN -width N -height N -out DIR [-max-colors N] [-clean-outline=true] [-remove-orphans=true] [-auto-outline] [-dither F] [-aseprite=true] [-frames N]`（MCP `workbench_compile_pixel`），以 OKLab 锁色输出 `dezirobroso-pixel-scene-v1` 与分层 `.aseprite`。
+- **2D ARAP 网格自愈与关节自动补肉**：`dezirobroso mesh-opt -mode arap|bleed ...`（MCP `workbench_optimize_mesh`），支持一键 ARAP 消除翻折与过拉伸，以及避开深色描边的方向性/全向遮挡补肉。
+- **手绘沸腾线（一拍二/三）与矢量笔触生长 VFX**：`dezirobroso stroke-vfx -mode boil|growth|bake-boil -project DIR_OR_PLAN ...`（MCP `workbench_stroke_vfx`），既可渲染沸腾线与笔触生长预览帧，也可将阶梯式 `Boil::Phase` 与 `line_boil` 循环直接烘焙进 `InochiRig`。
 
 ## 专项任务
 

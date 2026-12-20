@@ -983,8 +983,12 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 			}
 		}
 		// Check 4b: On sleeved models, swapped hand (`*-hand-mic` / `*-hand-wave-up`) must NOT render IN FRONT OF front sleeve bell cuff!
+		// (Skip upper-shoulder depth-split segments like `*-sleeve-shoulder` that intentionally stay behind front hair at the shoulder.)
 		for _, hs := range handSwapsBySide[sd] {
 			for _, sl := range slvs {
+				if strings.Contains(strings.ToLower(sl.name), "shoulder") {
+					continue
+				}
 				if hs.zsort < sl.zsort {
 					findings = append(findings, SDKSwapFinding{
 						Severity: "fail",
@@ -1458,6 +1462,70 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 							Conflict:  armMeta.name,
 							Metric:    math.Round(mismatch*0.5*10) / 10,
 							Message:   fmt.Sprintf("bare shoulder %s lags %.1fpx behind %s shift under %s (>2.5px) — causes visible step notch along top of bare shoulder (lock clavicle deform 1.00x to ArmRoot shift)", skinMeta.name, mismatch*0.5, armMeta.name, p.Name),
+						})
+					}
+				}
+			}
+		}
+	}
+
+	// Check 11: Floating eye subparts (`eye-pupil-*`, `eye-hi-*`, `pupil-*`) MUST fade to opacity <= 0.05 whenever
+	// same-side `iris-*` fades to opacity <= 0.05 on a blink or happy-closed-eye parameter (`FAIL_EYE_SUBPART_BLINK_LEAK`).
+	// Inochi2D stencil masks clip by source texture alpha regardless of source opacity, so unbound floating pupils
+	// remain visible under closed lashes unless explicitly coupled to the eye-closing opacity curve!
+	eyeSubpartsBySide := map[string][]nodeMeta{}
+	irisBySide := map[string][]nodeMeta{}
+	for _, nm := range metas {
+		if nm.typ != "Part" {
+			continue
+		}
+		low := strings.ToLower(nm.name)
+		sd := partSide(nm.name)
+		if sd == "" {
+			continue
+		}
+		if strings.HasPrefix(low, "iris-") || low == "iris_"+sd {
+			irisBySide[sd] = append(irisBySide[sd], nm)
+		} else if strings.Contains(low, "eye-pupil") || strings.Contains(low, "eye-hi") || strings.HasPrefix(low, "pupil-") {
+			eyeSubpartsBySide[sd] = append(eyeSubpartsBySide[sd], nm)
+		}
+	}
+	for _, pname := range pNames {
+		curves := paramCurves[pname]
+		for _, sd := range []string{"left", "right"} {
+			if len(irisBySide[sd]) == 0 || len(eyeSubpartsBySide[sd]) == 0 {
+				continue
+			}
+			for _, ir := range irisBySide[sd] {
+				cIr, ok := curves[ir.id]
+				if !ok {
+					continue
+				}
+				// Find keyframe index where iris closes (`opacity <= 0.05`)
+				closedU := -1.0
+				for i, v := range cIr.vals {
+					if v <= 0.05 && i < len(cIr.axes) {
+						closedU = float64(cIr.axes[i])
+						break
+					}
+				}
+				if closedU < 0 {
+					continue
+				}
+				for _, sub := range eyeSubpartsBySide[sd] {
+					opSub := 1.0
+					if cSub, has := curves[sub.id]; has {
+						opSub = evalScalarBinding1D(cSub.axes, cSub.vals, closedU)
+					}
+					if opSub > 0.05 {
+						findings = append(findings, SDKSwapFinding{
+							Severity:  "fail",
+							Code:      "FAIL_EYE_SUBPART_BLINK_LEAK",
+							Parameter: pname,
+							Part:      sub.name,
+							Conflict:  ir.name,
+							Metric:    math.Round(opSub*1000) / 1000,
+							Message:   fmt.Sprintf("floating eye subpart %s stays visible (opacity=%.2f) when %s closes %s to 0 — bind matching opacity->0 curve to avoid residual pupil/highlight under closed lashes", sub.name, opSub, pname, ir.name),
 						})
 					}
 				}

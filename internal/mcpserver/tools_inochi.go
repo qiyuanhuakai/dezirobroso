@@ -291,6 +291,21 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
+	autoNormalMap, _, err := optBool(args, "auto_normal_map", false)
+	if err != nil {
+		return nil, err
+	}
+	normalProfile, hasNormalProfile, err := optString(args, "normal_profile", "")
+	if err != nil {
+		return nil, err
+	}
+	if hasNormalProfile && normalProfile != "" && !validateEnum(normalProfile, "dome", "pillow", "bevel", "cylinder") {
+		return nil, fmt.Errorf("Unsupported normal_profile: %q", normalProfile)
+	}
+	normalStrength, hasNormalStrength, err := optFloat(args, "normal_strength", 0)
+	if err != nil {
+		return nil, err
+	}
 	render, _, err := optBool(args, "render", false)
 	if err != nil {
 		return nil, err
@@ -369,6 +384,15 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 	}
 	if allowLoss && (effFormat == "inp" || effFormat == "zip") {
 		flags = append(flags, "-allow-controller-loss")
+	}
+	if autoNormalMap && (effFormat == "inp" || effFormat == "zip" || effFormat == "dzpet") {
+		flags = append(flags, "-auto-normal")
+		if hasNormalProfile && normalProfile != "" {
+			flags = append(flags, "-normal-profile", normalProfile)
+		}
+		if hasNormalStrength && normalStrength > 0 {
+			flags = append(flags, "-normal-strength", strconv.FormatFloat(normalStrength, 'f', -1, 64))
+		}
 	}
 	flags = append(flags, "-out", filepath.Join(out, fileMap[effFormat]), projPath)
 	result, err := s.Workspace.Run(flags...)

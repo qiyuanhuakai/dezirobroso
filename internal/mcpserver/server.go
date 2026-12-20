@@ -99,7 +99,7 @@ func withProps(base map[string]any, extra map[string]any) map[string]any {
 	return out
 }
 
-// NewServer creates a Server with all 46 Dezirobroso workbench MCP tools registered.
+// NewServer creates a Server with all 51 Dezirobroso workbench MCP tools registered.
 func NewServer(ws *Workspace) *Server {
 	s := &Server{Workspace: ws}
 
@@ -599,6 +599,9 @@ func NewServer(ws *Workspace) *Server {
 			"scale":                 intProp(1),
 			"stage_zoom":            intProp(1),
 			"allow_controller_loss": boolProp(false),
+			"auto_normal_map":       boolProp(false),
+			"normal_profile":        enumProp("", "dome", "pillow", "bevel", "cylinder"),
+			"normal_strength":       numProp(),
 			"render":                boolProp(false),
 			"pose":                  mapProp(arrProp("number")),
 			"timeline":              strProp(),
@@ -777,6 +780,112 @@ func NewServer(ws *Workspace) *Server {
 			"combinations": arrProp("object"),
 		}, "artifact", "parameters", "regions"),
 		Handler: s.handleSweepInochi,
+	})
+
+	// =========================================================================
+	// 7. v0.4.20 2.5D Normal Map, Rig Transfer, Pixel Compiler, Mesh Opt & VFX (5 tools)
+	// =========================================================================
+
+	s.Register(Tool{
+		Name:        "workbench_generate_normal_map",
+		Description: "Generate 2.5D tangent-space normal maps per part (and optional cel/rim relit preview PNG) for an open project revision.",
+		InputSchema: objSchema(map[string]any{
+			"project":   strProp(),
+			"revision":  strProp(),
+			"profile":   enumProp("dome", "dome", "pillow", "bevel", "cylinder"),
+			"radius":    numProp(0),
+			"strength":  numProp(1.0),
+			"invert_y":  boolProp(false),
+			"relight":   boolProp(false),
+			"cel_steps": intProp(0),
+		}, "project"),
+		Handler: s.handleGenerateNormalMap,
+	})
+	s.Register(Tool{
+		Name:        "workbench_transfer_rig",
+		Description: "Losslessly transfer an InochiRig (mesh keyforms, skin weights, and anchors) from an older revision or rig JSON onto a target revision via MVC+RBF warping with optional fold repair and transactional commit.",
+		InputSchema: objSchema(map[string]any{
+			"project":            strProp(),
+			"source_project":     strProp(),
+			"source_revision":    strProp(),
+			"target_revision":    strProp(),
+			"rig":                strProp(),
+			"method":             enumProp("hybrid", "hybrid", "mvc", "rbf"),
+			"cage_samples":       intProp(48),
+			"preserve_magnitude": boolProp(false),
+			"repair_folds":       boolProp(true),
+			"out_rig":            strProp(),
+			"commit":             boolProp(true),
+		}, "project"),
+		Handler: s.handleTransferRig,
+	})
+	s.Register(Tool{
+		Name:        "workbench_compile_pixel",
+		Description: "Compile an open project revision into a crisp palette-locked dezirobroso-pixel-scene-v1 directory (scene.json + deduplicated cels) and optional layered .aseprite file.",
+		InputSchema: objSchema(map[string]any{
+			"project":        strProp(),
+			"revision":       strProp(),
+			"rig":            strProp(),
+			"width":          intProp(),
+			"height":         intProp(),
+			"max_colors":     intProp(16),
+			"clean_outline":  boolProp(true),
+			"remove_orphans": boolProp(true),
+			"auto_outline":   boolProp(false),
+			"dither":         numProp(0),
+			"aseprite":       boolProp(true),
+			"frames":         intProp(1),
+			"action_name":    strProp("idle"),
+			"duration_ms":    intProp(100),
+		}, "project", "width", "height"),
+		Handler: s.handleCompilePixel,
+	})
+	s.Register(Tool{
+		Name:        "workbench_optimize_mesh",
+		Description: "Run 2D ARAP mesh deformation healing across an InochiRig (mode='arap') or synthesize dark-outline-safe occlusion bleed for a part PNG (mode='bleed').",
+		InputSchema: objSchema(map[string]any{
+			"mode":           enumProp("arap", "arap", "bleed"),
+			"project":        strProp(),
+			"revision":       strProp(),
+			"rig":            strProp(),
+			"max_stretch":    numProp(1.8),
+			"min_area_ratio": numProp(0),
+			"commit":         boolProp(true),
+			"input":          strProp(),
+			"margin":         intProp(16),
+			"dir_x":          numProp(0),
+			"dir_y":          numProp(0),
+			"cone":           numProp(90),
+			"expand":         boolProp(true),
+			"feather":        intProp(0),
+			"sample_depth":   intProp(3),
+		}, "mode"),
+		Handler: s.handleOptimizeMesh,
+	})
+	s.Register(Tool{
+		Name:        "workbench_stroke_vfx",
+		Description: "Apply deterministic hand-drawn line boil (mode='boil'), arc-length stroke-growth reveal (mode='growth'), or bake a stepped Boil::Phase + line_boil animation loop into an InochiRig (mode='bake_boil').",
+		InputSchema: objSchema(map[string]any{
+			"project":     strProp(),
+			"revision":    strProp(),
+			"mode":        enumProp("boil", "boil", "growth", "bake_boil"),
+			"frame":       intProp(0),
+			"amplitude":   numProp(1.2),
+			"freq":        numProp(0.06),
+			"hold":        intProp(2),
+			"cycle":       intProp(3),
+			"seed":        intProp(1),
+			"progress":    numProp(0.5),
+			"growth_mode": enumProp("cascade", "sequential", "parallel", "cascade"),
+			"overlap":     numProp(0.35),
+			"ease":        enumProp("ease_out", "linear", "ease_out", "ease_in_out"),
+			"layers":      arrProp("string"),
+			"parts":       arrProp("string"),
+			"scale":       intProp(1),
+			"rig":         strProp(),
+			"commit":      boolProp(true),
+		}, "project", "mode"),
+		Handler: s.handleStrokeVFX,
 	})
 
 	return s

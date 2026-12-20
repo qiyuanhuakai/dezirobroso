@@ -1,18 +1,18 @@
 ---
 name: dezirobroso-inochi
-description: 用 Dezirobroso（v0.4.12）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持 PSD/工程自动绑定、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
+description: 用 Dezirobroso（v0.4.20）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持 PSD/工程自动绑定、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
 ---
 
-# Inochi2D 虚拟主播（v0.4.12）
+# Inochi2D 虚拟主播（v0.4.20）
 
-从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 16 项 Inochi2D MCP 工具及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
+从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 51 项 MCP 工具（含 16 项 Inochi2D 工具与 5 项 v0.4.20 升级工具）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
 
 ## Tier 1：官方 Inochi2D v0.8.7 原生能力全量解锁
 
 默认导出配置 `stock-inochi-0.8`（别名 `inochi2d-0.8`）严格遵循官方 v0.8.7 Schema，以下特性均原生生效且 100% 兼容 Inochi Creator 与 Inochi Session 0.8：
 
 - **参数合成与插值模式**：参数支持 `merge_mode`（`Additive` / `Weighted` / `Multiplicative` / `Forced`）与 `interpolate_mode`（`Linear` / `Cubic` / `Nearest`，支持按单条通道或形变绑定覆盖；注意原生官方 Inochi2D v0.8.7 运行时仅接受 `Linear`/`Cubic`/`Nearest`，离散切图与动态层级切换请写 `Nearest` 切勿写 `Stepped`）。
-- **部件材质与 19 种混合模式**：通过 `part_styles`（`InochiPartStyle`）配置全部 19 种官方 `BlendMode`、`Opacity`、`Tint`、`ScreenTint`、`EmissionStrength`、`AlphaThreshold`，以及打包进 `TEX_SECT` 槽位 1 / 2 的自发光贴图 `EmissivePNG` 与法线/凹凸贴图 `BumpPNG`。
+- **部件材质、19 种混合模式与 2.5D 自动法线贴图**：通过 `part_styles`（`InochiPartStyle`）配置全部 19 种官方 `BlendMode`、`Opacity`、`Tint`、`ScreenTint`、`EmissionStrength`、`AlphaThreshold`，以及打包进 `TEX_SECT` 槽位 1 / 2 的自发光贴图 `EmissivePNG` 与法线/凹凸贴图 `BumpPNG`。v0.4.20 新增 `InochiPartStyle.auto_normal`（`enabled`/`profile`/`radius_px`/`strength`/`invert_y`/`stroke_angle_deg`/`anisotropy`/`depth_bias`/`blur_passes`）与全局导出开关 `dezirobroso export -format inp -auto-normal [-normal-profile dome|pillow|bevel|cylinder] [-normal-strength F]`（MCP `workbench_export_inochi(..., auto_normal_map=True)`），自动从栅格化部件图合成 2.5D 切线空间法线并写入 `textures[2]`（显式 `BumpPNG` 优先）；另可用 `dezirobroso normal-map -project PROJECT [-relight] [-cel-steps N] -out DIR_OR_PNG`（MCP `workbench_generate_normal_map`）导出分部件法线或预览 2.5D 赛璐珞/轮廓光重打光效果。
 - **扩展动态通道**：除基础平移/缩放/旋转/不透明度外，新增参数绑定通道 `tint_r/g/b`（`tint.r/g/b`）、`screen_tint_r/g/b`（`screenTint.r/g/b`）、`emission_strength`（`emissionStrength`）、`alpha_threshold`（`alphaThreshold`）、`z_sort`（`zSort`）、3D 倾斜 `rotate_x/y`（`transform.r.x/y`）与 `translate_z`（`transform.t.z`）。
 - **容器与网格分组**：`InochiGroup.Kind` 支持 `Node`、`Composite` 与 `MeshGroup`，支持组级 `BlendMode`、`Opacity`、`Tint`、`ScreenTint`、`Masks`、`Grid`、`Topology` 与 `DynamicDeformation`，绑定可按组 ID 或唯一组名定位目标。
 - **完整 `SimplePhysics`**：`InochiPendulum` 支持 `Model`（`Pendulum` / `SpringPendulum`）、`MapMode`（`AngleLength` / `LengthAngle` / `XY` / `YX`）、`Gravity`、`Frequency`、`LengthDamping`、`OutputScale` 与 `LocalOnly`。
@@ -40,6 +40,12 @@ description: 用 Dezirobroso（v0.4.12）制作或修复 Inochi2D 虚拟主播�
   - `spine`：输出 Spine 4.1 `<name>.json` + `<name>.atlas` + 打包图集与 `images/*.png`（兼容 Spine 4.x 与 MIT 开源 **Bone-2D**；若集成官方 Spine Runtimes 需具备 Esoteric 许可，纯开源商用可选 MIT Bone-2D）。
   - `godot`：输出 Godot 4 `<name>.tscn`（原生 MIT `Skeleton2D` + `Bone2D` + `Polygon2D` + 可选 `SkeletonModificationStack2D` / `AnimationPlayer`）与 `textures/*.png`。
   MCP 使用 `workbench_export_inochi(project, format="inp"|"zip"|"dzpet"|"spine"|"godot", profile="stock-inochi-0.8"|"inochi2d-0.8"|"nijilive-ext", ...)`。
+
+- **矢量换稿/换装无损绑定迁移（`transfer-rig`）**：修稿、换新衣袖或重构矢量部件拓扑后，无需推倒重绑；运行 `dezirobroso transfer-rig -old OLD_PROJECT [-old-rev ID] -new NEW_PROJECT [-new-rev ID] [-rig old-rig.json] [-method hybrid|mvc|rbf] [-repair-folds=true] [-out-rig new-rig.json] [-apply]`（MCP `workbench_transfer_rig`），基于均值坐标（MVC）+ 薄板样条 RBF 自动对齐轮廓，将全部参数形变（经安全局部雅可比推进）、`Skeleton.Skin` 蒙皮权重与 `Attachment` 锚点无损迁移至新版网格并自动修复翻折。
+- **2D ARAP 网格自愈与关节自动补肉（`mesh-opt`）**：
+  - 网格翻折或局部过拉伸自愈：`dezirobroso mesh-opt -mode arap -project PROJECT [-rev ID] [-rig rig.json] [-max-stretch 1.8] [-out-rig healed.json] [-apply]`（MCP `workbench_optimize_mesh(mode="arap", ...)`），对所有参数关键形态执行保面积 2D ARAP 局域-全局求解。
+  - 关节/转头隐藏区自动补肉：`dezirobroso mesh-opt -mode bleed -in part.png -out bleed.png [-margin 16] [-dir-x F -dir-y F] [-cone 90] [-expand=true]`（MCP `workbench_optimize_mesh(mode="bleed", ...)`），按内缩采样深度与亮度阈值避开深色描边，将干净内部底色沿指定方向或全向自然延展。
+- **手绘沸腾线烘焙（`stroke-vfx -mode bake-boil`）**：运行 `dezirobroso stroke-vfx -mode bake-boil -project PROJECT [-rev ID] [-rig rig.json] [-amplitude 1.2] [-hold 2] [-cycle 3] [-parts id1,id2] [-out-rig boiled.json] [-apply]`（MCP `workbench_stroke_vfx(mode="bake_boil", ...)`），为指定部件烘焙一拍二/一拍三阶梯式 `Boil::Phase` 形变绑定与 `.inp` 原生 `"line_boil"` 循环动画。
 
 ## Tier 3：双后端路由与 `DZI5` 实时顶点覆盖
 
@@ -82,8 +88,8 @@ description: 用 Dezirobroso（v0.4.12）制作或修复 Inochi2D 虚拟主播�
 
 - **差分原画先过静态审计**：同一部件的多手势/多表情差分优先在 Dezirobroso 工程中用 `variant_group` / `variant_name` 管理，绑定前先通过 `dezirobroso variant audit -out DIR PROJECT`（或 MCP 的 `workbench_variant(action="audit")`）（接口贴合、纯底色差、凸包团块实心度 `solidity`、内部结构线 `interior_detail`、轮廓位移 `contour_dist_p90_px` 均达标）。
 - **裸臂与布料泡泡袖分治弯曲**：裸臂应保持大臂与小臂平直骨骼，仅在肘部窄区做解剖学折弯并保留 `Multiply` 柔化内侧折痕（避免橡皮管 U 形弯），腕部使用 `SkinDQS` 连续蒙皮或与臂身同半径的同心圆帽衔接手部；透视前伸须仅沿骨轴方向缩短骨长并保持节点 `transform.s.x/y ≈ 1.0`（避免父子 `ArmRoot × Elbow` 累乘缩放导致小臂、手掌与道具变细）；露肩礼服在 `ArmRoot` 平移时须让 `chest-skin` 锁骨区 1.00× 同步随动以消除肩顶阶梯缺口；丝绸/泡泡袖等连续布料不得拆成刚性机械肘关节，主袖与反折内衬（`cuff-reverse`）必须同挂 `ArmRoot` 并以保体积 `PathDeformer` 共享连续曲线形变（同时避免对已大角度弯折的袖身叠加静止空间次级摇摆变形，防止膨胀-收缩泵感）。
-- **手持道具动态遮挡、发饰锚点与深度规范**：有袖衣装静止态前发（`long-lock`）应位于前袖之前，手持麦克风/道具抬起时借助 Tier-1 可动画 `zSort`（`interpolate_mode: "Nearest"`，如默认 `+30 → 抬手 0`）让承载袖与道具瞬切至前发之前，同时保持「前袖口（更负）→ 手部 → 反折内衬」三层夹层；刚性发夹底座（`pin-main`/`pin-sub`）须精准锚定至 `temple`/`crown` 夹持点且不参与物理摆动（仅令下方丝带/流苏随 `Pendulum` 物理摆动）；手臂局部参数对 `ArmRoot` 的肩部平移应控制在 `<= 12px`、肘关节单轴旋转控制在 `<= 135°`。
-- **商业级宝石眼与三层瞳孔追踪**：眼睛建议拆分为「眼白蒙版 `sclera` → 宝石渐变虹膜 `iris`（含上睑柔影、底部反光月牙、放射晶丝）→ 独立悬浮深色瞳孔 `eye-pupil` → 独立多点高光 `eye-hi` → 睫毛 `lashes`」五层，全员受 `sclera` 模板遮罩裁切并精确继承 `HeadYaw`/`HeadPitch`/`HeadRoll`；四个视线参数按真实 ARKit 峰值标定 `inRange`（如 `eyeLookUpLeft: [0.025, 0.44]`、`eyeLookDownLeft: [0.025, 0.72]`、`eyeLookIn/Out: [0.04, 0.80]`），为虹膜/瞳孔/高光配置 `1.00× / 1.18× / 1.24×` 三层 3D 深度视差并联动上睫毛微抬/微垂，同时挂接独立 `SimplePhysics`（`Pendulum` 节点如 `EyeHiPhys`）驱动高光与瞳孔微颤水润感，闭眼高潮平滑压暗高光透明度防漏点。
+- **手持道具动态遮挡、发饰锚点与深度规范**：有袖衣装静止态前发（`long-lock`）应位于前袖之前；若袖身在持麦/举手时需越过垂发，可在同一连续 `PathDeformer` 网格与 `ArmRoot` 下按羽化 Alpha 拆出肩部泡泡袖常驻前发之后（零接缝且垂发不被肩袖切断），仅令小臂袖身借助 Tier-1 可动画 `zSort`（`interpolate_mode: "Nearest"`，如默认 `+30 → 抬手 0`）瞬切至前发之前；持麦手与道具应分层为「反折内衬 → 腕底/掌背（袖内）→ 前袖口 → 完整道具/麦克风（袖前，防袖口切穿麦杆）→ 握持手指（麦前）」真三维夹层；刚性发夹底座（`pin-main`/`pin-sub`）须精准锚定至 `temple`/`crown` 夹持点且不参与物理摆动（仅令下方丝带/流苏随 `Pendulum` 物理摆动）；手臂局部参数对 `ArmRoot` 的肩部平移应控制在 `<= 12px`、肘关节单轴旋转控制在 `<= 135°`。
+- **商业级宝石眼与三层瞳孔追踪**：眼睛建议拆分为「眼白蒙版 `sclera` → 宝石渐变虹膜 `iris`（含上睑柔影、底部反光月牙、放射晶丝）→ 独立悬浮深色瞳孔 `eye-pupil` → 独立多点高光 `eye-hi` → 睫毛 `lashes`」五层，全员受 `sclera` 模板遮罩裁切并精确继承 `HeadYaw`/`HeadPitch`/`HeadRoll`；**切记 Inochi2D 模板遮罩按源贴图 Alpha 而非源 `opacity` 裁切，因此眨眼与 `笑眼` 关闭 `iris` 时必须同步将 `eye-pupil` 与 `eye-hi` 的 `opacity` 归零（防闭眼残瞳 `FAIL_EYE_SUBPART_BLINK_LEAK`）**；四个视线参数按真实 ARKit 峰值标定 `inRange`（如 `eyeLookUpLeft: [0.025, 0.44]`、`eyeLookDownLeft: [0.025, 0.72]`、`eyeLookIn/Out: [0.04, 0.80]`），为虹膜/瞳孔/高光配置 `1.00× / 1.18× / 1.24×` 三层 3D 深度视差并联动上睫毛微抬/微垂，同时挂接独立 `SimplePhysics`（`Pendulum` 节点如 `EyeHiPhys`）驱动高光与瞳孔微颤水润感。
 - **后发整体柔动与 3D 球面转头/耳朵**：后发内外层应共享主摆动相位（层间相对剪切 `<= 18px`）以消除纸片滑动分层感；`HeadYaw` 须为左右耳配置非对称近大远小透视（远侧耳绕贴颊轴横向压缩 `>= 18%` 并内收至颧骨后方，近耳微展前移）。
 - **Inochi2D 透明度与双极参数铁律**：Inochi2D 的 `opacity` 参数绑定为**乘法关系**，差分 `Part` 自身的基础 `opacity` 必须保持 `1.0`（设为 `0.0` 会导致永远不可见），由参数曲线在静止态归零。三态手势（如 `fist <-> default <-> wave`）采用双极参数 `[-1..0..+1]`，避免 `0..1..2` 经过中间态时闪过第三种手势。
 - **内置地标对应 RBF 形变桥 + 宽幅不透明叠化**：单靠几帧硬切或通用扇形形变极易产生跳变峰与双手指重影。v0.4.10 已在 `internal/skeleton` 内置薄板样条 / 多二次曲面 / 高斯核 RBF 解算器（`RBFBridges` / `CompileRBF`）及 DQS 柔性关节烘焙（`BakeJoint1D` / `BakeJoint2D`），无需借助外部脚本离线计算即可直接以手腕固定锚点 + 各指尖对应地标构造双向 RBF 形变桥，让 `default` 与目标手势在过渡段轨迹重合；将目标层 `zsort` 置前，采用 Porter-Duff 宽幅不透明叠化（旧层保持 `1.0` 直到目标层覆盖充分后再淡出，全程 `max(alpha_old, alpha_new) ≈ 1.0`），最后用 `dezirobroso transition-audit`（或 MCP 的 `workbench_transition_audit`）实测验收。

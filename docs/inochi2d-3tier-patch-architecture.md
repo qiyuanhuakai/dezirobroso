@@ -1,6 +1,6 @@
-# Inochi2D 三层增强与混合骨骼架构说明（v0.4.10）
+# Inochi2D 三层增强与混合骨骼架构说明（v0.4.10–v0.4.20）
 
-本文档记录 `dezirobroso` v0.4.10 对 Inochi2D 工作流的三层（Tier 1 / Tier 2 / Tier 3）纯 Go 增强架构、关键代码路径、导出兼容策略以及双后端运行机制。
+本文档记录 `dezirobroso` 对 Inochi2D 工作流的三层（Tier 1 / Tier 2 / Tier 3）纯 Go 增强架构（v0.4.10 起，并在 v0.4.20 扩充 2.5D 自动法线、无损绑定迁移、ARAP 自愈/补肉与步进沸腾线烘焙）、关键代码路径、导出兼容策略以及双后端运行机制。v0.4.20 五项跨领域纯 Go 模块详解另见[v0.4.20 跨领域纯 Go 增强文档](v0420-cross-domain-upgrades.md)。
 
 ---
 
@@ -50,7 +50,7 @@ Tier 1 完整激活官方 Inochi2D v0.8.7 已内置但旧版管线未暴露的�
 | 模块 | 路径 | 关键能力与导出符号 |
 | --- | --- | --- |
 | 参数合成与插值 | `internal/pilot/inochi_rig.go`, `inochi.go` | `InochiParameter.MergeMode`（`Additive` / `Weighted` / `Multiplicative` / `Forced` → `merge_mode`）；`InochiParameter.InterpolateMode` 及按绑定覆盖的 `InochiChannel.InterpolateMode` / `InochiDeformation.InterpolateMode`（`Linear` / `Cubic` / `Nearest` / `Stepped` → `interpolate_mode`）。 |
-| 部件材质与 19 种混合模式 | `internal/pilot/inochi_rig.go`, `inochi.go` | `InochiRig.PartStyles`（`part_styles` / `InochiPartStyle`）：支持 `ValidInochiBlendMode` 校验的全部 19 种 v0.8.7 `BlendMode`、`Opacity`、`Tint`、`ScreenTint`、`EmissionStrength`、`AlphaThreshold`，以及 `EmissivePNG` / `BumpPNG`（打包至 `TEX_SECT` 贴图槽位 1 与 2）。 |
+| 部件材质与 19 种混合模式 | `internal/pilot/inochi_rig.go`, `inochi.go`, `internal/normalmap/` | `InochiRig.PartStyles`（`part_styles` / `InochiPartStyle`）：支持 `ValidInochiBlendMode` 校验的全部 19 种 v0.8.7 `BlendMode`、`Opacity`、`Tint`、`ScreenTint`、`EmissionStrength`、`AlphaThreshold`，以及 `EmissivePNG` / `BumpPNG`（打包至 `TEX_SECT` 贴图槽位 1 与 2）。v0.4.20 新增可选 `AutoNormal`（`auto_normal`）与全局 `InochiWriteOptions.AutoNormalMap`，缺省显式 `BumpPNG` 时自动由部件栅格生成 2.5D SDF 法线图写入 `textures[2]`。 |
 | 扩展动态通道 | `internal/pilot/inochi_rig.go`, `inochi.go` | 新增参数绑定通道：`tint_r/g/b`（`tint.r/g/b`）、`screen_tint_r/g/b`（`screenTint.r/g/b`）、`emission_strength`（`emissionStrength`）、`alpha_threshold`（`alphaThreshold`）、`z_sort`（`zSort`）、3D 倾斜 `rotate_x/y`（`transform.r.x/y`）与 `translate_z`（`transform.t.z`）。 |
 | 容器与网格分组 | `internal/pilot/inochi_group.go` | `InochiGroup.Kind` 支持 `Node` / `Composite` / `MeshGroup`（`InochiGroupInfo.Kind` 同步输出）；支持组级 `BlendMode`、`Opacity`、`Tint`、`ScreenTint`、`Masks`、`Grid`、`Topology`、`DynamicDeformation`；通道与形变可通过组 ID 或唯一组名定位目标。 |
 | 完整 `SimplePhysics` | `internal/pilot/inochi_physics.go` | `InochiPendulum` 补齐 `Model`（`Pendulum` / `SpringPendulum`）、`MapMode`（`AngleLength` / `LengthAngle` / `XY` / `YX`）、`Gravity`、`Frequency`、`LengthDamping`、`OutputScale`、`LocalOnly`（缺省时完整保留历史默认参数）。 |
@@ -155,15 +155,17 @@ Tier 1 完整激活官方 Inochi2D v0.8.7 已内置但旧版管线未暴露的�
 ## 5. CLI 与 MCP 入口速查
 
 - **命令行（`cmd/dezirobroso/`）**：
-  - `dezirobroso export -format inp|zip|dzpet|spine|godot [-profile stock-inochi-0.8|inochi2d-0.8|nijilive-ext] ...`
+  - `dezirobroso export -format inp|zip|dzpet|spine|godot [-profile stock-inochi-0.8|inochi2d-0.8|nijilive-ext] [-auto-normal] [-normal-profile dome|pillow|bevel|cylinder] [-normal-strength F] ...`
   - `dezirobroso auto-rig -psd <file.psd> -measure-only [-roles layer=role,...]`
   - `dezirobroso auto-rig -psd <file.psd> -out <file.inp> [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles layer=role,...]`
   - `dezirobroso auto-rig -project <dir|plan.json> [-rev ID] [-measure-only] [-out-rig rig.json] [-apply] [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles layer=role,...]`
+  - v0.4.20 扩展命令：`normal-map`、`transfer-rig`、`pixel-compile`、`mesh-opt -mode arap|bleed`、`stroke-vfx -mode boil|growth|bake-boil`（详见[v0.4.20 跨领域纯 Go 增强文档](v0420-cross-domain-upgrades.md)）。
 - **双后端渲染进程**：
   - 默认后端：`dezirobroso-inochi.exe`（官方 Inochi2D v0.8.7，对应 `stock-inochi-0.8`）。
   - 扩展后端：`dezirobroso-nijilive.exe`（独立 sidecar，对应 `nijilive-ext`，按需路由，未安装时显式返回 `ErrNijiliveNotInstalled`）。
-- **MCP 工具（`internal/mcpserver/`，共 46 个整合工具，其中 16 个为 Inochi2D 与桌宠工具）**：
-  - `workbench_capabilities` 环境状态新增 `nijilive_renderer_available` 字段（与 `inochi_renderer_available` 并列）。
-  - `workbench_export_inochi` 支持可选 `format`（`inp` / `zip` / `dzpet` / `spine` / `godot`）与 `profile`（`stock-inochi-0.8` / `inochi2d-0.8` / `nijilive-ext`）。
+- **MCP 工具（`internal/mcpserver/`，共 51 个整合工具，含 16 个核心 Inochi2D 与桌宠工具及 5 个 v0.4.20 扩展工具）**：
+  - `workbench_capabilities` 环境状态包含 `inochi_renderer_available`、`nijilive_renderer_available`，以及 `auto_normal_map`、`rig_transfer`、`pixel_compile`、`mesh_opt`、`stroke_vfx`。
+  - `workbench_export_inochi` 支持可选 `format`（`inp` / `zip` / `dzpet` / `spine` / `godot`）、`profile`（`stock-inochi-0.8` / `inochi2d-0.8` / `nijilive-ext`）以及 `auto_normal_map` / `normal_profile` / `normal_strength`。
   - `workbench_measure_layers`：量测 PSD（`psd_path`）或当前工程 `MotionPart`（`project`/`revision`）图层的包围盒、质心、角色与体检告警（支持 `role_overrides`、`alpha_threshold`）。
   - `workbench_auto_rig_inochi`：对指定 `psd_path` 一步生成 `.inp`，或对当前工程生成并事务性写入 `InochiRig`（支持 `enable_arkit52`、`enable_vbridger`、`enable_skeleton`、`disable_physics`、`mesh_mode`、`role_overrides`、`commit`）。
+  - v0.4.20 新增工具：`workbench_generate_normal_map`、`workbench_transfer_rig`、`workbench_compile_pixel`、`workbench_optimize_mesh`、`workbench_stroke_vfx`。

@@ -3,6 +3,7 @@ package pilot
 import (
 	"bytes"
 	"context"
+	"dezirobroso/internal/normalmap"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -164,6 +165,7 @@ type bakedInochiPart struct {
 	bounds     image.Rectangle
 	maxResidue int
 	png        []byte
+	straight   *image.NRGBA
 	err        error
 }
 
@@ -322,7 +324,8 @@ func premultiplyAndEncodePart(ctx context.Context, rgba *image.NRGBA, bounds ima
 	if err := EncodePNG(&pngBuf, sub); err != nil {
 		return bakedInochiPart{}, err
 	}
-	return bakedInochiPart{bounds: bounds, maxResidue: maxResidue, png: pngBuf.Bytes()}, nil
+	straight := rgba.SubImage(bounds).(*image.NRGBA)
+	return bakedInochiPart{bounds: bounds, maxResidue: maxResidue, png: pngBuf.Bytes(), straight: straight}, nil
 }
 
 func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width, height int, layout motionLayout, baked []bakedInochiPart, rig InochiRig, opts InochiWriteOptions) (InochiReport, error) {
@@ -333,6 +336,9 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 	stageZoom := opts.StageZoom
 	if stageZoom == 0 {
 		stageZoom = 1
+	}
+	if err := validateInochiAutoNormal("write_options", opts.AutoNormalMap); err != nil {
+		return InochiReport{}, err
 	}
 	for index := range layout.drawings {
 		if baked[index].err != nil {
@@ -428,6 +434,10 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 			MaskThreshold: 0.5,
 			Opacity:       1,
 		}
+		var effectiveAutoNormal *InochiAutoNormal
+		if opts.AutoNormalMap != nil && opts.AutoNormalMap.Enabled {
+			effectiveAutoNormal = opts.AutoNormalMap
+		}
 		if style, styled := scene.styles[part.ID]; styled {
 			if style.BlendMode != "" {
 				drawable.BlendMode = style.BlendMode
@@ -469,9 +479,30 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 				if err != nil {
 					return InochiReport{}, err
 				}
+				effectiveAutoNormal = nil
+			} else if style.AutoNormal != nil {
+				if style.AutoNormal.Enabled {
+					effectiveAutoNormal = style.AutoNormal
+				} else {
+					effectiveAutoNormal = nil
+				}
 			}
-			drawable.Textures = [3]uint32{albedoSlot, emissiveSlot, bumpSlot}
 		}
+		if bumpSlot == inochiUnsetID && effectiveAutoNormal != nil && effectiveAutoNormal.Enabled && baked[index].straight != nil {
+			normRes, err := normalmap.Generate(baked[index].straight, effectiveAutoNormal.toNormalMapOptions())
+			if err != nil {
+				return InochiReport{}, fmt.Errorf("E_INOCHI_RIG: part %q auto_normal: %w", part.ID, err)
+			}
+			bumpBytes, err := normalmap.EncodePNG(normRes.Normal)
+			if err != nil {
+				return InochiReport{}, fmt.Errorf("E_INOCHI_RIG: part %q auto_normal encode: %w", part.ID, err)
+			}
+			bumpSlot, err = appendTexture(bumpBytes)
+			if err != nil {
+				return InochiReport{}, err
+			}
+		}
+		drawable.Textures = [3]uint32{albedoSlot, emissiveSlot, bumpSlot}
 		node := newInochiNode(targets[part.ID].ID, part.Name, "Part", [2]float64{pivotX - parentPivot[0], pivotY - parentPivot[1]})
 		node.ZSort = -index
 		node.inochiDrawable = drawable

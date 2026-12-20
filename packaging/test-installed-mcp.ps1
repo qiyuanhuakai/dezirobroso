@@ -90,8 +90,8 @@ try {
         throw "Pure-Go MCP unexpectedly loaded Python DLL(s): $($pythonModules.ModuleName -join ', ')"
     }
     $tools = (Invoke-Message 'tools/list' @{}).tools
-    if ($tools.Count -ne 46) {
-        throw "Expected 46 MCP tools, got $($tools.Count)"
+    if ($tools.Count -ne 51) {
+        throw "Expected 51 MCP tools, got $($tools.Count)"
     }
     $capabilities = Invoke-Tool 'workbench_capabilities' @{}
     if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available -or !$capabilities.inochi_renderer_available) {

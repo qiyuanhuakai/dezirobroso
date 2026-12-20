@@ -24,6 +24,7 @@ type ExportOptions struct {
 	CubismMeshDump, CubismMeshMap                  string
 	InochiRig                                      string
 	InochiStageZoom                                int
+	AutoNormalMap                                  *pilot.InochiAutoNormal
 	Proposal                                       *Proposal
 	RasterScale                                    int
 	ExpectedRevision                               *RevisionRef
@@ -146,6 +147,9 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 	}
 	if (stageZoom != 1 && stageZoom != 2) || (stageZoom != 1 && !inochi) {
 		return ExportReport{}, errors.New("E_SCHEMA: -inochi-stage-zoom takes 1 or 2 and requires INP or ZIP")
+	}
+	if options.AutoNormalMap != nil && !inochi {
+		return ExportReport{}, errors.New("E_SCHEMA: -auto-normal requires INP, ZIP or dzpet export")
 	}
 	if options.Compare != "" && (options.Format != "psd" || options.Profile != pilot.PSDCubismProfile) {
 		return ExportReport{}, errors.New("E_SCHEMA: -compare-rev applies to the motion PSD profile")
@@ -315,9 +319,10 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 			inpProfile = options.Profile
 		}
 		report, err := pilot.WriteInochiWithOptions(ctx, &data, rev, rig, pilot.InochiWriteOptions{
-			Scale:     scale,
-			StageZoom: stageZoom,
-			Profile:   inpProfile,
+			Scale:         scale,
+			StageZoom:     stageZoom,
+			Profile:       inpProfile,
+			AutoNormalMap: options.AutoNormalMap,
 		})
 		if err != nil {
 			return ExportReport{}, err

@@ -348,4 +348,41 @@ func TestRigSwapAuditCatchesStructuralArmAndPropBugs(t *testing.T) {
 	if fClean := (&Model{data: bufClean}).auditRigSwaps(); len(fClean) != 0 {
 		t.Fatalf("expected clean fixed rig to yield 0 structural findings, got %+v", fClean)
 	}
+
+	// Verify FAIL_EYE_SUBPART_BLINK_LEAK catches floating pupil/highlight staying opaque when iris closes!
+	payloadBlink := []byte(`{
+		"nodes": {
+			"uuid": 1, "name": "Root", "type": "Node", "zsort": 0,
+			"children": [
+				{"uuid": 10, "name": "iris-left", "type": "Part", "zsort": -40.0, "mesh": {"verts": [0,0, 10,0, 10,10]}},
+				{"uuid": 11, "name": "eye-pupil-left", "type": "Part", "zsort": -40.3, "mesh": {"verts": [0,0, 10,0, 10,10]}},
+				{"uuid": 12, "name": "eye-hi-left", "type": "Part", "zsort": -40.6, "mesh": {"verts": [0,0, 10,0, 10,10]}}
+			]
+		},
+		"param": [{
+			"uuid": 601, "name": "画面左眼眨眼", "min": [0,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 1], [0]],
+			"bindings": [
+				{"node": 10, "param_name": "opacity", "values": [[1.0], [0.0]]},
+				{"node": 12, "param_name": "opacity", "values": [[1.0], [0.15]]}
+			]
+		}]
+	}`)
+	bufBlink := make([]byte, 12+len(payloadBlink)+len(texSect))
+	copy(bufBlink[:8], "TRNSRTS\x00")
+	binary.BigEndian.PutUint32(bufBlink[8:12], uint32(len(payloadBlink)))
+	copy(bufBlink[12:12+len(payloadBlink)], payloadBlink)
+	copy(bufBlink[12+len(payloadBlink):], texSect)
+	fBlink := (&Model{data: bufBlink}).auditRigSwaps()
+	seenPupil, seenHi := false, false
+	for _, f := range fBlink {
+		if f.Code == "FAIL_EYE_SUBPART_BLINK_LEAK" && f.Part == "eye-pupil-left" {
+			seenPupil = true
+		}
+		if f.Code == "FAIL_EYE_SUBPART_BLINK_LEAK" && f.Part == "eye-hi-left" {
+			seenHi = true
+		}
+	}
+	if !seenPupil || !seenHi {
+		t.Fatalf("expected FAIL_EYE_SUBPART_BLINK_LEAK for both eye-pupil-left and eye-hi-left, got %+v", fBlink)
+	}
 }

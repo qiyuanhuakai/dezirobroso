@@ -11,9 +11,10 @@ import (
 
 // InochiWriteOptions configures WriteInochiWithOptions.
 type InochiWriteOptions struct {
-	Scale     int
-	StageZoom int
-	Profile   string // "", ProfileStockInochi08 ("inochi2d-0.8"), "stock-inochi-0.8", or ProfileNijiliveExt ("nijilive-ext")
+	Scale         int
+	StageZoom     int
+	Profile       string            // "", ProfileStockInochi08 ("inochi2d-0.8"), "stock-inochi-0.8", or ProfileNijiliveExt ("nijilive-ext")
+	AutoNormalMap *InochiAutoNormal // optional default 2.5D normal/bump map generator for parts without explicit BumpPNG
 }
 
 type inochiNijilivePathDeformer struct {

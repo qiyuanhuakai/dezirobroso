@@ -35,8 +35,13 @@ const usage = `dezirobroso
   ref-audit -ref REFERENCE.png [-rev ID] [-layers ID,...] [-out DIRECTORY] [-propose REQUEST.json] [-max-delta F] PROJECT
   variant (list|sheet|audit) [-rev ID] [-group GROUP] [-scale N] [-out PATH] PROJECT
   pick (-at X,Y | -points FILE) [-rev ID | -proposal FILE] [-mode full|lineart|base] [-scale N] [-limit N] [-include-occluded] DIRECTORY
-  export -format png|ora|svg|psd|inp|dzpet|zip|aseprite|spine|godot [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-allow-controller-loss] [-inochi-stage-zoom N] [-layer ID | -variant GROUP=NAME,... | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE_OR_DIR PROJECT
+  export -format png|ora|svg|psd|inp|dzpet|zip|aseprite|spine|godot [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-allow-controller-loss] [-inochi-stage-zoom N] [-auto-normal] [-normal-profile dome|pillow|bevel|cylinder] [-normal-strength F] [-layer ID | -variant GROUP=NAME,... | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE_OR_DIR PROJECT
   auto-rig (-psd FILE.psd (-out FILE.inp | -measure-only) | -project DIR_OR_PLAN [-rev ID] [-measure-only] [-out-rig FILE.json] [-apply]) [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]
+  normal-map -project DIR_OR_PLAN [-rev ID] [-profile dome|pillow|bevel|cylinder] [-radius N] [-strength F] [-relight] [-cel-steps N] -out DIR_OR_PNG
+  transfer-rig -old DIR_OR_PLAN [-old-rev ID] -new DIR_OR_PLAN [-new-rev ID] [-rig FILE.json] [-method hybrid|mvc|rbf] [-repair-folds=true] [-out-rig FILE.json] [-apply]
+  pixel-compile -project DIR_OR_PLAN [-rev ID] -width N -height N -out DIR [-max-colors N] [-clean-outline=true] [-remove-orphans=true] [-auto-outline] [-dither F] [-aseprite=true] [-frames N]
+  mesh-opt -mode arap|bleed (-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-max-stretch F] [-out-rig FILE.json] [-apply] | -in PART.png -out BLEED.png [-margin N] [-dir-x F -dir-y F] [-cone F] [-expand=true])
+  stroke-vfx -mode boil|growth|bake-boil -project DIR_OR_PLAN [-rev ID] [-frame N] [-amplitude F] [-freq F] [-hold N] [-cycle N] [-seed N] [-progress F] [-growth-mode sequential|parallel|cascade] [-ease linear|ease_out|ease_in_out] [-layers ID,...] [-parts ID,...] [-rig FILE.json] [-out FILE.png] [-out-rig FILE.json] [-apply]
   plan -request FILE [-timeout DURATION] DIRECTORY
   preview -request FILE [-timeout DURATION] -out CANDIDATE_DIR DIRECTORY
   commit -proposal FILE [-timeout DURATION] DIRECTORY
@@ -91,6 +96,16 @@ func run(args []string) error {
 		return runUpdate(args[1:])
 	case "auto-rig":
 		return runAutoRig(args[1:])
+	case "normal-map":
+		return runNormalMap(args[1:])
+	case "transfer-rig":
+		return runTransferRig(args[1:])
+	case "pixel-compile":
+		return runPixelCompile(args[1:])
+	case "mesh-opt":
+		return runMeshOpt(args[1:])
+	case "stroke-vfx":
+		return runStrokeVFX(args[1:])
 	case "pet-import":
 		return runPetImport(args[1:])
 	case "inochi-edit":

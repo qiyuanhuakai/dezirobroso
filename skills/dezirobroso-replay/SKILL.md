@@ -3,9 +3,9 @@ name: dezirobroso-replay
 description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视频：规划语义部件分层与色线对齐原稿、管理多版本操作历史、生成编排/历史/版本时间线与 Cue 表、抽帧验收像素一致性，以及导出高清 MP4 回放。
 ---
 
-# 可回放绘画与 2.5D 拆层爆炸
+# 可回放绘画与 2.5D 拆层爆炸（v0.4.20）
 
-用 Dezirobroso 的渐进笔触渲染与时间线引擎，把同一份分层原稿输出为**从辅助线、焦点优先线稿、底色、阴影、高光完稿到 2.5D 拆层爆炸**的高清绘画过程视频。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对 `painting_timeline` 与 `painting_timeline_explode` 能力。详细创作与排错清单见[制作与排错指南](references/production-guide.md)。
+用 Dezirobroso 的渐进笔触渲染与时间线引擎，把同一份分层原稿输出为**从辅助线、焦点优先线稿、底色、阴影、高光完稿到 2.5D 拆层爆炸**的高清绘画过程视频。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对 `painting_timeline`、`painting_timeline_explode`、`stroke_vfx` 与 `auto_normal_map` 能力。详细创作与排错清单见[制作与排错指南](references/production-guide.md)。
 
 ## 三种回放模式与 2.5D 拆层尾声
 
@@ -16,6 +16,8 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 - **4×4 超采样实时画笔光标（`-cursor`）与差分换图回放（`-include-variants`）**：`-cursor` 采用 **4×4 超采样（16× MSAA）** 解析 SDF 渲染工作室级画笔指示（`-cursor-style brush|pen|ring`、`-cursor-scale`、`-cursor-trail`），`35ms` 紧凑贴合活跃墨尖（凹多边形自动选取最宽实心区间前沿追踪），完稿前平滑淡出归零保 `t=1.0` 零像素差异；`-include-variants` 在高光后插入专属 `variants`（差分绘制）阶段（按 `VariantName` 互斥切换同组默认层），并在 2.5D 拆层中将差分图层以淡薰衣草珍珠边框作为独立卡展示、合拢时平滑淡出，完稿与 `t=1.0` 仍严格保持零像素差异。
 
 - **动态预览尾声（`-motion`）**：拆层合拢后直接接上一段 Inochi2D 动态预览，写进同一条 H.264 码流、同一个编码器，不需要二次编码再 concat。`-motion MODEL.inp|PET.dzpet` 指定模型，`-motion-take take.json` 指定姿态时间线，`-motion-duration`（0 = 按 take 播 `-motion-loop` 次）、`-motion-canvas WxH`（模型空间里必须铺满视口的画布，默认用模型自身包围盒；预览只渲染并合成这块画布矩形，矩形外保持底色，所以部件摆动或缩放越界时不会漫进宽屏两侧的留白）、`-motion-physics`（默认关，保证预览只由 take 决定、可复现）。`-motion-blend`（默认 500ms）同时做两件事：姿态从模型默认姿态缓入 take，并从最后一帧绘画交叉淡化过去 —— 绘画与动态由两套光栅器出图，不混合就会在接缝处看到一帧跳变。`-motion` 不能与 `-at` / `-progress` 同用。同一套参数在 MCP `workbench_replay_export`（`motion` / `motion_take` / `motion_duration` / `motion_loop` / `motion_canvas` / `motion_physics` / `motion_blend`）和工作台「回放 → 时间线 → 拆层后接 Inochi2D 动态预览」面板里同样可用，三处共用 `internal/motionpreview` 一份实现。
+
+- **手绘沸腾线、笔触生长 VFX 与 2.5D 法线重打光（v0.4.20）**：做动画片头、手绘感短片或光影展示时，可直接对同一矢量工程叠加 `dezirobroso stroke-vfx -mode boil -project PROJECT -frame N -amplitude 1.2 -hold 2 -cycle 3 -out boil.png`（一拍二/三沸腾线）或 `stroke-vfx -mode growth -project PROJECT -progress 0.5 -growth-mode cascade -ease ease_out -out growth.png`（弧长矢量笔触生长；MCP `workbench_stroke_vfx`），也可通过 `dezirobroso normal-map -project PROJECT -relight -cel-steps 3 -out relight.png`（MCP `workbench_generate_normal_map(relight=True)`）输出 2.5D 赛璐珞与轮廓光重打光预览帧。
 
 ## 端到端制作流程
 

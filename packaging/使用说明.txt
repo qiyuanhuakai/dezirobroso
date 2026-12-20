@@ -1,4 +1,4 @@
-Dezirobroso v0.4.15 | Windows x64
+Dezirobroso v0.4.20 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -38,6 +38,18 @@ Direct3D 11 GPU 高斯模糊加速（export / painting-replay 支持 -gpu auto|o
 与流水线硬件 H.264 编码（painting-replay 支持 -hw-encode auto|on|off，自动探测 h264_nvenc/h264_qsv/h264_amf
 并无缝回退 libx264）。
 
+跨领域纯 Go 增强（v0.4.20）
+新增五个零 CGO 纯 Go 命令行能力（详见安装目录或仓库 docs/v0420-cross-domain-upgrades.md）：
+- 2.5D 自动法线贴图与重打光：normal-map（-profile dome|pillow|bevel|cylinder、-relight、-cel-steps）
+  及 export -format inp -auto-normal [-normal-profile ...] [-normal-strength F]（自动嵌入 .inp textures[2]）。
+- 无损原画改稿/换装绑定迁移：transfer-rig（-old/-new/-rig/-method hybrid|mvc|rbf/-repair-folds/-apply）。
+- 矢量/骨骼转洁净像素场景：pixel-compile（OKLab 调色板锁定、硬二值 Alpha、噪点与锯齿角清理、
+  contacts 检查，输出去重 dezirobroso-pixel-scene-v1 与可选 .aseprite）。
+- 2D ARAP 网格自愈与遮挡补肉：mesh-opt -mode arap（自动修复 InochiRig 翻折与过拉伸）与
+  mesh-opt -mode bleed（避开深色描边采样纯底色全向/定向外扩补肉）。
+- 手绘沸腾线与笔触生长特效：stroke-vfx -mode boil|growth|bake-boil（一拍二/一拍三手绘抖动、
+  顺序/并行/级联弧长笔触生长，以及一键烘焙步进 Boil::Phase 与 line_boil 动画到 InochiRig）。
+
 绘画回放与 2.5D 拆层爆炸
 打开目录工程后，点击顶栏「绘画回放」（或启动命令行传入 -replay），可切换编排回放、
 真实历史与版本演进，拖动进度、逐笔步进、筛选图层、开关实时画笔光标、包含差分换图层、
@@ -51,9 +63,10 @@ Inochi2D 模型与三层增强
 支持双后端自动路由：标准 stock-inochi-0.8 模型默认由随包的 dezirobroso-inochi.exe
 （官方 Inochi2D SDK 0.8.7，支持 DZI5 实时顶点覆盖）渲染；包含 nijilive-ext 扩展的模型
 自动路由至随包的独立 sidecar dezirobroso-nijilive.exe（缺失时显式报错不静默降级）。
-CLI 新增 auto-rig（支持 -psd / -project / -measure-only / -arkit52 / -vbridger /
--skeleton / -no-physics / -grid / -roles）与多目标导出 export -format inp|zip|dzpet|spine|godot
-（兼容 Spine 4.x / MIT Bone-2D 与 Godot 4 Skeleton2D）。
+CLI 支持 auto-rig（-psd / -project / -measure-only / -arkit52 / -vbridger /
+-skeleton / -no-physics / -grid / -roles）、export -format inp|zip|dzpet|spine|godot
+（支持 -auto-normal / -normal-profile / -normal-strength，兼容 Spine 4.x / MIT Bone-2D 与 Godot 4 Skeleton2D），
+以及 normal-map、transfer-rig、pixel-compile、mesh-opt 与 stroke-vfx。
 操作和命令行示例见安装目录 inochi-studio.md。同步 SVG 贴图需另装 resvg。
 
 Agent Skill
@@ -73,7 +86,7 @@ Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 在 MCP 客户端添加 stdio 服务。command 填入安装目录下
 dezirobroso-mcp\dezirobroso-mcp.exe 的完整路径。
 args 填入两个参数：--workspace 和画稿工作区的完整路径。
-MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 46 个整合工具（含 16 个 Inochi2D / 桌宠工具，新增 workbench_measure_layers、workbench_auto_rig_inochi，workbench_inspect 支持 include_geometry=True，workbench_capabilities 返回 nijilive_renderer_available），覆盖分层绘画、几何检查、参考与差分审计、像素动画、回放配乐和 Inochi2D/桌宠验证。Inochi2D 验证组件随安装包分发。
+MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 51 个整合工具（含 16 个核心 Inochi2D / 桌宠工具及 5 个 v0.4.20 新增工具：workbench_generate_normal_map、workbench_transfer_rig、workbench_compile_pixel、workbench_optimize_mesh、workbench_stroke_vfx；workbench_export_inochi 支持 auto_normal_map/normal_profile/normal_strength；workbench_capabilities 返回 nijilive_renderer_available 及五项 v0.4.20 能力标志），覆盖分层绘画、几何检查、参考与差分审计、像素编译与体检、回放配乐和 Inochi2D/桌宠验证。Inochi2D 验证组件随安装包分发。
 从 v0.1.0 升级时，把命令和参数替换为以上配置。
 工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
 布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置

@@ -2,6 +2,7 @@ package pilot
 
 import (
 	"bytes"
+	"dezirobroso/internal/normalmap"
 	"dezirobroso/internal/petmotion"
 	"dezirobroso/internal/skeleton"
 	"encoding/json"
@@ -29,18 +30,79 @@ type InochiRig struct {
 	Skeleton    *skeleton.Skeleton            `json:"skeleton,omitempty"`
 }
 
+// InochiAutoNormal configures automatic 2.5D tangent-space normal/bump map
+// generation for an enabled Part (embedded into INP TEX_SECT slot 2).
+type InochiAutoNormal struct {
+	Enabled        bool    `json:"enabled"`
+	Profile        string  `json:"profile,omitempty"`
+	RadiusPx       float64 `json:"radius_px,omitempty"`
+	Strength       float64 `json:"strength,omitempty"`
+	InvertY        bool    `json:"invert_y,omitempty"`
+	StrokeAngleDeg float64 `json:"stroke_angle_deg,omitempty"`
+	Anisotropy     float64 `json:"anisotropy,omitempty"`
+	DepthBias      float64 `json:"depth_bias,omitempty"`
+	BlurPasses     int     `json:"blur_passes,omitempty"`
+}
+
+func validateInochiAutoNormal(label string, cfg *InochiAutoNormal) error {
+	if cfg == nil {
+		return nil
+	}
+	switch normalmap.Profile(cfg.Profile) {
+	case "", normalmap.ProfileDome, normalmap.ProfilePillow, normalmap.ProfileBevel, normalmap.ProfileCylinder:
+	default:
+		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal has unknown profile %q", label, cfg.Profile)
+	}
+	if !finiteInochi64(cfg.RadiusPx) || cfg.RadiusPx < 0 || cfg.RadiusPx > float64(MaxCanvasDimension) {
+		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal radius_px must be in [0, %d]", label, MaxCanvasDimension)
+	}
+	if !finiteInochi64(cfg.Strength) || cfg.Strength < 0 || cfg.Strength > 64 {
+		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal strength must be in [0, 64]", label)
+	}
+	if !finiteInochi64(cfg.StrokeAngleDeg) {
+		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal stroke_angle_deg must be finite", label)
+	}
+	if !finiteInochi64(cfg.Anisotropy) || cfg.Anisotropy < 0 || cfg.Anisotropy > 1 {
+		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal anisotropy must be in [0, 1]", label)
+	}
+	if !finiteInochi64(cfg.DepthBias) || cfg.DepthBias < -1 || cfg.DepthBias > 1 {
+		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal depth_bias must be in [-1, 1]", label)
+	}
+	if cfg.BlurPasses < 0 || cfg.BlurPasses > 32 {
+		return fmt.Errorf("E_INOCHI_RIG: %s auto_normal blur_passes must be in [0, 32]", label)
+	}
+	return nil
+}
+
+func (cfg *InochiAutoNormal) toNormalMapOptions() normalmap.Options {
+	if cfg == nil {
+		return normalmap.Options{Profile: normalmap.ProfileDome}
+	}
+	return normalmap.Options{
+		Profile:        normalmap.Profile(cfg.Profile),
+		RadiusPx:       cfg.RadiusPx,
+		Strength:       cfg.Strength,
+		InvertY:        cfg.InvertY,
+		StrokeAngleRad: cfg.StrokeAngleDeg * math.Pi / 180.0,
+		Anisotropy:     cfg.Anisotropy,
+		DepthBias:      cfg.DepthBias,
+		BlurPasses:     cfg.BlurPasses,
+	}
+}
+
 // InochiPartStyle configures static stock Inochi2D v0.8.7 appearance properties
 // and optional emissive/bumpmap PNG textures for an enabled Part.
 type InochiPartStyle struct {
-	PartID           string      `json:"part_id"`
-	BlendMode        string      `json:"blend_mode,omitempty"`
-	Opacity          *float64    `json:"opacity,omitempty"`
-	Tint             *[3]float64 `json:"tint,omitempty"`
-	ScreenTint       *[3]float64 `json:"screen_tint,omitempty"`
-	EmissionStrength *float64    `json:"emission_strength,omitempty"`
-	AlphaThreshold   *float64    `json:"alpha_threshold,omitempty"`
-	EmissivePNG      string      `json:"emissive_png,omitempty"`
-	BumpPNG          string      `json:"bump_png,omitempty"`
+	PartID           string            `json:"part_id"`
+	BlendMode        string            `json:"blend_mode,omitempty"`
+	Opacity          *float64          `json:"opacity,omitempty"`
+	Tint             *[3]float64       `json:"tint,omitempty"`
+	ScreenTint       *[3]float64       `json:"screen_tint,omitempty"`
+	EmissionStrength *float64          `json:"emission_strength,omitempty"`
+	AlphaThreshold   *float64          `json:"alpha_threshold,omitempty"`
+	EmissivePNG      string            `json:"emissive_png,omitempty"`
+	BumpPNG          string            `json:"bump_png,omitempty"`
+	AutoNormal       *InochiAutoNormal `json:"auto_normal,omitempty"`
 }
 
 // ValidInochiBlendMode reports whether mode is a stock Inochi2D v0.8.7 BlendMode.
@@ -117,6 +179,9 @@ func (rig InochiRig) checkPartStyles(targets map[string]inochiTarget) (map[strin
 		}
 		if strings.ContainsRune(style.EmissivePNG, 0) || strings.ContainsRune(style.BumpPNG, 0) {
 			return nil, fmt.Errorf("E_INOCHI_RIG: part_style %q has invalid texture path", style.PartID)
+		}
+		if err := validateInochiAutoNormal(fmt.Sprintf("part_style %q", style.PartID), style.AutoNormal); err != nil {
+			return nil, err
 		}
 		styles[style.PartID] = style
 	}

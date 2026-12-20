@@ -47,6 +47,11 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"engine":                      engine,
 		"inochi_toolkit_available":    true,
 		"live_cloth_driver_available": fileExists(s.Workspace.siblingBinary("dezirobroso-cloth")),
+		"auto_normal_map":             true,
+		"rig_transfer":                true,
+		"pixel_compile":               true,
+		"mesh_opt":                    true,
+		"stroke_vfx":                  true,
 	}, nil
 }
 

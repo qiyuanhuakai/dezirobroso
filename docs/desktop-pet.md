@@ -27,7 +27,7 @@ dezirobroso-pet -demo demo.json shell-notes.dzpet
 dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json -out frames shell-notes.dzpet
 ```
 
-工作台打开工程，在导出面板选择「Inochi2D 模型」后点「预览本版绑定」，可以调整参数和载入姿态序列。选择「桌宠运行包」会使用当前版本保存的绑定（含可选的 2D `Skeleton` 清单）。CLI 和 MCP 使用同一编译器和 Inochi2D 渲染进程。MCP 的 `workbench_export_inochi` 接受已保存版本或待提交提案 `proposal`，可通过 `target="bundle"|"inp"|"dzpet"` 或 `format="inp"|"zip"|"dzpet"|"spine"|"godot"` 与 `profile="stock-inochi-0.8"|"inochi2d-0.8"|"nijilive-ext"` 选择目标格式与规范；传入 `render=True` 及 `pose` 或 `timeline` 时返回 `render.first_frame` 和回放记录，只需导出文件时保持 `render=False`。此外，`dezirobroso auto-rig` 与 MCP `workbench_measure_layers` / `workbench_auto_rig_inochi` 支持从 PSD 或工程一键生成绑定（可选 `-arkit52`、`-vbridger`、`-skeleton`）。
+工作台打开工程，在导出面板选择「Inochi2D 模型」后点「预览本版绑定」，可以调整参数和载入姿态序列。选择「桌宠运行包」会使用当前版本保存的绑定（含可选的 2D `Skeleton` 清单）。CLI 和 MCP 使用同一编译器和 Inochi2D 渲染进程。MCP 的 `workbench_export_inochi` 接受已保存版本或待提交提案 `proposal`，可通过 `target="bundle"|"inp"|"dzpet"` 或 `format="inp"|"zip"|"dzpet"|"spine"|"godot"` 与 `profile="stock-inochi-0.8"|"inochi2d-0.8"|"nijilive-ext"` 选择目标格式与规范（可选 `auto_normal_map=true` 自动生成 2.5D 法线贴图）；传入 `render=True` 及 `pose` 或 `timeline` 时返回 `render.first_frame` 和回放记录，只需导出文件时保持 `render=False`。此外，`dezirobroso auto-rig` 与 MCP `workbench_measure_layers` / `workbench_auto_rig_inochi` 支持从 PSD 或工程一键生成绑定（可选 `-arkit52`、`-vbridger`、`-skeleton`）。
 
 八个姿态覆盖默认、斜向注视、转头半眨眼、转头闭眼、单眼招呼、休息、反向摆腕和张口。它们用于检查组合效果，不代表连续动画或所有姿态的覆盖率。
 
@@ -37,7 +37,8 @@ dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json 
 
 - 首次保存为缺少 `id` 的参数填入原名称。改名时保留此 ID，摆锤的 `parameter_id` 按 ID 引用。桌宠按 `pet_role` 分配动作，未设置时回退到参数名。部件、网格和分组沿用各自的 UUID。
 - `rest_v1` 按部件 ID 记录原画左上角坐标系的裁切矩形，右下不含。规则网格从左上逐行排列，UV 从 0 到 1，静止顶点由裁切矩形与行列数确定。未指定网格时使用原四角矩形。枢轴与摆锤锚点均为原画绝对像素，导出时减去父枢轴并乘以分辨率倍数。
-- 改 RGB 可复用。几何、裁切、透明度或拓扑变化会保守地报 `E_REBIND`。核对偏移后，在同一提案中提交画稿修改和移除 `rest_v1` 的完整绑定来重新配准。重新配准不会自动迁移旧顶点偏移。参数 keys 描述形状插值，时间采样单独写入 timeline。
+- 改 RGB 可复用。几何、裁切、透明度或拓扑变化会保守地报 `E_REBIND`。如需在改稿或换装后无损保留旧参数形变、骨骼权重与挂点，可使用 v0.4.20 的 `dezirobroso transfer-rig`（MCP：`workbench_transfer_rig`）自动迁移并重配准 `rest_v1`；需要手工重绑时，也可在同一提案中提交画稿修改和移除 `rest_v1` 的完整绑定来重新配准。参数 keys 描述形状插值，时间采样单独写入 timeline。
+- 对大角度形变出现翻折或拉伸的绑定，可用 `dezirobroso mesh-opt -mode arap`（MCP：`workbench_optimize_mesh(mode="arap")`）一键 ARAP 自愈；关节露缝可用 `mesh-opt -mode bleed`（`mode="bleed"`）采样纯底色外扩补肉；如需为桌宠或直播模型加入一拍二/一拍三手绘沸腾线，可用 `stroke-vfx -mode bake-boil`（`workbench_stroke_vfx(mode="bake_boil")`）烘焙步进 `Boil::Phase` 参数与 `"line_boil"` 动画。详见[v0.4.20 跨领域纯 Go 增强文档](v0420-cross-domain-upgrades.md)。
 
 ## 进阶制作与验证
 

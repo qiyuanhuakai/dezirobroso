@@ -58,6 +58,9 @@ func runWorkspace(args []string) error {
 	var plan, requestFile, proposalFile, out, scope, revID, from, frameProject string
 	var export workspace.ExportOptions
 	var gpuMode string
+	var autoNormal bool
+	var normalProfile string
+	var normalStrength float64
 	var margin int
 	var pickAt string
 	var pickPoints string
@@ -106,6 +109,9 @@ func runWorkspace(args []string) error {
 		cmd.BoolVar(&export.AllowControllerLoss, "allow-controller-loss", false, "export parameter keys without desktop actions, corrective drivers or cloth simulation")
 		cmd.StringVar(&export.InochiRig, "inochi-rig", "", "JSON with Inochi2D pose keys and Session tracking")
 		cmd.IntVar(&export.InochiStageZoom, "inochi-stage-zoom", 1, "Inochi Session stage zoom, 1 or 2")
+		cmd.BoolVar(&autoNormal, "auto-normal", false, "auto-generate 2.5D normal maps into INP textures[2]")
+		cmd.StringVar(&normalProfile, "normal-profile", "", "2.5D normal profile for -auto-normal: dome, pillow, bevel or cylinder")
+		cmd.Float64Var(&normalStrength, "normal-strength", 0, "2.5D normal map strength multiplier for -auto-normal")
 		cmd.StringVar(&export.Layer, "layer", "", "drawing layer for PNG or SVG")
 		cmd.StringVar(&export.Variants, "variant", "", "comma-separated swap variants as GROUP=NAME,...")
 		cmd.StringVar(&export.MotionPart, "motion-part", "", "export one enabled motion part texture as a full-canvas PNG")
@@ -424,6 +430,11 @@ func runWorkspace(args []string) error {
 			PaintingReplayHWEncodeModes   []string             `json:"painting_replay_hw_encode_modes"`
 			PaintingReplayHWEncoders      []string             `json:"painting_replay_hw_encoders"`
 			PaintingReplayGPUModes        []string             `json:"painting_replay_gpu_modes"`
+			AutoNormalMap                 bool                 `json:"auto_normal_map"`
+			RigTransfer                   bool                 `json:"rig_transfer"`
+			PixelCompile                  bool                 `json:"pixel_compile"`
+			MeshOpt                       bool                 `json:"mesh_opt"`
+			StrokeVFX                     bool                 `json:"stroke_vfx"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -532,6 +543,11 @@ func runWorkspace(args []string) error {
 			PaintingReplayHWEncodeModes:   timeline.HardwareEncodeModes(),
 			PaintingReplayHWEncoders:      timeline.HardwareH264Encoders(),
 			PaintingReplayGPUModes:        gpuRenderModes,
+			AutoNormalMap:                 true,
+			RigTransfer:                   true,
+			PixelCompile:                  true,
+			MeshOpt:                       true,
+			StrokeVFX:                     true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})
@@ -560,6 +576,13 @@ func runWorkspace(args []string) error {
 		}
 		if export.Format == "inp" && export.Profile != "" {
 			export.InochiProfile = export.Profile
+		}
+		if autoNormal {
+			export.AutoNormalMap = &pilot.InochiAutoNormal{
+				Enabled:  true,
+				Profile:  normalProfile,
+				Strength: normalStrength,
+			}
 		}
 		return exportFile(ctx, cmd.Arg(0), export)
 	case "init":

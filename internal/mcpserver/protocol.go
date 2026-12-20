@@ -14,7 +14,7 @@ import (
 // ServerName and ServerVersion match the MCP server metadata expected by clients.
 const (
 	ServerName    = "dezirobroso-workbench"
-	ServerVersion = "0.4.15"
+	ServerVersion = "0.4.20"
 )
 
 // ToolHandler executes a registered MCP tool with decoded JSON arguments and
