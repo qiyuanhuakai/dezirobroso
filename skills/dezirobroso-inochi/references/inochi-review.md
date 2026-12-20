@@ -7,13 +7,14 @@
 | 现象 | 单独复现 | 优先修改 |
 | --- | --- | --- |
 | 侧转像平移，后脑变扁 | 正面、左右中间角、左右极限角，分别看完整头部和隐藏头发的脸底 | 补全耳后、脸侧和刘海下方的原稿。分开投影头顶、后脑和前发，观察瞳孔中心相对头顶轮廓的位移 |
-| 远眼拉长或眨眼漏线 | 只转头，再叠加眼球移动、半闭和全闭 | 分开眼白、眼皮、睫毛和虹膜，让眼白裁切虹膜。复查遮罩、透明边和左右眼映射 |
+| 远眼拉长、视线呆滞或眨眼漏线 | 只转头，再叠加四向眼神、半闭和全闭 | 分开眼白、虹膜、独立瞳孔 `eye-pupil`、独立高光 `eye-hi` 与睫毛，全部受眼白蒙版裁切；按 ARKit 真实幅度标定 `eyeLook*` `inRange` 并配置 `1.00× / 1.18× / 1.24×` 三层视差、上睑随动与 `EyeHiPhys` 水润微颤物理，全闭眼时平滑压暗高光透明度 |
 | 下巴变尖，嘴在脸上滑 | 用双眼连线消除画面倾斜，扣除正面静止偏移 | 分别看脸颊弧度、同高度两侧间距、唇心与下巴相对横移。按正面瞳距换算后与参考比较，保留原角色脸型 |
 | 脖子像硬管或衣领被拉走 | 分开转头、侧倾、点头、耸肩和胸廓倾斜 | 让颈根接住衣领，头部水平转动只带少量颈侧位移。侧倾绕颈根渐变，投影裁切到颈部。高领、低领都要看 |
 | 耳朵穿发，手随头发动 | 暂停风和其他通道，分别扫头发、头饰、手臂参数 | 补画被挡部分，检查前发、耳朵、后发的顺序及遮罩。吊饰根部与花簪共用挂点，检查临近图层有无残线 |
 | 腿脚漂移，裙摆僵硬 | 全身镜头先关风，移动后急停 | 分开腰、裙摆、腿脚的权重。保持脚底和腿长，鞋与裸脚共用 2-step 膝/踝运动学且裸脚踝段权重在鞋口以上饱和；裙摆单独回摆 |
-| 抬臂时泡泡袖分半、出现机械球关节或肩部错位凸起 | 单独扫抬臂、屈肘、持麦与胸前内收 | 裸臂与丝绸袖分治：裸臂用窄肘区折弯 + 同心圆腕帽；连续泡泡袖与反折内衬同挂 `ArmRoot` 共享连续曲线形变（禁拆上下袖刚性关节）；手臂局部参数肩部平移 `<= 12px`、肘角 `<= 135°` |
-| 持麦/举手时前发截断手腕或手腕贴在袖口外侧 | 扫持麦/高位挥手终态并放大肩袖与前发交界 | 按累加 `zsort` 将道具与同侧前景承载臂/袖置前于 `long-lock`/`fringe`；有袖衣装保持 `前袖口 < 手部 < 反折内衬` 夹层顺序；披肩下缘羽化前景臂须对 RGBA 四通道同乘羽化权重（防预乘 Alpha 发白） |
+| 抬臂时泡泡袖分半、露肩顶现缺口或小臂变细 | 单独扫抬臂、屈肘、持麦与挥手 | 裸臂用窄肘区折弯 + `SkinDQS` 腕部衔接，前伸仅沿骨轴缩短骨长并保持节点 `transform.s.x/y ≈ 1.0`（防 `FAIL_LIMB_SCALE_SHRINK`）；露肩 `chest-skin` 锁骨区 1.00× 跟随 `ArmRoot` 平移（防 `FAIL_SHOULDER_CLAVICLE_MISMATCH`）；连续泡泡袖与反折内衬同挂 `ArmRoot` 共享保体积 `PathDeformer` 连续曲线形变 |
+| 持麦/举手时前发截断手腕，或静止时袖子压过前发 | 分别看静止态与持麦/举手终态 | 静止态前袖须在 `long-lock` 后方（防 `FAIL_REST_SLEEVE_OCCLUDES_HAIR`）；用 Tier-1 可动画 `zSort`（`interpolate_mode: "Nearest"`，勿写 `Stepped`）在持麦时将袖身与道具瞬切至前发之前，同时保持 `前袖口 < 手部 < 反折内衬` 夹层 |
+| 头饰花簪在头发上漂移或转头脱节 | 扫 `HeadYaw` 与物理摆动（查 `FAIL_HAIRPIN_PHYSICS_SLIDE` / `FAIL_HAIRPIN_YAW_LAG`） | 将刚性发夹底座 `pin-main`/`pin-sub` 精确锚定至 `temple`/`crown` 夹持点并移出物理形变，仅保留下方丝带/流苏的 `Pendulum` 物理摆动 |
 | 后发运动呈纸片分层感或外缘露平涂色块 | 先跑 `ref-audit`（查 `flat_color_slab`），再扫转头与身体摇摆时间线（查 `FAIL_HAIR_LAYER_SHEAR`） | 后发发束绘制须覆盖 100% 裁剪外轮廓并用支持渐变同步翻转的 `flip_path` 镜像；后发内外层共享 `HairBack` 主相位，`HairRearOuter` 仅留 `<= 10px` 柔摆错相 |
 | 转头时耳朵僵平无透视 | 正面、±50%、±100% 五角度抽检 `HeadYaw`（查 `FAIL_EAR_YAW_NO_FORESHORTEN`） | 远耳绕贴颊缘横向压缩至 `~0.46x` 并内收至颧骨后方，近耳微展前移；叠加鼻/唇 `+Z` 视差、3/4 远侧颧骨弧度与远眼轻度横向压缩 |
 | 手势换图突兀、出现双指重影或手型怪异 | 先跑 `variant audit`，再用 `transition-audit` 扫 24 帧线性过渡 | 先在原稿层修平 `solidity`（消除团块拳）与 `interior_detail`；绑定改用双极参数 `[-1..0..+1]` + 内置 `internal/skeleton` RBF 桥（`RBFBridges` / `CompileRBF`，腕/指尖地标双向对应，或用 `BakeJoint1D`/`BakeJoint2D` 烘焙 DQS 柔性关节）+ 宽幅不透明叠化，复查 `transition-strip.png` |
@@ -45,8 +46,10 @@
 - **结构与遮挡审计（`swap_findings`）**：
   - `FAIL_UNHIDDEN_SIBLING_LIMB` / `FAIL_WIDE_GHOST_CROSSFADE`：换手/换臂未隐藏旧肢体或大位移宽幅半透明叠化产生 X 形双臂重影。
   - `FAIL_HAIRPIN_ELBOW_OVERLAP`：肘/膝关节单轴旋转超过 `140°` 造成折刀式发夹重叠。
-  - `FAIL_SHOULDER_DETACH_SHIFT`：手臂局部参数平移肩关节 `ArmRoot` 超过 `12px`，造成肩部方形错位凸起。
-  - `FAIL_SLEEVE_JOINT_SPLIT` / `FAIL_CUFF_PARENT_MISMATCH` / `FAIL_CUFF_BEHIND_HAND_SWAP`：连续布料袖被硬拆到不同刚性关节、反折内衬与袖身父关节不一致，或替换手渲染在前袖口之上。
+  - `FAIL_SHOULDER_DETACH_SHIFT` / `FAIL_SHOULDER_CLAVICLE_MISMATCH`：手臂局部参数平移肩关节 `ArmRoot` 超过 `12px` 造成肩部方形错位，或露肩 `chest-skin` 锁骨区滞后于 `ArmRoot` 超过 `2.5px` 产生肩顶阶梯缺口。
+  - `FAIL_LIMB_SCALE_SHRINK`：手臂局部参数下同侧 `ArmRoot × Elbow × Wrist` 累乘缩放低于 `0.78×`，导致小臂、手掌与手持道具异常变细。
+  - `FAIL_SLEEVE_JOINT_SPLIT` / `FAIL_CUFF_PARENT_MISMATCH` / `FAIL_CUFF_BEHIND_HAND_SWAP` / `FAIL_REST_SLEEVE_OCCLUDES_HAIR`：连续布料袖被硬拆到不同刚性关节、反折内衬与袖身父关节不一致、替换手渲染在前袖口之上，或静止态前袖（计入默认态 `zSort` 偏移）渲染在同侧前发 `long-lock` 之前。
+  - `FAIL_HAIRPIN_PHYSICS_SLIDE` / `FAIL_HAIRPIN_YAW_LAG`：刚性头饰发夹底座（`pin-*`，不含飘带/流苏）在 `SimplePhysics` 参数下发生 `> 0.5px` 滑动，或在 `HeadYaw` 下相对 `temple`/`crown` 锚点滞后超过 `10px`。
   - `FAIL_PROP_OCCLUDED_BY_HAIR` / `FAIL_LIMB_OCCLUDED_BY_HAIR`：按 Inochi2D 有效累加 `zsort` 检测手持道具或同侧承载臂/袖是否被前发（`long-lock`/`temple`/`fringe`）遮挡。
   - `FAIL_EAR_YAW_NO_FORESHORTEN`：`头部左右` 下的耳朵缺少近大远小横向透视压缩（远侧横向跨度 `< 18%` 宽）。
 

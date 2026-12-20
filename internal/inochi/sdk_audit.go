@@ -576,6 +576,7 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 		Name     string   `json:"name"`
 		Type     string   `json:"type"`
 		ZSort    float64  `json:"zsort"`
+		Param    uint32   `json:"param"`
 		Children []*zNode `json:"children"`
 	}
 	var zDoc struct {
@@ -583,10 +584,14 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 	}
 	_ = json.Unmarshal(m.data[12:end], &zDoc)
 	metas := map[uint32]nodeMeta{}
+	physicsParams := map[uint32]bool{}
 	var walkZ func(n *zNode, pid uint32, parentZ float64)
 	walkZ = func(n *zNode, pid uint32, parentZ float64) {
 		if n == nil {
 			return
+		}
+		if n.Type == "SimplePhysics" && n.Param != 0 {
+			physicsParams[n.Param] = true
 		}
 		effZ := parentZ + n.ZSort
 		metas[n.ID] = nodeMeta{id: n.ID, parentID: pid, name: n.Name, typ: n.Type, zsort: effZ}
@@ -605,15 +610,27 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 		valid      bool
 	}
 	boxes := map[uint32]partBox{}
+	nodePos := map[uint32][2]float64{}
+	bareSkinVerts := map[uint32][][2]float64{}
 	var walk func(n *rawNode, ox, oy float64)
 	walk = func(n *rawNode, ox, oy float64) {
 		wx := ox + n.Transform.Trans[0]
 		wy := oy + n.Transform.Trans[1]
+		nodePos[n.ID] = [2]float64{wx, wy}
 		if n.Type == "Part" && len(n.Mesh.Verts) >= 6 {
 			minX, minY := math.MaxFloat64, math.MaxFloat64
 			maxX, maxY := -math.MaxFloat64, -math.MaxFloat64
+			low := strings.ToLower(n.Name)
+			isBareSkin := strings.Contains(low, "chest-skin") || strings.Contains(low, "shoulder-skin") || strings.Contains(low, "collarbone-skin")
+			var verts [][2]float64
+			if isBareSkin {
+				verts = make([][2]float64, 0, len(n.Mesh.Verts)/2)
+			}
 			for i := 0; i+1 < len(n.Mesh.Verts); i += 2 {
 				x, y := wx+n.Mesh.Verts[i], wy+n.Mesh.Verts[i+1]
+				if isBareSkin {
+					verts = append(verts, [2]float64{x, y})
+				}
 				if x < minX {
 					minX = x
 				}
@@ -626,6 +643,9 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 				if y > maxY {
 					maxY = y
 				}
+			}
+			if isBareSkin {
+				bareSkinVerts[n.ID] = verts
 			}
 			boxes[n.ID] = partBox{
 				id: n.ID, name: n.Name,
@@ -642,7 +662,7 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 	}
 	walk(doc.Nodes, 0, 0)
 
-	// Extract opacity curves per parameter: paramName -> nodeID -> []float64 along axis 0
+	// Extract opacity curves and rest-state zSort offsets per parameter
 	type opCurve struct {
 		axes []float32
 		vals []float64
@@ -652,6 +672,7 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 	// Track which parts are hidden at default across ANY parameter (i.e. alternate variant parts)
 	defaultHidden := map[uint32]bool{}
 	paramCurves := map[string]map[uint32]opCurve{}
+	restZSortOffset := map[uint32]float64{}
 
 	for _, p := range doc.Param {
 		if len(p.Axes) == 0 || len(p.Axes[0]) < 2 {
@@ -668,7 +689,7 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 			actU = 0.0
 		}
 		for _, b := range p.Bindings {
-			if b.Kind != "opacity" {
+			if b.Kind != "opacity" && b.Kind != "zSort" {
 				continue
 			}
 			var grid [][]float64
@@ -681,6 +702,10 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 					vals[i] = grid[i][0]
 				}
 			}
+			if b.Kind == "zSort" {
+				restZSortOffset[b.Node] += evalScalarBinding1D(axes0, vals, defU)
+				continue
+			}
 			if paramCurves[p.Name] == nil {
 				paramCurves[p.Name] = map[uint32]opCurve{}
 			}
@@ -690,6 +715,15 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 				defaultHidden[b.Node] = true
 			}
 		}
+	}
+	effRestZ := func(id uint32) float64 {
+		z := metas[id].zsort
+		seen := 0
+		for cur := id; cur != 0 && seen < 64; seen++ {
+			z += restZSortOffset[cur]
+			cur = metas[cur].parentID
+		}
+		return z
 	}
 
 	var findings []SDKSwapFinding
@@ -1069,6 +1103,364 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 					Metric:    math.Round((maxComp/restW)*1000) / 1000,
 					Message:   fmt.Sprintf("ear %s lacks 3D perspective foreshortening under %s (dx span %.1f%% of width < 18%%) — looks flat/rigid during head turns", nm.name, p.Name, (maxComp/restW)*100),
 				})
+			}
+		}
+	}
+
+	// Check 7: Rest-state front sleeve must NOT occlude same-side front hair long-locks!
+	// Respects Tier-1 animatable `zSort` bindings (`offsetSort` evaluated at parameter default):
+	// a sleeve that dynamically jumps in front of hair only during singing (`ArmPoseR = 1`) passes cleanly.
+	for _, sd := range []string{"left", "right"} {
+		for _, sl := range sleevesBySide[sd] {
+			if defaultHidden[sl.id] {
+				continue
+			}
+			low := strings.ToLower(sl.name)
+			if strings.Contains(low, "back") || strings.Contains(low, "rear") || strings.Contains(low, "reverse") || strings.Contains(low, "lining") || strings.Contains(low, "under") {
+				continue
+			}
+			slRestZ := effRestZ(sl.id)
+			for _, ll := range longLocks {
+				if partSide(ll.name) != sd || defaultHidden[ll.id] {
+					continue
+				}
+				llRestZ := effRestZ(ll.id)
+				if slRestZ < llRestZ {
+					findings = append(findings, SDKSwapFinding{
+						Severity: "fail",
+						Code:     "FAIL_REST_SLEEVE_OCCLUDES_HAIR",
+						Part:     sl.name,
+						Conflict: ll.name,
+						Metric:   math.Round((llRestZ-slRestZ)*100) / 100,
+						Message:  fmt.Sprintf("front sleeve %s (rest zsort=%.2f) renders ON TOP OF front hair lock %s (rest zsort=%.2f) at rest — use Tier-1 animatable zSort (Nearest) so hair stays in front at rest and sleeve jumps forward only when holding a prop", sl.name, slRestZ, ll.name, llRestZ),
+					})
+					break
+				}
+			}
+		}
+	}
+
+	// Check 8: Solid head-clipped hairpins (`pin-*` excluding dangling ribbons/tassels) must NOT slide on physics
+	// (`FAIL_HAIRPIN_PHYSICS_SLIDE`) and must stay locked to temple/crown under `HeadYaw` (`FAIL_HAIRPIN_YAW_LAG`).
+	isSolidHairpin := func(name string) bool {
+		low := strings.ToLower(name)
+		if !(strings.HasPrefix(low, "pin-") || strings.Contains(low, "hairpin") || strings.Contains(low, "hair-clip") || strings.Contains(low, "barrette")) {
+			return false
+		}
+		for _, dangle := range []string{"ribbon", "tassel", "string", "chain", "bead", "drop", "tail", "stream"} {
+			if strings.Contains(low, dangle) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, p := range doc.Param {
+		if physicsParams[p.ID] {
+			for _, b := range p.Bindings {
+				if b.Kind != "deform" {
+					continue
+				}
+				nm, ok := metas[b.Node]
+				if !ok || !isSolidHairpin(nm.name) {
+					continue
+				}
+				var grid [][][][2]float64
+				if err := json.Unmarshal(b.Values, &grid); err != nil {
+					continue
+				}
+				maxDisp := 0.0
+				for _, row := range grid {
+					for _, col := range row {
+						for _, pt := range col {
+							if d := math.Hypot(pt[0], pt[1]); d > maxDisp {
+								maxDisp = d
+							}
+						}
+					}
+				}
+				if maxDisp > 1.0 {
+					findings = append(findings, SDKSwapFinding{
+						Severity:  "fail",
+						Code:      "FAIL_HAIRPIN_PHYSICS_SLIDE",
+						Parameter: p.Name,
+						Part:      nm.name,
+						Metric:    math.Round(maxDisp*0.5*10) / 10,
+						Message:   fmt.Sprintf("solid hairpin %s slides %.1fpx under physics parameter %s (>0.5px) — pin clip base rigidly to scalp and animate only dangling ribbons/tassels", nm.name, maxDisp*0.5, p.Name),
+					})
+				}
+			}
+		}
+		if strings.Contains(p.Name, "头部左右") || strings.Contains(strings.ToLower(p.Name), "headyaw") {
+			meanDX := map[uint32][2]float64{}
+			for _, b := range p.Bindings {
+				if b.Kind != "deform" {
+					continue
+				}
+				var grid [][][][2]float64
+				if err := json.Unmarshal(b.Values, &grid); err != nil || len(grid) < 2 {
+					continue
+				}
+				var endMeans [2]float64
+				valid := true
+				for ei, kIdx := range []int{0, len(grid) - 1} {
+					if len(grid[kIdx]) == 0 || len(grid[kIdx][0]) == 0 {
+						valid = false
+						break
+					}
+					sumX := 0.0
+					for _, pt := range grid[kIdx][0] {
+						sumX += pt[0]
+					}
+					endMeans[ei] = sumX / float64(len(grid[kIdx][0]))
+				}
+				if valid {
+					meanDX[b.Node] = endMeans
+				}
+			}
+			for pinID, pinEnds := range meanDX {
+				pinMeta, ok := metas[pinID]
+				if !ok || !isSolidHairpin(pinMeta.name) {
+					continue
+				}
+				pinBox := boxes[pinID]
+				// Find nearest temple anchor (or crown fallback)
+				var refID uint32
+				bestDist := math.MaxFloat64
+				for candID := range meanDX {
+					cm := metas[candID]
+					low := strings.ToLower(cm.name)
+					if !strings.Contains(low, "temple") {
+						continue
+					}
+					if cb, has := boxes[candID]; has && pinBox.valid {
+						if d := math.Hypot(cb.cx-pinBox.cx, cb.cy-pinBox.cy); d < bestDist {
+							bestDist = d
+							refID = candID
+						}
+					} else if refID == 0 {
+						refID = candID
+					}
+				}
+				if refID == 0 {
+					for candID := range meanDX {
+						if strings.Contains(strings.ToLower(metas[candID].name), "crown") {
+							refID = candID
+							break
+						}
+					}
+				}
+				if refID == 0 {
+					continue
+				}
+				refEnds := meanDX[refID]
+				maxLag := math.Max(math.Abs(pinEnds[0]-refEnds[0]), math.Abs(pinEnds[1]-refEnds[1]))
+				if maxLag > 20.0 {
+					findings = append(findings, SDKSwapFinding{
+						Severity:  "fail",
+						Code:      "FAIL_HAIRPIN_YAW_LAG",
+						Parameter: p.Name,
+						Part:      pinMeta.name,
+						Conflict:  metas[refID].name,
+						Metric:    math.Round(maxLag*0.5*10) / 10,
+						Message:   fmt.Sprintf("hairpin %s drifts %.1fpx relative to hair anchor %s under %s (>10px) — anchor hairpin HeadYaw pivot directly to exact clip point on temple/crown", pinMeta.name, maxLag*0.5, metas[refID].name, p.Name),
+					})
+				}
+			}
+		}
+	}
+
+	// Check 9 & 10: Arm-local multiplicative scale shrink (`FAIL_LIMB_SCALE_SHRINK`) and bare-shoulder clavicle mismatch (`FAIL_SHOULDER_CLAVICLE_MISMATCH`).
+	for _, p := range doc.Param {
+		pl := strings.ToLower(p.Name)
+		isArmLocal := strings.Contains(pl, "arm") || strings.Contains(pl, "shoulder") ||
+			strings.Contains(p.Name, "臂") || strings.Contains(p.Name, "手") ||
+			strings.Contains(p.Name, "肩") || strings.Contains(p.Name, "麦")
+		if !isArmLocal {
+			continue
+		}
+		// Check 9: Cumulative scale product along ArmRoot * Elbow * Wrist per side
+		type scaleTrack struct {
+			sx []float64
+			sy []float64
+		}
+		sideJointScales := map[string]map[uint32]*scaleTrack{}
+		nKeys := 0
+		if len(p.Axes) > 0 {
+			nKeys = len(p.Axes[0])
+		}
+		// Check 10 data: ArmRoot tx/ty curves + bare chest-skin deform grids
+		type rootShift struct {
+			tx []float64
+			ty []float64
+		}
+		armShifts := map[uint32]*rootShift{}
+		skinDeforms := map[uint32][][][][2]float64{}
+
+		for _, b := range p.Bindings {
+			nm, ok := metas[b.Node]
+			if !ok {
+				continue
+			}
+			low := strings.ToLower(nm.name)
+			if b.Kind == "transform.s.x" || b.Kind == "transform.s.y" {
+				if strings.Contains(low, "armroot") || strings.Contains(low, "elbow") || strings.Contains(low, "wrist") {
+					sd := partSide(nm.name)
+					if sd != "" {
+						var grid [][]float64
+						if err := json.Unmarshal(b.Values, &grid); err == nil && len(grid) > 0 {
+							if len(grid) > nKeys {
+								nKeys = len(grid)
+							}
+							if sideJointScales[sd] == nil {
+								sideJointScales[sd] = map[uint32]*scaleTrack{}
+							}
+							st := sideJointScales[sd][b.Node]
+							if st == nil {
+								st = &scaleTrack{}
+								sideJointScales[sd][b.Node] = st
+							}
+							vals := make([]float64, len(grid))
+							for i := range grid {
+								if len(grid[i]) > 0 {
+									vals[i] = grid[i][0]
+								} else {
+									vals[i] = 1.0
+								}
+							}
+							if b.Kind == "transform.s.x" {
+								st.sx = vals
+							} else {
+								st.sy = vals
+							}
+						}
+					}
+				}
+			} else if (b.Kind == "transform.t.x" || b.Kind == "transform.t.y") && strings.Contains(low, "armroot") {
+				var grid [][]float64
+				if err := json.Unmarshal(b.Values, &grid); err == nil && len(grid) > 0 {
+					rs := armShifts[b.Node]
+					if rs == nil {
+						rs = &rootShift{}
+						armShifts[b.Node] = rs
+					}
+					vals := make([]float64, len(grid))
+					for i := range grid {
+						if len(grid[i]) > 0 {
+							vals[i] = grid[i][0]
+						}
+					}
+					if b.Kind == "transform.t.x" {
+						rs.tx = vals
+					} else {
+						rs.ty = vals
+					}
+				}
+			} else if b.Kind == "deform" {
+				if _, isBare := bareSkinVerts[b.Node]; isBare {
+					var grid [][][][2]float64
+					if err := json.Unmarshal(b.Values, &grid); err == nil && len(grid) > 0 {
+						skinDeforms[b.Node] = grid
+					}
+				}
+			}
+		}
+
+		for _, sd := range []string{"left", "right"} {
+			jmap := sideJointScales[sd]
+			if len(jmap) == 0 || nKeys == 0 {
+				continue
+			}
+			minProd := 1.0
+			for k := 0; k < nKeys; k++ {
+				px, py := 1.0, 1.0
+				for _, st := range jmap {
+					if k < len(st.sx) {
+						px *= st.sx[k]
+					}
+					if k < len(st.sy) {
+						py *= st.sy[k]
+					}
+				}
+				if px < minProd {
+					minProd = px
+				}
+				if py < minProd {
+					minProd = py
+				}
+			}
+			if minProd < 0.78 {
+				findings = append(findings, SDKSwapFinding{
+					Severity:  "fail",
+					Code:      "FAIL_LIMB_SCALE_SHRINK",
+					Parameter: p.Name,
+					Part:      "ArmChain_" + sd,
+					Metric:    math.Round(minProd*1000) / 1000,
+					Message:   fmt.Sprintf("%s compounds %s arm joint scale down to %.2fx (<0.78x) — shrinks forearm/hand/prop abnormally thin (keep node scale ~1.0x and use axial-only 3D foreshortening)", p.Name, sd, minProd),
+				})
+			}
+		}
+
+		if len(bareSkinVerts) > 0 && len(armShifts) > 0 {
+			for armID, rs := range armShifts {
+				armMeta := metas[armID]
+				armPos := nodePos[armID]
+				nk := len(rs.tx)
+				if len(rs.ty) > nk {
+					nk = len(rs.ty)
+				}
+				peakK := -1
+				peakMag := 0.0
+				peakTX, peakTY := 0.0, 0.0
+				for k := 0; k < nk; k++ {
+					tx, ty := 0.0, 0.0
+					if k < len(rs.tx) {
+						tx = rs.tx[k]
+					}
+					if k < len(rs.ty) {
+						ty = rs.ty[k]
+					}
+					if mag := math.Hypot(tx, ty); mag > peakMag {
+						peakMag = mag
+						peakK = k
+						peakTX, peakTY = tx, ty
+					}
+				}
+				if peakMag < 6.0 || peakK < 0 {
+					continue
+				}
+				for skinID, verts := range bareSkinVerts {
+					skinMeta := metas[skinID]
+					if len(verts) == 0 {
+						continue
+					}
+					// Find skin vertex closest to ArmRoot world position
+					bestIdx := 0
+					bestDist := math.MaxFloat64
+					for vi, v := range verts {
+						if d := math.Hypot(v[0]-armPos[0], v[1]-armPos[1]); d < bestDist {
+							bestDist = d
+							bestIdx = vi
+						}
+					}
+					grid, hasDeform := skinDeforms[skinID]
+					skinDX, skinDY := 0.0, 0.0
+					if hasDeform && peakK < len(grid) && len(grid[peakK]) > 0 && bestIdx < len(grid[peakK][0]) {
+						skinDX = grid[peakK][0][bestIdx][0]
+						skinDY = grid[peakK][0][bestIdx][1]
+					}
+					mismatch := math.Hypot(skinDX-peakTX, skinDY-peakTY)
+					if mismatch > 5.0 {
+						findings = append(findings, SDKSwapFinding{
+							Severity:  "fail",
+							Code:      "FAIL_SHOULDER_CLAVICLE_MISMATCH",
+							Parameter: p.Name,
+							Part:      skinMeta.name,
+							Conflict:  armMeta.name,
+							Metric:    math.Round(mismatch*0.5*10) / 10,
+							Message:   fmt.Sprintf("bare shoulder %s lags %.1fpx behind %s shift under %s (>2.5px) — causes visible step notch along top of bare shoulder (lock clavicle deform 1.00x to ArmRoot shift)", skinMeta.name, mismatch*0.5, armMeta.name, p.Name),
+						})
+					}
+				}
 			}
 		}
 	}

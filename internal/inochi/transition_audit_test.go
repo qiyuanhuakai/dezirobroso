@@ -233,4 +233,119 @@ func TestRigSwapAuditCatchesStructuralArmAndPropBugs(t *testing.T) {
 			t.Fatalf("expected round-3 audit finding %s, got %+v", code, f3)
 		}
 	}
+
+	// Verify v0.4.12 structural detectors: rest sleeve over hair, hairpin physics slide & yaw lag, limb scale shrink, bare-shoulder clavicle notch!
+	payload4 := []byte(`{
+		"nodes": {
+			"uuid": 1, "name": "Root", "type": "Node", "zsort": 0,
+			"children": [
+				{"uuid": 10, "name": "ArmRoot_R", "type": "Node", "zsort": 0, "transform": {"trans": [140, 200, 0]}, "children": [
+					{"uuid": 11, "name": "ball-right-sleeve", "type": "Part", "zsort": -72.0, "mesh": {"verts": [0,0, 10,0, 10,10]}},
+					{"uuid": 12, "name": "Elbow_R", "type": "Node", "zsort": 0, "children": [
+						{"uuid": 13, "name": "petal-right-hand-mic", "type": "Part", "zsort": 1.0, "mesh": {"verts": [0,0, 10,0, 10,10]}}
+					]}
+				]},
+				{"uuid": 20, "name": "long-lock-right", "type": "Part", "zsort": -53.0, "mesh": {"verts": [0,0, 10,0, 10,10]}},
+				{"uuid": 30, "name": "temple-left", "type": "Part", "zsort": -50.0, "mesh": {"verts": [-100,0, -60,0, -60,40, -100,40]}},
+				{"uuid": 31, "name": "pin-main", "type": "Part", "zsort": -60.0, "mesh": {"verts": [-95,0, -75,0, -75,20, -95,20]}},
+				{"uuid": 40, "name": "chest-skin", "type": "Part", "zsort": -5.0, "mesh": {"verts": [-140,200, 140,200, 140,280, -140,280]}},
+				{"uuid": 50, "name": "PhysicsFlower", "type": "SimplePhysics", "param": 501}
+			]
+		},
+		"param": [
+			{
+				"uuid": 501, "name": "花饰物理", "min": [-1,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 0.5, 1], [0]],
+				"bindings": [{"node": 31, "param_name": "deform", "values": [[[[12,0],[12,0],[12,0],[12,0]]], [[[0,0],[0,0],[0,0],[0,0]]], [[[-12,0],[-12,0],[-12,0],[-12,0]]]]}]
+			},
+			{
+				"uuid": 502, "name": "头部左右", "min": [-1,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 0.5, 1], [0]],
+				"bindings": [
+					{"node": 30, "param_name": "deform", "values": [[[[40,0],[40,0],[40,0],[40,0]]], [[[0,0],[0,0],[0,0],[0,0]]], [[[-40,0],[-40,0],[-40,0],[-40,0]]]]},
+					{"node": 31, "param_name": "deform", "values": [[[[4,0],[4,0],[4,0],[4,0]]], [[[0,0],[0,0],[0,0],[0,0]]], [[[-4,0],[-4,0],[-4,0],[-4,0]]]]}
+				]
+			},
+			{
+				"uuid": 503, "name": "右手持麦演唱", "min": [0,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 1], [0]],
+				"bindings": [
+					{"node": 10, "param_name": "transform.s.x", "values": [[1.0], [0.74]]},
+					{"node": 12, "param_name": "transform.s.x", "values": [[1.0], [0.92]]},
+					{"node": 10, "param_name": "transform.t.y", "values": [[0.0], [-20.0]]},
+					{"node": 40, "param_name": "deform", "values": [[[[0,0],[0,0],[0,0],[0,0]]], [[[0,0],[0,-13.0],[0,-13.0],[0,0]]]]}
+				]
+			}
+		]
+	}`)
+	buf4 := make([]byte, 12+len(payload4)+len(texSect))
+	copy(buf4[:8], "TRNSRTS\x00")
+	binary.BigEndian.PutUint32(buf4[8:12], uint32(len(payload4)))
+	copy(buf4[12:12+len(payload4)], payload4)
+	copy(buf4[12+len(payload4):], texSect)
+	f4 := (&Model{data: buf4}).auditRigSwaps()
+	want4 := map[string]bool{
+		"FAIL_REST_SLEEVE_OCCLUDES_HAIR":  false,
+		"FAIL_HAIRPIN_PHYSICS_SLIDE":      false,
+		"FAIL_HAIRPIN_YAW_LAG":            false,
+		"FAIL_LIMB_SCALE_SHRINK":          false,
+		"FAIL_SHOULDER_CLAVICLE_MISMATCH": false,
+	}
+	for _, f := range f4 {
+		if _, ok := want4[f.Code]; ok {
+			want4[f.Code] = true
+		}
+	}
+	for code, seen := range want4 {
+		if !seen {
+			t.Fatalf("expected v0.4.12 audit finding %s, got %+v", code, f4)
+		}
+	}
+
+	// Verify fixed model with Tier-1 animatable zSort (+30 -> 0), rigid hairpin, 1.0x scale & 1.0x clavicle lock yields ZERO findings!
+	payloadClean := []byte(`{
+		"nodes": {
+			"uuid": 1, "name": "Root", "type": "Node", "zsort": 0,
+			"children": [
+				{"uuid": 10, "name": "ArmRoot_R", "type": "Node", "zsort": 0, "transform": {"trans": [140, 200, 0]}, "children": [
+					{"uuid": 11, "name": "ball-right-sleeve", "type": "Part", "zsort": -72.0, "mesh": {"verts": [0,0, 10,0, 10,10]}},
+					{"uuid": 12, "name": "Elbow_R", "type": "Node", "zsort": 0, "children": [
+						{"uuid": 13, "name": "petal-right-hand-mic", "type": "Part", "zsort": -71.0, "mesh": {"verts": [0,0, 10,0, 10,10]}}
+					]}
+				]},
+				{"uuid": 20, "name": "long-lock-right", "type": "Part", "zsort": -53.0, "mesh": {"verts": [0,0, 10,0, 10,10]}},
+				{"uuid": 30, "name": "temple-left", "type": "Part", "zsort": -50.0, "mesh": {"verts": [-100,0, -60,0, -60,40, -100,40]}},
+				{"uuid": 31, "name": "pin-main", "type": "Part", "zsort": -60.0, "mesh": {"verts": [-95,0, -75,0, -75,20, -95,20]}},
+				{"uuid": 40, "name": "chest-skin", "type": "Part", "zsort": -5.0, "mesh": {"verts": [-140,200, 140,200, 140,280, -140,280]}},
+				{"uuid": 50, "name": "PhysicsFlower", "type": "SimplePhysics", "param": 501}
+			]
+		},
+		"param": [
+			{
+				"uuid": 501, "name": "花饰物理", "min": [-1,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 0.5, 1], [0]],
+				"bindings": []
+			},
+			{
+				"uuid": 502, "name": "头部左右", "min": [-1,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 0.5, 1], [0]],
+				"bindings": [
+					{"node": 30, "param_name": "deform", "values": [[[[40,0],[40,0],[40,0],[40,0]]], [[[0,0],[0,0],[0,0],[0,0]]], [[[-40,0],[-40,0],[-40,0],[-40,0]]]]},
+					{"node": 31, "param_name": "deform", "values": [[[[38,0],[38,0],[38,0],[38,0]]], [[[0,0],[0,0],[0,0],[0,0]]], [[[-38,0],[-38,0],[-38,0],[-38,0]]]]}
+				]
+			},
+			{
+				"uuid": 503, "name": "右手持麦演唱", "min": [0,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 1], [0]],
+				"bindings": [
+					{"node": 11, "param_name": "zSort", "interpolate_mode": "Nearest", "values": [[30.0], [0.0]]},
+					{"node": 10, "param_name": "transform.s.x", "values": [[1.0], [1.0]]},
+					{"node": 10, "param_name": "transform.t.y", "values": [[0.0], [-20.0]]},
+					{"node": 40, "param_name": "deform", "values": [[[[0,0],[0,0],[0,0],[0,0]]], [[[0,0],[0,-20.0],[0,-20.0],[0,0]]]]}
+				]
+			}
+		]
+	}`)
+	bufClean := make([]byte, 12+len(payloadClean)+len(texSect))
+	copy(bufClean[:8], "TRNSRTS\x00")
+	binary.BigEndian.PutUint32(bufClean[8:12], uint32(len(payloadClean)))
+	copy(bufClean[12:12+len(payloadClean)], payloadClean)
+	copy(bufClean[12+len(payloadClean):], texSect)
+	if fClean := (&Model{data: bufClean}).auditRigSwaps(); len(fClean) != 0 {
+		t.Fatalf("expected clean fixed rig to yield 0 structural findings, got %+v", fClean)
+	}
 }

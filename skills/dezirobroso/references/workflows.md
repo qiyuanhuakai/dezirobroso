@@ -1,4 +1,4 @@
-# Workbench workflows (v0.4.11)
+# Workbench workflows (v0.4.12)
 
 ## Locate the tool
 

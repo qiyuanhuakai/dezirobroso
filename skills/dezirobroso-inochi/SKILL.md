@@ -1,9 +1,9 @@
 ---
 name: dezirobroso-inochi
-description: 用 Dezirobroso（v0.4.10）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持 PSD/工程自动绑定、统一 2D 骨骼引擎、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
+description: 用 Dezirobroso（v0.4.12）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持 PSD/工程自动绑定、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
 ---
 
-# Inochi2D 虚拟主播（v0.4.10）
+# Inochi2D 虚拟主播（v0.4.12）
 
 从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 16 项 Inochi2D MCP 工具及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
 
@@ -11,7 +11,7 @@ description: 用 Dezirobroso（v0.4.10）制作或修复 Inochi2D 虚拟主播�
 
 默认导出配置 `stock-inochi-0.8`（别名 `inochi2d-0.8`）严格遵循官方 v0.8.7 Schema，以下特性均原生生效且 100% 兼容 Inochi Creator 与 Inochi Session 0.8：
 
-- **参数合成与插值模式**：参数支持 `merge_mode`（`Additive` / `Weighted` / `Multiplicative` / `Forced`）与 `interpolate_mode`（`Linear` / `Cubic` / `Nearest` / `Stepped`，并支持按单条通道或形变绑定覆盖），适合离散切图（`Stepped`/`Nearest`）与平滑曲线（`Cubic`）。
+- **参数合成与插值模式**：参数支持 `merge_mode`（`Additive` / `Weighted` / `Multiplicative` / `Forced`）与 `interpolate_mode`（`Linear` / `Cubic` / `Nearest`，支持按单条通道或形变绑定覆盖；注意原生官方 Inochi2D v0.8.7 运行时仅接受 `Linear`/`Cubic`/`Nearest`，离散切图与动态层级切换请写 `Nearest` 切勿写 `Stepped`）。
 - **部件材质与 19 种混合模式**：通过 `part_styles`（`InochiPartStyle`）配置全部 19 种官方 `BlendMode`、`Opacity`、`Tint`、`ScreenTint`、`EmissionStrength`、`AlphaThreshold`，以及打包进 `TEX_SECT` 槽位 1 / 2 的自发光贴图 `EmissivePNG` 与法线/凹凸贴图 `BumpPNG`。
 - **扩展动态通道**：除基础平移/缩放/旋转/不透明度外，新增参数绑定通道 `tint_r/g/b`（`tint.r/g/b`）、`screen_tint_r/g/b`（`screenTint.r/g/b`）、`emission_strength`（`emissionStrength`）、`alpha_threshold`（`alphaThreshold`）、`z_sort`（`zSort`）、3D 倾斜 `rotate_x/y`（`transform.r.x/y`）与 `translate_z`（`transform.t.z`）。
 - **容器与网格分组**：`InochiGroup.Kind` 支持 `Node`、`Composite` 与 `MeshGroup`，支持组级 `BlendMode`、`Opacity`、`Tint`、`ScreenTint`、`Masks`、`Grid`、`Topology` 与 `DynamicDeformation`，绑定可按组 ID 或唯一组名定位目标。
@@ -81,15 +81,16 @@ description: 用 Dezirobroso（v0.4.10）制作或修复 Inochi2D 虚拟主播�
 ## 换图差分与平滑过渡
 
 - **差分原画先过静态审计**：同一部件的多手势/多表情差分优先在 Dezirobroso 工程中用 `variant_group` / `variant_name` 管理，绑定前先通过 `dezirobroso variant audit -out DIR PROJECT`（或 MCP 的 `workbench_variant(action="audit")`）（接口贴合、纯底色差、凸包团块实心度 `solidity`、内部结构线 `interior_detail`、轮廓位移 `contour_dist_p90_px` 均达标）。
-- **裸臂与布料泡泡袖分治弯曲**：裸臂应保持大臂与小臂平直骨骼，仅在肘部窄区做解剖学折弯并保留内侧折痕与微尖外肘骨（避免橡皮管 U 形弯），腕部使用与臂身同半径的同心圆帽衔接手部；丝绸/泡泡袖等连续布料不得拆成刚性机械肘关节，主袖与反折内衬（`cuff-reverse`）必须同挂 `ArmRoot` 并共享 100% 一致的连续曲线形变。
-- **手持道具遮挡、肩部与深度规范**：手持道具/麦克风及同侧承载小臂或袖身的有效累加 `zsort` 必须位于同侧前发（`long-lock`/`fringe`）之前；有袖衣装须保持「前袖口（更负）→ 手部 → 反折内衬」三层夹层，避免手腕贴在袖口外侧；手臂局部参数对 `ArmRoot` 的肩部平移应控制在 `<= 12px`、肘关节单轴旋转控制在 `<= 135°`（防止肩部方形错位凸起与 `> 140°` 的发夹式折刀重叠）。
+- **裸臂与布料泡泡袖分治弯曲**：裸臂应保持大臂与小臂平直骨骼，仅在肘部窄区做解剖学折弯并保留 `Multiply` 柔化内侧折痕（避免橡皮管 U 形弯），腕部使用 `SkinDQS` 连续蒙皮或与臂身同半径的同心圆帽衔接手部；透视前伸须仅沿骨轴方向缩短骨长并保持节点 `transform.s.x/y ≈ 1.0`（避免父子 `ArmRoot × Elbow` 累乘缩放导致小臂、手掌与道具变细）；露肩礼服在 `ArmRoot` 平移时须让 `chest-skin` 锁骨区 1.00× 同步随动以消除肩顶阶梯缺口；丝绸/泡泡袖等连续布料不得拆成刚性机械肘关节，主袖与反折内衬（`cuff-reverse`）必须同挂 `ArmRoot` 并以保体积 `PathDeformer` 共享连续曲线形变（同时避免对已大角度弯折的袖身叠加静止空间次级摇摆变形，防止膨胀-收缩泵感）。
+- **手持道具动态遮挡、发饰锚点与深度规范**：有袖衣装静止态前发（`long-lock`）应位于前袖之前，手持麦克风/道具抬起时借助 Tier-1 可动画 `zSort`（`interpolate_mode: "Nearest"`，如默认 `+30 → 抬手 0`）让承载袖与道具瞬切至前发之前，同时保持「前袖口（更负）→ 手部 → 反折内衬」三层夹层；刚性发夹底座（`pin-main`/`pin-sub`）须精准锚定至 `temple`/`crown` 夹持点且不参与物理摆动（仅令下方丝带/流苏随 `Pendulum` 物理摆动）；手臂局部参数对 `ArmRoot` 的肩部平移应控制在 `<= 12px`、肘关节单轴旋转控制在 `<= 135°`。
+- **商业级宝石眼与三层瞳孔追踪**：眼睛建议拆分为「眼白蒙版 `sclera` → 宝石渐变虹膜 `iris`（含上睑柔影、底部反光月牙、放射晶丝）→ 独立悬浮深色瞳孔 `eye-pupil` → 独立多点高光 `eye-hi` → 睫毛 `lashes`」五层，全员受 `sclera` 模板遮罩裁切并精确继承 `HeadYaw`/`HeadPitch`/`HeadRoll`；四个视线参数按真实 ARKit 峰值标定 `inRange`（如 `eyeLookUpLeft: [0.025, 0.44]`、`eyeLookDownLeft: [0.025, 0.72]`、`eyeLookIn/Out: [0.04, 0.80]`），为虹膜/瞳孔/高光配置 `1.00× / 1.18× / 1.24×` 三层 3D 深度视差并联动上睫毛微抬/微垂，同时挂接独立 `SimplePhysics`（`Pendulum` 节点如 `EyeHiPhys`）驱动高光与瞳孔微颤水润感，闭眼高潮平滑压暗高光透明度防漏点。
 - **后发整体柔动与 3D 球面转头/耳朵**：后发内外层应共享主摆动相位（层间相对剪切 `<= 18px`）以消除纸片滑动分层感；`HeadYaw` 须为左右耳配置非对称近大远小透视（远侧耳绕贴颊轴横向压缩 `>= 18%` 并内收至颧骨后方，近耳微展前移）。
 - **Inochi2D 透明度与双极参数铁律**：Inochi2D 的 `opacity` 参数绑定为**乘法关系**，差分 `Part` 自身的基础 `opacity` 必须保持 `1.0`（设为 `0.0` 会导致永远不可见），由参数曲线在静止态归零。三态手势（如 `fist <-> default <-> wave`）采用双极参数 `[-1..0..+1]`，避免 `0..1..2` 经过中间态时闪过第三种手势。
 - **内置地标对应 RBF 形变桥 + 宽幅不透明叠化**：单靠几帧硬切或通用扇形形变极易产生跳变峰与双手指重影。v0.4.10 已在 `internal/skeleton` 内置薄板样条 / 多二次曲面 / 高斯核 RBF 解算器（`RBFBridges` / `CompileRBF`）及 DQS 柔性关节烘焙（`BakeJoint1D` / `BakeJoint2D`），无需借助外部脚本离线计算即可直接以手腕固定锚点 + 各指尖对应地标构造双向 RBF 形变桥，让 `default` 与目标手势在过渡段轨迹重合；将目标层 `zsort` 置前，采用 Porter-Duff 宽幅不透明叠化（旧层保持 `1.0` 直到目标层覆盖充分后再淡出，全程 `max(alpha_old, alpha_new) ≈ 1.0`），最后用 `dezirobroso transition-audit`（或 MCP 的 `workbench_transition_audit`）实测验收。
 
 ## 验收与排查
 
-检查网格、处理异常或验收交付时读[修复方法和回放记录格式](references/inochi-review.md)。用 `workbench_audit_inochi_rig`（或 `dezirobroso rig-audit -sdk -timeline FILE MODEL.inp`）检查 INP（含三角形翻折、物理夹紧卡顿 `FAIL_PHYSICS_CLAMP_PLATEAU`、后发层间剪切 `FAIL_HAIR_LAYER_SHEAR`、发夹式弯肘 `FAIL_HAIRPIN_ELBOW_OVERLAP`、肩部大幅错位 `FAIL_SHOULDER_DETACH_SHIFT`、布料袖硬拆关节/袖口脱节 `FAIL_SLEEVE_JOINT_SPLIT` / `FAIL_CUFF_PARENT_MISMATCH` / `FAIL_CUFF_BEHIND_HAND_SWAP`、道具与承载臂被前发遮挡 `FAIL_PROP_OCCLUDED_BY_HAIR` / `FAIL_LIMB_OCCLUDED_BY_HAIR` 以及转头耳朵无透视压缩 `FAIL_EAR_YAW_NO_FORESHORTEN`）；有换图/手势差分过渡时用 `workbench_transition_audit`（或 `dezirobroso transition-audit -timeline FILE -width 1024 -height 1536 -zoom 1.0 -crop x,y,w,h -out DIR MODEL.inp`）审计帧间跳变峰 `pop_ratio`、双影边缘膨胀 `peak_edge_inflation`、最小透明度 `min_alpha_ratio` 并肉眼复核 8 帧 `transition-strip.png`。有回放记录时用 `workbench_check_inochi_capture` 核对文件与跳帧。
+检查网格、处理异常或验收交付时读[修复方法和回放记录格式](references/inochi-review.md)。用 `workbench_audit_inochi_rig`（或 `dezirobroso rig-audit -sdk -timeline FILE MODEL.inp`）检查 INP（含三角形翻折、物理夹紧卡顿 `FAIL_PHYSICS_CLAMP_PLATEAU`、后发层间剪切 `FAIL_HAIR_LAYER_SHEAR`、发夹式弯肘 `FAIL_HAIRPIN_ELBOW_OVERLAP`、肩部大幅错位 `FAIL_SHOULDER_DETACH_SHIFT`、露肩锁骨跟随滞后 `FAIL_SHOULDER_CLAVICLE_MISMATCH`、臂链累乘缩放变细 `FAIL_LIMB_SCALE_SHRINK`、布料袖硬拆关节/袖口脱节/静止前袖压发 `FAIL_SLEEVE_JOINT_SPLIT` / `FAIL_CUFF_PARENT_MISMATCH` / `FAIL_CUFF_BEHIND_HAND_SWAP` / `FAIL_REST_SLEEVE_OCCLUDES_HAIR`、发夹物理滑动与转头滞后 `FAIL_HAIRPIN_PHYSICS_SLIDE` / `FAIL_HAIRPIN_YAW_LAG`、道具与承载臂被前发遮挡 `FAIL_PROP_OCCLUDED_BY_HAIR` / `FAIL_LIMB_OCCLUDED_BY_HAIR` 以及转头耳朵无透视压缩 `FAIL_EAR_YAW_NO_FORESHORTEN`）；有换图/手势差分过渡时用 `workbench_transition_audit`（或 `dezirobroso transition-audit -timeline FILE -width 1024 -height 1536 -zoom 1.0 -crop x,y,w,h -out DIR MODEL.inp`）审计帧间跳变峰 `pop_ratio`、双影边缘膨胀 `peak_edge_inflation`、最小透明度 `min_alpha_ratio` 并肉眼复核 8 帧 `transition-strip.png`。有回放记录时用 `workbench_check_inochi_capture` 核对文件与跳帧。
 
 - 固定输入、取景和分辨率，从实际播放器获取透明帧。用同一段动作对照旧版和新版。检查静止、左右转头、眨眼、说话、衣物运动和回正，覆盖中间帧与组合动作。
 - 原尺寸对照眼唇边缘，叠加转头、半闭眼与闭眼检查虹膜和睫毛残线。站姿还要用全身镜头核对领口、胸衣、腿脚和裙摆，关闭独立风力后检查急停回摆与腰部连接。
