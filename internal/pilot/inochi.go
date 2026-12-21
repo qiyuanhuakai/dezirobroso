@@ -62,7 +62,7 @@ type inochiNodeBase struct {
 	Name      string          `json:"name"`
 	Type      string          `json:"type"`
 	Enabled   bool            `json:"enabled"`
-	ZSort     int             `json:"zsort"`
+	ZSort     float64         `json:"zsort"`
 	Transform inochiTransform `json:"transform"`
 	Children  []*inochiNode   `json:"children,omitempty"`
 }
@@ -531,7 +531,7 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 		}
 		drawable.Textures = [3]uint32{albedoSlot, emissiveSlot, bumpSlot}
 		node := newInochiNode(targets[part.ID].ID, part.Name, "Part", [2]float64{pivotX - parentPivot[0], pivotY - parentPivot[1]})
-		node.ZSort = -index
+		node.ZSort = float64(-index)
 		node.inochiDrawable = drawable
 		info := InochiPartInfo{
 			MotionTextureInfo: MotionTextureInfo{PartID: part.ID, Name: part.Name, Canvas: report.Canvas,
@@ -556,6 +556,13 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 		report.Parts = append(report.Parts, info)
 	}
 	finalizeInochiGroupNodes(compiledRig.Groups, scene, partBounds, partOrder, partNodes, report.Canvas)
+	if compiledRig.AutoCastShadows || len(compiledRig.CastShadows) > 0 {
+		if err := CompileCastShadowsIntoINP(ctx, compiledRig, layout, baked, anCtx, scene, partNodes, partBounds, partOrder, appendTexture, factor); err != nil {
+			return InochiReport{}, err
+		}
+		parameters = scene.parameters
+		report.Parameters = len(parameters)
+	}
 	if nijiliveExtras != nil {
 		attachNijiliveSkeletonExtras(root, nijiliveExtras, partNodes, scene.idOwners, factor)
 	}
@@ -844,17 +851,17 @@ func finalizeInochiGroupNodes(groups []InochiGroup, scene *inochiScene, partBoun
 	}
 	// Assign Composite ZSort so composites sort in bottom-to-top MotionParts order
 	// while keeping every descendant part's absolute ZSort equal to -partOrder[id].
-	var assignZ func(node *inochiNode, parentAbsZ int, groupByNode map[uint32]string)
+	var assignZ func(node *inochiNode, parentAbsZ float64, groupByNode map[uint32]string)
 	groupByNode := make(map[uint32]string, len(groups))
 	for _, g := range groups {
 		groupByNode[scene.targets[g.ID].ID] = g.ID
 	}
-	assignZ = func(node *inochiNode, parentAbsZ int, groupByNode map[uint32]string) {
+	assignZ = func(node *inochiNode, parentAbsZ float64, groupByNode map[uint32]string) {
 		absZ := parentAbsZ
 		if gid, ok := groupByNode[node.ID]; ok {
 			if scene.targets[gid].Kind == "Composite" {
 				if minIdx, found := collectMinOrder(gid); found {
-					desired := -minIdx
+					desired := float64(-minIdx)
 					node.ZSort = desired - parentAbsZ
 					absZ = desired
 				}
@@ -942,6 +949,9 @@ func compileSceneForLayout(width, height int, layout motionLayout, rig InochiRig
 	}
 	styles, err := rig.checkPartStyles(targets)
 	if err != nil {
+		return nil, err
+	}
+	if err := rig.checkCastShadows(targets); err != nil {
 		return nil, err
 	}
 	for id, grid := range rig.Meshes {

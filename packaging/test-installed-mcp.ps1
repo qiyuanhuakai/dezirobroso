@@ -90,8 +90,8 @@ try {
         throw "Pure-Go MCP unexpectedly loaded Python DLL(s): $($pythonModules.ModuleName -join ', ')"
     }
     $tools = (Invoke-Message 'tools/list' @{}).tools
-    if ($tools.Count -ne 51) {
-        throw "Expected 51 MCP tools, got $($tools.Count)"
+    if ($tools.Count -ne 57) {
+        throw "Expected 57 MCP tools, got $($tools.Count)"
     }
     $capabilities = Invoke-Tool 'workbench_capabilities' @{}
     if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available -or !$capabilities.inochi_renderer_available) {
@@ -103,6 +103,12 @@ try {
     if (!$capabilities.engine.painting_timeline -or !$capabilities.engine.painting_timeline_explode -or
         !$capabilities.engine.painting_timeline_cursor -or !$capabilities.engine.painting_timeline_variants) {
         throw 'MCP did not report painting_timeline, explode, cursor, and variants capabilities'
+    }
+    if (!$capabilities.motion_fx -or !$capabilities.head_turn_25d -or !$capabilities.cast_shadows -or
+        !$capabilities.prosody_choreograph -or !$capabilities.motion_retarget -or !$capabilities.collision_2d -or
+        !$capabilities.engine.motion_fx -or !$capabilities.engine.head_turn_25d -or !$capabilities.engine.cast_shadows -or
+        !$capabilities.engine.prosody_choreograph -or !$capabilities.engine.motion_retarget -or !$capabilities.engine.collision_2d) {
+        throw 'MCP did not report all six v0.4.30 motion capabilities'
     }
     $drawing = Invoke-Tool 'workbench_init_reference_ink' @{
         reference = 'reference.png'; guides = @{ title = '墨线安装测试'; regions = @() }

@@ -110,6 +110,7 @@ func runWorkspace(args []string) error {
 		cmd.StringVar(&export.CubismMeshMap, "cubism-mesh-map", "", "legacy Cubism: map motion part IDs to ArtMesh IDs")
 		cmd.BoolVar(&export.AllowControllerLoss, "allow-controller-loss", false, "export parameter keys without desktop actions, corrective drivers or cloth simulation")
 		cmd.StringVar(&export.InochiRig, "inochi-rig", "", "JSON with Inochi2D pose keys and Session tracking")
+		cmd.StringVar(&export.RigPreset, "rig-preset", "", "named outfit/look rig preset saved in the project (rig_presets)")
 		cmd.IntVar(&export.InochiStageZoom, "inochi-stage-zoom", 1, "Inochi Session stage zoom, 1 or 2")
 		cmd.BoolVar(&autoNormal, "auto-normal", false, "auto-generate 2.5D normal maps into INP textures[2]")
 		cmd.StringVar(&normalProfile, "normal-profile", "pillow", "2.5D normal profile for -auto-normal: dome, pillow, bevel, cylinder, flat or face_sdf")
@@ -453,6 +454,13 @@ func runWorkspace(args []string) error {
 			Symmetry                      bool                 `json:"symmetry"`
 			PerspectiveLatticeWarp        bool                 `json:"perspective_lattice_warp"`
 			ValueSilhouetteDiagnostics    bool                 `json:"value_silhouette_diagnostics"`
+			MultiRigPresets               bool                 `json:"multi_rig_presets"`
+			MotionFX                      bool                 `json:"motion_fx"`
+			HeadTurn25D                   bool                 `json:"head_turn_25d"`
+			CastShadows                   bool                 `json:"cast_shadows"`
+			ProsodyChoreograph            bool                 `json:"prosody_choreograph"`
+			MotionRetarget                bool                 `json:"motion_retarget"`
+			Collision2D                   bool                 `json:"collision_2d"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -468,7 +476,7 @@ func runWorkspace(args []string) error {
 				"set_color_adjust", "set_effects",
 				"add_symbol", "remove_symbol",
 				"flood_fill", "expand_stroke", "warp_layer", "split_symmetry", "set_lineart_tint",
-				"set_motion_parts", "set_inochi_rig", "clear_inochi_rig",
+				"set_motion_parts", "set_inochi_rig", "clear_inochi_rig", "set_rig_preset", "remove_rig_preset",
 			},
 			RequestOperationLimit: workspace.MaxRequestOperations, DeclaredWriteIDLimit: workspace.MaxDeclaredWriteIDs,
 			MaxCanvasDimension: pilot.MaxCanvasDimension, PathCoordinateLimit: pilot.PathCoordinateLimit,
@@ -586,6 +594,13 @@ func runWorkspace(args []string) error {
 			Symmetry:                      true,
 			PerspectiveLatticeWarp:        true,
 			ValueSilhouetteDiagnostics:    true,
+			MultiRigPresets:               true,
+			MotionFX:                      true,
+			HeadTurn25D:                   true,
+			CastShadows:                   true,
+			ProsodyChoreograph:            true,
+			MotionRetarget:                true,
+			Collision2D:                   true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

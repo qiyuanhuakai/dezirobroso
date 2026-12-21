@@ -52,6 +52,12 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"pixel_compile":               true,
 		"mesh_opt":                    true,
 		"stroke_vfx":                  true,
+		"motion_fx":                   true,
+		"head_turn_25d":               true,
+		"cast_shadows":                true,
+		"prosody_choreograph":         true,
+		"motion_retarget":             true,
+		"collision_2d":                true,
 	}, nil
 }
 
@@ -719,6 +725,10 @@ func (s *Server) handleExportDrawing(args map[string]any) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
+	rigPreset, hasRigPreset, err := optString(args, "rig_preset", "")
+	if err != nil {
+		return nil, err
+	}
 	variant, hasVariant, err := optStringMap(args, "variant")
 	if err != nil {
 		return nil, err
@@ -788,6 +798,9 @@ func (s *Server) handleExportDrawing(args map[string]any) (map[string]any, error
 	if hasLayer {
 		flags = append(flags, "-layer", layer)
 	}
+	if hasRigPreset && rigPreset != "" {
+		flags = append(flags, "-rig-preset", rigPreset)
+	}
 	if hasVariant && len(variant) > 0 {
 		keys := sortedMapKeys(variant)
 		parts := make([]string, len(keys))
@@ -811,7 +824,7 @@ func (s *Server) handleExportDrawing(args map[string]any) (map[string]any, error
 	return mergeMaps(
 		map[string]any{"report": report},
 		fieldsMap(result, "path", "profile", "revision", "revision_id", "blob_sha256",
-			"raster_scale", "output_px", "layer_id", "variants"),
+			"raster_scale", "output_px", "layer_id", "rig_preset", "variants"),
 	), nil
 }
 

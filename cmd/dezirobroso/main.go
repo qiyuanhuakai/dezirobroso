@@ -35,13 +35,19 @@ const usage = `dezirobroso
   ref-audit -ref REFERENCE.png [-rev ID] [-layers ID,...] [-out DIRECTORY] [-propose REQUEST.json] [-max-delta F] PROJECT
   variant (list|sheet|audit) [-rev ID] [-group GROUP] [-scale N] [-out PATH] PROJECT
   pick (-at X,Y | -points FILE) [-rev ID | -proposal FILE] [-mode full|lineart|base] [-scale N] [-limit N] [-include-occluded] DIRECTORY
-  export -format png|ora|svg|psd|inp|dzpet|zip|aseprite|spine|godot [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-allow-controller-loss] [-inochi-stage-zoom N] [-auto-normal] [-normal-profile dome|pillow|bevel|cylinder|flat|face_sdf] [-normal-strength F] [-normal-mode composite|per_layer] [-normal-face-mode flat|sdf_shadow|rim_only|dome] [-layer ID | -variant GROUP=NAME,... | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE_OR_DIR PROJECT
+  export -format png|ora|svg|psd|inp|dzpet|zip|aseprite|spine|godot [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-rig-preset NAME] [-allow-controller-loss] [-inochi-stage-zoom N] [-auto-normal] [-normal-profile dome|pillow|bevel|cylinder|flat|face_sdf] [-normal-strength F] [-normal-mode composite|per_layer] [-normal-face-mode flat|sdf_shadow|rim_only|dome] [-layer ID | -variant GROUP=NAME,... | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE_OR_DIR PROJECT
   auto-rig (-psd FILE.psd (-out FILE.inp | -measure-only) | -project DIR_OR_PLAN [-rev ID] [-measure-only] [-out-rig FILE.json] [-apply]) [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]
   normal-map -project DIR_OR_PLAN [-rev ID] [-profile dome|pillow|bevel|cylinder|flat|face_sdf] [-mode composite|per_layer] [-face-mode flat|sdf_shadow|rim_only|dome] [-light-mode anime|rim_only|physical] [-radius N] [-strength F] [-double-shadow-guard F] [-silhouette-weight F] [-local-relief F] [-rim-strength F] [-variant GROUP=NAME,...] [-rig FILE.json] [-include-hidden] [-relight] [-cel-steps N] -out DIR_OR_PNG
   transfer-rig -old DIR_OR_PLAN [-old-rev ID] -new DIR_OR_PLAN [-new-rev ID] [-rig FILE.json] [-method hybrid|mvc|rbf] [-repair-folds=true] [-out-rig FILE.json] [-apply]
   pixel-compile -project DIR_OR_PLAN [-rev ID] -width N -height N -out DIR [-max-colors N] [-clean-outline=true] [-remove-orphans=true] [-auto-outline] [-dither F] [-aseprite=true] [-frames N]
   mesh-opt -mode arap|bleed (-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-max-stretch F] [-out-rig FILE.json] [-apply] | -in PART.png -out BLEED.png [-margin N] [-dir-x F -dir-y F] [-cone F] [-expand=true])
   stroke-vfx -mode boil|growth|bake-boil -project DIR_OR_PLAN [-rev ID] [-frame N] [-amplitude F] [-freq F] [-hold N] [-cycle N] [-seed N] [-progress F] [-growth-mode sequential|parallel|cascade] [-ease linear|ease_out|ease_in_out] [-layers ID,...] [-parts ID,...] [-rig FILE.json] [-out FILE.png] [-out-rig FILE.json] [-apply]
+  motion-fx -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-preset snappy|bouncy|heavy|anticipated|hair_soft] [-f F] [-zeta F] [-r F] [-delay F] [-gain F] [-fps F] [-anims a,b] [-out-rig FILE.json] [-apply]
+  head-turn -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-max-yaw F] [-max-pitch F] [-max-roll F] [-cols N] [-rows N] [-include-roll] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]
+  cast-shadow -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-auto=true] [-blur N] [-opacity F] [-light-x F -light-y F] [-preview OUT.png] [-out-rig FILE.json] [-apply]
+  prosody -wav IN.wav -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-anim NAME] [-mode auto|speech|music] [-fps F] [-expressiveness F] [-seed N] [-out-rig FILE.json] [-apply]
+  retarget [-list-presets] [-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] (-preset NAME | -ir FILE.json) [-out-rig FILE.json] [-apply]]
+  collision-check -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-clamp] [-radius F] [-swing-deg F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]
   plan -request FILE [-timeout DURATION] DIRECTORY
   preview -request FILE [-timeout DURATION] -out CANDIDATE_DIR DIRECTORY
   commit -proposal FILE [-timeout DURATION] DIRECTORY
@@ -107,6 +113,18 @@ func run(args []string) error {
 		return runMeshOpt(args[1:])
 	case "stroke-vfx":
 		return runStrokeVFX(args[1:])
+	case "motion-fx":
+		return runMotionFX(args[1:])
+	case "head-turn":
+		return runHeadTurn(args[1:])
+	case "cast-shadow":
+		return runCastShadow(args[1:])
+	case "prosody":
+		return runProsody(args[1:])
+	case "retarget":
+		return runRetarget(args[1:])
+	case "collision-check":
+		return runCollisionCheck(args[1:])
 	case "pet-import":
 		return runPetImport(args[1:])
 	case "inochi-edit":

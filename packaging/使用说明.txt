@@ -1,4 +1,4 @@
-Dezirobroso v0.4.27 | Windows x64
+Dezirobroso v0.4.30 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -90,9 +90,16 @@ Inochi2D 模型与三层增强
 自动路由至随包的独立 sidecar dezirobroso-nijilive.exe（缺失时显式报错不静默降级）。
 CLI 支持 auto-rig（-psd / -project / -measure-only / -arkit52 / -vbridger /
 -skeleton / -no-physics / -grid / -roles）、export -format inp|zip|dzpet|spine|godot
-（支持 -auto-normal / -normal-profile / -normal-strength，兼容 Spine 4.x / MIT Bone-2D 与 Godot 4 Skeleton2D），
-以及 normal-map、transfer-rig、pixel-compile、mesh-opt 与 stroke-vfx。
-操作和命令行示例见安装目录 inochi-studio.md。同步 SVG 贴图需另装 resvg。
+（支持 -rig-preset NAME 多外观绑定预设与 -auto-normal / -normal-profile / -normal-strength，
+兼容 Spine 4.x / MIT Bone-2D 与 Godot 4 Skeleton2D），v0.4.20 的 normal-map、transfer-rig、
+pixel-compile、mesh-opt 与 stroke-vfx，以及 v0.4.30 新增的六个纯 Go 动作与 Live2D 命令：
+- motion-fx：二阶弹簧动力学（预备反动/过冲）与层级跟随重叠滤波。
+- head-turn：2.5D 耦合转头网格（3x3/5x5 Head::YawPitch）与 zSort 遮挡翻转合成。
+- cast-shadow：100% 兼容官方 0.8.7 的暖色 Multiply+Mask 动态投影编译与预览。
+- prosody：零 ML 权重 WAV 声学韵律（YIN 基频/重音/BPM）自动编排 13 通道全脸表演动画。
+- retarget：跨体型 2D 动作重定向（-list-presets 查看 8 套内置手势，含 IK 钳制与落脚锁地）。
+- collision-check：自动头/颈/肩/躯干胶囊碰撞场审计与 SimplePhysics 摆锤零穿模钳制（-clamp）。
+操作和命令行示例见安装目录 inochi-studio.md（更多说明见仓库 docs/v0430-motion-innovations.md）。同步 SVG 贴图需另装 resvg。
 
 Agent Skill
 按需把安装目录 skills 下的以下文件夹分别复制到 %USERPROFILE%\.codex\skills，
@@ -111,7 +118,7 @@ Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 在 MCP 客户端添加 stdio 服务。command 填入安装目录下
 dezirobroso-mcp\dezirobroso-mcp.exe 的完整路径。
 args 填入两个参数：--workspace 和画稿工作区的完整路径。
-MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 51 个整合工具（含 16 个核心 Inochi2D / 桌宠工具及 5 个 v0.4.20 新增工具：workbench_generate_normal_map、workbench_transfer_rig、workbench_compile_pixel、workbench_optimize_mesh、workbench_stroke_vfx；workbench_export_inochi 支持 auto_normal_map/normal_profile/normal_strength；v0.4.25 扩展 workbench_inspect 支持 include_value_check/include_silhouette/dual_bg_out，并在 workbench_plan_edit/workbench_preview_edit 支持 flood_fill/expand_stroke/warp_layer/split_symmetry/set_lineart_tint；workbench_capabilities 返回 nijilive_renderer_available、v0.4.20 五项跨域能力及 v0.4.25 绘画能力标志），覆盖分层绘画、几何/明度/剪影检查、参考与差分审计、像素编译与体检、回放配乐和 Inochi2D/桌宠验证。Inochi2D 验证组件随安装包分发。
+MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 57 个整合工具（含 16 个核心 Inochi2D / 桌宠工具、5 个 v0.4.20 跨领域工具：workbench_generate_normal_map、workbench_transfer_rig、workbench_compile_pixel、workbench_optimize_mesh、workbench_stroke_vfx，以及 6 个 v0.4.30 动作与 Live2D 创新工具：workbench_apply_motion_fx、workbench_synthesize_head_turn、workbench_compile_cast_shadows、workbench_choreograph_prosody、workbench_retarget_motion、workbench_audit_collisions；workbench_export_inochi 支持 rig_preset 与 auto_normal_map/normal_profile/normal_strength；v0.4.25 扩展 workbench_inspect 支持 include_value_check/include_silhouette/dual_bg_out，工作区操作支持 flood_fill/expand_stroke/warp_layer/split_symmetry/set_lineart_tint 以及 v0.4.30 的 set_rig_preset/remove_rig_preset；workbench_capabilities 返回 nijilive_renderer_available、v0.4.20 五项跨域能力、v0.4.25 绘画能力及 v0.4.30 的 motion_fx/head_turn_25d/cast_shadows/prosody_choreograph/motion_retarget/collision_2d/multi_rig_presets 标志），覆盖分层绘画、几何/明度/剪影检查、参考与差分审计、像素编译与体检、回放配乐、动作创新管线和 Inochi2D/桌宠验证。Inochi2D 双后端验证组件（dezirobroso-inochi.exe 与 dezirobroso-nijilive.exe）随安装包分发。
 从 v0.1.0 升级时，把命令和参数替换为以上配置。
 工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
 布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置

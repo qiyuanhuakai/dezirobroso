@@ -27,7 +27,7 @@ dezirobroso-pet -demo demo.json shell-notes.dzpet
 dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json -out frames shell-notes.dzpet
 ```
 
-工作台打开工程，在导出面板选择「Inochi2D 模型」后点「预览本版绑定」，可以调整参数和载入姿态序列。选择「桌宠运行包」会使用当前版本保存的绑定（含可选的 2D `Skeleton` 清单）。CLI 和 MCP 使用同一编译器和 Inochi2D 渲染进程。MCP 的 `workbench_export_inochi` 接受已保存版本或待提交提案 `proposal`，可通过 `target="bundle"|"inp"|"dzpet"` 或 `format="inp"|"zip"|"dzpet"|"spine"|"godot"` 与 `profile="stock-inochi-0.8"|"inochi2d-0.8"|"nijilive-ext"` 选择目标格式与规范（可选 `auto_normal_map=true` 与 `normal_profile`/`normal_mode`/`normal_face_mode`，默认以 `composite` 统一外轮廓融合 + `flat` 面部保护并自动过滤隐藏/差分/默认 `opacity=0` 替换件生成无接缝 2.5D 法线贴图）；传入 `render=True` 及 `pose` 或 `timeline` 时返回 `render.first_frame` 和回放记录，只需导出文件时保持 `render=False`。此外，`dezirobroso auto-rig` 与 MCP `workbench_measure_layers` / `workbench_auto_rig_inochi` 支持从 PSD 或工程一键生成绑定（可选 `-arkit52`、`-vbridger`、`-skeleton`）。
+工作台打开工程，在导出面板选择「Inochi2D 模型」后点「预览本版绑定」，可以调整参数和载入姿态序列。选择「桌宠运行包」会使用当前版本保存的绑定（含可选的 2D `Skeleton` 清单，亦可通过 `rig_presets` 保存多套换装/外观绑定并以 `export -rig-preset NAME` 或 MCP `rig_preset` 导出）。CLI 和 MCP 使用同一编译器和 Inochi2D 渲染进程。MCP 的 `workbench_export_inochi` 接受已保存版本或待提交提案 `proposal`，可通过 `target="bundle"|"inp"|"dzpet"` 或 `format="inp"|"zip"|"dzpet"|"spine"|"godot"`、`profile="stock-inochi-0.8"|"inochi2d-0.8"|"nijilive-ext"` 与 `rig_preset` 选择目标格式、规范与绑定预设（可选 `auto_normal_map=true` 与 `normal_profile`/`normal_mode`/`normal_face_mode`，默认以 `composite` 统一外轮廓融合 + `flat` 面部保护并自动过滤隐藏/差分/默认 `opacity=0` 替换件生成无接缝 2.5D 法线贴图）；传入 `render=True` 及 `pose` 或 `timeline` 时返回 `render.first_frame` 和回放记录，只需导出文件时保持 `render=False`。此外，`dezirobroso auto-rig` 与 MCP `workbench_measure_layers` / `workbench_auto_rig_inochi` 支持从 PSD 或工程一键生成绑定（可选 `-arkit52`、`-vbridger`、`-skeleton`）。
 
 八个姿态覆盖默认、斜向注视、转头半眨眼、转头闭眼、单眼招呼、休息、反向摆腕和张口。它们用于检查组合效果，不代表连续动画或所有姿态的覆盖率。
 
@@ -39,6 +39,7 @@ dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json 
 - `rest_v1` 按部件 ID 记录原画左上角坐标系的裁切矩形，右下不含。规则网格从左上逐行排列，UV 从 0 到 1，静止顶点由裁切矩形与行列数确定。未指定网格时使用原四角矩形。枢轴与摆锤锚点均为原画绝对像素，导出时减去父枢轴并乘以分辨率倍数。
 - 改 RGB 可复用。几何、裁切、透明度或拓扑变化会保守地报 `E_REBIND`。如需在改稿或换装后无损保留旧参数形变、骨骼权重与挂点，可使用 v0.4.20 的 `dezirobroso transfer-rig`（MCP：`workbench_transfer_rig`）自动迁移并重配准 `rest_v1`；需要手工重绑时，也可在同一提案中提交画稿修改和移除 `rest_v1` 的完整绑定来重新配准。参数 keys 描述形状插值，时间采样单独写入 timeline。
 - 对大角度形变出现翻折或拉伸的绑定，可用 `dezirobroso mesh-opt -mode arap`（MCP：`workbench_optimize_mesh(mode="arap")`）一键 ARAP 自愈；关节露缝可用 `mesh-opt -mode bleed`（`mode="bleed"`）采样纯底色外扩补肉；如需为桌宠或直播模型加入一拍二/一拍三手绘沸腾线，可用 `stroke-vfx -mode bake-boil`（`workbench_stroke_vfx(mode="bake_boil")`）烘焙步进 `Boil::Phase` 参数与 `"line_boil"` 动画。详见[v0.4.20 跨领域纯 Go 增强文档](v0420-cross-domain-upgrades.md)。
+- v0.4.30 进一步提供六项动作与 Live2D 增强命令行/MCP 工具（详见[v0.4.30 纯 Go 动作与 Live2D 创新文档](v0430-motion-innovations.md)）：`motion-fx`（`workbench_apply_motion_fx`）为 `.inp` 动画加入预备反动与层级重叠；`head-turn`（`workbench_synthesize_head_turn`）合成 2.5D 耦合转头网格与 `zSort` 翻转；`cast-shadow`（`workbench_compile_cast_shadows`）自动生成原生 `Multiply` + `Mask` 暖色动态投影；`prosody`（`workbench_choreograph_prosody`）由 WAV 自动编排 13 通道全脸表演；`retarget`（`workbench_retarget_motion`）将 8 套内置手势按比例重定向至当前骨骼；`collision-check`（`workbench_audit_collisions`）检测并钳制发袖与肩颈穿模。多外观绑定可用 `set_rig_preset` / `remove_rig_preset` 管理并以 `export -rig-preset NAME` 导出。
 
 ## 进阶制作与验证
 
@@ -75,7 +76,7 @@ dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json 
 
 模型必须事先绑定相应动作。未识别的参数保留原值，双轴参数仅改变第一轴。运行包内的 `manifest.json` 保存模型摘要、动作映射以及可选的 `Controls.Skeleton` 2D 骨骼定义，`model.inp` 保存原生网格、绑定、物理和内嵌贴图。宿主在内存中校验并加载；包含骨骼定义时，可通过 `SkeletonPlayer` 三阶段混合管线（静止参数形变 → FK/IK/DQS 骨骼与路径/RBF/焊接 → 后蒙皮 XPBD 布料）经 `DZI5` 协议实时提交顶点偏移。当前渲染范围限于工作台渲染器支持的 .inp，不支持 .moc3 或 .model3.json。没有针对特定角色的专用绑定，也未实现语音对话。
 
-此外，`internal/pet/` 在 v0.4.10 中内置四个纯 Go 直播控制器模块，可独立输出 Inochi2D 参数映射并支持 `ApplyPose`：`MotionSyncProcessor`（音频共振峰实时口型 `MouthOpen`/`MouthForm`/`VowelA..O`）、`DisplayLightController`（屏幕色彩/色温环境补光 `tint`/`screenTint`）、`VBridgerMixer`（ARKit-52 混合与 JSON/OSC 解码）以及 `MediaPipeController`（面部混合形状、左右手 21 关键点与 5 类手势分类及可锁定 2D IK 目标）。详见[三层增强与混合骨骼架构说明](inochi2d-3tier-patch-architecture.md)。
+此外，`internal/pet/` 在 v0.4.10 中内置四个纯 Go 直播控制器模块，可独立输出 Inochi2D 参数映射并支持 `ApplyPose`：`MotionSyncProcessor`（音频共振峰实时口型 `MouthOpen`/`MouthForm`/`VowelA..O`）、`DisplayLightController`（屏幕色彩/色温环境补光 `tint`/`screenTint`）、`VBridgerMixer`（ARKit-52 混合与 JSON/OSC 解码）以及 `MediaPipeController`（面部混合形状、左右手 21 关键点与 5 类手势分类及可锁定 2D IK 目标）。v0.4.30 在 `internal/inochi/` 新增可组合的实时运行时模块：`MotionFXRuntime`（逐参数二阶弹簧滤波、实时声学韵律 `prosody.StreamChoreographer` 融合与速度驱动拖影 `VertexOverride`）、`HairCollisionPlayer`（基于 `collision2d` 胶囊碰撞场与库仑摩擦的 XPBD 发链防穿模解算）以及 `ComposeVertexOverrides`（确定性叠加 `SkeletonPlayer` + `HairCollisionPlayer` + 拖影顶点覆写，直供 `DZI5` `RenderWithDeforms`）。详见[三层增强与混合骨骼架构说明](inochi2d-3tier-patch-architecture.md)与[v0.4.30 纯 Go 动作与 Live2D 创新文档](v0430-motion-innovations.md)。
 
 ## 复验
 

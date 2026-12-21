@@ -1,6 +1,6 @@
-# Inochi2D 三层增强与混合骨骼架构说明（v0.4.10–v0.4.20）
+# Inochi2D 三层增强与混合骨骼架构说明（v0.4.10–v0.4.30）
 
-本文档记录 `dezirobroso` 对 Inochi2D 工作流的三层（Tier 1 / Tier 2 / Tier 3）纯 Go 增强架构（v0.4.10 起，并在 v0.4.20 扩充 2.5D 自动法线、无损绑定迁移、ARAP 自愈/补肉与步进沸腾线烘焙）、关键代码路径、导出兼容策略以及双后端运行机制。v0.4.20 五项跨领域纯 Go 模块详解另见[v0.4.20 跨领域纯 Go 增强文档](v0420-cross-domain-upgrades.md)。
+本文档记录 `dezirobroso` 对 Inochi2D 工作流的三层（Tier 1 / Tier 2 / Tier 3）纯 Go 增强架构（v0.4.10 起，v0.4.20 扩充 2.5D 自动法线、无损绑定迁移、ARAP 自愈/补肉与步进沸腾线烘焙，v0.4.30 新增二阶动力学/重叠/拖影、2.5D 耦合转头网格、暖色 Multiply+Mask 动态投影、WAV 声学韵律编排、跨体型动作重定向、2D 发袖防穿模碰撞与多外观绑定预设 `rig_presets`）、关键代码路径、导出兼容策略以及双后端运行机制。v0.4.20 与 v0.4.30 模块详解另见[v0.4.20 跨领域纯 Go 增强文档](v0420-cross-domain-upgrades.md)与[v0.4.30 纯 Go 动作与 Live2D 创新文档](v0430-motion-innovations.md)。
 
 ---
 
@@ -54,7 +54,7 @@ Tier 1 完整激活官方 Inochi2D v0.8.7 已内置但旧版管线未暴露的�
 | 扩展动态通道 | `internal/pilot/inochi_rig.go`, `inochi.go` | 新增参数绑定通道：`tint_r/g/b`（`tint.r/g/b`）、`screen_tint_r/g/b`（`screenTint.r/g/b`）、`emission_strength`（`emissionStrength`）、`alpha_threshold`（`alphaThreshold`）、`z_sort`（`zSort`）、3D 倾斜 `rotate_x/y`（`transform.r.x/y`）与 `translate_z`（`transform.t.z`）。 |
 | 容器与网格分组 | `internal/pilot/inochi_group.go` | `InochiGroup.Kind` 支持 `Node` / `Composite` / `MeshGroup`（`InochiGroupInfo.Kind` 同步输出）；支持组级 `BlendMode`、`Opacity`、`Tint`、`ScreenTint`、`Masks`、`Grid`、`Topology`、`DynamicDeformation`；通道与形变可通过组 ID 或唯一组名定位目标。 |
 | 完整 `SimplePhysics` | `internal/pilot/inochi_physics.go` | `InochiPendulum` 补齐 `Model`（`Pendulum` / `SpringPendulum`）、`MapMode`（`AngleLength` / `LengthAngle` / `XY` / `YX`）、`Gravity`、`Frequency`、`LengthDamping`、`OutputScale`、`LocalOnly`（缺省时完整保留历史默认参数）。 |
-| 原生 `.inp` 动画 | `internal/pilot/inochi_animation.go` | `InochiRig.Animations`（`InochiAnimation` / `InochiAnimationLane` / `InochiAnimationFrame`）校验并输出顶层 `.inp` `"animations"` 对象，兼容官方 `animation.d`，`InochiReport.Animations` 记录数量。 |
+| 原生 `.inp` 动画与动态投影 | `internal/pilot/inochi_animation.go`, `v0430_motion.go`, `internal/castshadow/` | `InochiRig.Animations`（`InochiAnimation` / `InochiAnimationLane` / `InochiAnimationFrame`）校验并输出顶层 `.inp` `"animations"` 对象，兼容官方 `animation.d`，`InochiReport.Animations` 记录数量；v0.4.30 新增可选 `AutoCastShadows`（`auto_cast_shadows`）与 `CastShadows`（`cast_shadows`），编译为官方 v0.8.7 原生 `BlendMode: "Multiply"` + `"Mask"` 暖色模糊投影部件（`zSort` 偏移 `-0.05`，继承投射者形变并响应 `Light::X`/`Light::Y`），无需自定义着色器。 |
 | ARKit-52 追踪映射 | `internal/pilot/inochi_rig.go` | `InochiTracking` 新增 `DampenLevel`、`Axis`、`InMin/InMax/OutMin/OutMax`、`Invert`；提供 `pilot.ARKit52TrackingPresets()` 覆盖全部 52 项标准 ARKit 混合形状。 |
 | Profile 与审校升级 | `internal/pilot/inochi_profile.go`, `internal/rigreview/audit.go` | 定义 `ProfileStockInochi08` 与 `ProfileNijiliveExt = "nijilive-ext"`（`ValidInochiProfile`）；`rigreview.AuditReader` 支持 `Cubic`（1D/2D Catmull-Rom）、`Nearest`/`Stepped` 离散关键帧（消除线性中点误报）、稀疏关键点、`Composite` 与 `MeshGroup`。 |
 
@@ -132,12 +132,13 @@ Tier 1 完整激活官方 Inochi2D v0.8.7 已内置但旧版管线未暴露的�
   - 宿主握手头升级为 `"DZI5"`，Go 客户端同时兼容 `"DZI2"`..`"DZI5"`（老版本预编译 `dezirobroso-inochi.exe` 仍可正常工作）。
   - 新增帧标志位 `FLAG_DEFORM_OVERRIDES = 16`：在常规参数后追加 `uint32 overrideCount` 与若干 `(uint32 partUUID, uint32 vertCount, float32[2*vertCount] deltas)`。
   - `Renderer.RenderWithDeforms(ctx, frame, overrides)` 在 `DZI5` 宿主上实时写入部件顶点形变；若宿主仅支持 `DZI4` 且传入非空 `overrides`，返回明确的重建提示错误。
-- **三阶段混合实时管线（`internal/inochi/skeleton_runtime.go`）**：
+- **三阶段混合实时管线与 v0.4.30 可组合运行时（`internal/inochi/skeleton_runtime.go`, `motion_runtime.go`）**：
   - `NewSkeletonPlayer(m, skel, mode)` 将 `Skeleton` 部件名或 `#UUID` 映射至 `.inp` 中的 `Part` UUID 与静止世界坐标（默认 `skeleton.SkinDQS`），预编译 bind pose 与 RBF 算子。
   - `(*SkeletonPlayer).Step(dt, tracks, ikTargets, localParamDeltas)` 严格按三阶段顺序求值：
     1. **Stage 1（静止空间参数形变）**：将 `localParamDeltas`（如五官表情、头部微调）先叠加在部件静止网格上；
     2. **Stage 2（骨骼 IK/DQS + 路径/RBF/焊接）**：依次执行 `EvaluateClipsFull` → `EvalFK` → `SolveIK` → `SkinMesh`（DQS/LBS）→ `BuildPosedPath` + `EvalPathDeformer` → `CompiledRBF.Eval` → `ApplyWelds`，输出部件局部 `[]VertexOverride`（直供 `DZI5` `RenderWithDeforms`）以及后蒙皮世界顶点；
     3. **Stage 3（后蒙皮 XPBD 布料联动）**：通过 `ClothAnchorTargets(posed, partKey) []cloth.Point` 将后蒙皮世界坐标喂给下游 XPBD 布料解算器，实现衣摆/丝带与骨骼肢体的自然物理耦合。
+  - **v0.4.30 实时次级动力学、声学韵律与发袖防穿模（`internal/inochi/motion_runtime.go`）**：`MotionFXRuntime` 封装每参数 `motionfx.Spring1D` 滤波、可选 `prosody.StreamChoreographer` 实时音频流融合与 `ApplySmear` 速度拖影覆写；`HairCollisionPlayer`（配合 `TransformFieldWithPose`）基于 `collision2d` 胶囊/圆碰撞场与库仑摩擦解算 XPBD 发链防穿模并输出部件局部 `[]VertexOverride`；`ComposeVertexOverrides` 按 `PartUUID` 确定性叠加 `SkeletonPlayer`、`HairCollisionPlayer` 与速度拖影覆写后送入 `DZI5` `RenderWithDeforms`。
 
 ### 4.3 直播控制器模块（`internal/pet/`）
 
@@ -155,17 +156,19 @@ Tier 1 完整激活官方 Inochi2D v0.8.7 已内置但旧版管线未暴露的�
 ## 5. CLI 与 MCP 入口速查
 
 - **命令行（`cmd/dezirobroso/`）**：
-  - `dezirobroso export -format inp|zip|dzpet|spine|godot [-profile stock-inochi-0.8|inochi2d-0.8|nijilive-ext] [-auto-normal] [-normal-profile pillow|dome|bevel|cylinder|flat|face_sdf] [-normal-mode composite|per_layer] [-normal-face-mode flat|sdf_shadow|rim_only|dome] [-normal-strength F] ...`
+  - `dezirobroso export -format inp|zip|dzpet|spine|godot [-profile stock-inochi-0.8|inochi2d-0.8|nijilive-ext] [-rig-preset NAME] [-auto-normal] [-normal-profile pillow|dome|bevel|cylinder|flat|face_sdf] [-normal-mode composite|per_layer] [-normal-face-mode flat|sdf_shadow|rim_only|dome] [-normal-strength F] ...`
   - `dezirobroso auto-rig -psd <file.psd> -measure-only [-roles layer=role,...]`
   - `dezirobroso auto-rig -psd <file.psd> -out <file.inp> [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles layer=role,...]`
   - `dezirobroso auto-rig -project <dir|plan.json> [-rev ID] [-measure-only] [-out-rig rig.json] [-apply] [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles layer=role,...]`
   - v0.4.20 扩展命令：`normal-map`、`transfer-rig`、`pixel-compile`、`mesh-opt -mode arap|bleed`、`stroke-vfx -mode boil|growth|bake-boil`（详见[v0.4.20 跨领域纯 Go 增强文档](v0420-cross-domain-upgrades.md)）。
+  - v0.4.30 扩展命令：`motion-fx`、`head-turn`、`cast-shadow`、`prosody`、`retarget`、`collision-check`（详见[v0.4.30 纯 Go 动作与 Live2D 创新文档](v0430-motion-innovations.md)）。
 - **双后端渲染进程**：
   - 默认后端：`dezirobroso-inochi.exe`（官方 Inochi2D v0.8.7，对应 `stock-inochi-0.8`）。
   - 扩展后端：`dezirobroso-nijilive.exe`（独立 sidecar，对应 `nijilive-ext`，按需路由，未安装时显式返回 `ErrNijiliveNotInstalled`）。
-- **MCP 工具（`internal/mcpserver/`，共 51 个整合工具，含 16 个核心 Inochi2D 与桌宠工具及 5 个 v0.4.20 扩展工具）**：
-  - `workbench_capabilities` 环境状态包含 `inochi_renderer_available`、`nijilive_renderer_available`，以及 `auto_normal_map`、`rig_transfer`、`pixel_compile`、`mesh_opt`、`stroke_vfx`。
-  - `workbench_export_inochi` 支持可选 `format`（`inp` / `zip` / `dzpet` / `spine` / `godot`）、`profile`（`stock-inochi-0.8` / `inochi2d-0.8` / `nijilive-ext`）以及 `auto_normal_map` / `normal_profile`（含 `flat`/`face_sdf`）/ `normal_mode`（`composite`/`per_layer`）/ `normal_face_mode`（`flat`/`sdf_shadow`/`rim_only`/`dome`）/ `normal_strength`。
+- **MCP 工具（`internal/mcpserver/`，共 57 个整合工具，含 16 个核心 Inochi2D 与桌宠工具、5 个 v0.4.20 扩展工具与 6 个 v0.4.30 动作/Live2D 创新工具）**：
+  - `workbench_capabilities` 环境状态包含 `inochi_renderer_available`、`nijilive_renderer_available`，v0.4.20 标志 `auto_normal_map`/`rig_transfer`/`pixel_compile`/`mesh_opt`/`stroke_vfx`，以及 v0.4.30 标志 `motion_fx`/`head_turn_25d`/`cast_shadows`/`prosody_choreograph`/`motion_retarget`/`collision_2d`/`multi_rig_presets`。
+  - `workbench_export_inochi` 支持可选 `format`（`inp` / `zip` / `dzpet` / `spine` / `godot`）、`profile`（`stock-inochi-0.8` / `inochi2d-0.8` / `nijilive-ext`）、`rig_preset` 以及 `auto_normal_map` / `normal_profile`（含 `flat`/`face_sdf`）/ `normal_mode`（`composite`/`per_layer`）/ `normal_face_mode`（`flat`/`sdf_shadow`/`rim_only`/`dome`）/ `normal_strength`。
   - `workbench_measure_layers`：量测 PSD（`psd_path`）或当前工程 `MotionPart`（`project`/`revision`）图层的包围盒、质心、角色与体检告警（支持 `role_overrides`、`alpha_threshold`）。
   - `workbench_auto_rig_inochi`：对指定 `psd_path` 一步生成 `.inp`，或对当前工程生成并事务性写入 `InochiRig`（支持 `enable_arkit52`、`enable_vbridger`、`enable_skeleton`、`disable_physics`、`mesh_mode`、`role_overrides`、`commit`）。
   - v0.4.20 新增工具：`workbench_generate_normal_map`、`workbench_transfer_rig`、`workbench_compile_pixel`、`workbench_optimize_mesh`、`workbench_stroke_vfx`。
+  - v0.4.30 新增工具：`workbench_apply_motion_fx`、`workbench_synthesize_head_turn`、`workbench_compile_cast_shadows`、`workbench_choreograph_prosody`、`workbench_retarget_motion`、`workbench_audit_collisions`。

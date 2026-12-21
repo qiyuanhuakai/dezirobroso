@@ -1,11 +1,11 @@
 ---
 name: dezirobroso-inochi
-description: 用 Dezirobroso（v0.4.27）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）与自动色线（lineart_tint）原画前置、双底色剪影边缘体检、PSD/工程自动绑定、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
+description: 用 Dezirobroso（v0.4.30）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）与自动色线（lineart_tint）原画前置、双底色剪影边缘体检、多套装绑定预设（rig_presets / -rig-preset）、PSD/工程自动绑定、2.5D 伪三维转头网格综合、二次元动态投影编译、二阶弹簧次级运动、声学韵律直出表演、跨角色动作重定向、2D 碰撞防穿模钳制、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
 ---
 
-# Inochi2D 虚拟主播（v0.4.27）
+# Inochi2D 虚拟主播（v0.4.30）
 
-从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 51 项 MCP 工具（含 16 项 Inochi2D 工具、5 项 v0.4.20 升级工具与 v0.4.25 绘画/诊断扩展）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
+从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 57 项 MCP 工具（含 16 项 Inochi2D 工具、5 项 v0.4.20 升级工具、v0.4.25 绘画/诊断扩展与 6 项 v0.4.30 动作/动态投影/防穿模工具，对应能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
 
 ## Tier 1：官方 Inochi2D v0.8.7 原生能力全量解锁
 
@@ -16,7 +16,7 @@ description: 用 Dezirobroso（v0.4.27）制作或修复 Inochi2D 虚拟主播�
 - **扩展动态通道**：除基础平移/缩放/旋转/不透明度外，新增参数绑定通道 `tint_r/g/b`（`tint.r/g/b`）、`screen_tint_r/g/b`（`screenTint.r/g/b`）、`emission_strength`（`emissionStrength`）、`alpha_threshold`（`alphaThreshold`）、`z_sort`（`zSort`）、3D 倾斜 `rotate_x/y`（`transform.r.x/y`）与 `translate_z`（`transform.t.z`）。
 - **容器与网格分组**：`InochiGroup.Kind` 支持 `Node`、`Composite` 与 `MeshGroup`，支持组级 `BlendMode`、`Opacity`、`Tint`、`ScreenTint`、`Masks`、`Grid`、`Topology` 与 `DynamicDeformation`，绑定可按组 ID 或唯一组名定位目标。
 - **完整 `SimplePhysics`**：`InochiPendulum` 支持 `Model`（`Pendulum` / `SpringPendulum`）、`MapMode`（`AngleLength` / `LengthAngle` / `XY` / `YX`）、`Gravity`、`Frequency`、`LengthDamping`、`OutputScale` 与 `LocalOnly`。
-- **原生动画与 ARKit-52 追踪**：`InochiRig.Animations` 校验并输出顶层 `.inp` `"animations"` 对象；`InochiTracking` 支持 `DampenLevel`、`Axis`、`InMin/InMax/OutMin/OutMax`、`Invert`，内置 `pilot.ARKit52TrackingPresets()` 覆盖全部 52 项标准 ARKit 混合形状。
+- **原生动画、动态投影与 ARKit-52 追踪**：`InochiRig.Animations` 校验并输出顶层 `.inp` `"animations"` 对象；`InochiRig.AutoCastShadows` / `InochiRig.CastShadows` 在导出时编译为 100% 官方 v0.8.7 原生 `Multiply` + 接收部位 `Mask` 投影部件并联动 `Light::X`/`Light::Y`；`InochiTracking` 支持 `DampenLevel`、`Axis`、`InMin/InMax/OutMin/OutMax`、`Invert`，内置 `pilot.ARKit52TrackingPresets()` 覆盖全部 52 项标准 ARKit 混合形状。
 
 ## Tier 2：自动绑定、统一 2D 骨骼引擎与多目标导出
 
@@ -47,6 +47,18 @@ description: 用 Dezirobroso（v0.4.27）制作或修复 Inochi2D 虚拟主播�
   - 关节/转头隐藏区自动补肉：`dezirobroso mesh-opt -mode bleed -in part.png -out bleed.png [-margin 16] [-dir-x F -dir-y F] [-cone 90] [-expand=true]`（MCP `workbench_optimize_mesh(mode="bleed", ...)`），按内缩采样深度与亮度阈值避开深色描边，将干净内部底色沿指定方向或全向自然延展。
 - **手绘沸腾线烘焙（`stroke-vfx -mode bake-boil`）**：运行 `dezirobroso stroke-vfx -mode bake-boil -project PROJECT [-rev ID] [-rig rig.json] [-amplitude 1.2] [-hold 2] [-cycle 3] [-parts id1,id2] [-out-rig boiled.json] [-apply]`（MCP `workbench_stroke_vfx(mode="bake_boil", ...)`），为指定部件烘焙一拍二/一拍三阶梯式 `Boil::Phase` 形变绑定与 `.inp` 原生 `"line_boil"` 循环动画。
 
+## v0.4.30 六大动作/防穿模创新引擎与多套装预设
+
+全部六项引擎纯 Go 确定性运行（`CGO_ENABLED=0`），产出 100% 兼容官方 `stock-inochi-0.8`：
+
+- **二阶弹簧次级运动与层级跟随（`motion-fx` / `workbench_apply_motion_fx`）**：`dezirobroso motion-fx -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-preset snappy|bouncy|heavy|anticipated|hair_soft] [-f F] [-zeta F] [-r F] [-delay F] [-gain F] [-fps F] [-anims a,b] [-out-rig FILE.json] [-apply]`，对 `.inp` `"animations"` 轨道施加预备动作（`R < 0`）、欠阻尼回弹与父子链跟随延迟。
+- **2.5D 伪三维转头网格综合（`head-turn` / `workbench_synthesize_head_turn`）**：`dezirobroso head-turn -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-max-yaw F] [-max-pitch F] [-max-roll F] [-cols N] [-rows N] [-include-roll] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]`，基于部件语义深度自动生成耦合 2D `Head::YawPitch`（3×3 或 5×5）网格形变、远耳近大远小透视（通过 `FAIL_EAR_YAW_NO_FORESHORTEN`）与 `zSort` 遮挡翻转，并自动刷新 `rest_v1`。
+- **二次元动态投影编译（`cast-shadow` / `workbench_compile_cast_shadows`）**：`dezirobroso cast-shadow -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-auto=true] [-blur N] [-opacity F] [-light-x F -light-y F] [-preview OUT.png] [-out-rig FILE.json] [-apply]`，自动发现刘海→脸、头→颈、颈→胸投影规则，编译原生暖色 `Multiply` + `Mask` 部件并可输出光源偏移预览 PNG。
+- **声学韵律直出多通道表演（`prosody` / `workbench_choreograph_prosody`）**：`dezirobroso prosody -wav IN.wav -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-anim NAME] [-mode auto|speech|music] [-fps F] [-expressiveness F] [-seed N] [-out-rig FILE.json] [-apply]`，从单/多声道 WAV 提取 YIN 基频、重音峰值、换气停顿与 BPM 节拍，一步写入 13 通道 `.inp` 表演动画。
+- **跨角色 2D 动作重定向与动作库（`retarget` / `workbench_retarget_motion`）**：`dezirobroso retarget [-list-presets] [-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] (-preset NAME | -ir FILE.json) [-out-rig FILE.json] [-apply]]`，内置 8 套比例无关动作（`idle_breath`、`wave_hello`、`heart_hands`、`happy_jump`、`shy_fidget`、`nod_agree`、`startled`、`walk_cycle`），按目标骨骼躯干/臂/腿长缩放 IK 目标、执行锁脚并自动烘焙为 FK 角度轨道。
+- **2D 胶囊/圆防穿模碰撞体检与安全摆幅钳制（`collision-check` / `workbench_audit_collisions`）**：`dezirobroso collision-check -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-clamp] [-radius F] [-swing-deg F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]`，自动从头部/颈部/左右肩/躯干/手臂包围盒合成碰撞场，以 1° 步长扫描所有 `SimplePhysics` 摆件并报告穿模深度与碰撞体 ID，加 `-clamp` 自动缩放摆件增益至零穿模安全角。
+- **单工程多套装绑定预设（`rig_presets`）**：在同一工程内用工作区编辑操作 `set_rig_preset` / `remove_rig_preset` 管理多套服装与配件组合（`active_groups`/`hidden_groups`/`visible_layers`/`hidden_layers`/`variants`/`inherit_rig`/`inochi_rig`），导出时直接传 `-rig-preset NAME`（MCP `rig_preset`），无需复制多份工程。
+
 ## Tier 3：双后端路由与 `DZI5` 实时顶点覆盖
 
 - **双后端自动路由**：`internal/inochi` 依据模型实际使用的节点/字段自动判定 `RuntimeProfile` 与 `Backend`：
@@ -65,7 +77,7 @@ description: 用 Dezirobroso（v0.4.27）制作或修复 Inochi2D 虚拟主播�
 
 - **原画对称拆分、自动色线与双底色边缘体检（v0.4.25）**：绘制正面立绘的左右眼、眉、耳、发束、双袖等对称部件时，可先用 `symmetry`（`horizontal`）高效起稿，在绑定 `.inp` 前通过工作区编辑操作 `split_symmetry`（`clear_source_symmetry: true`）将镜像副本物化为独立的左右图层，确保 Inochi2D 左右眨眼、非对称转头透视与物理摆动各自拥有独立网格与贴图；需要与底色融合的柔和色线时，可在图层或图层组上配置 `lineart_tint`（`set_lineart_tint`：`sample_radius_px`/`darken`/`saturation_boost`/`hue_shift_deg`/`strength`），自动采样下方填色生成一致色线并完整保留线稿 Alpha；导出 `.inp` 前建议运行 `dezirobroso inspect -scope silhouette -dual-bg-out dual-bg.png PROJECT`（MCP `workbench_inspect(..., include_silhouette=True, dual_bg_out=...)`）核对 `edge_audit.clean_alpha_ok`，提前消除直播透明推流在深色/浅色场景下的边缘白边杂边。
 - 在原稿上标明挂点，补全遮挡区域。确认发根和对应发束处于同一运动链。独立活动的部件检查全行程接缝。
-- 用 `workbench_export_inochi(proposal=..., target="inp"|"bundle"|"dzpet", render=True)` 从待提交方案导出并预览试模；保存版本后同样用 `workbench_export_inochi` 按 `format` 导出单模型（`inp`，可选 `profile="stock-inochi-0.8"|"nijilive-ext"`）、直播包（`zip`/`bundle`）、桌宠包（`dzpet`）、Spine 4.x（`spine`）或 Godot 4（`godot`）。CLI 示例：`dezirobroso export -format inp [-profile stock-inochi-0.8|nijilive-ext] -inochi-rig rig.json -out model.inp PROJECT`，以及 `-format spine -out spine-dir` / `-format godot -out godot-dir`。
+- 用 `workbench_export_inochi(proposal=..., target="inp"|"bundle"|"dzpet", rig_preset=..., render=True)` 从待提交方案导出并预览试模；保存版本后同样用 `workbench_export_inochi` 按 `format` 导出单模型（`inp`，可选 `profile="stock-inochi-0.8"|"nijilive-ext"` 与 `rig_preset`）、直播包（`zip`/`bundle`）、桌宠包（`dzpet`）、Spine 4.x（`spine`）或 Godot 4（`godot`）。CLI 示例：`dezirobroso export -format inp [-profile stock-inochi-0.8|nijilive-ext] [-rig-preset NAME] -inochi-rig rig.json -out model.inp PROJECT`，以及 `-format spine -out spine-dir` / `-format godot -out godot-dir`。
 - 用 `workbench_verify_inochi` 读回模型；直播包可同时传入 `source_project` 与保存版本核对贴图和动态遮罩。实时布料用 `workbench_prepare_live_cloth`（通过 `pieces` 指定一个或多个启用运动部件）。
 
 ## 网格形变与取景

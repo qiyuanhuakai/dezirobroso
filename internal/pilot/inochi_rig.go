@@ -2,32 +2,191 @@ package pilot
 
 import (
 	"bytes"
+	"dezirobroso/internal/castshadow"
 	"dezirobroso/internal/normalmap"
 	"dezirobroso/internal/petmotion"
 	"dezirobroso/internal/skeleton"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/color"
 	"io"
 	"math"
+	"strconv"
 	"strings"
 )
 
 // InochiRig describes one- and two-dimensional controls and optional part pivots.
 type InochiRig struct {
-	Masks       map[string][]InochiMaskSource `json:"masks,omitempty"`
-	Attachments []Attachment                  `json:"attachments,omitempty"`
-	Correctives []petmotion.Corrective        `json:"correctives,omitempty"`
-	Actions     petmotion.Program             `json:"actions,omitempty"`
-	Rest        map[string]InochiRest         `json:"rest_v1,omitempty"`
-	Pendulums   []InochiPendulum              `json:"pendulums,omitempty"`
-	Parameters  []InochiParameter             `json:"parameters"`
-	Pivots      map[string][]float32          `json:"pivots_xy_px,omitempty"`
-	Groups      []InochiGroup                 `json:"groups,omitempty"`
-	Meshes      map[string]InochiGrid         `json:"meshes,omitempty"`
-	PartStyles  []InochiPartStyle             `json:"part_styles,omitempty"`
-	Animations  []InochiAnimation             `json:"animations,omitempty"`
-	Skeleton    *skeleton.Skeleton            `json:"skeleton,omitempty"`
+	Masks           map[string][]InochiMaskSource `json:"masks,omitempty"`
+	Attachments     []Attachment                  `json:"attachments,omitempty"`
+	Correctives     []petmotion.Corrective        `json:"correctives,omitempty"`
+	Actions         petmotion.Program             `json:"actions,omitempty"`
+	Rest            map[string]InochiRest         `json:"rest_v1,omitempty"`
+	Pendulums       []InochiPendulum              `json:"pendulums,omitempty"`
+	Parameters      []InochiParameter             `json:"parameters"`
+	Pivots          map[string][]float32          `json:"pivots_xy_px,omitempty"`
+	Groups          []InochiGroup                 `json:"groups,omitempty"`
+	Meshes          map[string]InochiGrid         `json:"meshes,omitempty"`
+	PartStyles      []InochiPartStyle             `json:"part_styles,omitempty"`
+	Animations      []InochiAnimation             `json:"animations,omitempty"`
+	Skeleton        *skeleton.Skeleton            `json:"skeleton,omitempty"`
+	AutoCastShadows bool                          `json:"auto_cast_shadows,omitempty"`
+	CastShadows     []InochiCastShadowRule        `json:"cast_shadows,omitempty"`
+}
+
+// InochiCastShadowRule configures a stock Inochi2D v0.8.7 dynamic cast-shadow
+// (Multiply + Mask Part) between a caster part and a receiver part.
+type InochiCastShadowRule struct {
+	Name           string   `json:"name,omitempty"`
+	CasterID       string   `json:"caster_id"`
+	ReceiverID     string   `json:"receiver_id"`
+	ShadowColor    string   `json:"shadow_color,omitempty"`
+	Opacity        *float64 `json:"opacity,omitempty"`
+	OffsetX        float64  `json:"offset_x,omitempty"`
+	OffsetY        float64  `json:"offset_y,omitempty"`
+	BlurRadiusPx   *int     `json:"blur_radius_px,omitempty"`
+	LightShiftPx   *float64 `json:"light_shift_px,omitempty"`
+	InheritDeforms *bool    `json:"inherit_deforms,omitempty"`
+}
+
+// ToCastRule converts an InochiCastShadowRule into a normalized castshadow.CastRule.
+func (r InochiCastShadowRule) ToCastRule() (castshadow.CastRule, error) {
+	c := castshadow.DefaultShadowColor
+	if strings.TrimSpace(r.ShadowColor) != "" {
+		parsed, err := parseCastShadowHexColor(r.ShadowColor)
+		if err != nil {
+			return castshadow.CastRule{}, err
+		}
+		c = parsed
+	}
+	opacity := castshadow.DefaultOpacity
+	if r.Opacity != nil {
+		opacity = *r.Opacity
+	}
+	blur := castshadow.DefaultBlurRadiusPx
+	if r.BlurRadiusPx != nil {
+		blur = *r.BlurRadiusPx
+	}
+	lightShift := castshadow.DefaultLightShiftPx
+	if r.LightShiftPx != nil {
+		lightShift = *r.LightShiftPx
+	}
+	inheritDeforms := true
+	if r.InheritDeforms != nil {
+		inheritDeforms = *r.InheritDeforms
+	}
+	rule := castshadow.CastRule{
+		Name:           strings.TrimSpace(r.Name),
+		CasterID:       strings.TrimSpace(r.CasterID),
+		ReceiverID:     strings.TrimSpace(r.ReceiverID),
+		ShadowColor:    c,
+		Opacity:        opacity,
+		OffsetX:        r.OffsetX,
+		OffsetY:        r.OffsetY,
+		BlurRadiusPx:   blur,
+		LightShiftPx:   lightShift,
+		InheritDeforms: inheritDeforms,
+	}
+	if err := rule.Validate(); err != nil {
+		return castshadow.CastRule{}, err
+	}
+	if rule.Name == "" {
+		rule.Name = fmt.Sprintf("cast_%s_to_%s", rule.CasterID, rule.ReceiverID)
+	}
+	return rule, nil
+}
+
+// InochiCastShadowRuleFromCastRule converts a castshadow.CastRule into an
+// InochiRig-serializable InochiCastShadowRule.
+func InochiCastShadowRuleFromCastRule(r castshadow.CastRule) InochiCastShadowRule {
+	n := r.Normalized()
+	op := n.Opacity
+	blur := n.BlurRadiusPx
+	shift := n.LightShiftPx
+	inherit := n.InheritDeforms
+	hex := fmt.Sprintf("#%02X%02X%02X", n.ShadowColor.R, n.ShadowColor.G, n.ShadowColor.B)
+	if n.ShadowColor.A != 0xFF {
+		hex = fmt.Sprintf("#%02X%02X%02X%02X", n.ShadowColor.R, n.ShadowColor.G, n.ShadowColor.B, n.ShadowColor.A)
+	}
+	return InochiCastShadowRule{
+		Name:           n.Name,
+		CasterID:       n.CasterID,
+		ReceiverID:     n.ReceiverID,
+		ShadowColor:    hex,
+		Opacity:        &op,
+		OffsetX:        n.OffsetX,
+		OffsetY:        n.OffsetY,
+		BlurRadiusPx:   &blur,
+		LightShiftPx:   &shift,
+		InheritDeforms: &inherit,
+	}
+}
+
+func parseCastShadowHexColor(raw string) (color.NRGBA, error) {
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "#")
+	switch len(s) {
+	case 3:
+		r, err1 := strconv.ParseUint(s[0:1], 16, 8)
+		g, err2 := strconv.ParseUint(s[1:2], 16, 8)
+		b, err3 := strconv.ParseUint(s[2:3], 16, 8)
+		if err1 != nil || err2 != nil || err3 != nil {
+			return color.NRGBA{}, fmt.Errorf("invalid hex shadow_color %q", raw)
+		}
+		return color.NRGBA{R: uint8(r * 17), G: uint8(g * 17), B: uint8(b * 17), A: 0xFF}, nil
+	case 6:
+		v, err := strconv.ParseUint(s, 16, 32)
+		if err != nil {
+			return color.NRGBA{}, fmt.Errorf("invalid hex shadow_color %q", raw)
+		}
+		return color.NRGBA{R: uint8(v >> 16), G: uint8((v >> 8) & 0xFF), B: uint8(v & 0xFF), A: 0xFF}, nil
+	case 8:
+		v, err := strconv.ParseUint(s, 16, 32)
+		if err != nil {
+			return color.NRGBA{}, fmt.Errorf("invalid hex shadow_color %q", raw)
+		}
+		return color.NRGBA{R: uint8(v >> 24), G: uint8((v >> 16) & 0xFF), B: uint8((v >> 8) & 0xFF), A: uint8(v & 0xFF)}, nil
+	default:
+		return color.NRGBA{}, fmt.Errorf("invalid hex shadow_color %q (expected #RGB, #RRGGBB, or #RRGGBBAA)", raw)
+	}
+}
+
+func (rig InochiRig) checkCastShadows(targets map[string]inochiTarget) error {
+	if len(rig.CastShadows) == 0 {
+		return nil
+	}
+	seenNames := make(map[string]bool, len(rig.CastShadows))
+	for i, raw := range rig.CastShadows {
+		if strings.ContainsRune(raw.Name, 0) {
+			return fmt.Errorf("E_INOCHI_RIG: cast_shadows[%d] has invalid name", i)
+		}
+		rule, err := raw.ToCastRule()
+		if err != nil {
+			return fmt.Errorf("E_INOCHI_RIG: cast_shadows[%d]: %w", i, err)
+		}
+		caster := targets[rule.CasterID]
+		if caster.ID == 0 || caster.Group {
+			return fmt.Errorf("E_INOCHI_RIG: cast_shadows[%d] requires an enabled caster part %q", i, rule.CasterID)
+		}
+		receiver := targets[rule.ReceiverID]
+		if receiver.ID == 0 || receiver.Group {
+			return fmt.Errorf("E_INOCHI_RIG: cast_shadows[%d] requires an enabled receiver part %q", i, rule.ReceiverID)
+		}
+		if rule.BlurRadiusPx < 0 || rule.BlurRadiusPx > 128 {
+			return fmt.Errorf("E_INOCHI_RIG: cast_shadows[%d] blur_radius_px must be in [0, 128]", i)
+		}
+		if math.Abs(rule.OffsetX) > float64(MaxCanvasDimension) || math.Abs(rule.OffsetY) > float64(MaxCanvasDimension) {
+			return fmt.Errorf("E_INOCHI_RIG: cast_shadows[%d] offset exceeds canvas bounds", i)
+		}
+		if rule.LightShiftPx > float64(MaxCanvasDimension) {
+			return fmt.Errorf("E_INOCHI_RIG: cast_shadows[%d] light_shift_px exceeds canvas bounds", i)
+		}
+		if seenNames[rule.Name] {
+			return fmt.Errorf("E_INOCHI_RIG: duplicate cast_shadows rule name %q", rule.Name)
+		}
+		seenNames[rule.Name] = true
+	}
+	return nil
 }
 
 // InochiAutoNormal configures automatic 2.5D tangent-space normal/bump map

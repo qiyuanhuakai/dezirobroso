@@ -23,6 +23,7 @@ type ExportOptions struct {
 	MotionPart                                     string
 	CubismMeshDump, CubismMeshMap                  string
 	InochiRig                                      string
+	RigPreset                                      string
 	InochiStageZoom                                int
 	AutoNormalMap                                  *pilot.InochiAutoNormal
 	Proposal                                       *Proposal
@@ -46,6 +47,7 @@ type ExportReport struct {
 	OutputPixels       *[2]int                  `json:"output_px,omitempty"`
 	ComparisonRevision *RevisionRef             `json:"comparison_revision,omitempty"`
 	LayerID            string                   `json:"layer_id,omitempty"`
+	RigPreset          string                   `json:"rig_preset,omitempty"`
 	Variants           pilot.VariantSelection   `json:"variants,omitempty"`
 	RenderProfile      string                   `json:"render_profile"`
 	MotionPart         *pilot.MotionTextureInfo `json:"motion_part,omitempty"`
@@ -225,6 +227,17 @@ func ExportFile(ctx context.Context, projectPath string, options ExportOptions) 
 		}
 	}
 	result.RevisionID, result.RenderProfile = rev.ID, rev.Profile
+	if options.RigPreset != "" {
+		if options.Layer != "" {
+			return ExportReport{}, errors.New("E_SCHEMA: -rig-preset cannot be combined with -layer")
+		}
+		var err error
+		rev, _, err = rev.ResolveRigPreset(options.RigPreset)
+		if err != nil {
+			return ExportReport{}, err
+		}
+		result.RigPreset = options.RigPreset
+	}
 	if options.Variants != "" {
 		sel, err := pilot.ParseVariantSelection(options.Variants)
 		if err != nil {

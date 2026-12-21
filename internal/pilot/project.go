@@ -299,9 +299,10 @@ type Revision struct {
 	Shapes      map[string]Shape  `json:"shapes"`
 	Groups      []LayerGroup      `json:"groups,omitempty"`
 	Symbols     map[string]Symbol `json:"symbols,omitempty"`
-	Layers      []Layer           `json:"layers"`
-	Rig         *InochiRig        `json:"inochi_rig,omitempty"`
-	MotionParts []MotionPart      `json:"motion_parts,omitempty"`
+	Layers      []Layer                    `json:"layers"`
+	Rig         *InochiRig                 `json:"inochi_rig,omitempty"`
+	RigPresets  map[string]InochiRigPreset `json:"rig_presets,omitempty"`
+	MotionParts []MotionPart               `json:"motion_parts,omitempty"`
 	Frozen      []Operation       `json:"frozen"`
 	Edit        *Edit             `json:"edit,omitempty"`
 }

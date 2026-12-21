@@ -64,6 +64,8 @@ type EditOperation struct {
 	ExpectedEpoch *uint32               `json:"expected_epoch,omitempty"`
 	NewEpoch      *uint32               `json:"new_epoch,omitempty"`
 	Rig           *pilot.InochiRig      `json:"inochi_rig,omitempty"`
+	PresetID      string                `json:"preset_id,omitempty"`
+	RigPreset     *pilot.InochiRigPreset `json:"rig_preset,omitempty"`
 	MotionParts    *[]pilot.MotionPart   `json:"motion_parts,omitempty"`
 	Transform      *LayerTransform       `json:"transform,omitempty"`
 	Boolean        *BooleanOpSpec        `json:"boolean,omitempty"`
@@ -569,6 +571,21 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 			}
 			if tag.Op == "set_inochi_rig" {
 				if _, err = pilot.ReadInochiRig(bytes.NewReader(fields["inochi_rig"])); err != nil {
+					return err
+				}
+			}
+			continue
+		case "set_rig_preset", "remove_rig_preset":
+			keys := []string{"op", "part_id", "preset_id"}
+			if tag.Op == "set_rig_preset" {
+				keys = append(keys, "rig_preset")
+			}
+			fields, err := objectFields(raw, keys...)
+			if err != nil {
+				return err
+			}
+			if tag.Op == "set_rig_preset" {
+				if _, err = pilot.ReadInochiRigPreset(bytes.NewReader(fields["rig_preset"])); err != nil {
 					return err
 				}
 			}
@@ -1393,6 +1410,12 @@ func (op EditOperation) validate() error {
 	if op.Rig != nil && op.Op != "set_inochi_rig" {
 		return errors.New("E_SCHEMA: inochi_rig requires set_inochi_rig")
 	}
+	if op.RigPreset != nil && op.Op != "set_rig_preset" {
+		return errors.New("E_SCHEMA: rig_preset requires set_rig_preset")
+	}
+	if op.PresetID != "" && op.Op != "set_rig_preset" && op.Op != "remove_rig_preset" {
+		return errors.New("E_SCHEMA: preset_id requires set_rig_preset or remove_rig_preset")
+	}
 	if op.MotionParts != nil && op.Op != "set_motion_parts" {
 		return errors.New("E_SCHEMA: motion_parts requires set_motion_parts")
 	}
@@ -1791,6 +1814,10 @@ func (op EditOperation) validate() error {
 		if op.PartID != RigMappingID || (op.Rig != nil) != (op.Op == "set_inochi_rig") || material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
 			return errors.New("E_SCHEMA: expected inochi-rig and matching rig operation")
 		}
+	case "set_rig_preset", "remove_rig_preset":
+		if op.PartID != RigMappingID || strings.TrimSpace(op.PresetID) == "" || (op.RigPreset != nil) != (op.Op == "set_rig_preset") || material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
+			return errors.New("E_SCHEMA: expected inochi-rig, preset_id and matching rig_preset operation")
+		}
 	case "set_motion_parts":
 		if op.PartID != MotionMappingID || op.MotionParts == nil || *op.MotionParts == nil ||
 			material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
@@ -2044,6 +2071,7 @@ func (s Store) Plan(ctx context.Context, request Request) (Proposal, error) {
 	after.ID, after.Parent, after.Edit = revisionID(head.Current.Number+1), before.ID, nil
 	after.MotionParts = effects.motionParts
 	after.Rig = effects.rig
+	after.RigPresets = effects.rigPresets
 	delta, err := auditCandidate(before, request, after, effects)
 	if err != nil {
 		var scope *WriteScopeViolation

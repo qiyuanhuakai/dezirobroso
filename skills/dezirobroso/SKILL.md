@@ -3,9 +3,9 @@ name: dezirobroso
 description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿、拆分 OpenRaster（ORA），以及生成绘画回放时间线与导出过程视频。也用于查找工作台功能和选择专项流程。
 ---
 
-# 分层绘画与参考临摹（v0.4.27）
+# 分层绘画与参考临摹（v0.4.30）
 
-通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.27`，共 51 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具、`nijilive_renderer_available` 检测及 v0.4.25 八大绘画工具能力标志）的能力和输入限制。工程操作、几何/明度/剪影检查、参考诊断、自动绑定与多目标导出、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 完整 2D 绘画原语与 5 项新编辑操作、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
+通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.30`，共 57 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具、6 项 v0.4.30 2D 动作/动态投影/防穿模创新工具、`nijilive_renderer_available` 检测、v0.4.25 八大绘画工具能力标志，以及 v0.4.30 能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d` 与 `multi_rig_presets`）的能力和输入限制。工程操作、几何/明度/剪影检查、参考诊断、自动绑定与多目标导出、多套装预设（`rig_presets` / `export -rig-preset`）、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 完整 2D 绘画原语与 5 项新编辑操作、v0.4.30 六大动作与 Live2D 创新工作流、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
 
 ## 从参考到可编辑原稿
 
@@ -48,6 +48,16 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 - **语义矢量/骨骼直出纯净像素场景**：`dezirobroso pixel-compile -project DIR_OR_PLAN -width N -height N -out DIR [-max-colors N] [-clean-outline=true] [-remove-orphans=true] [-auto-outline] [-dither F] [-aseprite=true] [-frames N]`（MCP `workbench_compile_pixel`），以 OKLab 锁色输出 `dezirobroso-pixel-scene-v1` 与分层 `.aseprite`。
 - **2D ARAP 网格自愈与关节自动补肉**：`dezirobroso mesh-opt -mode arap|bleed ...`（MCP `workbench_optimize_mesh`），支持一键 ARAP 消除翻折与过拉伸，以及避开深色描边的方向性/全向遮挡补肉。
 - **手绘沸腾线（一拍二/三）与矢量笔触生长 VFX**：`dezirobroso stroke-vfx -mode boil|growth|bake-boil -project DIR_OR_PLAN ...`（MCP `workbench_stroke_vfx`），既可渲染沸腾线与笔触生长预览帧，也可将阶梯式 `Boil::Phase` 与 `line_boil` 循环直接烘焙进 `InochiRig`。
+
+## v0.4.30 2D 动作、动态投影与 Live2D 创新引擎
+
+- **二阶弹簧次级运动与层级跟随（`motion-fx`）**：`dezirobroso motion-fx -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-preset snappy|bouncy|heavy|anticipated|hair_soft] [-f F] [-zeta F] [-r F] [-delay F] [-gain F] [-fps F] [-anims a,b] [-out-rig FILE.json] [-apply]`（MCP `workbench_apply_motion_fx`），为 `.inp` 动画曲线叠加预备动作（`R < 0`）、欠阻尼回弹与层级跟随延迟。
+- **2.5D 伪三维转头网格综合（`head-turn`）**：`dezirobroso head-turn -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-max-yaw F] [-max-pitch F] [-max-roll F] [-cols N] [-rows N] [-include-roll] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]`（MCP `workbench_synthesize_head_turn`），自动生成耦合二维 `Head::YawPitch`（3×3/5×5）形变网格、近大远小耳部透视与 `zSort` 遮挡翻转轨道。
+- **二次元动态自阴影/投影编译（`cast-shadow`）**：`dezirobroso cast-shadow -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-auto=true] [-blur N] [-opacity F] [-light-x F -light-y F] [-preview OUT.png] [-out-rig FILE.json] [-apply]`（MCP `workbench_compile_cast_shadows`），自动构建刘海→脸、头→颈、颈→胸暖色正片叠底（`Multiply` + 原生 `Mask`）动态投影，100% 兼容官方 Inochi2D v0.8.7。
+- **声学韵律直出多通道表演（`prosody`）**：`dezirobroso prosody -wav IN.wav -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-anim NAME] [-mode auto|speech|music] [-fps F] [-expressiveness F] [-seed N] [-out-rig FILE.json] [-apply]`（MCP `workbench_choreograph_prosody`），从 WAV 自动提取 YIN 基频、重音峰值、呼吸停顿与节拍 BPM，一步生成 13 通道口型/挑眉/点头/眨眼/视线/呼吸动画。
+- **跨比例 2D 动作重定向与内置动作库（`retarget`）**：`dezirobroso retarget [-list-presets] [-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] (-preset NAME | -ir FILE.json) [-out-rig FILE.json] [-apply]]`（MCP `workbench_retarget_motion`），内置 8 套规范化动作预设并自动缩放 IK 臂/腿长与锁脚。
+- **2D 防穿模碰撞体检与摆幅钳制（`collision-check`）**：`dezirobroso collision-check -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-clamp] [-radius F] [-swing-deg F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]`（MCP `workbench_audit_collisions`），按部位包围盒自动构建头/颈/肩/躯干胶囊碰撞场，量化审计摆件穿模并在启用 `-clamp` 时自动钳制物理增益至零穿模安全角。
+- **单工程多套装绑定预设（`rig_presets`）**：在同一工程内通过 `set_rig_preset` / `remove_rig_preset` 维护多套服装/造型预设（控制图层组/差分可见性与继承式 `InochiRig`），导出时用 `export -rig-preset NAME`（MCP `rig_preset` 参数）直接切换输出。
 
 ## 专项任务
 

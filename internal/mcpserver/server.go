@@ -223,6 +223,7 @@ func NewServer(ws *Workspace) *Server {
 			"revision":    strProp(),
 			"scale":       intProp(1),
 			"layer":       strProp(),
+			"rig_preset":  strProp(),
 			"variant":     mapProp(strProp()),
 			"mode":        enumProp("full", "full", "lineart", "base", "layout"),
 			"svg_profile": enumProp("", "strict-vector", "hybrid"),
@@ -602,6 +603,7 @@ func NewServer(ws *Workspace) *Server {
 			"revision":              strProp(),
 			"proposal":              strProp(),
 			"rig":                   strProp(),
+			"rig_preset":            strProp(),
 			"scale":                 intProp(1),
 			"stage_zoom":            intProp(1),
 			"allow_controller_loss": boolProp(false),
@@ -904,6 +906,125 @@ func NewServer(ws *Workspace) *Server {
 			"commit":      boolProp(true),
 		}, "project", "mode"),
 		Handler: s.handleStrokeVFX,
+	})
+
+	// =========================================================================
+	// 8. v0.4.30 MotionFX, 2.5D Head-Turn, Cast Shadows, Prosody, Retarget & Collision2D (6 tools)
+	// =========================================================================
+
+	s.Register(Tool{
+		Name:        "workbench_apply_motion_fx",
+		Description: "Apply second-order spring-damper dynamics filtering (anticipation, overshoot, settle) and optional hierarchical follow-through overlap to InochiRig animation lanes.",
+		InputSchema: objSchema(map[string]any{
+			"project":           strProp(),
+			"revision":          strProp(),
+			"rig":               strProp(),
+			"preset":            enumProp("hair_soft", "snappy", "bouncy", "heavy", "anticipated", "hair_soft"),
+			"f":                 numProp(),
+			"zeta":              numProp(),
+			"r":                 numProp(),
+			"overlap_delay_sec": numProp(0),
+			"overlap_gain":      numProp(1.12),
+			"fps":               numProp(0),
+			"animations":        arrProp("string"),
+			"out_rig":           strProp(),
+			"commit":            boolProp(true),
+		}, "project"),
+		Handler: s.handleApplyMotionFX,
+	})
+	s.Register(Tool{
+		Name:        "workbench_synthesize_head_turn",
+		Description: "Synthesize coupled 2D (Head::Yaw x Head::Pitch) 2.5D perspective deformation grids, optional Head::Roll deformations, and 1D zSort occlusion flip tracks into an InochiRig.",
+		InputSchema: objSchema(map[string]any{
+			"project":          strProp(),
+			"revision":         strProp(),
+			"rig":              strProp(),
+			"max_yaw_deg":      numProp(35),
+			"max_pitch_deg":    numProp(25),
+			"max_roll_deg":     numProp(15),
+			"perspective_dist": numProp(6),
+			"grid_cols":        intProp(3),
+			"grid_rows":        intProp(3),
+			"include_roll":     boolProp(false),
+			"param_name_2d":    strProp("Head::YawPitch"),
+			"zsort_param_name": strProp("Head::Yaw"),
+			"role_overrides":   mapProp(strProp()),
+			"reference_poses":  arrProp("object"),
+			"out_rig":          strProp(),
+			"commit":           boolProp(true),
+		}, "project"),
+		Handler: s.handleSynthesizeHeadTurn,
+	})
+	s.Register(Tool{
+		Name:        "workbench_compile_cast_shadows",
+		Description: "Configure stock Inochi2D v0.8.7 Multiply + Mask warm anime cast shadows on an InochiRig and optionally render a composite shadow preview PNG shifted by (light_x, light_y).",
+		InputSchema: objSchema(map[string]any{
+			"project":        strProp(),
+			"revision":       strProp(),
+			"rig":            strProp(),
+			"auto":           boolProp(true),
+			"rules":          arrProp("object"),
+			"blur_radius_px": intProp(),
+			"opacity":        numProp(),
+			"light_x":        numProp(0),
+			"light_y":        numProp(0),
+			"preview":        boolProp(true),
+			"out_rig":        strProp(),
+			"commit":         boolProp(true),
+		}, "project"),
+		Handler: s.handleCompileCastShadows,
+	})
+	s.Register(Tool{
+		Name:        "workbench_choreograph_prosody",
+		Description: "Analyze a WAV speech or music track using pure-Go DSP (YIN F0 pitch, stress peaks, breath pauses, BPM) and choreograph a multi-channel Inochi2D facial/head performance animation into an InochiRig.",
+		InputSchema: objSchema(map[string]any{
+			"project":        strProp(),
+			"wav":            strProp(),
+			"revision":       strProp(),
+			"rig":            strProp(),
+			"animation_name": strProp(),
+			"mode":           enumProp("auto", "auto", "speech", "music"),
+			"fps":            numProp(30),
+			"expressiveness": numProp(1.0),
+			"seed":           intProp(1),
+			"out_rig":        strProp(),
+			"commit":         boolProp(true),
+		}, "project", "wav"),
+		Handler: s.handleChoreographProsody,
+	})
+	s.Register(Tool{
+		Name:        "workbench_retarget_motion",
+		Description: "List built-in normalized motion presets (list_presets=true) or retarget a semantic preset / custom MotionClipIR onto a target project's skeleton with IK reach clamping and foot-lock pinning.",
+		InputSchema: objSchema(map[string]any{
+			"project":            strProp(),
+			"list_presets":       boolProp(false),
+			"revision":           strProp(),
+			"rig":                strProp(),
+			"preset":             strProp(),
+			"ir":                 mapProp(nil),
+			"ir_path":            strProp(),
+			"sample_fps":         numProp(30),
+			"enforce_foot_locks": boolProp(true),
+			"out_rig":            strProp(),
+			"commit":             boolProp(true),
+		}),
+		Handler: s.handleRetargetMotion,
+	})
+	s.Register(Tool{
+		Name:        "workbench_audit_collisions",
+		Description: "Synthesize 2D body capsule/circle colliders from character parts, audit pendulum hair/sleeve swing angles for body clipping, and optionally clamp colliding pendulums to safe collision-free gains.",
+		InputSchema: objSchema(map[string]any{
+			"project":            strProp(),
+			"revision":           strProp(),
+			"rig":                strProp(),
+			"clamp":              boolProp(false),
+			"particle_radius_px": numProp(4.0),
+			"default_swing_deg":  numProp(45.0),
+			"role_overrides":     mapProp(strProp()),
+			"out_rig":            strProp(),
+			"commit":             boolProp(false),
+		}, "project"),
+		Handler: s.handleAuditCollisions,
 	})
 
 	return s

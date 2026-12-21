@@ -16,7 +16,10 @@
 | 持麦/举手时前发截断手腕，或静止时袖子压过前发 | 分别看静止态与持麦/举手终态 | 静止态前袖须在 `long-lock` 后方（防 `FAIL_REST_SLEEVE_OCCLUDES_HAIR`）；用 Tier-1 可动画 `zSort`（`interpolate_mode: "Nearest"`，勿写 `Stepped`）在持麦时将袖身与道具瞬切至前发之前，同时保持 `前袖口 < 手部 < 反折内衬` 夹层 |
 | 头饰花簪在头发上漂移或转头脱节 | 扫 `HeadYaw` 与物理摆动（查 `FAIL_HAIRPIN_PHYSICS_SLIDE` / `FAIL_HAIRPIN_YAW_LAG`） | 将刚性发夹底座 `pin-main`/`pin-sub` 精确锚定至 `temple`/`crown` 夹持点并移出物理形变，仅保留下方丝带/流苏的 `Pendulum` 物理摆动 |
 | 后发运动呈纸片分层感或外缘露平涂色块 | 先跑 `ref-audit`（查 `flat_color_slab`），再扫转头与身体摇摆时间线（查 `FAIL_HAIR_LAYER_SHEAR`） | 后发发束绘制须覆盖 100% 裁剪外轮廓并用支持渐变同步翻转的 `flip_path` 镜像；后发内外层共享 `HairBack` 主相位，`HairRearOuter` 仅留 `<= 10px` 柔摆错相 |
-| 转头时耳朵僵平无透视 | 正面、±50%、±100% 五角度抽检 `HeadYaw`（查 `FAIL_EAR_YAW_NO_FORESHORTEN`） | 远耳绕贴颊缘横向压缩至 `~0.46x` 并内收至颧骨后方，近耳微展前移；叠加鼻/唇 `+Z` 视差、3/4 远侧颧骨弧度与远眼轻度横向压缩 |
+| 转头时耳朵僵平无透视 | 正面、±50%、±100% 五角度抽检 `HeadYaw`（查 `FAIL_EAR_YAW_NO_FORESHORTEN`） | 可先用 `dezirobroso head-turn -project PROJECT -apply`（MCP `workbench_synthesize_head_turn`）综合 2.5D 耦合转头网格；远耳绕贴颊缘横向压缩至 `~0.46x` 并内收至颧骨后方，近耳微展前移，叠加鼻/唇 `+Z` 视差、3/4 远侧颧骨弧度与远眼轻度横向压缩 |
+| 长发/垂袖摆动穿入脸颊或肩膀 | 跑 `dezirobroso collision-check -project PROJECT`（MCP `workbench_audit_collisions`） | 加 `-clamp -apply` 将 `SimplePhysics` 摆件增益钳制至零穿模安全角 `SafeMaxAngleDeg`；在实时 `.dzpet` / `DZI5` 宿主中可叠加 `inochi.HairCollisionPlayer` 让长发沿肩部胶囊顺滑绕行 |
+| 刘海/头部缺少动态跟随投影或边缘显硬 | 用 `dezirobroso cast-shadow -project PROJECT -preview shadow.png` 预览不同 `Light::X`/`Light::Y` 偏移 | 启用 `AutoCastShadows`（`dezirobroso cast-shadow -project PROJECT -auto=true -apply` / MCP `workbench_compile_cast_shadows`）生成 100% 官方 v0.8.7 兼容的暖桃色 `Multiply` + `Mask` 动态投影部件 |
+| 参数动画节奏死板缺乏预备与回弹，或对口型表情单调 | 复播 `.inp` 动画轨道并对比 WAV 语调重音 | 用 `dezirobroso motion-fx -project PROJECT -preset anticipated|bouncy|hair_soft -apply`（MCP `workbench_apply_motion_fx`）叠加二阶弹簧预备/回弹与层级延迟；带配音 WAV 时用 `dezirobroso prosody -wav voice.wav -project PROJECT -apply`（MCP `workbench_choreograph_prosody`）生成 13 通道口型/挑眉/点头/视线/呼吸表演 |
 | 手势换图突兀、出现双指重影或手型怪异 | 先跑 `variant audit`，再用 `transition-audit` 扫 24 帧线性过渡 | 先在原稿层修平 `solidity`（消除团块拳）与 `interior_detail`；绑定改用双极参数 `[-1..0..+1]` + 内置 `internal/skeleton` RBF 桥（`RBFBridges` / `CompileRBF`，腕/指尖地标双向对应，或用 `BakeJoint1D`/`BakeJoint2D` 烘焙 DQS 柔性关节）+ 宽幅不透明叠化，复查 `transition-strip.png` |
 | 微抖、闪烁或卡顿 | 固定姿势等物理稳定，再做慢转、快转、回正和说话 | 分别核对输入抖动、捕获跳帧、三角形翻折、遮罩与层间切换。记录缺帧时先复录相同输入 |
 

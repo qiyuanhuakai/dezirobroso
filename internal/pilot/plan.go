@@ -18,14 +18,15 @@ type Plan struct {
 	Shapes      map[string]Shape  `json:"shapes"`
 	Groups      []LayerGroup      `json:"groups,omitempty"`
 	Symbols     map[string]Symbol `json:"symbols,omitempty"`
-	Layers      []Layer           `json:"layers"`
-	Rig         *InochiRig        `json:"inochi_rig,omitempty"`
-	MotionParts []MotionPart      `json:"motion_parts,omitempty"`
+	Layers      []Layer                    `json:"layers"`
+	Rig         *InochiRig                 `json:"inochi_rig,omitempty"`
+	RigPresets  map[string]InochiRigPreset `json:"rig_presets,omitempty"`
+	MotionParts []MotionPart               `json:"motion_parts,omitempty"`
 }
 
 func (rev Revision) Plan() Plan {
 	return Plan{Format: PlanFormat, Canvas: [2]int{rev.Width, rev.Height}, Brief: rev.Brief,
-		Shapes: rev.Shapes, Groups: rev.Groups, Symbols: rev.Symbols, Layers: rev.Layers, Rig: rev.Rig, MotionParts: rev.MotionParts}
+		Shapes: rev.Shapes, Groups: rev.Groups, Symbols: rev.Symbols, Layers: rev.Layers, Rig: rev.Rig, RigPresets: CloneInochiRigPresets(rev.RigPresets), MotionParts: rev.MotionParts}
 }
 
 // Compile validates and freezes a Plan into an accepted Project revision.
@@ -56,7 +57,7 @@ func projectFromPlan(plan Plan) (Project, error) {
 		return Project{}, err
 	}
 	rev := Revision{ID: "r001", Width: plan.Canvas[0], Height: plan.Canvas[1], Profile: RenderProfile,
-		Brief: plan.Brief, Shapes: shapes, Groups: plan.Groups, Symbols: plan.Symbols, Layers: plan.Layers, Rig: plan.Rig, MotionParts: plan.MotionParts}
+		Brief: plan.Brief, Shapes: shapes, Groups: plan.Groups, Symbols: plan.Symbols, Layers: plan.Layers, Rig: plan.Rig, RigPresets: CloneInochiRigPresets(plan.RigPresets), MotionParts: plan.MotionParts}
 	if plan.Brief.PaintStudy != nil && rev.studyStage() != Lineart {
 		return Project{}, errors.New("E_PAINT_STUDY: start with a lineart-only plan and add color to a saved revision")
 	}
@@ -100,6 +101,9 @@ func (rev Revision) Validate() error {
 		return err
 	}
 	if err := rev.ValidateVariants(); err != nil {
+		return err
+	}
+	if err := rev.ValidateRigPresets(); err != nil {
 		return err
 	}
 	if rev.Rig != nil {

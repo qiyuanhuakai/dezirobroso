@@ -279,6 +279,10 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
+	rigPreset, hasRigPreset, err := optString(args, "rig_preset", "")
+	if err != nil {
+		return nil, err
+	}
 	scale, _, err := optInt(args, "scale", 1)
 	if err != nil {
 		return nil, err
@@ -396,6 +400,9 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 		}
 		flags = append(flags, "-inochi-rig", rp)
 	}
+	if hasRigPreset && rigPreset != "" {
+		flags = append(flags, "-rig-preset", rigPreset)
+	}
 	if allowLoss && (effFormat == "inp" || effFormat == "zip") {
 		flags = append(flags, "-allow-controller-loss")
 	}
@@ -426,7 +433,7 @@ func (s *Server) handleExportInochi(args map[string]any) (map[string]any, error)
 	resp := mergeMaps(
 		map[string]any{"report": report, "format": effFormat},
 		fieldsMap(result, "path", "profile", "project_id", "base", "candidate_digest",
-			"revision", "revision_id", "blob_sha256"),
+			"revision", "revision_id", "blob_sha256", "rig_preset"),
 	)
 	if ino, ok := result["inochi"].(map[string]any); ok {
 		mergeMaps(resp, fieldsMap(ino, "canvas_px", "raster_scale", "stage_zoom",

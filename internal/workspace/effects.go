@@ -21,8 +21,10 @@ type editEffects struct {
 	layers          []pilot.Layer
 	palette         map[string]string
 	paletteChanged  bool
-	rig             *pilot.InochiRig
-	motionParts     []pilot.MotionPart
+	rig               *pilot.InochiRig
+	rigPresets        map[string]pilot.InochiRigPreset
+	rigPresetsChanged bool
+	motionParts       []pilot.MotionPart
 	fringeLength    int
 	removedLayers   map[string]bool
 	reorderedLayers map[string]bool
@@ -36,6 +38,7 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 		symbols:     cloneSymbols(before.Symbols),
 		layers:      slices.Clone(before.Layers),
 		rig:         before.Rig,
+		rigPresets:  pilot.CloneInochiRigPresets(before.RigPresets),
 		motionParts: before.MotionParts,
 	}
 	for i := range e.layers {
@@ -148,6 +151,22 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 			err = e.setLayerVariant(op)
 		case "set_inochi_rig", "clear_inochi_rig":
 			e.rig = op.Rig
+		case "set_rig_preset":
+			if e.rigPresets == nil {
+				e.rigPresets = make(map[string]pilot.InochiRigPreset)
+			}
+			e.rigPresets[op.PresetID] = *op.RigPreset
+			e.rigPresetsChanged = true
+		case "remove_rig_preset":
+			if _, ok := e.rigPresets[op.PresetID]; !ok {
+				err = fmt.Errorf("E_ID: rig preset %q does not exist", op.PresetID)
+			} else {
+				delete(e.rigPresets, op.PresetID)
+				if len(e.rigPresets) == 0 {
+					e.rigPresets = nil
+				}
+				e.rigPresetsChanged = true
+			}
 		case "set_motion_parts":
 			err = nil
 			e.motionParts = copyMotionParts(*op.MotionParts)
@@ -186,7 +205,7 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 			return editEffects{}, err
 		}
 	}
-	if e.rig != nil && e.rig != before.Rig {
+	if (e.rig != nil && e.rig != before.Rig) || e.rigPresetsChanged {
 		baseForRebuild := before
 		if e.paletteChanged {
 			baseForRebuild.Brief.Palette = e.palette
@@ -202,9 +221,23 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 			return editEffects{}, err
 		}
 		rev.MotionParts = e.motionParts
-		e.rig, err = rev.BindInochiRig(ctx, *e.rig)
-		if err != nil {
-			return editEffects{}, err
+		if e.rig != nil && e.rig != before.Rig {
+			e.rig, err = rev.BindInochiRig(ctx, *e.rig)
+			if err != nil {
+				return editEffects{}, err
+			}
+		}
+		rev.Rig = e.rig
+		if e.rigPresetsChanged && len(e.rigPresets) > 0 {
+			rev.RigPresets = e.rigPresets
+			for _, pid := range slices.Sorted(maps.Keys(e.rigPresets)) {
+				bound, err := rev.BindRigPreset(ctx, pid, e.rigPresets[pid])
+				if err != nil {
+					return editEffects{}, err
+				}
+				e.rigPresets[pid] = bound
+				rev.RigPresets[pid] = bound
+			}
 		}
 	}
 	return e, nil
@@ -1193,7 +1226,7 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 		!reflect.DeepEqual(after.Brief, wantBrief) || len(after.Shapes) != len(effects.shapes) ||
 		!groupsMatch(after.Groups, effects.groups, after.Shapes, after.Brief.Palette) ||
 		!symbolsEqual(after.Symbols, effects.symbols) ||
-		!reflect.DeepEqual(after.Rig, effects.rig) || !layersMatch(after.Layers, effects.layers, after.Shapes, after.Brief.Palette) || !reflect.DeepEqual(after.MotionParts, effects.motionParts) {
+		!reflect.DeepEqual(after.Rig, effects.rig) || !reflect.DeepEqual(after.RigPresets, effects.rigPresets) || !layersMatch(after.Layers, effects.layers, after.Shapes, after.Brief.Palette) || !reflect.DeepEqual(after.MotionParts, effects.motionParts) {
 		return t, errors.New("E_WRITE_SCOPE: candidate changes metadata or drawing structure outside the request")
 	}
 	if err := after.Validate(); err != nil {
@@ -1423,7 +1456,7 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 	if len(summary.PathIDs)+len(summary.AddedLayers)+len(summary.RemovedLayers)+len(summary.StrokeIDs)+len(summary.HatchIDs)+len(summary.DryIDs) != 0 {
 		summary.Request = "edit drawing geometry"
 	}
-	if !reflect.DeepEqual(before.Rig, after.Rig) {
+	if !reflect.DeepEqual(before.Rig, after.Rig) || !reflect.DeepEqual(before.RigPresets, after.RigPresets) {
 		summary.RigChanged = true
 		if summary.Request == "" {
 			summary.Request = "edit Inochi rig"
