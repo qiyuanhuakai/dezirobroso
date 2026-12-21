@@ -48,6 +48,12 @@ const usage = `dezirobroso
   prosody -wav IN.wav -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-anim NAME] [-mode auto|speech|music] [-fps F] [-expressiveness F] [-seed N] [-out-rig FILE.json] [-apply]
   retarget [-list-presets] [-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] (-preset NAME | -ir FILE.json) [-out-rig FILE.json] [-apply]]
   collision-check -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-clamp] [-radius F] [-swing-deg F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]
+  turnaround-compile -front DIR_OR_PLAN [-front-rev ID] [-side DIR_OR_PLAN] [-side-rev ID] [-front-rig FILE.json] [-side-rig FILE.json] [-handoff-yaw F] [-spread F] [-mirror-left=true] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-out-inp FILE.inp] [-apply]
+  side-guide -project DIR_OR_PLAN [-rev ID] [-facing right|left] [-roles LAYER=ROLE,...] [-out-png FILE.png] [-out-json FILE.json]
+  correspondent-mesh -src DIR_OR_PLAN [-src-rev ID] -dst DIR_OR_PLAN [-dst-rev ID] -src-part ID -dst-part ID [-morph-t F] [-width N] [-height N] [-cage-samples N] [-out-json FILE.json] [-out-preview FILE.png]
+  adaptive-remesh -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-target-ratio F] [-parts ID,...] [-repair-folds=true] [-out-rig FILE.json] [-apply]
+  rig-doctor -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-fix=true] [-heal-arap=true] [-clamp-collisions=true] [-bleed] [-bleed-margin N] [-fix-ghosting=true] [-out-rig FILE.json] [-apply]
+  render-postfx -model IN.inp -out OUT.png [-width N] [-height N] [-rim-strength F] [-rim-width F] [-light-x F] [-light-y F] [-rim-color #RRGGBB] [-bloom-strength F] [-bloom-threshold F] [-bloom-radius F] [-fxaa F] [-zsort UUID=VAL,...]
   plan -request FILE [-timeout DURATION] DIRECTORY
   preview -request FILE [-timeout DURATION] -out CANDIDATE_DIR DIRECTORY
   commit -proposal FILE [-timeout DURATION] DIRECTORY
@@ -125,6 +131,18 @@ func run(args []string) error {
 		return runRetarget(args[1:])
 	case "collision-check":
 		return runCollisionCheck(args[1:])
+	case "turnaround-compile":
+		return runTurnaroundCompile(args[1:])
+	case "side-guide":
+		return runSideGuide(args[1:])
+	case "correspondent-mesh":
+		return runCorrespondentMesh(args[1:])
+	case "adaptive-remesh":
+		return runAdaptiveRemesh(args[1:])
+	case "rig-doctor":
+		return runRigDoctor(args[1:])
+	case "render-postfx":
+		return runRenderPostFX(args[1:])
 	case "pet-import":
 		return runPetImport(args[1:])
 	case "inochi-edit":

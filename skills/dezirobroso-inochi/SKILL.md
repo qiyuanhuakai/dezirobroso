@@ -1,11 +1,11 @@
 ---
 name: dezirobroso-inochi
-description: 用 Dezirobroso（v0.4.30）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）与自动色线（lineart_tint）原画前置、双底色剪影边缘体检、多套装绑定预设（rig_presets / -rig-preset）、PSD/工程自动绑定、2.5D 伪三维转头网格综合、二次元动态投影编译、二阶弹簧次级运动、声学韵律直出表演、跨角色动作重定向、2D 碰撞防穿模钳制、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
+description: 用 Dezirobroso（v0.4.31）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）与自动色线（lineart_tint）原画前置、双底色剪影边缘体检、多套装绑定预设（rig_presets / -rig-preset）、多视角转身绑定（turnaround-compile）、侧面解剖投影参考（side-guide）、同构对应网格（correspondent-mesh）、应变热点自适应重构（adaptive-remesh）、全自动扫查自愈（rig-doctor）、DZI6 动态 zSort 与零冲突后效（render-postfx）、PSD/工程自动绑定、2.5D 伪三维转头网格综合、二次元动态投影编译、二阶弹簧次级运动、声学韵律直出表演、跨角色动作重定向、2D 碰撞防穿模钳制、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
 ---
 
-# Inochi2D 虚拟主播（v0.4.30）
+# Inochi2D 虚拟主播（v0.4.31）
 
-从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 57 项 MCP 工具（含 16 项 Inochi2D 工具、5 项 v0.4.20 升级工具、v0.4.25 绘画/诊断扩展与 6 项 v0.4.30 动作/动态投影/防穿模工具，对应能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
+从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 63 项 MCP 工具（含 16 项 Inochi2D 工具、5 项 v0.4.20 升级工具、v0.4.25 绘画/诊断扩展、6 项 v0.4.30 动作/动态投影/防穿模工具与 6 项 v0.4.31 转身/`DZI6`/重构/自愈工具，对应能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、`turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
 
 ## Tier 1：官方 Inochi2D v0.8.7 原生能力全量解锁
 
@@ -59,12 +59,21 @@ description: 用 Dezirobroso（v0.4.30）制作或修复 Inochi2D 虚拟主播�
 - **2D 胶囊/圆防穿模碰撞体检与安全摆幅钳制（`collision-check` / `workbench_audit_collisions`）**：`dezirobroso collision-check -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-clamp] [-radius F] [-swing-deg F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]`，自动从头部/颈部/左右肩/躯干/手臂包围盒合成碰撞场，以 1° 步长扫描所有 `SimplePhysics` 摆件并报告穿模深度与碰撞体 ID，加 `-clamp` 自动缩放摆件增益至零穿模安全角。
 - **单工程多套装绑定预设（`rig_presets`）**：在同一工程内用工作区编辑操作 `set_rig_preset` / `remove_rig_preset` 管理多套服装与配件组合（`active_groups`/`hidden_groups`/`visible_layers`/`hidden_layers`/`variants`/`inherit_rig`/`inochi_rig`），导出时直接传 `-rig-preset NAME`（MCP `rig_preset`），无需复制多份工程。
 
-## Tier 3：双后端路由与 `DZI5` 实时顶点覆盖
+## v0.4.31 多视角转身绑定、自适应重构、`rig-doctor` 与 `DZI6` 零冲突后效
+
+- **多视角转身绑定编译（`turnaround-compile` / `workbench_compile_turnaround`）**：`dezirobroso turnaround-compile -front DIR_OR_PLAN [-front-rev ID] [-side DIR_OR_PLAN] [-side-rev ID] [-front-rig FILE.json] [-side-rig FILE.json] [-handoff-yaw F] [-spread F] [-mirror-left=true] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-out-inp FILE.inp] [-apply]`，自动组合 `FrontRig` / `SideRightRig` / 镜像 `SideLeftRig`（`scale_x=-1`）`Composite` 容器、错峰离散切图（`Turnaround::Yaw`，写入 stock Inochi2D v0.8.7 `.inp` 参数绑定时自动映射 `Stepped → Nearest` 避免断言崩溃）与跨视角共享参数总线，内置重影审计。
+- **侧视解剖投影参考图（`side-guide` / `workbench_generate_side_guide`）**：`dezirobroso side-guide -project DIR_OR_PLAN [-rev ID] [-facing right|left] [-roles LAYER=ROLE,...] [-out-png FILE.png] [-out-json FILE.json]`，按正面解剖 Y 线生成 `crown/brow/eye/nose/mouth/chin/shoulder/waist/hem/ground` 基准线、2.5D 侧视块面与 `$token` 色板参考。
+- **同构对应网格与连续 View Morph（`correspondent-mesh` / `workbench_build_correspondent_mesh`）**：`dezirobroso correspondent-mesh -src DIR_OR_PLAN [-src-rev ID] -dst DIR_OR_PLAN [-dst-rev ID] -src-part ID -dst-part ID [-morph-t F] [-width N] [-height N] [-cage-samples N] [-out-json FILE.json] [-out-preview FILE.png]`，生成顶点/三角拓扑完全一致且零翻折（`DstFolds == 0`）的跨视角网格对及任意 `t ∈ [0,1]` Morph 预览帧。
+- **应变热点自适应重构网格（`adaptive-remesh` / `workbench_adaptive_remesh`）**：`dezirobroso adaptive-remesh -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-target-ratio F] [-parts ID,...] [-repair-folds=true] [-out-rig FILE.json] [-apply]`，依 Green-Lagrange 应变与权重梯度在关节/表情热点加密、刚性区精简，并通过 `rigtransfer` 无损迁移形变与蒙皮。
+- **统一多角度扫查与一键自愈（`rig-doctor` / `workbench_rig_doctor`）**：`dezirobroso rig-doctor -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-fix=true] [-heal-arap=true] [-clamp-collisions=true] [-bleed] [-bleed-margin N] [-fix-ghosting=true] [-out-rig FILE.json] [-apply]`，一次性扫查并自动修复翻折/过拉伸网格（含两两极端组合姿态）、碰撞穿模摆件、转身重影交叉淡化及可选关节自动补肉。
+- **零冲突光照协同（`LightState` 总线）**：统一由 `inochi.SyncLightState` 对齐三层互不打架的光效：① `DisplayLightController` 整体环境 `tint`/`screenTint` 染色、② `castshadow` 刘海→脸/头→颈/颈→胸 `Multiply` + `Mask` 动态阴影（联动 `Light::X`/`Light::Y`）、③ `DZI6` 仅外轮廓边缘光（Rim Light，绝不压暗面部肤色）/ 高阈值辉光（Bloom `>= 0.92`）/ 可选预乘 Alpha FXAA（默认 `0` 保像素锐利）。
+
+## Tier 3：双后端路由与 `DZI6` 动态 `zSort` / 实时顶点覆盖
 
 - **双后端自动路由**：`internal/inochi` 依据模型实际使用的节点/字段自动判定 `RuntimeProfile` 与 `Backend`：
   - `stock-inochi-0.8`（默认）→ `dezirobroso-inochi.exe`（未修改的上游官方 Inochi2D v0.8.7）。
   - `nijilive-ext`（含 `PathDeformer` / `GridDeformer` / `DynamicComposite` / `DepthBone` / `welded` / `param-link` 等扩展特征）→ 按需路由至独立 sidecar `dezirobroso-nijilive.exe`（通过 `workbench_capabilities` 的 `nijilive_renderer_available` 查询是否就绪）。若缺少 sidecar，明确返回 `ErrNijiliveNotInstalled`，**绝不静默降级**到 `inochi2d-0.8`。
-- **`DZI5` 实时顶点覆写**：宿主协议升级至向后兼容的 `DZI5`（兼容 `DZI2`..`DZI5`），新增 `FLAG_DEFORM_OVERRIDES = 16` 与 `Renderer.RenderWithDeforms`，在 `puppet.update()` 与 `puppet.draw()` 之间直接注入纯 Go 骨骼/RBF/布料解算出的每部件顶点偏移，不改一行上游 Inochi2D SDK 源码。**注意**：`VertexOverride` 在部件局部空间求值并先于父节点骨骼旋转应用，严禁把世界空间身体位移（如 `hipDrop`/`leanX`）以局部偏移形式注入已旋转的 `ArmRoot`/`Elbow`/`Wrist` 子部件（否则会产生随重心振动的肘部滑移）；可用 `Model.CheckOverridesForRotatedJoints` 在渲染前自动检测风险。
+- **`DZI6` 协议（兼容 `DZI2`..`DZI6`）**：在 `DZI5` `FLAG_DEFORM_OVERRIDES = 16`（`Renderer.RenderWithDeforms`）基础上新增 **`FLAG_NODE_OVERRIDES = 32`**（按 `uuid` 瞬时覆写节点平移/旋转/缩放/`zSort`，在 `puppet.update()` 前应用并在绘制后 `scope(exit)` 完整还原，零帧间状态泄漏）与 **`FLAG_POST_FX = 64`**（48 字节 `PostFXConfig`：外轮廓边缘光、高阈值辉光与可选预乘 FXAA，直接作用于视口像素且零 GL 着色器冲突）。Go 端通过 `Renderer.SupportsDZI6()` 与 `Renderer.RenderWithDZI6` 调用，CLI 用 `dezirobroso render-postfx -model IN.inp -out OUT.png [-width N] [-height N] [-rim-strength F] [-rim-width F] [-light-x F] [-light-y F] [-rim-color #RRGGBB] [-bloom-strength F] [-bloom-threshold F] [-bloom-radius F] [-fxaa F] [-zsort UUID=VAL,...]`（MCP `workbench_render_dzi6_postfx`）。**注意**：`VertexOverride` 在部件局部空间求值并先于父节点骨骼旋转应用，严禁把世界空间身体位移（如 `hipDrop`/`leanX`）以局部偏移形式注入已旋转的 `ArmRoot`/`Elbow`/`Wrist` 子部件（否则会产生随重心振动的肘部滑移）；可用 `Model.CheckOverridesForRotatedJoints` 在渲染前自动检测风险。
 
 ## 桌宠动作与换手
 

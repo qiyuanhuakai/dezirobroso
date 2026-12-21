@@ -461,6 +461,12 @@ func runWorkspace(args []string) error {
 			ProsodyChoreograph            bool                 `json:"prosody_choreograph"`
 			MotionRetarget                bool                 `json:"motion_retarget"`
 			Collision2D                   bool                 `json:"collision_2d"`
+			TurnaroundCompile             bool                 `json:"turnaround_compile"`
+			SideGuide                     bool                 `json:"side_guide"`
+			CorrespondentMesh             bool                 `json:"correspondent_mesh"`
+			DZI6PostFX                    bool                 `json:"dzi6_postfx"`
+			AdaptiveRemesh                bool                 `json:"adaptive_remesh"`
+			RigDoctor                     bool                 `json:"rig_doctor"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -601,6 +607,12 @@ func runWorkspace(args []string) error {
 			ProsodyChoreograph:            true,
 			MotionRetarget:                true,
 			Collision2D:                   true,
+			TurnaroundCompile:             true,
+			SideGuide:                     true,
+			CorrespondentMesh:             true,
+			DZI6PostFX:                    true,
+			AdaptiveRemesh:                true,
+			RigDoctor:                     true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

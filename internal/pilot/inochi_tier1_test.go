@@ -253,8 +253,10 @@ func TestTier1MergeInterpolateChannelsAndPartStyles(t *testing.T) {
 	if byProp["tint.r"]["interpolate_mode"] != "Cubic" {
 		t.Fatalf("tint.r interpolate_mode = %v, want Cubic", byProp["tint.r"]["interpolate_mode"])
 	}
-	if byProp["alphaThreshold"]["interpolate_mode"] != "Stepped" {
-		t.Fatalf("alphaThreshold interpolate_mode = %v, want Stepped", byProp["alphaThreshold"]["interpolate_mode"])
+	// Stock Inochi2D v0.8.7 parameter bindings only support Nearest/Linear/Cubic
+	// (binding.d assert(0) on Stepped); pilot maps Stepped -> Nearest on export.
+	if byProp["alphaThreshold"]["interpolate_mode"] != "Nearest" {
+		t.Fatalf("alphaThreshold interpolate_mode = %v, want Nearest", byProp["alphaThreshold"]["interpolate_mode"])
 	}
 	if byProp["zSort"]["interpolate_mode"] != "Nearest" {
 		t.Fatalf("zSort interpolate_mode = %v, want Nearest", byProp["zSort"]["interpolate_mode"])

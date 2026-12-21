@@ -38,6 +38,10 @@
 | 关键形态出现网格翻折或局部过拉伸 | 人工关键帧推拉过猛或换稿后拓扑变化导致三角翻转/拉伸超标 | 先跑 `dezirobroso mesh-opt -mode arap -project PROJECT [-max-stretch 1.8] -apply`（MCP `workbench_optimize_mesh(mode="arap")`）做 2D ARAP 自动修复，再复查 `rig-audit` |
 | 抬臂、转头或耳后露出空白接缝 | 活动部件遮挡边沿未预留延伸底色（或外扩时误把黑描边拖糊） | 用 `dezirobroso mesh-opt -mode bleed -in part.png -out bleed.png -margin 16 [-dir-x F -dir-y F]`（MCP `workbench_optimize_mesh(mode="bleed")`）避开深色描边自动补肉，并按返回的 `offset_dx/offset_dy` 保持世界坐标零漂移 |
 | 换稿或换装后旧绑定错位、锚点飞出 | 部件轮廓变宽或顶点数变化导致旧顶点索引失效 | 用 `dezirobroso transfer-rig -old OLD -new NEW -method hybrid -repair-folds=true -apply`（MCP `workbench_transfer_rig`）做 MVC+RBF 无损热迁移并自动重新绑定 `rest_v1` 哈希 |
+| 多项缺陷并存（网格翻折 + 碰撞穿模 + 转身重影 + 缺补肉） | 手动逐项修补易遗漏极端组合姿态 | 先跑 `dezirobroso rig-doctor -project PROJECT -fix=false`（MCP `workbench_rig_doctor(..., fix=false)`）全量体检，再加 `-fix=true -heal-arap=true -clamp-collisions=true -fix-ghosting=true [-bleed] -apply` 统一调度修复直至 `clean == true` |
+| 多视角转身时出现双影重影、左右镜像反向或官方 v0.8.7 加载崩溃 | 宽幅 `Linear` 交叉淡化落入 `(0.15, 0.85)` 重影带；`SideLeftRig` 缺少 `scale_x=-1`；或在 `.inp` 参数绑定中直接写入了 `"Stepped"`（官方 `binding.d` 仅接受 `Nearest`/`Linear`/`Cubic`） | 用 `dezirobroso turnaround-compile`（MCP `workbench_compile_turnaround`）生成错峰离散切换表（stock 0.8 `.inp` 绑定自动映射 `Stepped → Nearest`）与镜像 `SideLeftRig` 并核对 `AuditHandoffGhosting` 零违规；需补画侧面原稿时先跑 `side-guide` |
+| 密集规则网格拖慢实时渲染或关节热点锯齿折痕 | 全图均匀铺密顶点造成刚性区浪费、关节处却分辨率不足 | 运行 `dezirobroso adaptive-remesh -project PROJECT -target-ratio 0.65 -repair-folds=true -apply`（MCP `workbench_adaptive_remesh`）按应变与蒙皮权重梯度自适应加密热点、精简刚性区并保持零翻折与 `rest_v1` 同步 |
+| `DZI6` `NodeOverride` `zSort` 翻转无效、影响下一帧或边缘光压暗面部 | 连接了 `< DZI6` 的旧宿主，或在 `puppet.update()` 之后改 `zSort` 未触发排序/未还原基准值；错误地将边缘光叠到内部肤色 | 确认 `Renderer.SupportsDZI6()`（`dezirobroso-inochi` / `dezirobroso-nijilive` 已升至 `DZI6`）；使用 `RenderWithDZI6`（CLI `render-postfx` / MCP `workbench_render_dzi6_postfx`）在 `puppet.update()` 前应用 `zSort` 并在帧末 `scope(exit)` 还原，光效通过 `inochi.SyncLightState` 统一驱动且边缘光仅作用于透明→不透明外轮廓 |
 
 ## 三项只读检查
 

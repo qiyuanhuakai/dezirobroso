@@ -3,7 +3,7 @@ name: dezirobroso-pet
 description: 用 Dezirobroso 制作桌宠（.dzpet）并调校它的动作与自主行为，以及用项目自带渲染进程录制桌宠演示视频。覆盖动作触发器、绑定与形变经验、宿主行为、演示脚本和验收。
 ---
 
-# 桌宠与演示视频（v0.4.30）
+# 桌宠与演示视频（v0.4.31）
 
 桌宠是带动作控制器的 `.dzpet`：内含 Inochi2D 模型、参数映射、动作、组合修正与可选 2D 骨骼清单（`Controls.Skeleton`），由 `dezirobroso-pet` 宿主实时驱动。动作、骨骼和自主行为都在 `examples/*/plan.json` 的 `inochi_rig` 里声明，改完用 CLI 重建模型，不需要改宿主。演示视频用同一个渲染进程加一个脚本程序生成，不要另找渲染器。
 
@@ -41,14 +41,15 @@ description: 用 Dezirobroso 制作桌宠（.dzpet）并调校它的动作与自
 
 Windows 宿主（`cmd/dezirobroso-pet/main_windows.go`）：拖动超过 4 像素才算拎起，轻点不会闪现拎起或落地动作；拎起期间把分层窗口扩大到角色的两倍留出透明边距，站稳后缩回；点击命中测试在窗口有边距时先按摆角换算回模型坐标；闪现时清空两帧再出现。滚轮和菜单的缩放按当前高度的比例给目标尺寸，每帧向目标靠近三分之一，所以是连续缩放而不是一级一级跳；双击切换休息与唤醒（第二次按下不再触发轻点反应），中键打招呼，菜单里可以重置大小。宿主用 `SetWinEventHook` 监听窗口出现、消失和移动，只在有变化时重新枚举窗口，另外每两秒兜底扫一次；窗口的顶边交给 `Wander` 当落脚点：桌宠会被拖到窗口上、落在标题栏上、沿着走、走出边缘掉下去，窗口上移会把它一起抬起来，窗口关掉它就掉下去；盖住整个工作区的窗口不算落脚点。把桌宠拖进窗口里松手，它会躲到那扇窗口后面，从最近的边探头：底边只露一个头（模型里的 `Peek` 参数把身体整层隐藏），左右侧边露出大半个身子；抓它或双击就出来。Linux 宿主只有姿势，没有摆动和自主移动。自主移动的两个开关（走动、下落）按模型文件记住。
 
-## 混合骨骼、直播控制器、2.5D 自动法线、双后端与 v0.4.30 实时次级运动/防穿模运行时
+## 混合骨骼、直播控制器、2.5D 自动法线、双后端与 `DZI6` 实时次级运动/后效运行时
 
-- **`.dzpet` 骨骼清单与 `DZI5` 多阶段混合运行时**：`.dzpet` 的 `manifest.json` 新增可选 `Controls.Skeleton`（`petpack.OpenWithControls` 读取）。运行时通过 `internal/inochi.SkeletonPlayer` 与 `DZI5` 协议（`FLAG_DEFORM_OVERRIDES = 16`、`Renderer.RenderWithDeforms`）按多阶段实时驱动：① 静止空间参数形变（表情/微调）→ ② `internal/skeleton` 骨骼 FK / 2-Bone & FABRIK IK + 保体积 DQS/LBS 蒙皮 + `PathDeformer`/RBF/`Weld` 输出部件顶点覆写 → ③ 通过 `ClothAnchorTargets` 驱动 XPBD 布料，或叠加 v0.4.30 实时次级运动与防穿模解算，不修改上游 Inochi2D SDK 源码。
+- **`.dzpet` 骨骼清单与 `DZI6` 多阶段混合运行时**：`.dzpet` 的 `manifest.json` 新增可选 `Controls.Skeleton`（`petpack.OpenWithControls` 读取）。运行时通过 `internal/inochi.SkeletonPlayer` 与向后兼容的 `DZI6` 协议（`FLAG_DEFORM_OVERRIDES = 16`、`FLAG_NODE_OVERRIDES = 32` 动态节点/`zSort` 覆写且帧末还原零泄漏、`FLAG_POST_FX = 64` 零着色器冲突后效，`Renderer.RenderWithDZI6`）按多阶段实时驱动：① 静止空间参数形变（表情/微调）→ ② `internal/skeleton` 骨骼 FK / 2-Bone & FABRIK IK + 保体积 DQS/LBS 蒙皮 + `PathDeformer`/RBF/`Weld` 输出部件顶点覆写 → ③ 通过 `ClothAnchorTargets` 驱动 XPBD 布料，或叠加 v0.4.30 实时次级运动/防穿模解算与 `DZI6` 光效，不修改上游 Inochi2D SDK 源码。
+- **零冲突光照协同（`LightState` 总线）**：通过 `inochi.SyncLightState(lightDir, lightRGB, rimStrength)` 统一对齐 `DisplayLightController`（`tint`/`screenTint` 整体环境染色）、`castshadow`（`Multiply` + `Mask` 刘海/头/颈动态投影）与 `DZI6` `PostFXConfig`（仅外轮廓非压暗边缘光、高阈值辉光 `>= 0.92`、默认关闭的可选预乘 FXAA），确保多套光效协同不冲突。
 - **v0.4.30 可组合实时运行时（`internal/inochi/motion_runtime.go`）**：
   - **`inochi.MotionFXRuntime`**：封装按参数独立的二阶弹簧滤波器（`SetDynamics(param, params)` / `SetDefaultDynamics(params)`，支持 `R < 0` 预备动作与 `Zeta < 1` 回弹，15–240 fps 稳定）、实时声学韵律流式编舞（`EnableProsody(opts)` / `IngestAudio(samples, sampleRate)` 驱动口型/挑眉/点头/视线/呼吸并通过 `StepParams(dt, targets)` 混合滤波输出至 `Frame.Pose`），以及按部件速度触发的 2D 残影拖尾覆盖（`ApplySmear(partUUID, restVerts, prevVerts, curVerts, opts)` 返回 `VertexOverride` 与幽灵残影偏移）与 `Reset()`。
   - **`inochi.HairCollisionPlayer`**：持有 `collision2d.Field`（支持 `TransformFieldWithPose(base, bindPose, curPose)` 随 `SkeletonPlayer` 骨骼实时更新肩/头/躯干胶囊碰撞体）及多条命名 XPBD 发束/丝带链（`NewHairCollisionPlayer(m, field, chains)` 自动计算平滑段蒙皮权重），每帧通过 `Step(dt, rootTargets, updatedColliders)` 执行带库仑摩擦的防穿模绕行解算并直接输出部件局部 `[]VertexOverride`。
-  - **`inochi.ComposeVertexOverrides(layers ...[]VertexOverride)`**：按 `PartUUID` 确定性合并 `SkeletonPlayer` + `HairCollisionPlayer` + `MotionFXRuntime.ApplySmear` 多层顶点覆盖（逐顶点叠加并校验顶点数一致），一步送入 `Renderer.RenderWithDeforms`（`DZI5`）。
-- **v0.4.30 离线制作与跨角色复用**：可用 `dezirobroso retarget -preset wave_hello|happy_jump|walk_cycle|...`（MCP `workbench_retarget_motion`）直接把 8 套规范化动作重定向到任意头身比桌宠骨骼，`prosody`（`workbench_choreograph_prosody`）从语音/音乐 WAV 生成表演轨道，`motion-fx`（`workbench_apply_motion_fx`）润色动作曲线，`collision-check -clamp`（`workbench_audit_collisions`）钳制摆件防穿模。
+  - **`inochi.ComposeVertexOverrides(layers ...[]VertexOverride)`**：按 `PartUUID` 确定性合并 `SkeletonPlayer` + `HairCollisionPlayer` + `MotionFXRuntime.ApplySmear` 多层顶点覆盖（逐顶点叠加并校验顶点数一致），一步送入 `Renderer.RenderWithDeforms` / `RenderWithDZI6`。
+- **v0.4.30/v0.4.31 离线制作与体检**：可用 `dezirobroso retarget -preset wave_hello|happy_jump|walk_cycle|...`（MCP `workbench_retarget_motion`）直接把 8 套规范化动作重定向到任意头身比桌宠骨骼，`prosody`（`workbench_choreograph_prosody`）从语音/音乐 WAV 生成表演轨道，`motion-fx`（`workbench_apply_motion_fx`）润色动作曲线，`collision-check -clamp`（`workbench_audit_collisions`）钳制摆件防穿模，`adaptive-remesh`（`workbench_adaptive_remesh`）按应变热点重构网格，`rig-doctor`（`workbench_rig_doctor`）一键扫查自愈，以及 `render-postfx`（`workbench_render_dzi6_postfx`）预览 `DZI6` 边缘光/辉光与动态 `zSort` 翻转。
 - **纯 Go 直播控制器模块（`internal/pet/`）**：均支持独立解算参数并通过 `ApplyPose(inochi.Pose)` 叠加驱动：
   - **`MotionSyncProcessor`（`motionsync.go`）**：Hann 窗 Goertzel 共振峰频带 + RMS/ZCR 擦音抑制的音频口型同步，驱动 `MouthOpen`、`MouthForm` 与元音 `VowelA/I/U/E/O`。
   - **`DisplayLightController`（`display_light.go`）**：采样屏幕色彩或色温，经 EMA 平滑与亮度/饱和度限幅输出 Multiply（`tint.r/g/b`）与 Screen（`screenTint.r/g/b`）环境补光参数；搭配 `export -format dzpet|inp -auto-normal [-normal-profile pillow|dome|bevel|cylinder|flat|face_sdf] [-normal-mode composite|per_layer] [-normal-face-mode flat|sdf_shadow|rim_only|dome]` 生成的无接缝面部安全 2.5D 法线贴图，或 `dezirobroso normal-map -project PROJECT -relight [-light-mode anime|rim_only|physical] [-face-mode flat|sdf_shadow|rim_only|dome] [-variant GROUP=NAME,...] -out relight.png`（MCP `workbench_generate_normal_map`），可在自动过滤隐藏/差分/默认 `opacity=0` 替换件（如闭眼/挥手换图）的前提下获得二次元保色受光与轮廓光预览。

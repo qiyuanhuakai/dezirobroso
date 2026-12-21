@@ -39,7 +39,8 @@ dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json 
 - `rest_v1` 按部件 ID 记录原画左上角坐标系的裁切矩形，右下不含。规则网格从左上逐行排列，UV 从 0 到 1，静止顶点由裁切矩形与行列数确定。未指定网格时使用原四角矩形。枢轴与摆锤锚点均为原画绝对像素，导出时减去父枢轴并乘以分辨率倍数。
 - 改 RGB 可复用。几何、裁切、透明度或拓扑变化会保守地报 `E_REBIND`。如需在改稿或换装后无损保留旧参数形变、骨骼权重与挂点，可使用 v0.4.20 的 `dezirobroso transfer-rig`（MCP：`workbench_transfer_rig`）自动迁移并重配准 `rest_v1`；需要手工重绑时，也可在同一提案中提交画稿修改和移除 `rest_v1` 的完整绑定来重新配准。参数 keys 描述形状插值，时间采样单独写入 timeline。
 - 对大角度形变出现翻折或拉伸的绑定，可用 `dezirobroso mesh-opt -mode arap`（MCP：`workbench_optimize_mesh(mode="arap")`）一键 ARAP 自愈；关节露缝可用 `mesh-opt -mode bleed`（`mode="bleed"`）采样纯底色外扩补肉；如需为桌宠或直播模型加入一拍二/一拍三手绘沸腾线，可用 `stroke-vfx -mode bake-boil`（`workbench_stroke_vfx(mode="bake_boil")`）烘焙步进 `Boil::Phase` 参数与 `"line_boil"` 动画。详见[v0.4.20 跨领域纯 Go 增强文档](v0420-cross-domain-upgrades.md)。
-- v0.4.30 进一步提供六项动作与 Live2D 增强命令行/MCP 工具（详见[v0.4.30 纯 Go 动作与 Live2D 创新文档](v0430-motion-innovations.md)）：`motion-fx`（`workbench_apply_motion_fx`）为 `.inp` 动画加入预备反动与层级重叠；`head-turn`（`workbench_synthesize_head_turn`）合成 2.5D 耦合转头网格与 `zSort` 翻转；`cast-shadow`（`workbench_compile_cast_shadows`）自动生成原生 `Multiply` + `Mask` 暖色动态投影；`prosody`（`workbench_choreograph_prosody`）由 WAV 自动编排 13 通道全脸表演；`retarget`（`workbench_retarget_motion`）将 8 套内置手势按比例重定向至当前骨骼；`collision-check`（`workbench_audit_collisions`）检测并钳制发袖与肩颈穿模。多外观绑定可用 `set_rig_preset` / `remove_rig_preset` 管理并以 `export -rig-preset NAME` 导出。
+- v0.4.30 提供六项动作与 Live2D 增强工具（详见[v0.4.30 纯 Go 动作与 Live2D 创新文档](v0430-motion-innovations.md)）：`motion-fx`（`workbench_apply_motion_fx`）、`head-turn`（`workbench_synthesize_head_turn`）、`cast-shadow`（`workbench_compile_cast_shadows`）、`prosody`（`workbench_choreograph_prosody`）、`retarget`（`workbench_retarget_motion`）与 `collision-check`（`workbench_audit_collisions`）。多外观绑定可用 `set_rig_preset` / `remove_rig_preset` 管理并以 `export -rig-preset NAME` 导出。
+- v0.4.31 进一步新增多视角转身与 `DZI6` 协同工具（详见[v0.4.31 多视角转身绑定与 DZI6 协同文档](v0431-turnaround-and-dzi6.md)）：`turnaround-compile`（`workbench_compile_turnaround`）编排正/侧/镜像侧错峰硬切换（`.inp` 参数绑定自动将 `Stepped` 映射为 `Nearest`）、`side-guide`（`workbench_generate_side_guide`）生成精确对齐 Y 轴的侧面参考图、`correspondent-mesh`（`workbench_build_correspondent_mesh`）建立零翻折同构对应网格、`adaptive-remesh`（`workbench_adaptive_remesh`）按应变热点自适应减面、`rig-doctor`（`workbench_rig_doctor`）一键检测并自动修复四类常见绑定缺陷，以及 `render-postfx`（`workbench_render_dzi6_postfx`）调用 `DZI6` 渲染外轮廓边缘光、高阈值泛光与动态 `zSort`。
 
 ## 进阶制作与验证
 
@@ -63,7 +64,7 @@ dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json 
 
 ## 原型的工作方式
 
-工作台沿用 Inochi2D。Go 宿主通过本地管道将参数、时间步及（在 `DZI5` 协议下的）实时顶点形变覆盖传给渲染进程——标准 `stock-inochi-0.8` 模型由 `dezirobroso-inochi.exe`（Inochi2D 0.8.7）渲染，`nijilive-ext` 模型自动路由至 `dezirobroso-nijilive.exe`。每个实例只启动一个渲染进程。Windows 端逐帧提交预乘透明度的 BGRA 图像，低于 10/255 的透明度归零。[Windows 分层窗口文档](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features)说明透明像素可让鼠标消息穿过，整个窗口设为鼠标穿透则会让拖动和右键失效。
+工作台沿用 Inochi2D。Go 宿主通过本地管道将参数、时间步及（在 `DZI5`/`DZI6` 协议下的）实时顶点形变覆盖、动态节点变换/`zSort` 覆盖与零冲突后处理配置传给渲染进程——标准 `stock-inochi-0.8` 模型由 `dezirobroso-inochi.exe`（Inochi2D 0.8.7）渲染，`nijilive-ext` 模型自动路由至 `dezirobroso-nijilive.exe`。每个实例只启动一个渲染进程。Windows 端逐帧提交预乘透明度的 BGRA 图像，低于 10/255 的透明度归零。[Windows 分层窗口文档](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features)说明透明像素可让鼠标消息穿过，整个窗口设为鼠标穿透则会让拖动和右键失效。
 
 窗口以约 33 毫秒的间隔请求刷新，休息时为 100 毫秒。实际帧率取决于模型和显卡。眼神加入平滑过渡，点击反馈约 1.2 秒。窗口位置与模型局部动作分开计算。视线和表情按模型参数的默认值与最大、最小值映射。拖动超过 4 像素才算拎起，轻点不会闪现拎起或落地动作；点击命中测试在窗口有边距时先按摆动角度换算回模型坐标。
 
@@ -76,7 +77,7 @@ dezirobroso inochi-render -zoom 0.94 -width 432 -height 480 -timeline demo.json 
 
 模型必须事先绑定相应动作。未识别的参数保留原值，双轴参数仅改变第一轴。运行包内的 `manifest.json` 保存模型摘要、动作映射以及可选的 `Controls.Skeleton` 2D 骨骼定义，`model.inp` 保存原生网格、绑定、物理和内嵌贴图。宿主在内存中校验并加载；包含骨骼定义时，可通过 `SkeletonPlayer` 三阶段混合管线（静止参数形变 → FK/IK/DQS 骨骼与路径/RBF/焊接 → 后蒙皮 XPBD 布料）经 `DZI5` 协议实时提交顶点偏移。当前渲染范围限于工作台渲染器支持的 .inp，不支持 .moc3 或 .model3.json。没有针对特定角色的专用绑定，也未实现语音对话。
 
-此外，`internal/pet/` 在 v0.4.10 中内置四个纯 Go 直播控制器模块，可独立输出 Inochi2D 参数映射并支持 `ApplyPose`：`MotionSyncProcessor`（音频共振峰实时口型 `MouthOpen`/`MouthForm`/`VowelA..O`）、`DisplayLightController`（屏幕色彩/色温环境补光 `tint`/`screenTint`）、`VBridgerMixer`（ARKit-52 混合与 JSON/OSC 解码）以及 `MediaPipeController`（面部混合形状、左右手 21 关键点与 5 类手势分类及可锁定 2D IK 目标）。v0.4.30 在 `internal/inochi/` 新增可组合的实时运行时模块：`MotionFXRuntime`（逐参数二阶弹簧滤波、实时声学韵律 `prosody.StreamChoreographer` 融合与速度驱动拖影 `VertexOverride`）、`HairCollisionPlayer`（基于 `collision2d` 胶囊碰撞场与库仑摩擦的 XPBD 发链防穿模解算）以及 `ComposeVertexOverrides`（确定性叠加 `SkeletonPlayer` + `HairCollisionPlayer` + 拖影顶点覆写，直供 `DZI5` `RenderWithDeforms`）。详见[三层增强与混合骨骼架构说明](inochi2d-3tier-patch-architecture.md)与[v0.4.30 纯 Go 动作与 Live2D 创新文档](v0430-motion-innovations.md)。
+此外，`internal/pet/` 内置四个纯 Go 直播控制器模块，可独立输出 Inochi2D 参数映射并支持 `ApplyPose`：`MotionSyncProcessor`、`DisplayLightController`、`VBridgerMixer` 以及 `MediaPipeController`。`internal/inochi/` 提供可组合的实时运行时模块：`MotionFXRuntime`、`HairCollisionPlayer`、`ComposeVertexOverrides`（v0.4.30）以及 v0.4.31 的 `DZI6` 客户端（`NodeOverride`、`PostFXConfig`、`SyncLightState`、`SupportsDZI6`、`RenderWithDZI6`），将外轮廓边缘光、高阈值泛光、可选预乘 Alpha FXAA 及动态 `zSort` 与 `DisplayLightController`/`castshadow` 统一协调，零状态泄漏。详见[三层增强与混合骨骼架构说明](inochi2d-3tier-patch-architecture.md)、[v0.4.30 纯 Go 动作与 Live2D 创新文档](v0430-motion-innovations.md)与[v0.4.31 多视角转身绑定与 DZI6 协同文档](v0431-turnaround-and-dzi6.md)。
 
 ## 复验
 
@@ -206,7 +207,7 @@ dezirobroso rig-audit -sdk -timeline take.json actor.dzpet
 
 `compatibility` 列出贴图槽、部件、遮罩、几何数量、绑定属性、插值类型、参数和扩展名。导入保留原文件字节。未知扩展是否执行取决于 SDK 和宿主。七个采样点只验证可见性，静态模型可以产生相同的帧。
 
-在工作台载入回放后点「审核回放网格」，或运行上面的 `-sdk` 命令，也可以调用 `workbench_audit_inochi_rig(artifact, timeline, sdk=True)`。需要 DZI4 或 DZI5 渲染器（DZI5 同时支持 `SkeletonPlayer` 实时顶点形变覆盖）。检查器以固定时间步重新播放，读取每个 Part 在 SDK 求值后的局部顶点，包含稀疏键、三次插值、物理驱动产生的局部变形和隐藏部件。静止三角形的有向面积为分母，比例不超过 0.000001 的采样计入风险。静止时已退化的三角形另计。报告按部件汇总受影响的帧数、不同三角形数和最低面积比例。帧号从 1 开始，三角形序号从 0 开始。检查不涵盖世界空间父变换、遮挡可见性或帧间插值。仅有局部翻折记录无法判定画面一定破损。
+在工作台载入回放后点「审核回放网格」，或运行上面的 `-sdk` 命令，也可以调用 `workbench_audit_inochi_rig(artifact, timeline, sdk=True)`。需要 DZI4–DZI6 渲染器（DZI5/DZI6 支持 `SkeletonPlayer` 实时顶点形变覆盖，DZI6 额外支持动态节点/`zSort` 覆盖与零冲突后处理）。检查器以固定时间步重新播放，读取每个 Part 在 SDK 求值后的局部顶点，包含稀疏键、三次插值、物理驱动产生的局部变形和隐藏部件。静止三角形的有向面积为分母，比例不超过 0.000001 的采样计入风险。静止时已退化的三角形另计。报告按部件汇总受影响的帧数、不同三角形数和最低面积比例。帧号从 1 开始，三角形序号从 0 开始。检查不涵盖世界空间父变换、遮挡可见性或帧间插值。仅有局部翻折记录无法判定画面一定破损。
 
 外部回归使用 [Inochi2D 官方示例](https://github.com/Inochi2D/example-models/tree/cd95dd00ddff63b1f7d2b84a19914c3c70d05945) 的 Aka 和 Midori。设计与绑定均为 seagetch，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。`internal/pilotcheck`（`check_pet_external.go`）固定了两个上游 LFS 对象的提交、大小与 SHA-256 摘要，保留原件，发布包不附带这些模型。
 

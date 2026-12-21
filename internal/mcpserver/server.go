@@ -99,7 +99,7 @@ func withProps(base map[string]any, extra map[string]any) map[string]any {
 	return out
 }
 
-// NewServer creates a Server with all 51 Dezirobroso workbench MCP tools registered.
+// NewServer creates a Server with all 63 Dezirobroso workbench MCP tools registered.
 func NewServer(ws *Workspace) *Server {
 	s := &Server{Workspace: ws}
 
@@ -1025,6 +1025,128 @@ func NewServer(ws *Workspace) *Server {
 			"commit":             boolProp(false),
 		}, "project"),
 		Handler: s.handleAuditCollisions,
+	})
+
+	// =========================================================================
+	// 9. v0.4.31 Turnaround, Side Guide, Corrmesh, Adaptmesh, Rig Doctor & DZI6 PostFX (6 tools)
+	// =========================================================================
+
+	s.Register(Tool{
+		Name:        "workbench_compile_turnaround",
+		Description: "Compile front (and optional side-profile) revisions into a stock Inochi2D v0.8.7 multi-view turnaround rig with Composite view groups (FrontRig, SideRightRig, optional mirrored SideLeftRig), crisp Stepped opacity handoffs on Turnaround::Yaw, shared expression parameter bus, and optional .inp export.",
+		InputSchema: objSchema(map[string]any{
+			"front_project":        strProp(),
+			"front_revision":       strProp(),
+			"side_project":         strProp(),
+			"side_revision":        strProp(),
+			"front_rig":            strProp(),
+			"side_rig":             strProp(),
+			"handoff_yaw_deg":      numProp(45),
+			"stagger_spread_deg":   numProp(6),
+			"mirror_right_for_left": boolProp(true),
+			"align_at_handoff":     boolProp(true),
+			"arap_relax":           boolProp(true),
+			"yaw_param_name":       strProp("Turnaround::Yaw"),
+			"role_overrides":       mapProp(strProp()),
+			"out_rig":              strProp(),
+			"out_inp":              strProp(),
+			"write_inp":            boolProp(false),
+			"commit":               boolProp(false),
+		}, "front_project"),
+		Handler: s.handleCompileTurnaround,
+	})
+	s.Register(Tool{
+		Name:        "workbench_generate_side_guide",
+		Description: "Generate a front-aligned 2.5D side-profile blueprint (exact anatomical Y levels, SideBounds, visibility hints, and deterministic PNG) from a project revision.",
+		InputSchema: objSchema(map[string]any{
+			"project":        strProp(),
+			"revision":       strProp(),
+			"facing":         enumProp("right", "right", "left"),
+			"role_overrides": mapProp(strProp()),
+			"out_png":        strProp(),
+			"out_json":       strProp(),
+		}, "project"),
+		Handler: s.handleGenerateSideGuide,
+	})
+	s.Register(Tool{
+		Name:        "workbench_build_correspondent_mesh",
+		Description: "Build an isomorphic, fold-free correspondent mesh between a source and destination part across two revisions (via CDT + hybrid MVC/RBF + ARAP) and render a crack-free piecewise-affine view-morph preview PNG.",
+		InputSchema: objSchema(map[string]any{
+			"src_project":  strProp(),
+			"src_revision": strProp(),
+			"dst_project":  strProp(),
+			"dst_revision": strProp(),
+			"src_part":     strProp(),
+			"dst_part":     strProp(),
+			"morph_t":      numProp(0.5),
+			"width":        intProp(256),
+			"height":       intProp(256),
+			"cage_samples": intProp(48),
+			"out_json":     strProp(),
+			"out_preview":  strProp(),
+		}, "src_project", "dst_project", "src_part", "dst_part"),
+		Handler: s.handleBuildCorrespondentMesh,
+	})
+	s.Register(Tool{
+		Name:        "workbench_adaptive_remesh",
+		Description: "Adaptively remesh deformable parts in an InochiRig using strain & bone-weight gradient heatmaps, transferring deformations, skin weights, and anchors losslessly with optional fold repair.",
+		InputSchema: objSchema(map[string]any{
+			"project":            strProp(),
+			"revision":           strProp(),
+			"rig":                strProp(),
+			"target_ratio":       numProp(0.65),
+			"min_spacing_px":     numProp(0),
+			"max_spacing_px":     numProp(0),
+			"hotspot_percentile": numProp(0.75),
+			"parts":              arrProp("string"),
+			"repair_folds":       boolProp(true),
+			"out_rig":            strProp(),
+			"commit":             boolProp(true),
+		}, "project"),
+		Handler: s.handleAdaptiveRemesh,
+	})
+	s.Register(Tool{
+		Name:        "workbench_rig_doctor",
+		Description: "Run unified multi-angle rig sweep and auto-repair (ARAP fold/over-stretch healing, pendulum collision clamping, turnaround handoff ghosting repair, and optional occlusion bleed synthesis).",
+		InputSchema: objSchema(map[string]any{
+			"project":          strProp(),
+			"revision":         strProp(),
+			"rig":              strProp(),
+			"fix":              boolProp(true),
+			"heal_arap":        boolProp(true),
+			"clamp_collisions": boolProp(true),
+			"synthesize_bleed": boolProp(false),
+			"bleed_margin_px":  intProp(8),
+			"fix_ghosting":     boolProp(true),
+			"max_stretch":      numProp(2.2),
+			"min_area_ratio":   numProp(0.05),
+			"out_rig":          strProp(),
+			"commit":           boolProp(true),
+		}, "project"),
+		Handler: s.handleRigDoctor,
+	})
+	s.Register(Tool{
+		Name:        "workbench_render_dzi6_postfx",
+		Description: "Render a frame from an INP model using the DZI6 native runtime with optional live zSort overrides and zero-conflict premultiplied RGBA8 post-FX (outer-silhouette rim lift, high-threshold bloom, premultiplied FXAA).",
+		InputSchema: objSchema(map[string]any{
+			"artifact":        strProp(),
+			"width":           intProp(512),
+			"height":          intProp(512),
+			"zoom":            numProp(1.0),
+			"fit":             boolProp(true),
+			"rim_strength":    numProp(0),
+			"rim_width_px":    numProp(2.0),
+			"light_x":         numProp(0.7071),
+			"light_y":         numProp(-0.7071),
+			"rim_color":       strProp("#FFF5E6"),
+			"bloom_strength":  numProp(0),
+			"bloom_threshold": numProp(0.92),
+			"bloom_radius_px": numProp(4.0),
+			"fxaa_strength":   numProp(0),
+			"zsort_overrides": mapProp(numProp()),
+			"out_png":         strProp(),
+		}, "artifact"),
+		Handler: s.handleRenderDZI6PostFX,
 	})
 
 	return s

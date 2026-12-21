@@ -90,8 +90,8 @@ try {
         throw "Pure-Go MCP unexpectedly loaded Python DLL(s): $($pythonModules.ModuleName -join ', ')"
     }
     $tools = (Invoke-Message 'tools/list' @{}).tools
-    if ($tools.Count -ne 57) {
-        throw "Expected 57 MCP tools, got $($tools.Count)"
+    if ($tools.Count -ne 63) {
+        throw "Expected 63 MCP tools, got $($tools.Count)"
     }
     $capabilities = Invoke-Tool 'workbench_capabilities' @{}
     if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available -or !$capabilities.inochi_renderer_available) {
@@ -109,6 +109,12 @@ try {
         !$capabilities.engine.motion_fx -or !$capabilities.engine.head_turn_25d -or !$capabilities.engine.cast_shadows -or
         !$capabilities.engine.prosody_choreograph -or !$capabilities.engine.motion_retarget -or !$capabilities.engine.collision_2d) {
         throw 'MCP did not report all six v0.4.30 motion capabilities'
+    }
+    if (!$capabilities.turnaround_compile -or !$capabilities.side_guide -or !$capabilities.correspondent_mesh -or
+        !$capabilities.dzi6_postfx -or !$capabilities.adaptive_remesh -or !$capabilities.rig_doctor -or
+        !$capabilities.engine.turnaround_compile -or !$capabilities.engine.side_guide -or !$capabilities.engine.correspondent_mesh -or
+        !$capabilities.engine.dzi6_postfx -or !$capabilities.engine.adaptive_remesh -or !$capabilities.engine.rig_doctor) {
+        throw 'MCP did not report all six v0.4.31 turnaround & DZI6 capabilities'
     }
     $drawing = Invoke-Tool 'workbench_init_reference_ink' @{
         reference = 'reference.png'; guides = @{ title = '墨线安装测试'; regions = @() }

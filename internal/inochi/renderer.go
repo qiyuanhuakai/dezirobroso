@@ -23,6 +23,8 @@ const (
 	frameFlagPick            uint32 = 4
 	frameFlagGeometry        uint32 = 8
 	frameFlagDeformOverrides uint32 = 16
+	frameFlagNodeOverrides   uint32 = 32
+	frameFlagPostFX          uint32 = 64
 )
 
 // ErrNijiliveNotInstalled is returned when a model requires the nijilive
@@ -111,6 +113,8 @@ type Frame struct {
 	Delta           float32
 	Pose            Pose
 	DeformOverrides []VertexOverride
+	NodeOverrides   []NodeOverride
+	PostFX          *PostFXConfig
 }
 
 type Renderer struct {
@@ -279,6 +283,10 @@ func (r *Renderer) handshake() error {
 	}
 	if err == nil {
 		switch string(magic[:]) {
+		case "DZI6":
+			r.ProtocolVersion = 6
+			r.geometry = true
+			r.pick = true
 		case "DZI5":
 			r.ProtocolVersion = 5
 			r.geometry = true
@@ -433,6 +441,37 @@ func (r *Renderer) renderFrame(ctx context.Context, f Frame) (*image.RGBA, error
 		}
 		flags |= frameFlagDeformOverrides
 	}
+	if len(f.NodeOverrides) > 0 {
+		if r.ProtocolVersion < 6 {
+			return nil, fmt.Errorf(
+				"live node overrides require DZI6 runtime (connected %s runtime speaks DZI%d); rebuild %s",
+				r.Backend(), r.ProtocolVersion, sidecarBinaryName(r.Backend()),
+			)
+		}
+		if len(f.NodeOverrides) > 65536 {
+			return nil, errors.New("too many node override entries")
+		}
+		for i, ov := range f.NodeOverrides {
+			for j, v := range ov.toWireVals() {
+				if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+					return nil, fmt.Errorf("non-finite node override %d (node #%d) field[%d]", i, ov.UUID, j)
+				}
+			}
+		}
+		flags |= frameFlagNodeOverrides
+	}
+	if f.PostFX != nil {
+		if r.ProtocolVersion < 6 {
+			return nil, fmt.Errorf(
+				"DZI6 post-FX requires DZI6 runtime (connected %s runtime speaks DZI%d); rebuild %s",
+				r.Backend(), r.ProtocolVersion, sidecarBinaryName(r.Backend()),
+			)
+		}
+		if err := f.PostFX.validate(); err != nil {
+			return nil, err
+		}
+		flags |= frameFlagPostFX
+	}
 	var buf bytes.Buffer
 	header := struct {
 		W, H         uint32
@@ -455,6 +494,19 @@ func (r *Renderer) renderFrame(ctx context.Context, f Frame) (*image.RGBA, error
 				binary.Write(&buf, binary.LittleEndian, ov.Deltas)
 			}
 		}
+	}
+	if flags&frameFlagNodeOverrides != 0 {
+		binary.Write(&buf, binary.LittleEndian, uint32(len(f.NodeOverrides)))
+		for _, ov := range f.NodeOverrides {
+			binary.Write(&buf, binary.LittleEndian, ov.UUID)
+			binary.Write(&buf, binary.LittleEndian, ov.Mask)
+			vals := ov.toWireVals()
+			binary.Write(&buf, binary.LittleEndian, vals)
+		}
+	}
+	if flags&frameFlagPostFX != 0 {
+		fxVals := f.PostFX.toWireArray()
+		binary.Write(&buf, binary.LittleEndian, fxVals)
 	}
 	if ctx != nil && ctx.Done() != nil && r.cancel != nil {
 		stopCtx := context.AfterFunc(ctx, r.cancel)

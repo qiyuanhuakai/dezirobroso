@@ -3,9 +3,9 @@ name: dezirobroso
 description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿、拆分 OpenRaster（ORA），以及生成绘画回放时间线与导出过程视频。也用于查找工作台功能和选择专项流程。
 ---
 
-# 分层绘画与参考临摹（v0.4.30）
+# 分层绘画与参考临摹（v0.4.31）
 
-通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.30`，共 57 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具、6 项 v0.4.30 2D 动作/动态投影/防穿模创新工具、`nijilive_renderer_available` 检测、v0.4.25 八大绘画工具能力标志，以及 v0.4.30 能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d` 与 `multi_rig_presets`）的能力和输入限制。工程操作、几何/明度/剪影检查、参考诊断、自动绑定与多目标导出、多套装预设（`rig_presets` / `export -rig-preset`）、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 完整 2D 绘画原语与 5 项新编辑操作、v0.4.30 六大动作与 Live2D 创新工作流、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
+通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.31`，共 63 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具、6 项 v0.4.30 2D 动作/动态投影/防穿模创新工具、6 项 v0.4.31 多视角转身/DZI6/自适应重构/自愈体检工具、`nijilive_renderer_available` 检测、v0.4.25 八大绘画工具能力标志、v0.4.30 能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`，以及 v0.4.31 能力标志 `turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh` 与 `rig_doctor`）的能力和输入限制。工程操作、几何/明度/剪影检查、参考诊断、自动绑定与多目标导出、多套装预设（`rig_presets` / `export -rig-preset`）、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 完整 2D 绘画原语与 5 项新编辑操作、v0.4.30 六大动作与 Live2D 创新工作流、v0.4.31 多视角转身与 `DZI6` 协同增强、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
 
 ## 从参考到可编辑原稿
 
@@ -58,6 +58,15 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 - **跨比例 2D 动作重定向与内置动作库（`retarget`）**：`dezirobroso retarget [-list-presets] [-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] (-preset NAME | -ir FILE.json) [-out-rig FILE.json] [-apply]]`（MCP `workbench_retarget_motion`），内置 8 套规范化动作预设并自动缩放 IK 臂/腿长与锁脚。
 - **2D 防穿模碰撞体检与摆幅钳制（`collision-check`）**：`dezirobroso collision-check -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-clamp] [-radius F] [-swing-deg F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]`（MCP `workbench_audit_collisions`），按部位包围盒自动构建头/颈/肩/躯干胶囊碰撞场，量化审计摆件穿模并在启用 `-clamp` 时自动钳制物理增益至零穿模安全角。
 - **单工程多套装绑定预设（`rig_presets`）**：在同一工程内通过 `set_rig_preset` / `remove_rig_preset` 维护多套服装/造型预设（控制图层组/差分可见性与继承式 `InochiRig`），导出时用 `export -rig-preset NAME`（MCP `rig_preset` 参数）直接切换输出。
+
+## v0.4.31 多视角转身绑定、`DZI6` 零冲突后效与自愈体检
+
+- **多视角转身绑定编译（`turnaround-compile`）**：`dezirobroso turnaround-compile -front DIR_OR_PLAN [-front-rev ID] [-side DIR_OR_PLAN] [-side-rev ID] [-front-rig FILE.json] [-side-rig FILE.json] [-handoff-yaw F] [-spread F] [-mirror-left=true] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-out-inp FILE.inp] [-apply]`（MCP `workbench_compile_turnaround`），组合正面/右侧面并镜像 `SideLeftRig`（`scale_x=-1`），生成错峰离散切换表（stock 0.8 `.inp` 参数绑定自动映射 `Stepped → Nearest` 避免运行时断言）与跨视角共享参数总线，执行重影审计。
+- **侧面解剖投影参考图（`side-guide`）**：`dezirobroso side-guide -project DIR_OR_PLAN [-rev ID] [-facing right|left] [-roles LAYER=ROLE,...] [-out-png FILE.png] [-out-json FILE.json]`（MCP `workbench_generate_side_guide`），输出严格对齐正面解剖 Y 高度的 2.5D 侧视轮廓块面、水平基准线与 `$token` 色板参考图。
+- **同构对应网格与连续视角 Morph（`correspondent-mesh`）**：`dezirobroso correspondent-mesh -src DIR_OR_PLAN [-src-rev ID] -dst DIR_OR_PLAN [-dst-rev ID] -src-part ID -dst-part ID [-morph-t F] [-width N] [-height N] [-cage-samples N] [-out-json FILE.json] [-out-preview FILE.png]`（MCP `workbench_build_correspondent_mesh`），通过 MVC+RBF 与 ARAP 构造拓扑完全一致、零翻折的跨视角网格对并渲染连续 View Morph 预览帧。
+- **应变热点自适应重构网格（`adaptive-remesh`）**：`dezirobroso adaptive-remesh -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-target-ratio F] [-parts ID,...] [-repair-folds=true] [-out-rig FILE.json] [-apply]`（MCP `workbench_adaptive_remesh`），按形变 Green-Lagrange 应变与骨骼权重梯度加密关键区、稀疏刚性区，并通过 `rigtransfer` 无损迁移形变与蒙皮。
+- **多角度全自动扫查与自愈（`rig-doctor`）**：`dezirobroso rig-doctor -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-fix=true] [-heal-arap=true] [-clamp-collisions=true] [-bleed] [-bleed-margin N] [-fix-ghosting=true] [-out-rig FILE.json] [-apply]`（MCP `workbench_rig_doctor`），统一调度 ARAP 翻折/过拉伸修复、碰撞摆幅钳制、转身重影修复与可选关节自动补肉。
+- **`DZI6` 零冲突后效与动态 `zSort` 渲染（`render-postfx`）**：`dezirobroso render-postfx -model IN.inp -out OUT.png [-width N] [-height N] [-rim-strength F] [-rim-width F] [-light-x F] [-light-y F] [-rim-color #RRGGBB] [-bloom-strength F] [-bloom-threshold F] [-bloom-radius F] [-fxaa F] [-zsort UUID=VAL,...]`（MCP `workbench_render_dzi6_postfx`），双后端（`dezirobroso-inochi` / `dezirobroso-nijilive`）统一升级至 `DZI6`，通过 `LightState` 总线协同 `DisplayLightController` 环境染色、`castshadow` 正片叠底遮罩投影与 `DZI6` 仅外轮廓边缘光 / 高阈值辉光 / 可选 FXAA（零着色器冲突、不压暗面部肤色）。
 
 ## 专项任务
 

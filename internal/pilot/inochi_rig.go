@@ -351,6 +351,17 @@ func validInochiInterpolateMode(mode string, allowBezier bool) bool {
 	return false
 }
 
+// normalizeInochiBindingInterpolateMode maps "Stepped" to "Nearest" when
+// emitting parameter bindings into .inp JSON. Stock Inochi2D v0.8.7 accepts
+// "Stepped" on animation lanes but only implements Nearest/Linear/Cubic on
+// parameter bindings (binding.d switch hits assert(0) on "Stepped").
+func normalizeInochiBindingInterpolateMode(mode string) string {
+	if mode == "Stepped" {
+		return "Nearest"
+	}
+	return mode
+}
+
 func validInochiRGB(rgb [3]float64) bool {
 	for _, c := range rgb {
 		if !finiteInochi64(c) || c < 0 || c > 1 {
@@ -795,7 +806,7 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q channel %q has unknown interpolate_mode %q", source.Name, channel.Property, interp)
 		}
 		seen[key] = true
-		binding := inochiBinding{NodeID: target.ID, Name: property, InterpolateMode: interp}
+		binding := inochiBinding{NodeID: target.ID, Name: property, InterpolateMode: normalizeInochiBindingInterpolateMode(interp)}
 		for i, value := range channel.Values {
 			if !(value >= low && value <= high) {
 				return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q channel %q value is outside [%g, %g]", source.Name, channel.Property, low, high)
@@ -824,7 +835,7 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q deformation for %q has unknown interpolate_mode %q", source.Name, deform.PartID, interp)
 		}
 		deformed[target.ID] = true
-		binding := inochiBinding{NodeID: target.ID, Name: "deform", InterpolateMode: interp}
+		binding := inochiBinding{NodeID: target.ID, Name: "deform", InterpolateMode: normalizeInochiBindingInterpolateMode(interp)}
 		for i, frame := range deform.Offsets {
 			if len(frame) != target.MeshVertices {
 				return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: deformation for %q needs %d vertex offsets per key", deform.PartID, target.MeshVertices)

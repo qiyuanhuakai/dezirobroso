@@ -58,6 +58,12 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"prosody_choreograph":         true,
 		"motion_retarget":             true,
 		"collision_2d":                true,
+		"turnaround_compile":          true,
+		"side_guide":                  true,
+		"correspondent_mesh":          true,
+		"dzi6_postfx":                 true,
+		"adaptive_remesh":             true,
+		"rig_doctor":                  true,
 	}, nil
 }
 

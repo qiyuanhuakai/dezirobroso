@@ -612,7 +612,7 @@ func TestDZI5LiveNativeSidecar(t *testing.T) {
 	}
 	defer r.Close()
 
-	if r.ProtocolVersion != 5 || r.Backend() != BackendInochi08 || !r.SupportsDeformOverrides() {
+	if r.ProtocolVersion < 5 || r.Backend() != BackendInochi08 || !r.SupportsDeformOverrides() {
 		t.Fatalf("unexpected native DZI5 handshake: ver=%d backend=%q supports=%v", r.ProtocolVersion, r.Backend(), r.SupportsDeformOverrides())
 	}
 
@@ -772,7 +772,7 @@ func TestLiveDualBackendStockInochi08(t *testing.T) {
 			t.Fatalf("Start stock runtime: %v", err)
 		}
 		defer r.Close()
-		if r.Backend() != BackendInochi08 || r.ProtocolVersion != 5 || !r.SupportsDeformOverrides() {
+		if r.Backend() != BackendInochi08 || r.ProtocolVersion < 5 || !r.SupportsDeformOverrides() {
 			t.Fatalf("unexpected stock handshake: backend=%q ver=%d supports=%v", r.Backend(), r.ProtocolVersion, r.SupportsDeformOverrides())
 		}
 		baseImg, err := r.Render(Frame{Width: 64, Height: 64, Fit: true, Reset: true, NoPhysics: true})
@@ -817,7 +817,7 @@ func TestLiveDualBackendStockInochi08(t *testing.T) {
 			t.Fatalf("Start sky-whale on stock runtime: %v", err)
 		}
 		defer r.Close()
-		if r.Backend() != BackendInochi08 || r.ProtocolVersion != 5 || !r.SupportsDeformOverrides() {
+		if r.Backend() != BackendInochi08 || r.ProtocolVersion < 5 || !r.SupportsDeformOverrides() {
 			t.Fatalf("unexpected sky-whale handshake: backend=%q ver=%d supports=%v", r.Backend(), r.ProtocolVersion, r.SupportsDeformOverrides())
 		}
 		baseImg, err := r.Render(Frame{Width: 128, Height: 128, Fit: true, Reset: true, NoPhysics: true})
@@ -883,7 +883,7 @@ func TestLiveDualBackendNijiliveExt(t *testing.T) {
 	}
 	defer r.Close()
 
-	if r.Backend() != BackendNijilive || r.ProtocolVersion != 5 || !r.SupportsDeformOverrides() {
+	if r.Backend() != BackendNijilive || r.ProtocolVersion < 5 || !r.SupportsDeformOverrides() {
 		t.Fatalf("unexpected nijilive handshake: backend=%q ver=%d supports=%v", r.Backend(), r.ProtocolVersion, r.SupportsDeformOverrides())
 	}
 
@@ -956,7 +956,7 @@ func TestLiveNijiliveDirectStockINP(t *testing.T) {
 	}
 	defer r.Close()
 
-	if r.ProtocolVersion != 5 || !r.SupportsDeformOverrides() {
+	if r.ProtocolVersion < 5 || !r.SupportsDeformOverrides() {
 		t.Fatalf("unexpected direct nijilive handshake on %s: ver=%d supports=%v", label, r.ProtocolVersion, r.SupportsDeformOverrides())
 	}
 	img, err := r.Render(Frame{Width: 128, Height: 128, Fit: true, Reset: true, NoPhysics: true})

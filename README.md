@@ -33,7 +33,7 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 从 [GitHub Releases](https://github.com/qiyuanhuakai/dezirobroso/releases) 下载 `dezirobroso-*-windows-x64-setup.exe`，运行安装程序。支持 Windows 10 和 11 的 x64 环境。安装到当前用户，可在 Windows 的「已安装的应用」中卸载。开始菜单包含工作台、CLI 和中文使用说明。
 
 - **工作台**可打开目录工程、OpenRaster（`.ora`）和 Aseprite（`.ase`、`.aseprite`）。支持参考图分屏、局部诊断、笔画编辑、候选审阅、图层导出、绘画回放与 2.5D 拆层预览、像素动画预览和拼接。
-- **CLI**支持工程检查、修订、预览与提交，绘画时间线生成、历史回放与 2.5D 拆层视频导出，OpenRaster 图层检查和拆分，PSD/工程一键自动绑定（`auto-rig`），2.5D 法线生成（`normal-map` / `export -auto-normal`）、无损绑定迁移（`transfer-rig`）、矢量/骨骼转洁净像素场景（`pixel-compile`）、ARAP 网格修复与遮挡补肉（`mesh-opt`）、手绘沸腾线与笔触生长特效（`stroke-vfx`），以及 v0.4.30 新增的二阶动力学与重叠滤波（`motion-fx`）、2.5D 耦合转头网格合成（`head-turn`）、暖色 Multiply+Mask 动态投影（`cast-shadow`）、WAV 声学韵律全脸编排（`prosody`）、跨体型 2D 动作重定向（`retarget`）、发袖防穿模碰撞审计与钳制（`collision-check`）和多外观绑定预设（`export -rig-preset`），支持 PNG、ORA、PSD、SVG、Aseprite、Inochi2D（`.inp` / `.zip` / `.dzpet`）、Spine 4.x 与 Godot 4 `Skeleton2D` 等格式的导出。
+- **CLI**支持工程检查、修订、预览与提交，绘画时间线生成、历史回放与 2.5D 拆层视频导出，OpenRaster 图层检查和拆分，PSD/工程一键自动绑定（`auto-rig`），2.5D 法线生成（`normal-map` / `export -auto-normal`）、无损绑定迁移（`transfer-rig`）、矢量/骨骼转洁净像素场景（`pixel-compile`）、ARAP 网格修复与遮挡补肉（`mesh-opt`）、手绘沸腾线与笔触生长特效（`stroke-vfx`），v0.4.30 动作与动态投影引擎（`motion-fx`、`head-turn`、`cast-shadow`、`prosody`、`retarget`、`collision-check`、`export -rig-preset`），以及 v0.4.31 新增的多视角转身绑定（`turnaround-compile`）、侧面解剖投影辅助图（`side-guide`）、同构对应网格与连续视角插值（`correspondent-mesh`）、应变热点自适应重划分（`adaptive-remesh`）、统一体检与自动修复编排（`rig-doctor`）和 `DZI6` 零冲突后处理渲染（`render-postfx`），支持 PNG、ORA、PSD、SVG、Aseprite、Inochi2D（`.inp` / `.zip` / `.dzpet`）、Spine 4.x 与 Godot 4 `Skeleton2D` 等格式的导出。
 - **视频导出**（绘画回放与像素动画 MP4）需要 [FFmpeg](https://ffmpeg.org/download.html) 在 `PATH` 中。
 - **Agent Skill**提供参考诊断、分层绘画和动画导出的操作流程。可以直接调用 CLI，也可配置本地 MCP。
 - **布料运行器**随应用安装，可用于配套的 Inochi2D 实时布料包。
@@ -44,11 +44,11 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 
 Windows 安装器提供简体中文和英文。在「设置」的「软件更新」中可以查看版本、检查更新或打开 Release 页面。自动更新检查直接通过 GitHub Releases 重定向与 `SHA256SUMS.txt` 获取正式版及校验和（避免匿名 GitHub API 403 限流）。开启「自动下载安装」后，工作台在启动时自动检查、下载并通过 SHA-256 校验安装包，在正常关闭且没有进行中的编辑或导出时安装；也可点击「安装并重新打开」立即安装。
 
-工作台与命令行均支持直接从 GitHub Releases 下载并更新：在「软件更新」中输入框留空（获取最新正式版）或填写版本号 / 官方 Release 链接（如 `v0.4.30`），点击「从 Release 下载」即可下载并校验；命令行支持 `dezirobroso update [-check] [-release vX.Y.Z|URL] [-apply] [-restart]`，例如：
+工作台与命令行均支持直接从 GitHub Releases 下载并更新：在「软件更新」中输入框留空（获取最新正式版）或填写版本号 / 官方 Release 链接（如 `v0.4.31`），点击「从 Release 下载」即可下载并校验；命令行支持 `dezirobroso update [-check] [-release vX.Y.Z|URL] [-apply] [-restart]`，例如：
 
 ```powershell
 dezirobroso update -check
-dezirobroso update -release v0.4.30 -apply -restart
+dezirobroso update -release v0.4.31 -apply -restart
 ```
 
 ## 快速开始
@@ -114,6 +114,17 @@ v0.4.30 新增六个纯 Go（`CGO_ENABLED=0`）动作与 Live2D 创新包、实�
 - **2D 发袖防穿模碰撞场与 XPBD 解算（`internal/collision2d` + `inochi.HairCollisionPlayer`）**：`dezirobroso collision-check`（`workbench_audit_collisions`）自动构建头/颈/肩/躯干胶囊碰撞场并可钳制 `SimplePhysics` 摆锤至零穿模安全摆角；运行时 `HairCollisionPlayer` 与 `ComposeVertexOverrides` 将防穿模发链与骨骼/拖影无缝叠加至 `DZI5`。
 - **多外观命名绑定预设（`rig_presets`）**：支持工作区原子操作 `set_rig_preset` / `remove_rig_preset` 及 `export -rig-preset NAME`（MCP `workbench_export_inochi` / `workbench_export_drawing` 同步支持 `rig_preset`），便于同一工程管理多套换装/外观绑定。
 
+### 多视角转身绑定与 DZI6 协同增强（v0.4.31）
+
+v0.4.31 新增六个纯 Go（`CGO_ENABLED=0`）多视角转身制作与协同工具，并将双后端原生渲染协议平滑升级至 `DZI6`（向后兼容 `DZI2`–`DZI5`；`capabilities` 声明 `turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`），全部 `.inp` 产物保持官方 Inochi2D v0.8.7（`stock-inochi-0.8`）100% 兼容，详见[v0.4.31 多视角转身绑定与 DZI6 协同文档](docs/v0431-turnaround-and-dzi6.md)：
+
+- **多视角转身绑定编译（`internal/turnaround`）**：`dezirobroso turnaround-compile`（`workbench_compile_turnaround`）以 `FrontRig`/`SideRightRig`/可选镜像 `SideLeftRig`（`scale_x = -1`）与错峰硬切换（`Stepped`，导出 `.inp` 参数绑定自动映射为等价 `Nearest`）消除交界重影，对齐 `45°` 轮廓并通过 `SharedParamBus` 保持眨眼/口型/步态连续。
+- **侧面解剖投影辅助图（`internal/sideguide`）**：`dezirobroso side-guide`（`workbench_generate_side_guide`）输出严格对齐正面 Y 坐标的 10 条水平解剖基准线、2.5D 侧视剪影、远近遮挡建议及带 `$token` 色卡条的确定性参考 PNG。
+- **同构对应网格与连续视角插值（`internal/corrmesh`）**：`dezirobroso correspondent-mesh`（`workbench_build_correspondent_mesh`）在正/侧两视图间建立拓扑一致且零翻折（`DstFolds == 0`）的对应网格，支持纯 Go 零裂缝分片仿射 `View Morph` 预览。
+- **`DZI6` 动态节点覆盖与零冲突后处理（`native/inochi` + `native/nijilive` + `internal/inochi/dzi6.go`）**：`dezirobroso render-postfx`（`workbench_render_dzi6_postfx`）在双后端新增 `FLAG_NODE_OVERRIDES`（动态变换/`zSort` 翻转且帧后无泄漏还原）与 `FLAG_POST_FX`（仅外轮廓非变暗边缘光、高阈值泛光、可选预乘 Alpha FXAA），经统一 `LightState` 总线与 `DisplayLightController` / `castshadow` 无冲突协作。
+- **应变热点自适应重划分（`internal/adaptmesh`）**：`dezirobroso adaptive-remesh`（`workbench_adaptive_remesh`）按关键形变应变与权重梯度在热点加密、平坦区减点并经 `rigtransfer` 无损迁移形变/权重/挂点。
+- **统一多角度体检与自动修复（`internal/rigdoctor`）**：`dezirobroso rig-doctor`（`workbench_rig_doctor`）串联翻折/过拉伸 ARAP 自愈、摆锤穿模钳制、交接重影转硬切与可选遮挡补肉。
+
 ### 带场景的像素短片
 
 在「打开像素动画」中选择分镜时间表（`*.scene.json`）。动作列表默认播放整部，也能选择单场。场景、角色和粒子可各占独立图层。多个姿势可以引用同一张裁切过的 PNG，并分别设置从画布左上角量起的整数坐标 `at`。背景只需保存一份，可用相同的落脚原点对齐不同角色动作。越出画布的部分在预览和导出时自动裁切。
@@ -172,7 +183,7 @@ v0.4.10 引入纯 Go（`CGO_ENABLED=0`）三层 Inochi2D 增强架构，在保�
 
 - **Tier 1（官方 Inochi2D v0.8.7 原生能力全量解锁）**：完整支持参数合成 `merge_mode`（`Additive` 等 BlendShape 叠加）、插值模式 `interpolate_mode`（`Cubic` / `Nearest` / `Stepped`）、全部 19 种 `BlendMode`、部件材质与动态通道（`tint`、`screenTint`、`emissionStrength`、`alphaThreshold`、`zSort` 与 3D 倾斜 `rotate_x/y` / `translate_z`）、`Composite` / `MeshGroup` 容器、`SimplePhysics`（`SpringPendulum` 与 `XY`/`YX` 二维物理映射）、原生 `.inp` `"animations"` 轨道及 ARKit-52 追踪预设。
 - **Tier 2（`auto-rig` 自动绑定、统一 2D 骨骼与单工程多格式导出）**：内置纯 Go 8-bit RGB/灰度 PSD 解析器、多语种图层角色量测与 Alpha 轮廓 CDT 自动构网；提供 `dezirobroso auto-rig`（支持 `-psd`、`-project`、`-measure-only`、`-arkit52`、`-vbridger`、`-skeleton`、`-no-physics`、`-grid`、`-roles` 等参数）以及内置 2D `Skeleton` 引擎（FK、2-Bone/FABRIK IK、LBS/DQS 蒙皮、`PathDeformer`、接缝焊接 `Welds` 与 `RBF` 桥接）。同一工程可通过 `dezirobroso export -format inp|zip|dzpet|spine|godot [-profile stock-inochi-0.8|nijilive-ext]` 一键导出默认 `stock-inochi-0.8` `.inp`/直播包、桌宠包、Spine 4.1（兼容 Spine 4.x 与 MIT Bone-2D）或 Godot 4 `Skeleton2D` + `Bone2D`。
-- **Tier 3（双后端自动路由、`DZI5` 实时顶点覆盖与直播控制器）**：按模型特性自动路由双后端——标准 `stock-inochi-0.8` 模型默认调用 `dezirobroso-inochi.exe`（v0.8.7），包含 `nijilive-ext` 扩展（`PathDeformer`/`GridDeformer`/焊接等）的模型按需调用 `dezirobroso-nijilive.exe`（未安装时明确报错，绝不静默降级）。渲染协议升级至向后兼容的 `DZI5` 实时顶点覆盖，驱动 `SkeletonPlayer` 三阶段混合管线（静止参数形变 → IK/DQS 骨骼与路径/RBF/焊接 → 后蒙皮 XPBD 布料），并提供纯 Go 直播控制器模块（`MotionSync` 音频口型、`DisplayLight` 屏幕补光、`VBridgerMixer` ARKit-52 混合与 `MediaPipeController` 手势/IK OSC）。
+- **Tier 3（双后端自动路由、`DZI6` 实时顶点/节点覆盖、零冲突后处理与直播控制器）**：按模型特性自动路由双后端——标准 `stock-inochi-0.8` 模型默认调用 `dezirobroso-inochi.exe`（v0.8.7），包含 `nijilive-ext` 扩展（`PathDeformer`/`GridDeformer`/焊接等）的模型按需调用 `dezirobroso-nijilive.exe`（未安装时明确报错，绝不静默降级）。渲染协议升级至向后兼容 `DZI2`–`DZI5` 的 `DZI6`（支持实时顶点覆盖、`Node` 变换/`zSort` 动态覆盖、外轮廓边缘光/高阈值泛光/可选预乘 Alpha FXAA 后处理与统一 `LightState` 总线），驱动 `SkeletonPlayer` 三阶段混合管线（静止参数形变 → IK/DQS 骨骼与路径/RBF/焊接 → 后蒙皮 XPBD 布料），并提供纯 Go 直播控制器模块（`MotionSync` 音频口型、`DisplayLight` 屏幕补光、`VBridgerMixer` ARKit-52 混合与 `MediaPipeController` 手势/IK OSC）。
 
 ```powershell
 dezirobroso auto-rig -psd character.psd -measure-only
@@ -222,7 +233,7 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-八个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（57 个整合工具，含 16 个核心 Inochi2D 与桌宠工具、5 个 v0.4.20 跨领域工具 `workbench_generate_normal_map`/`workbench_transfer_rig`/`workbench_compile_pixel`/`workbench_optimize_mesh`/`workbench_stroke_vfx`，以及 6 个 v0.4.30 动作与 Live2D 创新工具 `workbench_apply_motion_fx`、`workbench_synthesize_head_turn`、`workbench_compile_cast_shadows`、`workbench_choreograph_prosody`、`workbench_retarget_motion`、`workbench_audit_collisions`；并保留 v0.4.25 扩展的 `workbench_inspect(include_geometry=True, include_value_check=True, include_silhouette=True)` 与 5 项编辑操作 `flood_fill`/`expand_stroke`/`warp_layer`/`split_symmetry`/`set_lineart_tint`，v0.4.27 强化的 Inochi2D `rig-audit` 关节/肩窝/层级结构审计与 `DZI5` 旋转关节实时顶点覆写安全检查，以及 v0.4.30 的 `rig_presets` / `set_rig_preset` / `remove_rig_preset` / `export -rig-preset`，在 `workbench_capabilities` 中汇报 `nijilive_renderer_available`、v0.4.20 五项跨域能力、v0.4.25 绘画工具能力以及 v0.4.30 的 `motion_fx`/`head_turn_25d`/`cast_shadows`/`prosody_choreograph`/`motion_retarget`/`collision_2d`/`multi_rig_presets` 标志）。v0.4.30 安装包（`dezirobroso-0.4.30-windows-x64-setup.exe`）在 skills 目录提供这八个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，程序化拟音与纯音乐混合配乐使用 dezirobroso-soundtrack，结合 MyGo Render 与 GoCut 的横竖屏导演剪辑使用 dezirobroso-edit，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+八个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（63 个整合工具，含 16 个核心 Inochi2D 与桌宠工具、5 个 v0.4.20 跨领域工具 `workbench_generate_normal_map`/`workbench_transfer_rig`/`workbench_compile_pixel`/`workbench_optimize_mesh`/`workbench_stroke_vfx`、6 个 v0.4.30 动作与 Live2D 创新工具 `workbench_apply_motion_fx`/`workbench_synthesize_head_turn`/`workbench_compile_cast_shadows`/`workbench_choreograph_prosody`/`workbench_retarget_motion`/`workbench_audit_collisions`，以及 6 个 v0.4.31 多视角转身与 `DZI6` 工具 `workbench_compile_turnaround`、`workbench_generate_side_guide`、`workbench_build_correspondent_mesh`、`workbench_adaptive_remesh`、`workbench_rig_doctor`、`workbench_render_dzi6_postfx`；并保留 v0.4.25 扩展的 `workbench_inspect(include_geometry=True, include_value_check=True, include_silhouette=True)` 与 5 项编辑操作 `flood_fill`/`expand_stroke`/`warp_layer`/`split_symmetry`/`set_lineart_tint`，v0.4.27 强化的 Inochi2D `rig-audit` 关节/肩窝/层级结构审计，以及 v0.4.30 的 `rig_presets` / `set_rig_preset` / `remove_rig_preset` / `export -rig-preset`，在 `workbench_capabilities` 中汇报 `nijilive_renderer_available`、v0.4.20 五项跨域能力、v0.4.25 绘画工具能力、v0.4.30 的 `motion_fx`/`head_turn_25d`/`cast_shadows`/`prosody_choreograph`/`motion_retarget`/`collision_2d`/`multi_rig_presets` 及 v0.4.31 的 `turnaround_compile`/`side_guide`/`correspondent_mesh`/`dzi6_postfx`/`adaptive_remesh`/`rig_doctor` 标志）。v0.4.31 安装包（`dezirobroso-0.4.31-windows-x64-setup.exe`）在 skills 目录提供这八个技能。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，程序化拟音与纯音乐混合配乐使用 dezirobroso-soundtrack，结合 MyGo Render 与 GoCut 的横竖屏导演剪辑使用 dezirobroso-edit，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带纯 Go 原生 MCP 服务（`dezirobroso-mcp\dezirobroso-mcp.exe`，单文件原生可执行程序，无需 Python 运行时）和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -270,7 +281,7 @@ go -C desktop/mygo test -count=1 ./...
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.4.30
+./packaging/build-windows.ps1 -Version 0.4.31
 ```
 
-安装程序（`dezirobroso-0.4.30-windows-x64-setup.exe`）和 SHA-256 校验文件写入 `out/releases/v0.4.30`（默认同时构建并打包 `dezirobroso-inochi.exe` 与 `dezirobroso-nijilive.exe`，传入 `-SkipNijilive` 可跳过 sidecar 构建）。`dezirobroso-mcp\dezirobroso-mcp.exe` 直接编译为单文件纯 Go 原生可执行程序，不包含 Python 运行时。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序（`dezirobroso-0.4.31-windows-x64-setup.exe`）和 SHA-256 校验文件写入 `out/releases/v0.4.31`（默认同时构建并打包 `dezirobroso-inochi.exe` 与 `dezirobroso-nijilive.exe`，传入 `-SkipNijilive` 可跳过 sidecar 构建）。`dezirobroso-mcp\dezirobroso-mcp.exe` 直接编译为单文件纯 Go 原生可执行程序，不包含 Python 运行时。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
