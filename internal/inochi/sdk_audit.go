@@ -612,6 +612,7 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 	boxes := map[uint32]partBox{}
 	nodePos := map[uint32][2]float64{}
 	bareSkinVerts := map[uint32][][2]float64{}
+	upperArmVerts := map[uint32][][2]float64{}
 	var walk func(n *rawNode, ox, oy float64)
 	walk = func(n *rawNode, ox, oy float64) {
 		wx := ox + n.Transform.Trans[0]
@@ -622,13 +623,14 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 			maxX, maxY := -math.MaxFloat64, -math.MaxFloat64
 			low := strings.ToLower(n.Name)
 			isBareSkin := strings.Contains(low, "chest-skin") || strings.Contains(low, "shoulder-skin") || strings.Contains(low, "collarbone-skin")
+			isUpperArm := strings.Contains(low, "upper-arm") || strings.Contains(low, "upper_arm")
 			var verts [][2]float64
-			if isBareSkin {
+			if isBareSkin || isUpperArm {
 				verts = make([][2]float64, 0, len(n.Mesh.Verts)/2)
 			}
 			for i := 0; i+1 < len(n.Mesh.Verts); i += 2 {
 				x, y := wx+n.Mesh.Verts[i], wy+n.Mesh.Verts[i+1]
-				if isBareSkin {
+				if isBareSkin || isUpperArm {
 					verts = append(verts, [2]float64{x, y})
 				}
 				if x < minX {
@@ -646,6 +648,9 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 			}
 			if isBareSkin {
 				bareSkinVerts[n.ID] = verts
+			}
+			if isUpperArm {
+				upperArmVerts[n.ID] = verts
 			}
 			boxes[n.ID] = partBox{
 				id: n.ID, name: n.Name,
@@ -1273,13 +1278,18 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 		}
 	}
 
-	// Check 9 & 10: Arm-local multiplicative scale shrink (`FAIL_LIMB_SCALE_SHRINK`) and bare-shoulder clavicle mismatch (`FAIL_SHOULDER_CLAVICLE_MISMATCH`).
+	// Check 9 & 10: Arm-local multiplicative scale shrink (`FAIL_LIMB_SCALE_SHRINK`) and bare-shoulder clavicle mismatch (`FAIL_SHOULDER_CLAVICLE_MISMATCH`),
+	// extended in v0.4.27 to ALSO audit torso-global parameters (`Breath`/`BodyYaw`/`Chest`/`HipSway`/`BodyY`) for bare-shoulder drift!
 	for _, p := range doc.Param {
 		pl := strings.ToLower(p.Name)
 		isArmLocal := strings.Contains(pl, "arm") || strings.Contains(pl, "shoulder") ||
 			strings.Contains(p.Name, "臂") || strings.Contains(p.Name, "手") ||
 			strings.Contains(p.Name, "肩") || strings.Contains(p.Name, "麦")
-		if !isArmLocal {
+		isTorsoGlobal := strings.Contains(pl, "breath") || strings.Contains(pl, "bodyyaw") ||
+			strings.Contains(pl, "chest") || strings.Contains(pl, "hipsway") || strings.Contains(pl, "bodyy") ||
+			strings.Contains(p.Name, "呼吸") || strings.Contains(p.Name, "身体左右") ||
+			strings.Contains(p.Name, "胸廓") || strings.Contains(p.Name, "重心") || strings.Contains(p.Name, "起伏")
+		if !isArmLocal && !isTorsoGlobal {
 			continue
 		}
 		// Check 9: Cumulative scale product along ArmRoot * Elbow * Wrist per side
@@ -1369,42 +1379,50 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 			}
 		}
 
-		for _, sd := range []string{"left", "right"} {
-			jmap := sideJointScales[sd]
-			if len(jmap) == 0 || nKeys == 0 {
-				continue
-			}
-			minProd := 1.0
-			for k := 0; k < nKeys; k++ {
-				px, py := 1.0, 1.0
-				for _, st := range jmap {
-					if k < len(st.sx) {
-						px *= st.sx[k]
+		if isArmLocal {
+			for _, sd := range []string{"left", "right"} {
+				jmap := sideJointScales[sd]
+				if len(jmap) == 0 || nKeys == 0 {
+					continue
+				}
+				minProd := 1.0
+				for k := 0; k < nKeys; k++ {
+					px, py := 1.0, 1.0
+					for _, st := range jmap {
+						if k < len(st.sx) {
+							px *= st.sx[k]
+						}
+						if k < len(st.sy) {
+							py *= st.sy[k]
+						}
 					}
-					if k < len(st.sy) {
-						py *= st.sy[k]
+					if px < minProd {
+						minProd = px
+					}
+					if py < minProd {
+						minProd = py
 					}
 				}
-				if px < minProd {
-					minProd = px
+				if minProd < 0.78 {
+					findings = append(findings, SDKSwapFinding{
+						Severity:  "fail",
+						Code:      "FAIL_LIMB_SCALE_SHRINK",
+						Parameter: p.Name,
+						Part:      "ArmChain_" + sd,
+						Metric:    math.Round(minProd*1000) / 1000,
+						Message:   fmt.Sprintf("%s compounds %s arm joint scale down to %.2fx (<0.78x) — shrinks forearm/hand/prop abnormally thin (keep node scale ~1.0x and use axial-only 3D foreshortening)", p.Name, sd, minProd),
+					})
 				}
-				if py < minProd {
-					minProd = py
-				}
-			}
-			if minProd < 0.78 {
-				findings = append(findings, SDKSwapFinding{
-					Severity:  "fail",
-					Code:      "FAIL_LIMB_SCALE_SHRINK",
-					Parameter: p.Name,
-					Part:      "ArmChain_" + sd,
-					Metric:    math.Round(minProd*1000) / 1000,
-					Message:   fmt.Sprintf("%s compounds %s arm joint scale down to %.2fx (<0.78x) — shrinks forearm/hand/prop abnormally thin (keep node scale ~1.0x and use axial-only 3D foreshortening)", p.Name, sd, minProd),
-				})
 			}
 		}
 
 		if len(bareSkinVerts) > 0 && len(armShifts) > 0 {
+			minPeak := 6.0
+			maxMismatch := 5.0
+			if !isArmLocal && isTorsoGlobal {
+				minPeak = 4.0
+				maxMismatch = 6.0
+			}
 			for armID, rs := range armShifts {
 				armMeta := metas[armID]
 				armPos := nodePos[armID]
@@ -1429,7 +1447,7 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 						peakTX, peakTY = tx, ty
 					}
 				}
-				if peakMag < 6.0 || peakK < 0 {
+				if peakMag < minPeak || peakK < 0 {
 					continue
 				}
 				for skinID, verts := range bareSkinVerts {
@@ -1453,7 +1471,7 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 						skinDY = grid[peakK][0][bestIdx][1]
 					}
 					mismatch := math.Hypot(skinDX-peakTX, skinDY-peakTY)
-					if mismatch > 5.0 {
+					if mismatch > maxMismatch {
 						findings = append(findings, SDKSwapFinding{
 							Severity:  "fail",
 							Code:      "FAIL_SHOULDER_CLAVICLE_MISMATCH",
@@ -1461,7 +1479,7 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 							Part:      skinMeta.name,
 							Conflict:  armMeta.name,
 							Metric:    math.Round(mismatch*0.5*10) / 10,
-							Message:   fmt.Sprintf("bare shoulder %s lags %.1fpx behind %s shift under %s (>2.5px) — causes visible step notch along top of bare shoulder (lock clavicle deform 1.00x to ArmRoot shift)", skinMeta.name, mismatch*0.5, armMeta.name, p.Name),
+							Message:   fmt.Sprintf("bare shoulder %s lags %.1fpx behind %s shift under %s (>%.1fpx) — causes visible step notch along top of bare shoulder (lock clavicle deform 1.00x to ArmRoot shift)", skinMeta.name, mismatch*0.5, armMeta.name, p.Name, maxMismatch*0.5),
 						})
 					}
 				}
@@ -1529,6 +1547,229 @@ func (m *Model) auditRigSwaps() []SDKSwapFinding {
 						})
 					}
 				}
+			}
+		}
+	}
+	// Check 12 (v0.4.27): Non-uniform scaling (`|sx - sy| > 0.015`) on rigid 2-bone bare-arm joints (`ArmRoot`/`Elbow`).
+	// When an outfit splits a bare arm into separate upper-arm + forearm parts hinged at a circular elbow cap
+	// (without a continuous silk sleeve covering the elbow), non-uniform scaling shears the circular cap into a
+	// mismatched ellipse and produces visible elbow step/ledge seams during rotation!
+	bareTwoPartSide := map[string]bool{}
+	for _, sd := range []string{"left", "right"} {
+		hasUpper, hasForearm, hasLongSleeve := false, false, false
+		for _, nm := range metas {
+			if nm.typ != "Part" || partSide(nm.name) != sd {
+				continue
+			}
+			low := strings.ToLower(nm.name)
+			if strings.Contains(low, "upper-arm") || strings.Contains(low, "upper_arm") {
+				hasUpper = true
+			}
+			if strings.Contains(low, "forearm") {
+				hasForearm = true
+			}
+			if strings.Contains(low, "sleeve") && !strings.Contains(low, "cape") && !strings.Contains(low, "shoulder") {
+				hasLongSleeve = true
+			}
+		}
+		if hasUpper && hasForearm && !hasLongSleeve {
+			bareTwoPartSide[sd] = true
+		}
+	}
+	if bareTwoPartSide["left"] || bareTwoPartSide["right"] {
+		for _, p := range doc.Param {
+			type nsTrack struct {
+				sx []float64
+				sy []float64
+			}
+			jointSc := map[uint32]*nsTrack{}
+			for _, b := range p.Bindings {
+				if b.Kind != "transform.s.x" && b.Kind != "transform.s.y" {
+					continue
+				}
+				nm, ok := metas[b.Node]
+				if !ok {
+					continue
+				}
+				low := strings.ToLower(nm.name)
+				if !(strings.Contains(low, "armroot") || strings.Contains(low, "elbow")) {
+					continue
+				}
+				sd := partSide(nm.name)
+				if !bareTwoPartSide[sd] {
+					continue
+				}
+				var grid [][]float64
+				if err := json.Unmarshal(b.Values, &grid); err != nil || len(grid) == 0 {
+					continue
+				}
+				tr := jointSc[b.Node]
+				if tr == nil {
+					tr = &nsTrack{}
+					jointSc[b.Node] = tr
+				}
+				vals := make([]float64, len(grid))
+				for i := range grid {
+					if len(grid[i]) > 0 {
+						vals[i] = grid[i][0]
+					} else {
+						vals[i] = 1.0
+					}
+				}
+				if b.Kind == "transform.s.x" {
+					tr.sx = vals
+				} else {
+					tr.sy = vals
+				}
+			}
+			for jid, tr := range jointSc {
+				nk := len(tr.sx)
+				if len(tr.sy) > nk {
+					nk = len(tr.sy)
+				}
+				maxDiff := 0.0
+				for k := 0; k < nk; k++ {
+					sx, sy := 1.0, 1.0
+					if k < len(tr.sx) {
+						sx = tr.sx[k]
+					}
+					if k < len(tr.sy) {
+						sy = tr.sy[k]
+					}
+					if d := math.Abs(sx - sy); d > maxDiff {
+						maxDiff = d
+					}
+				}
+				if maxDiff > 0.015 {
+					findings = append(findings, SDKSwapFinding{
+						Severity:  "fail",
+						Code:      "FAIL_BARE_ELBOW_NONUNIFORM_SCALE",
+						Parameter: p.Name,
+						Part:      metas[jid].name,
+						Metric:    math.Round(maxDiff*1000) / 1000,
+						Message:   fmt.Sprintf("%s applies non-uniform scale (|sx-sy|=%.3f > 0.015) on rigid bare-arm joint %s — shears circular elbow cap into a mismatched ellipse (keep sx==sy==1.0 on 2-bone bare arms)", p.Name, maxDiff, metas[jid].name),
+					})
+				}
+			}
+		}
+	}
+
+	// Check 13 (v0.4.27): Bare upper-arm shoulder-cap mesh deform pinch (`FAIL_UPPER_ARM_SHOULDER_CAP_PINCH`).
+	// When an outfit exposes bare shoulders (`chest-skin`), applying sleeve-bend mesh deform directly onto
+	// `*-upper-arm` vertices within the visible shoulder cap (`dist <= 95 model px` from ArmRoot) dents/pinches
+	// the bare shoulder silhouette whenever arms bend!
+	if len(bareSkinVerts) > 0 && len(upperArmVerts) > 0 {
+		for _, p := range doc.Param {
+			for _, b := range p.Bindings {
+				if b.Kind != "deform" {
+					continue
+				}
+				uVerts, isUA := upperArmVerts[b.Node]
+				if !isUA || len(uVerts) == 0 {
+					continue
+				}
+				nm := metas[b.Node]
+				parent, hasP := metas[nm.parentID]
+				if !hasP || !strings.Contains(strings.ToLower(parent.name), "armroot") {
+					continue
+				}
+				shPos := nodePos[nm.parentID]
+				var grid [][][][2]float64
+				if err := json.Unmarshal(b.Values, &grid); err != nil {
+					continue
+				}
+				maxCapDisp := 0.0
+				for _, row := range grid {
+					for _, col := range row {
+						lim := len(col)
+						if len(uVerts) < lim {
+							lim = len(uVerts)
+						}
+						for vi := 0; vi < lim; vi++ {
+							if math.Hypot(uVerts[vi][0]-shPos[0], uVerts[vi][1]-shPos[1]) <= 95.0 {
+								if d := math.Hypot(col[vi][0], col[vi][1]); d > maxCapDisp {
+									maxCapDisp = d
+								}
+							}
+						}
+					}
+				}
+				if maxCapDisp > 6.0 {
+					findings = append(findings, SDKSwapFinding{
+						Severity:  "fail",
+						Code:      "FAIL_UPPER_ARM_SHOULDER_CAP_PINCH",
+						Parameter: p.Name,
+						Part:      nm.name,
+						Conflict:  parent.name,
+						Metric:    math.Round(maxCapDisp*0.5*10) / 10,
+						Message:   fmt.Sprintf("%s deforms bare upper-arm %s shoulder cap by %.1fpx (>3.0px within R=47.5px of %s) — dents bare shoulder contour during arm bends (mask sleeve deform to 0 over visible bare shoulder segment)", p.Name, nm.name, maxCapDisp*0.5, parent.name),
+					})
+				}
+			}
+		}
+	}
+
+	// Check 14 (v0.4.27): Bare upper-arm socket rendered IN FRONT of `chest-skin` (`FAIL_BARE_UPPER_ARM_IN_FRONT_OF_CHEST`).
+	// In Inochi2D, more negative zSort renders closer to the camera. Keeping `*-upper-arm` strictly BEHIND
+	// `chest-skin` (upperArmZ > chestZ) prevents rotating deltoid caps/lines from poking across the bare collarbone.
+	if len(bareSkinVerts) > 0 && len(upperArmVerts) > 0 {
+		for uaID := range upperArmVerts {
+			uaMeta := metas[uaID]
+			if defaultHidden[uaID] {
+				continue
+			}
+			uaZ := effRestZ(uaID)
+			for skinID := range bareSkinVerts {
+				if defaultHidden[skinID] {
+					continue
+				}
+				skinZ := effRestZ(skinID)
+				if uaZ <= skinZ {
+					findings = append(findings, SDKSwapFinding{
+						Severity: "fail",
+						Code:     "FAIL_BARE_UPPER_ARM_IN_FRONT_OF_CHEST",
+						Part:     uaMeta.name,
+						Conflict: metas[skinID].name,
+						Metric:   math.Round((skinZ-uaZ)*100) / 100,
+						Message:  fmt.Sprintf("bare upper-arm %s (rest zsort=%.2f) renders IN FRONT OF %s (rest zsort=%.2f) — causes shoulder tab/line pokethrough when raising arms (place upper-arm behind chest-skin, i.e. zsort > %.2f)", uaMeta.name, uaZ, metas[skinID].name, skinZ, skinZ),
+					})
+					break
+				}
+			}
+		}
+	}
+
+	// Check 15 (v0.4.27): Inverted back-hair curtain Z-order (`FAIL_BACK_HAIR_ZORDER_INVERTED`).
+	// `rear-interior` (deep dark interior fill) MUST render strictly BEHIND (`zsort >=`) sculpted back-hair
+	// curtains (`rear-left`, `rear-right`, `rear-outer-left`, `rear-outer-right`), otherwise flat color blocks
+	// cover sculpted strands!
+	var rearInterior []nodeMeta
+	var rearSculpted []nodeMeta
+	for _, nm := range metas {
+		if nm.typ != "Part" || defaultHidden[nm.id] {
+			continue
+		}
+		low := strings.ToLower(nm.name)
+		if strings.Contains(low, "rear-interior") || strings.Contains(low, "rear_interior") {
+			rearInterior = append(rearInterior, nm)
+		} else if low == "rear-left" || low == "rear-right" || strings.HasPrefix(low, "rear-outer-") {
+			rearSculpted = append(rearSculpted, nm)
+		}
+	}
+	for _, ri := range rearInterior {
+		riZ := effRestZ(ri.id)
+		for _, rs := range rearSculpted {
+			rsZ := effRestZ(rs.id)
+			if riZ < rsZ {
+				findings = append(findings, SDKSwapFinding{
+					Severity: "fail",
+					Code:     "FAIL_BACK_HAIR_ZORDER_INVERTED",
+					Part:     ri.name,
+					Conflict: rs.name,
+					Metric:   math.Round((rsZ-riZ)*100) / 100,
+					Message:  fmt.Sprintf("back-hair interior %s (rest zsort=%.2f) renders IN FRONT OF sculpted curtain %s (rest zsort=%.2f) — causes flat color-block occlusion across back hair (keep rear-interior deepest)", ri.name, riZ, rs.name, rsZ),
+				})
+				break
 			}
 		}
 	}

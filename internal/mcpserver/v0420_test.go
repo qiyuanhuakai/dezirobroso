@@ -67,9 +67,9 @@ func makeRiggedMCPProject(t *testing.T, dir string, widenHair bool) string {
 func TestV0420_MCP_AllFiveToolsAndCapabilities(t *testing.T) {
 	root, _, srv := makeTestServer(t)
 
-	// Verify 51 tools registered and ServerVersion == 0.4.26.
-	if ServerVersion != "0.4.26" {
-		t.Fatalf("ServerVersion = %q, want 0.4.26", ServerVersion)
+	// Verify 51 tools registered and ServerVersion == 0.4.27.
+	if ServerVersion != "0.4.27" {
+		t.Fatalf("ServerVersion = %q, want 0.4.27", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 51 {
 		t.Fatalf("registered tool count = %d, want 51", got)

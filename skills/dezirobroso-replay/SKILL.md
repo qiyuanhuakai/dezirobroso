@@ -3,7 +3,7 @@ name: dezirobroso-replay
 description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视频：规划语义部件分层与色线对齐原稿、管理多版本操作历史、生成编排/历史/版本时间线与 Cue 表、抽帧验收像素一致性，以及导出高清 MP4 回放。
 ---
 
-# 可回放绘画与 2.5D 拆层爆炸（v0.4.26）
+# 可回放绘画与 2.5D 拆层爆炸（v0.4.27）
 
 用 Dezirobroso 的渐进笔触渲染与时间线引擎，把同一份分层原稿输出为**从辅助线、焦点优先线稿、底色、阴影、高光完稿到 2.5D 拆层爆炸**的高清绘画过程视频。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对 `painting_timeline`、`painting_timeline_explode`、`stroke_vfx`、`auto_normal_map` 及 v0.4.25 绘画能力标志。详细创作与排错清单见[制作与排错指南](references/production-guide.md)。
 

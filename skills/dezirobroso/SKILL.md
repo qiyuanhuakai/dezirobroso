@@ -3,9 +3,9 @@ name: dezirobroso
 description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿、拆分 OpenRaster（ORA），以及生成绘画回放时间线与导出过程视频。也用于查找工作台功能和选择专项流程。
 ---
 
-# 分层绘画与参考临摹（v0.4.26）
+# 分层绘画与参考临摹（v0.4.27）
 
-通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.26`，共 51 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具、`nijilive_renderer_available` 检测及 v0.4.25 八大绘画工具能力标志）的能力和输入限制。工程操作、几何/明度/剪影检查、参考诊断、自动绑定与多目标导出、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 完整 2D 绘画原语与 5 项新编辑操作、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
+通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.27`，共 51 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具、`nijilive_renderer_available` 检测及 v0.4.25 八大绘画工具能力标志）的能力和输入限制。工程操作、几何/明度/剪影检查、参考诊断、自动绑定与多目标导出、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 完整 2D 绘画原语与 5 项新编辑操作、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
 
 ## 从参考到可编辑原稿
 

@@ -1,9 +1,9 @@
 ---
 name: dezirobroso-inochi
-description: 用 Dezirobroso（v0.4.26）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）与自动色线（lineart_tint）原画前置、双底色剪影边缘体检、PSD/工程自动绑定、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
+description: 用 Dezirobroso（v0.4.27）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）与自动色线（lineart_tint）原画前置、双底色剪影边缘体检、PSD/工程自动绑定、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
 ---
 
-# Inochi2D 虚拟主播（v0.4.26）
+# Inochi2D 虚拟主播（v0.4.27）
 
 从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 51 项 MCP 工具（含 16 项 Inochi2D 工具、5 项 v0.4.20 升级工具与 v0.4.25 绘画/诊断扩展）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
 
@@ -52,7 +52,7 @@ description: 用 Dezirobroso（v0.4.26）制作或修复 Inochi2D 虚拟主播�
 - **双后端自动路由**：`internal/inochi` 依据模型实际使用的节点/字段自动判定 `RuntimeProfile` 与 `Backend`：
   - `stock-inochi-0.8`（默认）→ `dezirobroso-inochi.exe`（未修改的上游官方 Inochi2D v0.8.7）。
   - `nijilive-ext`（含 `PathDeformer` / `GridDeformer` / `DynamicComposite` / `DepthBone` / `welded` / `param-link` 等扩展特征）→ 按需路由至独立 sidecar `dezirobroso-nijilive.exe`（通过 `workbench_capabilities` 的 `nijilive_renderer_available` 查询是否就绪）。若缺少 sidecar，明确返回 `ErrNijiliveNotInstalled`，**绝不静默降级**到 `inochi2d-0.8`。
-- **`DZI5` 实时顶点覆写**：宿主协议升级至向后兼容的 `DZI5`（兼容 `DZI2`..`DZI5`），新增 `FLAG_DEFORM_OVERRIDES = 16` 与 `Renderer.RenderWithDeforms`，在 `puppet.update()` 与 `puppet.draw()` 之间直接注入纯 Go 骨骼/RBF/布料解算出的每部件顶点偏移，不改一行上游 Inochi2D SDK 源码。
+- **`DZI5` 实时顶点覆写**：宿主协议升级至向后兼容的 `DZI5`（兼容 `DZI2`..`DZI5`），新增 `FLAG_DEFORM_OVERRIDES = 16` 与 `Renderer.RenderWithDeforms`，在 `puppet.update()` 与 `puppet.draw()` 之间直接注入纯 Go 骨骼/RBF/布料解算出的每部件顶点偏移，不改一行上游 Inochi2D SDK 源码。**注意**：`VertexOverride` 在部件局部空间求值并先于父节点骨骼旋转应用，严禁把世界空间身体位移（如 `hipDrop`/`leanX`）以局部偏移形式注入已旋转的 `ArmRoot`/`Elbow`/`Wrist` 子部件（否则会产生随重心振动的肘部滑移）；可用 `Model.CheckOverridesForRotatedJoints` 在渲染前自动检测风险。
 
 ## 桌宠动作与换手
 
@@ -97,7 +97,7 @@ description: 用 Dezirobroso（v0.4.26）制作或修复 Inochi2D 虚拟主播�
 
 ## 验收与排查
 
-检查网格、处理异常或验收交付时读[修复方法和回放记录格式](references/inochi-review.md)。用 `workbench_audit_inochi_rig`（或 `dezirobroso rig-audit -sdk -timeline FILE MODEL.inp`）检查 INP（含三角形翻折、物理夹紧卡顿 `FAIL_PHYSICS_CLAMP_PLATEAU`、后发层间剪切 `FAIL_HAIR_LAYER_SHEAR`、发夹式弯肘 `FAIL_HAIRPIN_ELBOW_OVERLAP`、肩部大幅错位 `FAIL_SHOULDER_DETACH_SHIFT`、露肩锁骨跟随滞后 `FAIL_SHOULDER_CLAVICLE_MISMATCH`、臂链累乘缩放变细 `FAIL_LIMB_SCALE_SHRINK`、布料袖硬拆关节/袖口脱节/静止前袖压发 `FAIL_SLEEVE_JOINT_SPLIT` / `FAIL_CUFF_PARENT_MISMATCH` / `FAIL_CUFF_BEHIND_HAND_SWAP` / `FAIL_REST_SLEEVE_OCCLUDES_HAIR`、发夹物理滑动与转头滞后 `FAIL_HAIRPIN_PHYSICS_SLIDE` / `FAIL_HAIRPIN_YAW_LAG`、道具与承载臂被前发遮挡 `FAIL_PROP_OCCLUDED_BY_HAIR` / `FAIL_LIMB_OCCLUDED_BY_HAIR` 以及转头耳朵无透视压缩 `FAIL_EAR_YAW_NO_FORESHORTEN`）；有换图/手势差分过渡时用 `workbench_transition_audit`（或 `dezirobroso transition-audit -timeline FILE -width 1024 -height 1536 -zoom 1.0 -crop x,y,w,h -out DIR MODEL.inp`）审计帧间跳变峰 `pop_ratio`、双影边缘膨胀 `peak_edge_inflation`、最小透明度 `min_alpha_ratio` 并肉眼复核 8 帧 `transition-strip.png`。有回放记录时用 `workbench_check_inochi_capture` 核对文件与跳帧。
+检查网格、处理异常或验收交付时读[修复方法和回放记录格式](references/inochi-review.md)。用 `workbench_audit_inochi_rig`（或 `dezirobroso rig-audit -sdk -timeline FILE MODEL.inp`）检查 INP（含三角形翻折、物理夹紧卡顿 `FAIL_PHYSICS_CLAMP_PLATEAU`、后发层间剪切 `FAIL_HAIR_LAYER_SHEAR`、发夹式弯肘 `FAIL_HAIRPIN_ELBOW_OVERLAP`、裸臂非均匀缩放扯裂圆肘 `FAIL_BARE_ELBOW_NONUNIFORM_SCALE`、露肩肩帽捏变形与层级反转 `FAIL_UPPER_ARM_SHOULDER_CAP_PINCH` / `FAIL_BARE_UPPER_ARM_IN_FRONT_OF_CHEST`、肩部大幅错位与全身/局部锁骨跟随滞后 `FAIL_SHOULDER_DETACH_SHIFT` / `FAIL_SHOULDER_CLAVICLE_MISMATCH`、臂链累乘缩放变细 `FAIL_LIMB_SCALE_SHRINK`、布料袖硬拆关节/袖口脱节/静止前袖压发 `FAIL_SLEEVE_JOINT_SPLIT` / `FAIL_CUFF_PARENT_MISMATCH` / `FAIL_CUFF_BEHIND_HAND_SWAP` / `FAIL_REST_SLEEVE_OCCLUDES_HAIR`、后发内衬盖过外帘 `FAIL_BACK_HAIR_ZORDER_INVERTED`、发夹物理滑动与转头滞后 `FAIL_HAIRPIN_PHYSICS_SLIDE` / `FAIL_HAIRPIN_YAW_LAG`、道具与承载臂被前发遮挡 `FAIL_PROP_OCCLUDED_BY_HAIR` / `FAIL_LIMB_OCCLUDED_BY_HAIR` 以及转头耳朵无透视压缩 `FAIL_EAR_YAW_NO_FORESHORTEN`）；有换图/手势差分过渡时用 `workbench_transition_audit`（或 `dezirobroso transition-audit -timeline FILE -width 1024 -height 1536 -zoom 1.0 -crop x,y,w,h -out DIR MODEL.inp`）审计帧间跳变峰 `pop_ratio`、双影边缘膨胀 `peak_edge_inflation`、最小透明度 `min_alpha_ratio` 并肉眼复核 8 帧 `transition-strip.png`。有回放记录时用 `workbench_check_inochi_capture` 核对文件与跳帧。
 
 - 固定输入、取景和分辨率，从实际播放器获取透明帧。用同一段动作对照旧版和新版。检查静止、左右转头、眨眼、说话、衣物运动和回正，覆盖中间帧与组合动作。
 - 原尺寸对照眼唇边缘，叠加转头、半闭眼与闭眼检查虹膜和睫毛残线。站姿还要用全身镜头核对领口、胸衣、腿脚和裙摆，关闭独立风力后检查急停回摆与腰部连接。

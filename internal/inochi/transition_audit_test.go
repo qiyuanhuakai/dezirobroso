@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"image"
 	"image/color"
+	"strings"
 	"testing"
 )
 
@@ -384,5 +385,119 @@ func TestRigSwapAuditCatchesStructuralArmAndPropBugs(t *testing.T) {
 	}
 	if !seenPupil || !seenHi {
 		t.Fatalf("expected FAIL_EYE_SUBPART_BLINK_LEAK for both eye-pupil-left and eye-hi-left, got %+v", fBlink)
+	}
+}
+
+func TestV0427JointAndHierarchyAudits(t *testing.T) {
+	texSect := []byte("TEX_SECT\x00\x00\x00\x00")
+	mkINP := func(payload string) *Model {
+		p := []byte(payload)
+		buf := make([]byte, 12+len(p)+len(texSect))
+		copy(buf[:8], "TRNSRTS\x00")
+		binary.BigEndian.PutUint32(buf[8:12], uint32(len(p)))
+		copy(buf[12:12+len(p)], p)
+		copy(buf[12+len(p):], texSect)
+		return &Model{data: buf}
+	}
+
+	// 1. Broken bare-arm rig: non-uniform Elbow_R scale + upper-arm in front of chest-skin +
+	//    shoulder-cap deform pinch + Breath shoulder drift + inverted rear-interior zSort!
+	broken := mkINP(`{
+		"nodes": {
+			"uuid": 1, "name": "Root", "type": "Node", "zsort": 0,
+			"children": [
+				{"uuid": 10, "name": "ArmRoot_R", "type": "Node", "zsort": 0, "transform": {"trans": [200, 100, 0]}, "children": [
+					{"uuid": 11, "name": "spring-right-upper-arm-anat", "type": "Part", "zsort": -10.5, "mesh": {"verts": [-10,-10, 10,-10, 10,80, -10,80]}},
+					{"uuid": 12, "name": "Elbow_R", "type": "Node", "zsort": 0, "transform": {"trans": [0, 100, 0]}, "children": [
+						{"uuid": 13, "name": "spring-right-forearm-default", "type": "Part", "zsort": -10.6, "mesh": {"verts": [-10,0, 10,0, 10,100, -10,100]}}
+					]}
+				]},
+				{"uuid": 20, "name": "chest-skin", "type": "Part", "zsort": -10.0, "mesh": {"verts": [190,90, 210,90, 210,140, 190,140]}},
+				{"uuid": 30, "name": "rear-interior", "type": "Part", "zsort": -2.5, "mesh": {"verts": [0,0, 50,0, 50,50]}},
+				{"uuid": 31, "name": "rear-left", "type": "Part", "zsort": -1.0, "mesh": {"verts": [0,0, 50,0, 50,50]}}
+			]
+		},
+		"param": [
+			{
+				"uuid": 701, "name": "右臂胸前内收", "min": [0,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 1], [0]],
+				"bindings": [
+					{"node": 12, "param_name": "transform.s.x", "values": [[1.0], [1.03]]},
+					{"node": 12, "param_name": "transform.s.y", "values": [[1.0], [0.92]]},
+					{"node": 11, "param_name": "deform", "values": [[[[0,0],[0,0],[0,0],[0,0]]], [[[14,0],[14,0],[0,0],[0,0]]]]}
+				]
+			},
+			{
+				"uuid": 702, "name": "呼吸", "min": [0,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 1], [0]],
+				"bindings": [
+					{"node": 10, "param_name": "transform.t.y", "values": [[0.0], [-10.0]]},
+					{"node": 20, "param_name": "deform", "values": [[[[0,0],[0,0],[0,0],[0,0]]], [[[0,-2.0],[0,-2.0],[0,-2.0],[0,-2.0]]]]}
+				]
+			}
+		]
+	}`)
+	findings := broken.auditRigSwaps()
+	wantCodes := map[string]bool{
+		"FAIL_BARE_ELBOW_NONUNIFORM_SCALE":     false,
+		"FAIL_UPPER_ARM_SHOULDER_CAP_PINCH":    false,
+		"FAIL_BARE_UPPER_ARM_IN_FRONT_OF_CHEST": false,
+		"FAIL_SHOULDER_CLAVICLE_MISMATCH":      false,
+		"FAIL_BACK_HAIR_ZORDER_INVERTED":       false,
+	}
+	for _, f := range findings {
+		if _, ok := wantCodes[f.Code]; ok {
+			wantCodes[f.Code] = true
+		}
+	}
+	for code, hit := range wantCodes {
+		if !hit {
+			t.Fatalf("expected %s to trigger on broken rig, got findings: %+v", code, findings)
+		}
+	}
+
+	// 2. Verify CheckOverridesForRotatedJoints catches local VertexOverrides targeting arm/elbow child parts!
+	warns := broken.CheckOverridesForRotatedJoints([]VertexOverride{
+		{PartUUID: 13, Deltas: [][2]float32{{0, 12.0}, {0, 12.0}, {0, 12.0}, {0, 12.0}}},
+		{PartUUID: 31, Deltas: [][2]float32{{8.0, 0}, {8.0, 0}, {8.0, 0}}},
+	})
+	if len(warns) != 1 || !strings.Contains(warns[0], "spring-right-forearm-default") {
+		t.Fatalf("expected exactly 1 rotated-joint override warning for forearm, got %+v", warns)
+	}
+
+	// 3. Clean fixed rig passes all v0.4.27 checks with 0 findings!
+	clean := mkINP(`{
+		"nodes": {
+			"uuid": 1, "name": "Root", "type": "Node", "zsort": 0,
+			"children": [
+				{"uuid": 10, "name": "ArmRoot_R", "type": "Node", "zsort": 0, "transform": {"trans": [200, 100, 0]}, "children": [
+					{"uuid": 11, "name": "spring-right-upper-arm-anat", "type": "Part", "zsort": -9.6, "mesh": {"verts": [-10,-10, 10,-10, 10,160, -10,160]}},
+					{"uuid": 12, "name": "Elbow_R", "type": "Node", "zsort": 0, "transform": {"trans": [0, 160, 0]}, "children": [
+						{"uuid": 13, "name": "spring-right-forearm-default", "type": "Part", "zsort": -9.65, "mesh": {"verts": [-10,0, 10,0, 10,100, -10,100]}}
+					]}
+				]},
+				{"uuid": 20, "name": "chest-skin", "type": "Part", "zsort": -10.0, "mesh": {"verts": [190,90, 210,90, 210,140, 190,140]}},
+				{"uuid": 30, "name": "rear-interior", "type": "Part", "zsort": 0.0, "mesh": {"verts": [0,0, 50,0, 50,50]}},
+				{"uuid": 31, "name": "rear-left", "type": "Part", "zsort": -2.0, "mesh": {"verts": [0,0, 50,0, 50,50]}}
+			]
+		},
+		"param": [
+			{
+				"uuid": 701, "name": "右臂胸前内收", "min": [0,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 1], [0]],
+				"bindings": [
+					{"node": 12, "param_name": "transform.s.x", "values": [[1.0], [1.0]]},
+					{"node": 12, "param_name": "transform.s.y", "values": [[1.0], [1.0]]},
+					{"node": 11, "param_name": "deform", "values": [[[[0,0],[0,0],[0,0],[0,0]]], [[[0,0],[0,0],[12,0],[12,0]]]]}
+				]
+			},
+			{
+				"uuid": 702, "name": "呼吸", "min": [0,0], "max": [1,1], "defaults": [0,0], "axis_points": [[0, 1], [0]],
+				"bindings": [
+					{"node": 10, "param_name": "transform.t.y", "values": [[0.0], [-8.4]]},
+					{"node": 20, "param_name": "deform", "values": [[[[0,0],[0,0],[0,0],[0,0]]], [[[0,-8.4],[0,-8.4],[0,-8.4],[0,-8.4]]]]}
+				]
+			}
+		]
+	}`)
+	if fClean := clean.auditRigSwaps(); len(fClean) != 0 {
+		t.Fatalf("expected clean v0.4.27 rig to have 0 findings, got %+v", fClean)
 	}
 }

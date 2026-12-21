@@ -30,11 +30,72 @@ const (
 var ErrNijiliveNotInstalled = errors.New("nijilive runtime sidecar not installed")
 
 // VertexOverride specifies additive per-vertex deformation deltas (in local
-// part space) applied between puppet.update() and puppet.draw() on DZI5+
-// native runtimes.
+// part space, evaluated BEFORE parent skeletal Node rotation/scale) applied
+// between puppet.update() and puppet.draw() on DZI5+ native runtimes.
+//
+// IMPORTANT: Because deltas are applied in part-local space, never inject raw
+// world-space torso/hip translation (such as whole-body vertical dip or sway)
+// onto parts parented under a rotated ArmRoot/Elbow/Wrist joint — the joint's
+// rotation will rotate the delta vector and detach/vibrate the limb. Apply
+// whole-body vertical offsets at the camera/composite level and reserve local
+// VertexOverrides for unrotated parts (planted legs, flowing hair/skirt) or
+// inverse-rotated deltas.
 type VertexOverride struct {
 	PartUUID uint32
 	Deltas   [][2]float32
+}
+
+// CheckOverridesForRotatedJoints inspects a slice of VertexOverrides against
+// the model's node hierarchy and returns warnings for any non-zero override
+// targeting a Part nested under an ArmRoot/Elbow/Wrist skeletal joint.
+func (m *Model) CheckOverridesForRotatedJoints(overrides []VertexOverride) []string {
+	if m == nil || len(overrides) == 0 {
+		return nil
+	}
+	root, err := m.Tree()
+	if err != nil || root == nil {
+		return nil
+	}
+	underArmJoint := map[uint32]string{}
+	partNames := map[uint32]string{}
+	var walk func(n *Node, jointName string)
+	walk = func(n *Node, jointName string) {
+		if n == nil {
+			return
+		}
+		cur := jointName
+		low := strings.ToLower(n.Name)
+		if n.Type != "Part" && (strings.Contains(low, "armroot") || strings.Contains(low, "elbow") || strings.Contains(low, "wrist")) {
+			cur = n.Name
+		}
+		if n.Type == "Part" {
+			partNames[n.ID] = n.Name
+			if cur != "" {
+				underArmJoint[n.ID] = cur
+			}
+		}
+		for _, ch := range n.Children {
+			walk(ch, cur)
+		}
+	}
+	walk(root, "")
+	var warns []string
+	for _, ov := range overrides {
+		jn, ok := underArmJoint[ov.PartUUID]
+		if !ok {
+			continue
+		}
+		maxMag := 0.0
+		for _, d := range ov.Deltas {
+			if mag := math.Hypot(float64(d[0]), float64(d[1])); mag > maxMag {
+				maxMag = mag
+			}
+		}
+		if maxMag > 1e-3 {
+			warns = append(warns, fmt.Sprintf("part %s (#%d) under rotated joint %s has local VertexOverride delta %.2fpx — world-space deltas under rotated bones cause limb detachment/vibration", partNames[ov.PartUUID], ov.PartUUID, jn, maxMag))
+		}
+	}
+	return warns
 }
 
 type Frame struct {

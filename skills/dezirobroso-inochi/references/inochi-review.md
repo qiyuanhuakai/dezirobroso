@@ -31,7 +31,7 @@
 | 循环接缝处跳变 | 参数曲线在循环点不连续 | 用线性扫过 + 首尾都归零的通道（如 `opacity` 0→1→0），让循环点不可见 |
 | 预览每次渲染结果不同 | Inochi2D 物理驱动跨帧带状态 | 预览关物理（`inochi-render -no-physics`；`painting-replay -motion-physics` 默认关） |
 | 打开含高级变形器的 `.inp` 报 `ErrNijiliveNotInstalled` | 模型使用了 `PathDeformer` / `GridDeformer` / `welded` 等 `nijilive-ext` 特性，本地未安装 `dezirobroso-nijilive` sidecar | 检查 `workbench_capabilities` 的 `nijilive_renderer_available` 或按提示构建 sidecar；若需兼容官方 Inochi Session 0.8，请以默认 `-profile stock-inochi-0.8` 导出让 `CompileSkeletonIntoRig` 自动烘焙 |
-| 实时骨骼/布料顶点覆写报错 | 预编译的 `dezirobroso-inochi` 仍停留在 `DZI4` 协议，不支持 `FLAG_DEFORM_OVERRIDES` | 使用 v0.4.10 及以上支持 `DZI5` 的宿主（兼容 `DZI2`..`DZI5`，调用 `Renderer.RenderWithDeforms` 注入实时形变） |
+| 实时骨骼/布料顶点覆写报错，或旋转手臂的肘部随重心滑移振动 | 预编译的 `dezirobroso-inochi` 仍停留在 `DZI4` 协议，或在 `DZI5` 中将世界空间 `hipDrop`/`leanX` 作为部件局部 `VertexOverride` 注入了处于 `ArmRoot`/`Elbow` 旋转父节点下的子部件 | 使用 v0.4.10+ 支持 `DZI5` 的宿主；将全身重心平移放到整个机位/根部，严禁对旋转关节子部件注入世界空间位移，并在渲染前调用 `Model.CheckOverridesForRotatedJoints` 检查 |
 | 关键形态出现网格翻折或局部过拉伸 | 人工关键帧推拉过猛或换稿后拓扑变化导致三角翻转/拉伸超标 | 先跑 `dezirobroso mesh-opt -mode arap -project PROJECT [-max-stretch 1.8] -apply`（MCP `workbench_optimize_mesh(mode="arap")`）做 2D ARAP 自动修复，再复查 `rig-audit` |
 | 抬臂、转头或耳后露出空白接缝 | 活动部件遮挡边沿未预留延伸底色（或外扩时误把黑描边拖糊） | 用 `dezirobroso mesh-opt -mode bleed -in part.png -out bleed.png -margin 16 [-dir-x F -dir-y F]`（MCP `workbench_optimize_mesh(mode="bleed")`）避开深色描边自动补肉，并按返回的 `offset_dx/offset_dy` 保持世界坐标零漂移 |
 | 换稿或换装后旧绑定错位、锚点飞出 | 部件轮廓变宽或顶点数变化导致旧顶点索引失效 | 用 `dezirobroso transfer-rig -old OLD -new NEW -method hybrid -repair-folds=true -apply`（MCP `workbench_transfer_rig`）做 MVC+RBF 无损热迁移并自动重新绑定 `rest_v1` 哈希 |
@@ -49,9 +49,12 @@
 - **结构与遮挡审计（`swap_findings`）**：
   - `FAIL_UNHIDDEN_SIBLING_LIMB` / `FAIL_WIDE_GHOST_CROSSFADE`：换手/换臂未隐藏旧肢体或大位移宽幅半透明叠化产生 X 形双臂重影。
   - `FAIL_HAIRPIN_ELBOW_OVERLAP`：肘/膝关节单轴旋转超过 `140°` 造成折刀式发夹重叠。
-  - `FAIL_SHOULDER_DETACH_SHIFT` / `FAIL_SHOULDER_CLAVICLE_MISMATCH`：手臂局部参数平移肩关节 `ArmRoot` 超过 `12px` 造成肩部方形错位，或露肩 `chest-skin` 锁骨区滞后于 `ArmRoot` 超过 `2.5px` 产生肩顶阶梯缺口。
+  - `FAIL_BARE_ELBOW_NONUNIFORM_SCALE`：双段裸臂的 `ArmRoot`/`Elbow` 节点存在非均匀缩放（`|transform.s.x - transform.s.y| > 0.015`），将圆弧肘关节压成椭圆并在旋转时产生接缝缺口或台阶。
+  - `FAIL_SHOULDER_DETACH_SHIFT` / `FAIL_SHOULDER_CLAVICLE_MISMATCH`：手臂局部参数平移肩关节 `ArmRoot` 超过 `12px` 造成肩部方形错位，或露肩 `chest-skin` 锁骨区在手臂局部参数以及躯干全局参数（`Breath`/`呼吸`、`BodyYaw`/`身体左右`、`Chest`/`胸廓`、`HipSway`/`重心`、`BodyY`/`起伏`）下滞后于 `ArmRoot` 超过 `2.5px` 产生肩顶阶梯缺口。
+  - `FAIL_UPPER_ARM_SHOULDER_CAP_PINCH` / `FAIL_BARE_UPPER_ARM_IN_FRONT_OF_CHEST`：露肩模型中大臂肩帽区（距 `ArmRoot <= 95` 模型像素）被形变绑定拉扯超过 `6` 模型像素导致肩窝凹陷缺口，或裸大臂静止 `zSort <= chest-skin zSort` 压过胸口皮肤。
   - `FAIL_LIMB_SCALE_SHRINK`：手臂局部参数下同侧 `ArmRoot × Elbow × Wrist` 累乘缩放低于 `0.78×`，导致小臂、手掌与手持道具异常变细。
   - `FAIL_SLEEVE_JOINT_SPLIT` / `FAIL_CUFF_PARENT_MISMATCH` / `FAIL_CUFF_BEHIND_HAND_SWAP` / `FAIL_REST_SLEEVE_OCCLUDES_HAIR`：连续布料袖被硬拆到不同刚性关节、反折内衬与袖身父关节不一致、替换手渲染在前袖口之上，或静止态前袖（计入默认态 `zSort` 偏移）渲染在同侧前发 `long-lock` 之前。
+  - `FAIL_BACK_HAIR_ZORDER_INVERTED`：后发填充底块 `rear-interior` 的静止 `zSort` 排在精修后发外帘（`rear-left`/`rear-right`/`rear-outer-*`）之前，导致平涂色块遮盖发丝并出现截断分层。
   - `FAIL_HAIRPIN_PHYSICS_SLIDE` / `FAIL_HAIRPIN_YAW_LAG`：刚性头饰发夹底座（`pin-*`，不含飘带/流苏）在 `SimplePhysics` 参数下发生 `> 0.5px` 滑动，或在 `HeadYaw` 下相对 `temple`/`crown` 锚点滞后超过 `10px`。
   - `FAIL_EYE_SUBPART_BLINK_LEAK`：眨眼或 `笑眼` 将同侧 `iris-*` `opacity` 降至 `0` 时，独立悬浮瞳孔/高光（`eye-pupil-*`/`eye-hi-*`）仍保持 `opacity > 0.05` 导致闭眼残瞳。
   - `FAIL_PROP_OCCLUDED_BY_HAIR` / `FAIL_LIMB_OCCLUDED_BY_HAIR`：按 Inochi2D 有效累加 `zsort` 检测手持道具或同侧承载臂/袖是否被前发（`long-lock`/`temple`/`fringe`）遮挡。
