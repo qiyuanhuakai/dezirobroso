@@ -84,8 +84,8 @@ try {
         protocolVersion = '2025-06-18'; capabilities = @{}
         clientInfo = @{ name = 'dezirobroso-installer-test'; version = '1.0' }
     }
-    if ($init.serverInfo.version -ne '0.4.37') {
-        throw "Expected MCP ServerVersion 0.4.37, got '$($init.serverInfo.version)'"
+    if ($init.serverInfo.version -ne '0.4.40') {
+        throw "Expected MCP ServerVersion 0.4.40, got '$($init.serverInfo.version)'"
     }
     Send-Message @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
     $pythonModules = $server.Modules | Where-Object ModuleName -Match '^python\d*\.dll$'
@@ -93,8 +93,8 @@ try {
         throw "Pure-Go MCP unexpectedly loaded Python DLL(s): $($pythonModules.ModuleName -join ', ')"
     }
     $tools = (Invoke-Message 'tools/list' @{}).tools
-    if ($tools.Count -ne 67) {
-        throw "Expected 67 MCP tools, got $($tools.Count)"
+    if ($tools.Count -ne 73) {
+        throw "Expected 73 MCP tools, got $($tools.Count)"
     }
     $capabilities = Invoke-Tool 'workbench_capabilities' @{}
     if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available -or !$capabilities.inochi_renderer_available) {
@@ -131,6 +131,14 @@ try {
     )) {
         if (!$capabilities[$flag] -or !$capabilities.engine[$flag]) {
             throw "MCP did not report v0.4.37 capability '$flag'"
+        }
+    }
+    foreach ($flag in @(
+        'hand_rig', 'vbridger_mouth', 'jelly_eye',
+        'joint_cap', 'outfit_packer', 'tier_audit'
+    )) {
+        if (!$capabilities[$flag] -or !$capabilities.engine[$flag]) {
+            throw "MCP did not report v0.4.40 capability '$flag'"
         }
     }
     $drawing = Invoke-Tool 'workbench_init_reference_ink' @{

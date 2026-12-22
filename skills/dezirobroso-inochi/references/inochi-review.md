@@ -43,6 +43,7 @@
 | 密集规则网格拖慢实时渲染或关节热点锯齿折痕 | 全图均匀铺密顶点造成刚性区浪费、关节处却分辨率不足 | 运行 `dezirobroso adaptive-remesh -project PROJECT -target-ratio 0.65 -repair-folds=true -apply`（MCP `workbench_adaptive_remesh`）按应变与蒙皮权重梯度自适应加密热点、精简刚性区并保持零翻折与 `rest_v1` 同步 |
 | `DZI6` `NodeOverride` `zSort` 翻转无效、影响下一帧或边缘光压暗面部 | 连接了 `< DZI6` 的旧宿主，或在 `puppet.update()` 之后改 `zSort` 未触发排序/未还原基准值；错误地将边缘光叠到内部肤色 | 确认 `Renderer.SupportsDZI6()`（`dezirobroso-inochi` / `dezirobroso-nijilive` 已升至 `DZI6`）；使用 `RenderWithDZI6`（CLI `render-postfx` / MCP `workbench_render_dzi6_postfx`）在 `puppet.update()` 前应用 `zSort` 并在帧末 `scope(exit)` 还原，光效通过 `inochi.SyncLightState` 统一驱动且边缘光仅作用于透明→不透明外轮廓 |
 | 长发/丝带/裙摆摆动呈刚体木棍感、左右同步共振或急停漂移不收敛 | 规则矩形网格未沿发束/布料流向布线；单级摆锤缺乏 S 曲线延迟与左右失谐；未经过脉冲响应校验 | 按 `ribbon-mesh` → `physics-preset`（7 套材质预设含多级级联与左右失谐）→ `fold-shading`（曲率伴随阴影/高光）→ `wind-tunnel`（脉冲收敛/回弹/漂移/穿模报告与联系表 PNG）→ `rig-doctor` 流程重构并验证后再导出 `.inp` |
+| 商业 S+ 验收缺手部弯曲、VBridger 口型、果冻眼、关节胶囊或多套服装去重 | 未执行 v0.4.40 商业 S+ 绑定升级流程 | 先跑 `tier-audit`（`workbench_audit_commercial_tier`）定位缺项，再按 `tier-audit` → `joint-cap` → `hand-rig` → `vbridger-mouth` → `jelly-eye` → `outfit-packer` → `ribbon-mesh` / `physics-preset` / `fold-shading` / `wind-tunnel` → `rig-doctor` → 导出 `.inp` 逐项补齐并复检 |
 
 ## 三项只读检查
 

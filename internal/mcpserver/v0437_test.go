@@ -11,11 +11,11 @@ import (
 func TestV0437_MCP_VersionCapabilitiesAndInspectPalette(t *testing.T) {
 	root, _, srv := makeTestServer(t)
 
-	if ServerVersion != "0.4.37" {
-		t.Fatalf("ServerVersion = %q, want 0.4.37", ServerVersion)
+	if ServerVersion != "0.4.40" {
+		t.Fatalf("ServerVersion = %q, want 0.4.40", ServerVersion)
 	}
-	if got := len(srv.Tools()); got != 67 {
-		t.Fatalf("registered tool count = %d, want 67", got)
+	if got := len(srv.Tools()); got != 73 {
+		t.Fatalf("registered tool count = %d, want 73", got)
 	}
 
 	// Verify capabilities advertise all v0.4.37 ops, palette scope, 16 effects, and 13 flags.

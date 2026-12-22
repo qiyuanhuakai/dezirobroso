@@ -99,7 +99,7 @@ func withProps(base map[string]any, extra map[string]any) map[string]any {
 	return out
 }
 
-// NewServer creates a Server with all 67 Dezirobroso workbench MCP tools registered.
+// NewServer creates a Server with all 73 Dezirobroso workbench MCP tools registered.
 func NewServer(ws *Workspace) *Server {
 	s := &Server{Workspace: ws}
 
@@ -1238,6 +1238,105 @@ func NewServer(ws *Workspace) *Server {
 			"commit":               boolProp(true),
 		}, "project"),
 		Handler: s.handleCompileFoldShading,
+	})
+
+	// =========================================================================
+	// 11. v0.4.40 Commercial Rigging (6 tools)
+	// =========================================================================
+
+	s.Register(Tool{
+		Name:        "workbench_build_hand_rig",
+		Description: "Classify hand/finger/prop parts, build articulated 5-finger FK skeleton + HandSocket prop sandwich + curl/flip/gesture parameters, and refresh rest_v1.",
+		InputSchema: objSchema(map[string]any{
+			"project":       strProp(),
+			"revision":      strProp(),
+			"rig":           strProp(),
+			"side":          enumProp("both", "left", "right", "both"),
+			"include_flip":  boolProp(true),
+			"socket_z_sort": numProp(-72.5),
+			"max_curl_deg":  numProp(78.0),
+			"out_rig":       strProp(),
+			"commit":        boolProp(true),
+		}, "project"),
+		Handler: s.handleBuildHandRig,
+	})
+	s.Register(Tool{
+		Name:        "workbench_compile_vbridger_mouth",
+		Description: "Classify mouth layers, compile VBridger 2D MouthForm×MouthOpen + 1D tracking axes, clipping masks, and Multiply shadow styles, and refresh rest_v1.",
+		InputSchema: objSchema(map[string]any{
+			"project":              strProp(),
+			"revision":             strProp(),
+			"rig":                  strProp(),
+			"grid_cols":            intProp(3),
+			"grid_rows":            intProp(3),
+			"max_open_px":          numProp(28.0),
+			"enable_vbridger_axes": boolProp(true),
+			"out_rig":              strProp(),
+			"commit":               boolProp(true),
+		}, "project"),
+		Handler: s.handleCompileVBridgerMouth,
+	})
+	s.Register(Tool{
+		Name:        "workbench_compile_jelly_eye",
+		Description: "Classify eye layers, attach sclera clipping masks and Multiply/Screen/AddGlow styles, wire wave-blink/parallax/emotion parameters, create detuned SpringPendulum XY jelly highlight nodes, and refresh rest_v1.",
+		InputSchema: objSchema(map[string]any{
+			"project":          strProp(),
+			"revision":         strProp(),
+			"rig":              strProp(),
+			"wave_phase_lag":   numProp(0.18),
+			"jelly_frequency":  numProp(3.2),
+			"jelly_damping":    numProp(0.32),
+			"highlight_detune": numProp(0.15),
+			"pendulum_parent":  strProp(),
+			"out_rig":          strProp(),
+			"commit":           boolProp(true),
+		}, "project"),
+		Handler: s.handleCompileJellyEye,
+	})
+	s.Register(Tool{
+		Name:        "workbench_split_joint_capsule",
+		Description: "Split a limb or finger PNG (or project motion part) into overlapping proximal/distal concentric capsule halves with RGB alpha bleed, optional multiply crease PNG, and ±90° zero-gap verification.",
+		InputSchema: objSchema(map[string]any{
+			"input_png":       strProp(),
+			"project":         strProp(),
+			"revision":        strProp(),
+			"part_id":         strProp(),
+			"kind":            enumProp("elbow", "elbow", "knee", "wrist", "shoulder", "finger"),
+			"center_x":        numProp(0),
+			"center_y":        numProp(0),
+			"radius_px":       numProp(0),
+			"overlap_ratio":   numProp(0.58),
+			"bleed_margin_px": intProp(4),
+			"generate_crease": boolProp(true),
+			"out_dir":         strProp(),
+		}),
+		Handler: s.handleSplitJointCapsule,
+	})
+	s.Register(Tool{
+		Name:        "workbench_pack_outfits",
+		Description: "Deduplicate shared textures/parts across multiple outfit revisions or a combined .inp file, emit anatomy hierarchy groups, and synthesize outfit switch channels.",
+		InputSchema: objSchema(map[string]any{
+			"inp":                 strProp(),
+			"outfits":             arrProp("object"),
+			"switch_param_name":   strProp("Outfit::Select"),
+			"deduplicate_by_hash": boolProp(true),
+			"out_json":            strProp(),
+		}),
+		Handler: s.handlePackOutfits,
+	})
+	s.Register(Tool{
+		Name:        "workbench_audit_commercial_tier",
+		Description: "Evaluate a commercial Live2D / Inochi2D B/A/S/S+ maturity scorecard on an .inp model or project revision, emitting both JSON and Markdown reports.",
+		InputSchema: objSchema(map[string]any{
+			"inp":      strProp(),
+			"project":  strProp(),
+			"revision": strProp(),
+			"rig":      strProp(),
+			"title":    strProp(),
+			"out_json": strProp(),
+			"out_md":   strProp(),
+		}),
+		Handler: s.handleAuditCommercialTier,
 	})
 
 	return s

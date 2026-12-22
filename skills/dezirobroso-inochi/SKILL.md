@@ -1,11 +1,11 @@
 ---
 name: dezirobroso-inochi
-description: 用 Dezirobroso（v0.4.37）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）、自动色线（lineart_tint）、画布安全缩放（resize_canvas）与 OKLab 配色和谐度审计（inspect -scope palette）原画前置、双底色剪影边缘体检、多套装绑定预设（rig_presets / -rig-preset）、头发/布料带状网格（ribbon-mesh）、语义物理预设（physics-preset）、虚拟风洞脉冲验证（wind-tunnel）、褶皱曲率动态光影（fold-shading）、多视角转身绑定（turnaround-compile）、侧面解剖投影参考（side-guide）、同构对应网格（correspondent-mesh）、应变热点自适应重构（adaptive-remesh）、全自动扫查自愈（rig-doctor）、DZI6 动态 zSort 与零冲突后效（render-postfx）、PSD/工程自动绑定、2.5D 伪三维转头网格综合、二次元动态投影编译、二阶弹簧次级运动、声学韵律直出表演、跨角色动作重定向、2D 碰撞防穿模钳制、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
+description: 用 Dezirobroso（v0.4.40）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）、自动色线（lineart_tint）、画布安全缩放（resize_canvas）与 OKLab 配色和谐度审计（inspect -scope palette）原画前置、双底色剪影边缘体检、多套装绑定预设（rig_presets / -rig-preset）、商业 S+ 升级工具（hand-rig、vbridger-mouth、jelly-eye、joint-cap、outfit-packer、tier-audit）、头发/布料带状网格（ribbon-mesh）、语义物理预设（physics-preset）、虚拟风洞脉冲验证（wind-tunnel）、褶皱曲率动态光影（fold-shading）、多视角转身绑定（turnaround-compile）、侧面解剖投影参考（side-guide）、同构对应网格（correspondent-mesh）、应变热点自适应重构（adaptive-remesh）、全自动扫查自愈（rig-doctor）、DZI6 动态 zSort 与零冲突后效（render-postfx）、PSD/工程自动绑定、2.5D 伪三维转头网格综合、二次元动态投影编译、二阶弹簧次级运动、声学韵律直出表演、跨角色动作重定向、2D 碰撞防穿模钳制、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
 ---
 
-# Inochi2D 虚拟主播（v0.4.37）
+# Inochi2D 虚拟主播（v0.4.40）
 
-从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 67 项 MCP 工具（含 16 项 Inochi2D 工具、5 项 v0.4.20 升级工具、v0.4.25 与 v0.4.37 绘画/诊断扩展、6 项 v0.4.30 动作/动态投影/防穿模工具、6 项 v0.4.31 转身/`DZI6`/重构/自愈工具与 4 项 v0.4.35 头发/布料物理与褶皱光影工具，对应能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、`turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`、`ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading` 以及 v0.4.37 绘画能力标志 `resize_canvas`/`palette_audit` 等）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
+从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 73 项 MCP 工具（含 16 项 Inochi2D 工具、5 项 v0.4.20 升级工具、v0.4.25 与 v0.4.37 绘画/诊断扩展、6 项 v0.4.30 动作/动态投影/防穿模工具、6 项 v0.4.31 转身/`DZI6`/重构/自愈工具、4 项 v0.4.35 头发/布料物理与褶皱光影工具与 6 项 v0.4.40 商业 S+ 绑定工具，对应能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、`turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`、`ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading`、`hand_rig`、`vbridger_mouth`、`jelly_eye`、`joint_cap`、`outfit_packer`、`tier_audit` 以及 v0.4.37 绘画能力标志 `resize_canvas`/`palette_audit` 等）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
 
 ## Tier 1：官方 Inochi2D v0.8.7 原生能力全量解锁
 
@@ -76,6 +76,17 @@ description: 用 Dezirobroso（v0.4.37）制作或修复 Inochi2D 虚拟主播�
 - **语义材质物理预设（`physics-preset` / `workbench_apply_physics_preset`）**：`dezirobroso physics-preset [-list] [-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] -preset fine_hair|long_hair|heavy_braid|silk_ribbon|pleated_skirt|heavy_cloak|fluffy_tail [-parts ID,...] [-stages N] [-detune F] [-disable-detune] [-gravity-scale F] [-frequency-scale F] [-damping-scale F] [-gain-scale F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]]`，内置 7 套语义材质预设，自动生成多级 S 曲线摆锤级联、左右频率失谐与根部固定摆动形变。
 - **虚拟风洞脉冲验证（`wind-tunnel` / `workbench_run_wind_tunnel`）**：`dezirobroso wind-tunnel -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-impulse head_flick_stop|jump_land|gust_pulse|steady_breeze] [-duration F] [-fps F] [-amplitude F] [-preset NAME] [-roles LAYER=ROLE,...] [-out-sheet FILE.png] [-out-json FILE.json]`，纯 Go 驱动摆锤与 XPBD 发束/布料链做脉冲仿真，回报收敛/回弹/漂移/穿模指标、诊断联系表 PNG 与 JSON 报告。
 - **褶皱曲率动态光影（`fold-shading` / `workbench_compile_fold_shading`）**：`dezirobroso fold-shading -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-parts ID,...] [-shadow-map PART=SHADOW,...] [-highlight-map PART=HL,...] [-shadow-base F] [-shadow-max F] [-highlight-blend Screen|AddGlow] [-slide-gain F] [-max-slide F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]`，依关键形态曲率自动配对阴影/高光伴随层，编译官方 v0.8.7 原生 `Multiply`/`Screen`/`AddGlow`、`Mask` 与 `Linear` 透明度/高光滑动通道。
+
+## v0.4.40 商业 S+ 绑定升级（手部、VBridger 口型、果冻眼、关节胶囊、换装打包与商业评级）
+
+S+ 商业升级推荐清单：`tier-audit` → `joint-cap` → `hand-rig` → `vbridger-mouth` → `jelly-eye` → `outfit-packer` → `ribbon-mesh` / `physics-preset` / `fold-shading` / `wind-tunnel` → `rig-doctor` → 导出 `.inp`。
+
+- **手部骨骼与五指弯曲绑定（`hand-rig` / `workbench_build_hand_rig`）**：`dezirobroso hand-rig -project DIR_OR_PLAN [-side left|right|both] [-flip] [-socket-z F] [-max-curl F] [-out-rig FILE.json] [-apply]`，构建腕/掌/五指层级、插槽 `zSort` 与弯曲控制。
+- **VBridger 口型网格编译（`vbridger-mouth` / `workbench_compile_vbridger_mouth`）**：`dezirobroso vbridger-mouth -project DIR_OR_PLAN [-cols N] [-rows N] [-max-open F] [-vbridger=true] [-out-rig FILE.json] [-apply]`，编译高密度口部形变网格与 VBridger 细分表情参数。
+- **果冻眼波浪与颤动编译（`jelly-eye` / `workbench_compile_jelly_eye`）**：`dezirobroso jelly-eye -project DIR_OR_PLAN [-wave-lag F] [-jelly-freq F] [-jelly-damping F] [-detune F] [-out-rig FILE.json] [-apply]`，生成瞳孔/虹膜/高光波浪相位滞后与失谐果冻物理颤动。
+- **关节胶囊拆分（`joint-cap` / `workbench_split_joint_capsule`）**：`dezirobroso joint-cap (-in PART.png | -project DIR_OR_PLAN -part ID) [-kind elbow|knee|wrist|shoulder|finger] [-cx F] [-cy F] [-radius F] [-overlap F] [-bleed] [-crease=true] -out-dir DIR`，拆分重叠圆弧端盖、可选避描边补肉并生成内侧折痕遮罩。
+- **多服装打包与哈希去重（`outfit-packer` / `workbench_pack_outfits`）**：`dezirobroso outfit-packer (-outfits NAME=DIR_OR_PLAN,... | -inp FILE.inp) [-switch-param NAME] [-dedup-hash=true] [-out-json FILE.json]`，将多套服装整合到单切换参数并按贴图哈希去重。
+- **商业 S+ 评级审计（`tier-audit` / `workbench_audit_commercial_tier`）**：`dezirobroso tier-audit (-inp FILE.inp | -project DIR_OR_PLAN) [-out-json FILE.json] [-out-md FILE.md]`，输出商业 S+ 评级报告与待补强清单。
 
 ## Tier 3：双后端路由与 `DZI6` 动态 `zSort` / 实时顶点覆盖
 

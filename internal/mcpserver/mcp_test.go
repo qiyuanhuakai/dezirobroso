@@ -235,6 +235,13 @@ var expectedTools = map[string]bool{
 	"workbench_apply_physics_preset": true,
 	"workbench_run_wind_tunnel":      true,
 	"workbench_compile_fold_shading": true,
+	// 11. v0.4.40 Commercial Rigging (6)
+	"workbench_build_hand_rig":          true,
+	"workbench_compile_vbridger_mouth":  true,
+	"workbench_compile_jelly_eye":       true,
+	"workbench_split_joint_capsule":     true,
+	"workbench_pack_outfits":            true,
+	"workbench_audit_commercial_tier":   true,
 }
 
 var removedLegacyTools = []string{
@@ -282,7 +289,7 @@ func TestStdioJSONRPCRoundTripAndToolCount(t *testing.T) {
 		t.Fatalf("protocolVersion = %v", initRes["protocolVersion"])
 	}
 	info := initRes["serverInfo"].(map[string]any)
-	if info["name"] != ServerName || info["version"] != ServerVersion || ServerVersion != "0.4.37" {
+	if info["name"] != ServerName || info["version"] != ServerVersion || ServerVersion != "0.4.40" {
 		t.Fatalf("serverInfo = %v", info)
 	}
 
@@ -301,8 +308,8 @@ func TestStdioJSONRPCRoundTripAndToolCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := resp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 67 {
-		t.Fatalf("tool count = %d, want 67", len(tools))
+	if len(tools) != 73 {
+		t.Fatalf("tool count = %d, want 73", len(tools))
 	}
 	gotNames := map[string]bool{}
 	for _, raw := range tools {

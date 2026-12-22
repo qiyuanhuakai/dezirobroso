@@ -81,6 +81,12 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"rich_text_spans":             true,
 		"resize_canvas":               true,
 		"palette_audit":               true,
+		"hand_rig":                    true,
+		"vbridger_mouth":              true,
+		"jelly_eye":                   true,
+		"joint_cap":                   true,
+		"outfit_packer":               true,
+		"tier_audit":                  true,
 	}, nil
 }
 

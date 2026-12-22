@@ -193,11 +193,11 @@ func writeSyntheticMCPWAV(t *testing.T, path string) {
 func TestV0430_MCP_AllSixToolsAndCapabilities(t *testing.T) {
 	root, _, srv := makeTestServer(t)
 
-	if ServerVersion != "0.4.37" {
-		t.Fatalf("ServerVersion = %q, want 0.4.37", ServerVersion)
+	if ServerVersion != "0.4.40" {
+		t.Fatalf("ServerVersion = %q, want 0.4.40", ServerVersion)
 	}
-	if got := len(srv.Tools()); got != 67 {
-		t.Fatalf("registered tool count = %d, want 67", got)
+	if got := len(srv.Tools()); got != 73 {
+		t.Fatalf("registered tool count = %d, want 73", got)
 	}
 
 	// Verify capabilities advertise all six v0.4.30 flags at both top-level and engine.

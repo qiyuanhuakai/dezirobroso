@@ -484,6 +484,12 @@ func runWorkspace(args []string) error {
 			RichTextSpans                 bool                 `json:"rich_text_spans"`
 			ResizeCanvas                  bool                 `json:"resize_canvas"`
 			PaletteAudit                  bool                 `json:"palette_audit"`
+			HandRig                       bool                 `json:"hand_rig"`
+			VBridgerMouth                 bool                 `json:"vbridger_mouth"`
+			JellyEye                      bool                 `json:"jelly_eye"`
+			JointCap                      bool                 `json:"joint_cap"`
+			OutfitPacker                  bool                 `json:"outfit_packer"`
+			TierAudit                     bool                 `json:"tier_audit"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -649,6 +655,12 @@ func runWorkspace(args []string) error {
 			RichTextSpans:                 true,
 			ResizeCanvas:                  true,
 			PaletteAudit:                  true,
+			HandRig:                       true,
+			VBridgerMouth:                 true,
+			JellyEye:                      true,
+			JointCap:                      true,
+			OutfitPacker:                  true,
+			TierAudit:                     true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})
