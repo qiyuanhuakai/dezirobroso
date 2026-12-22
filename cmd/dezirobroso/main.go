@@ -79,14 +79,14 @@ const usage = `dezirobroso
   painting-soundtrack mix -bgm FILE -overlay FILE -out FILE [-bgm-gain F] [-overlay-gain F] [-bgm-offset DURATION] [-bgm-loop] [-duck F] [-duration DURATION] [-fade-in DURATION] [-fade-out DURATION] [-normalize] [-target-lufs F] [-sample-rate N] [-overwrite]
   painting-soundtrack mux -video FILE -audio FILE -out FILE.mp4 [-gain F] [-fade-in DURATION] [-fade-out DURATION] [-overwrite]
   diff -from ID [-to ID] PROJECT PNG
-  inspect [-rev ID] [-scope workflow|geometry|motion|motion-bounds|motion-coverage|value|silhouette] [-scale N] [-from ID] [-out PNG] [-dual-bg-out PNG] [-layers ID,...] PROJECT
+  inspect [-rev ID] [-scope workflow|geometry|motion|motion-bounds|motion-coverage|value|silhouette|palette] [-scale N] [-from ID] [-out PNG] [-dual-bg-out PNG] [-layers ID,...] [-max-swatches N] PROJECT
   fork [-rev ID] SOURCE DESTINATION
   update [-check] [-release LATEST|vX.Y.Z|URL] [-dir INSTALL_DIR] [-out DIR] [-apply] [-restart]`
 
 type readOptions struct {
 	revision, from, mode, layer, out, scope string
 	inspectOut, dualBgOut, layersCSV        string
-	scale                                   int
+	scale, maxSwatches                      int
 }
 
 func main() {
@@ -281,12 +281,13 @@ func run(args []string) error {
 		argc = 1
 		command.StringVar(&options.revision, "rev", "", "revision (default current)")
 		if args[0] == "inspect" {
-			command.StringVar(&options.scope, "scope", "", "inspect workflow, geometry, motion, motion-bounds, motion-coverage, value or silhouette")
+			command.StringVar(&options.scope, "scope", "", "inspect workflow, geometry, motion, motion-bounds, motion-coverage, value, silhouette or palette")
 			command.StringVar(&options.from, "from", "", "baseline revision for workflow impact")
 			command.IntVar(&options.scale, "scale", 1, "raster scale for -scope motion-bounds (1..4)")
-			command.StringVar(&options.inspectOut, "out", "", "optional PNG output path for -scope value or -scope silhouette")
+			command.StringVar(&options.inspectOut, "out", "", "optional PNG output path for -scope value, -scope silhouette or -scope palette")
 			command.StringVar(&options.dualBgOut, "dual-bg-out", "", "optional side-by-side black/white background comparison PNG path for -scope silhouette")
 			command.StringVar(&options.layersCSV, "layers", "", "optional comma-separated layer IDs for -scope silhouette")
+			command.IntVar(&options.maxSwatches, "max-swatches", 6, "maximum dominant OKLab palette swatches for -scope palette (2..12)")
 		}
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
@@ -302,7 +303,7 @@ func run(args []string) error {
 	}
 	in, out := command.Arg(0), command.Arg(1)
 	options.out = out
-	if options.scope != "" && options.scope != "workflow" && options.scope != "geometry" && options.scope != "motion" && options.scope != "motion-bounds" && options.scope != "motion-coverage" && options.scope != "value" && options.scope != "silhouette" {
+	if options.scope != "" && options.scope != "workflow" && options.scope != "geometry" && options.scope != "motion" && options.scope != "motion-bounds" && options.scope != "motion-coverage" && options.scope != "value" && options.scope != "silhouette" && options.scope != "palette" {
 		return fmt.Errorf("unsupported inspection scope %q", options.scope)
 	}
 	if command.Name() == "diff" && options.from == "" {
@@ -398,6 +399,9 @@ func runReadCommand(name string, rev pilot.Revision, options readOptions, head *
 		}
 		if options.scope == "silhouette" {
 			return inspectSilhouette(context.Background(), rev, head, snapshot, options.inspectOut, options.dualBgOut, options.layersCSV)
+		}
+		if options.scope == "palette" {
+			return inspectPalette(context.Background(), rev, head, snapshot, options.inspectOut, options.maxSwatches)
 		}
 		type layerInfo struct {
 			ID            string `json:"id"`
@@ -562,6 +566,42 @@ func inspectSilhouette(ctx context.Context, rev pilot.Revision, head *workspace.
 		SilhouetteReport: rep,
 		ImagePath:        writtenSil,
 		DualBgImagePath:  writtenDual,
+	}
+	if head != nil {
+		out.ProjectID = head.ProjectID
+	}
+	if snapshot != nil {
+		ref := snapshot.Ref
+		out.Revision = &ref
+	}
+	return printJSON(out)
+}
+
+func inspectPalette(ctx context.Context, rev pilot.Revision, head *workspace.Head, snapshot *workspace.Snapshot, outPath string, maxSwatches int) error {
+	img, err := pilot.RenderDrawingAtScale(ctx, rev, "", 1)
+	if err != nil {
+		return err
+	}
+	rep := pilot.AnalyzePaletteHarmony(img, maxSwatches)
+	var writtenPath string
+	if outPath != "" {
+		card := pilot.RenderPaletteCard(rep)
+		if err := savePNG(outPath, card); err != nil {
+			return err
+		}
+		writtenPath = outPath
+	}
+	type paletteOutput struct {
+		ProjectID  string                 `json:"project_id,omitempty"`
+		RevisionID string                 `json:"revision_id"`
+		Revision   *workspace.RevisionRef `json:"revision,omitempty"`
+		pilot.PaletteAuditReport
+		ImagePath string `json:"image_path,omitempty"`
+	}
+	out := paletteOutput{
+		RevisionID:         rev.ID,
+		PaletteAuditReport: rep,
+		ImagePath:          writtenPath,
 	}
 	if head != nil {
 		out.ProjectID = head.ProjectID

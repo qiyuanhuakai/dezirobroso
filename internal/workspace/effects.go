@@ -13,26 +13,37 @@ import (
 )
 
 type editEffects struct {
-	shapes          map[string]pilot.Shape
-	groups          []pilot.LayerGroup
-	groupsChanged   bool
-	symbols         map[string]pilot.Symbol
-	symbolsChanged  bool
-	layers          []pilot.Layer
-	palette         map[string]string
-	paletteChanged  bool
-	rig               *pilot.InochiRig
-	rigPresets        map[string]pilot.InochiRigPreset
-	rigPresetsChanged bool
-	motionParts       []pilot.MotionPart
-	fringeLength    int
-	removedLayers   map[string]bool
-	reorderedLayers map[string]bool
-	reorderedMarks  map[string]bool
+	width              int
+	height             int
+	canvasResized      bool
+	brief              pilot.Brief
+	briefChanged       bool
+	perspective        *pilot.PerspectiveSpec
+	perspectiveChanged bool
+	shapes             map[string]pilot.Shape
+	groups             []pilot.LayerGroup
+	groupsChanged      bool
+	symbols            map[string]pilot.Symbol
+	symbolsChanged     bool
+	layers             []pilot.Layer
+	palette            map[string]string
+	paletteChanged     bool
+	rig                *pilot.InochiRig
+	rigPresets         map[string]pilot.InochiRigPreset
+	rigPresetsChanged  bool
+	motionParts        []pilot.MotionPart
+	fringeLength       int
+	removedLayers      map[string]bool
+	reorderedLayers    map[string]bool
+	reorderedMarks     map[string]bool
 }
 
 func requestedEffects(ctx context.Context, before pilot.Revision, request Request) (editEffects, error) {
 	e := editEffects{
+		width:       before.Width,
+		height:      before.Height,
+		brief:       before.Brief,
+		perspective: before.Perspective.Clone(),
 		shapes:      maps.Clone(before.Shapes),
 		groups:      cloneGroups(before.Groups),
 		symbols:     cloneSymbols(before.Symbols),
@@ -200,6 +211,16 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 			err = e.splitSymmetry(before, op)
 		case "set_lineart_tint":
 			err = e.setLineartTint(op)
+		case "project_perspective":
+			err = e.projectPerspective(before, op)
+		case "fillet_path":
+			err = e.filletPath(before, op)
+		case "smooth_path":
+			err = e.smoothPath(before, op)
+		case "blend_paths":
+			err = e.blendPaths(op)
+		case "resize_canvas":
+			err = e.resizeCanvas(before, op)
 		}
 		if err != nil {
 			return editEffects{}, err
@@ -207,8 +228,18 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 	}
 	if (e.rig != nil && e.rig != before.Rig) || e.rigPresetsChanged {
 		baseForRebuild := before
+		if e.canvasResized {
+			baseForRebuild.Width = e.width
+			baseForRebuild.Height = e.height
+		}
+		if e.briefChanged {
+			baseForRebuild.Brief = e.brief
+		}
 		if e.paletteChanged {
 			baseForRebuild.Brief.Palette = e.palette
+		}
+		if e.perspectiveChanged {
+			baseForRebuild.Perspective = e.perspective.Clone()
 		}
 		if e.groupsChanged {
 			baseForRebuild.Groups = e.groups
@@ -293,11 +324,7 @@ func cloneMark(src pilot.Mark) pilot.Mark {
 	}
 	dst.Gradient = src.Gradient.Clone()
 	dst.Texture = src.Texture.Clone()
-	if src.Pressure != nil {
-		p := *src.Pressure
-		p.Samples = slices.Clone(src.Pressure.Samples)
-		dst.Pressure = &p
-	}
+	dst.Pressure = src.Pressure.Clone()
 	if src.Hatch != nil {
 		h := *src.Hatch
 		h.Guide = slices.Clone(src.Hatch.Guide)
@@ -324,6 +351,10 @@ func cloneMark(src pilot.Mark) pilot.Mark {
 	dst.Speedlines = src.Speedlines.Clone()
 	dst.Symmetry = src.Symmetry.Clone()
 	dst.Warp = src.Warp.Clone()
+	dst.Ribbon = src.Ribbon.Clone()
+	dst.ArtBrush = src.ArtBrush.Clone()
+	dst.PathBlend = src.PathBlend.Clone()
+	dst.Bubble = src.Bubble.Clone()
 	return dst
 }
 
@@ -1066,9 +1097,7 @@ func (e editEffects) setPressureStroke(op EditOperation, base string) error {
 	if mark.OverridePath != "" && !reflect.DeepEqual(mark.Pressure, op.Pressure) {
 		return overrideConflict(mark.ID, base)
 	}
-	recipe := *op.Pressure
-	recipe.Samples = slices.Clone(recipe.Samples)
-	mark.Pressure = &recipe
+	mark.Pressure = op.Pressure.Clone()
 	return nil
 }
 
@@ -1217,13 +1246,26 @@ func layerStyleEqual(a, b pilot.Layer) bool {
 
 func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, effects editEffects) (transition, error) {
 	t := transition{writes: make([]string, 0)}
+	wantW, wantH := before.Width, before.Height
+	if effects.canvasResized {
+		wantW, wantH = effects.width, effects.height
+	}
 	wantBrief := before.Brief
+	if effects.briefChanged {
+		wantBrief = effects.brief
+	}
 	if effects.paletteChanged {
 		wantBrief.Palette = effects.palette
 	}
+	wantPerspective := before.Perspective
+	if effects.perspectiveChanged {
+		wantPerspective = effects.perspective
+	}
 	if after.ID != revisionID(req.BaseRevision+1) || after.Parent != before.ID ||
-		after.Width != before.Width || after.Height != before.Height || after.Profile != before.Profile ||
-		!reflect.DeepEqual(after.Brief, wantBrief) || len(after.Shapes) != len(effects.shapes) ||
+		after.Width != wantW || after.Height != wantH || after.Profile != before.Profile ||
+		!reflect.DeepEqual(after.Brief, wantBrief) ||
+		!after.Perspective.Equal(wantPerspective) ||
+		len(after.Shapes) != len(effects.shapes) ||
 		!groupsMatch(after.Groups, effects.groups, after.Shapes, after.Brief.Palette) ||
 		!symbolsEqual(after.Symbols, effects.symbols) ||
 		!reflect.DeepEqual(after.Rig, effects.rig) || !reflect.DeepEqual(after.RigPresets, effects.rigPresets) || !layersMatch(after.Layers, effects.layers, after.Shapes, after.Brief.Palette) || !reflect.DeepEqual(after.MotionParts, effects.motionParts) {
@@ -1267,6 +1309,24 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 		}
 		if !item.Equal(before.Shapes[id]) {
 			t.writes = append(t.writes, id)
+		}
+	}
+	if before.Width != after.Width || before.Height != after.Height ||
+		!reflect.DeepEqual(before.Brief.Guides, after.Brief.Guides) ||
+		!reflect.DeepEqual(before.Brief.Anchors, after.Brief.Anchors) {
+		if !slices.Contains(t.writes, CanvasMappingID) {
+			t.writes = append(t.writes, CanvasMappingID)
+		}
+		if summary.Request == "" {
+			summary.Request = "resize canvas"
+		}
+	}
+	if !before.Perspective.Equal(after.Perspective) {
+		if !slices.Contains(t.writes, PerspectiveMappingID) {
+			t.writes = append(t.writes, PerspectiveMappingID)
+		}
+		if summary.Request == "" {
+			summary.Request = "edit perspective"
 		}
 	}
 	if effects.paletteChanged {
@@ -1364,7 +1424,7 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 			summary.AddedLayers = append(summary.AddedLayers, layer.ID)
 			t.writes = append(t.writes, layer.ID)
 		} else {
-			if oldLayer.Locked && (!layerStyleEqual(oldLayer, layer) || oldLayer.Name != layer.Name || oldLayer.Hidden != layer.Hidden) {
+			if oldLayer.Locked && !effects.canvasResized && (!layerStyleEqual(oldLayer, layer) || oldLayer.Name != layer.Name || oldLayer.Hidden != layer.Hidden) {
 				return t, fmt.Errorf("E_LAYER_LOCKED: layer %q cannot change style or metadata", layer.ID)
 			}
 			if oldLayer.Locked != layer.Locked {
@@ -1399,7 +1459,7 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 			oldOp, existed := oldOperations[mark.ID]
 			op := after.Frozen[index]
 			oldMark := oldPaint[mark.ID]
-			if oldLayer.Locked && (!oldOp.Equal(op) || !reflect.DeepEqual(oldMark, mark) ||
+			if oldLayer.Locked && !effects.canvasResized && (!oldOp.Equal(op) || !reflect.DeepEqual(oldMark, mark) ||
 				slices.ContainsFunc(oldMark.ShapeInputs(), func(id string) bool {
 					return !before.Shapes[id].Equal(after.Shapes[id])
 				})) {

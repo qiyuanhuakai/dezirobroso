@@ -153,6 +153,7 @@ type cachedMarkMask struct {
 	scale          int
 	path           string
 	pressureSpans  []PressureSpan
+	brushTexture   *BrushTextureSpec
 	clipPath       string
 	clipPaths      []string
 	occlusionPaths []string
@@ -170,7 +171,7 @@ func (m *cachedMarkMask) matches(op Operation) bool {
 		m.stroke == op.Stroke && m.strokeCap == op.StrokeCap &&
 		m.strokeJoin == op.StrokeJoin && slices.Equal(m.strokeDash, op.StrokeDash) &&
 		m.fillRule == op.FillRule && m.path == op.Path &&
-		slices.Equal(m.pressureSpans, op.PressureSpans) && m.clipPath == op.ClipPath &&
+		slices.Equal(m.pressureSpans, op.PressureSpans) && m.brushTexture.Equal(op.BrushTexture) && m.clipPath == op.ClipPath &&
 		slices.Equal(m.clipPaths, op.ClipPaths) && slices.Equal(m.occlusionPaths, op.OcclusionPaths)
 }
 
@@ -228,6 +229,12 @@ type entrySig struct {
 	stampKey        string
 	symmetryKey     string
 	warpKey         string
+	brushTextureKey string
+	ribbonKey       string
+	artBrushKey     string
+	pathBlendKey    string
+	bubbleKey       string
+	richTextKey     string
 }
 
 type prefixCheckpoint struct {
@@ -1088,6 +1095,21 @@ func colorAdjustCacheKey(c *ColorAdjust) string {
 		appendPts("G", c.Curves.Green)
 		appendPts("B", c.Curves.Blue)
 	}
+	if !c.ColorBalance.IsZero() {
+		cb := c.ColorBalance
+		b = fmt.Appendf(b, "|CB:%.6g,%.6g,%.6g;%.6g,%.6g,%.6g;%.6g,%.6g,%.6g;%t",
+			cb.Shadows[0], cb.Shadows[1], cb.Shadows[2],
+			cb.Midtones[0], cb.Midtones[1], cb.Midtones[2],
+			cb.Highlights[0], cb.Highlights[1], cb.Highlights[2],
+			cb.preserveLuma())
+	}
+	for _, r := range c.SelectiveColor {
+		b = fmt.Appendf(b, "|SC:%s:%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g",
+			r.Target, r.HueCenter, r.HueRange, r.HueShift, r.Saturation, r.Lightness, r.Cyan, r.Magenta, r.Yellow)
+	}
+	if !c.LUT3D.IsZero() {
+		b = fmt.Appendf(b, "|LUT:%s:%d:%.6g", c.LUT3D.File, len(c.LUT3D.InlineCube), c.LUT3D.effectiveStrength())
+	}
 	return string(b)
 }
 
@@ -1107,9 +1129,10 @@ func effectsCacheKey(effects []LayerEffect) string {
 		if e.CenterY != nil {
 			cy = *e.CenterY
 		}
-		b = fmt.Appendf(b, "%s:%s:%d:%.6g,%.6g:%.6g:%.6g:%.6g:%.6g:%.6g,%.6g:%s:%.6g",
+		b = fmt.Appendf(b, "%s:%s:%d:%.6g,%.6g:%.6g:%.6g:%.6g:%.6g:%.6g,%.6g:%s:%.6g:%d:%.6g:%d:%.6g:%t",
 			e.Kind, e.Color, e.opacity(), e.OffsetX, e.OffsetY, e.BlurRadius, e.Spread,
-			e.Threshold, e.Angle, cx, cy, e.Mode, e.Strength)
+			e.Threshold, e.Angle, cx, cy, e.Mode, e.Strength,
+			e.Sides, e.HighlightGain, e.Seed, e.Decay, e.Invert)
 	}
 	return string(b)
 }
@@ -1169,9 +1192,52 @@ func patternCacheKey(p *PatternFill, ops []Operation) string {
 	if p == nil {
 		return ""
 	}
-	return fmt.Sprintf("%s:%.6g,%.6g:%.6g:%.6g:%.6g,%.6g:%s:%s:%.6g:%s:%s:%d",
+	return fmt.Sprintf("%s:%.6g,%.6g:%.6g:%.6g:%.6g,%.6g:%s:%s:%.6g:%.6g,%.6g,%.6g,%.6g:%s:%s:%d",
 		p.Kind, p.TileWidth, p.TileHeight, p.Scale, p.Angle, p.OffsetX, p.OffsetY,
-		p.Foreground, p.Background, p.Density, p.SymbolID, rasterImageCacheKey(p.Image), len(ops))
+		p.Foreground, p.Background, p.Density, p.RampStart, p.RampEnd, p.RampSpan, p.RampAngle,
+		p.SymbolID, rasterImageCacheKey(p.Image), len(ops))
+}
+
+func brushTextureCacheKey(b *BrushTextureSpec) string {
+	if b == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s:%.6g:%.6g:%d:%.6g:%d", b.Kind, b.GrainScale, b.ToothStrength, b.BristleCount, b.StreakFade, b.Seed)
+}
+
+func ribbonCacheKey(r *RibbonBrush, fillPath, outPath string) string {
+	if r == nil {
+		return ""
+	}
+	return fmt.Sprintf("%.6g:%.6g:%s:%s:%s:%t:%d:%d", r.Width, r.OutlineWidth, r.OutlineColor, r.OutlineCap, r.OutlineJoin, r.DoubleLine, len(fillPath), len(outPath))
+}
+
+func artBrushCacheKey(a *ArtBrushSpec, ops []Operation) string {
+	if a == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s:%s:%.6g:%t:%d", a.SymbolID, a.Mode, a.Width, a.FlipNormal, len(ops))
+}
+
+func pathBlendCacheKey(b *PathBlendSpec, steps []Operation) string {
+	if b == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d:%s:%s:%s:%.6g:%.6g:%d", b.Steps, b.ColorStart, b.ColorEnd, b.ColorSpace, b.StrokeStart, b.StrokeEnd, len(steps))
+}
+
+func bubbleCacheKey(b *SpeechBubbleSpec, path string) string {
+	if b == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s:%s:%s:%.6g:%d", b.Kind, b.FillColor, b.OutlineColor, b.OutlineWidth, len(path))
+}
+
+func richTextCacheKey(t *TextSpec, spans []CompiledTextSpan) string {
+	if t == nil || (len(spans) == 0 && t.OutlineWidth == 0 && t.OutlineColor == "") {
+		return ""
+	}
+	return fmt.Sprintf("%s:%.6g:%.6g:%d", t.OutlineColor, t.OutlineWidth, t.SkewX, len(spans))
 }
 
 func stampCacheKey(ops []Operation, img *RasterImageSpec) string {
@@ -1240,6 +1306,12 @@ func makeEntrySig(entry ProgressiveEntry) entrySig {
 		stampKey:        stampCacheKey(entry.Op.StampOps, entry.Op.StampImage),
 		symmetryKey:     symmetryCacheKey(entry.Op.Symmetry),
 		warpKey:         warpCacheKey(entry.Op.Warp),
+		brushTextureKey: brushTextureCacheKey(entry.Op.BrushTexture),
+		ribbonKey:       ribbonCacheKey(entry.Op.Ribbon, entry.Op.RibbonFillPath, entry.Op.RibbonOutlinePath),
+		artBrushKey:     artBrushCacheKey(entry.Op.ArtBrush, entry.Op.ArtBrushOps),
+		pathBlendKey:    pathBlendCacheKey(entry.Op.PathBlend, entry.Op.BlendSteps),
+		bubbleKey:       bubbleCacheKey(entry.Op.Bubble, entry.Op.BubblePath),
+		richTextKey:     richTextCacheKey(entry.Op.Text, entry.Op.TextSpans),
 	}
 	if p >= 1 && fade == 0 {
 		sig.progress = 1
@@ -1362,8 +1434,15 @@ func (s *ProgressiveSession) drawEntry(ctx context.Context, dst *image.RGBA64, e
 	useDirectOp := entry.Op.Image != nil || entry.Op.Symbol != nil || entry.Op.Mask != nil ||
 		!entry.Op.ColorAdjust.IsZero() || len(entry.Op.Effects) > 0 ||
 		entry.Op.Pattern != nil || entry.Op.Symmetry != nil || entry.Op.Warp != nil ||
+		entry.Op.isCompositeVector() ||
 		(entry.Op.Gradient != nil && entry.Op.Gradient.AlongStroke) ||
 		(s.pass.colorSpace != "" && s.pass.colorSpace != ColorSpaceSRGB)
+	if entry.Op.BrushTexture != nil && p >= 1 && fade == 0 {
+		if err := s.pass.drawOperation(ctx, dst, entry.Op); err != nil {
+			return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+		}
+		return ctx.Err()
+	}
 	if useDirectOp {
 		if p >= 1 && fade == 0 {
 			if err := s.pass.drawOperation(ctx, dst, entry.Op); err != nil {
@@ -1797,7 +1876,13 @@ func (s *ProgressiveSession) drawPartialPressure(ctx context.Context, dst *image
 		} else {
 			appendPressureCircle(&path, pts[0], radius)
 		}
-		if entry.Mark.Pressure.OpacityPressure {
+		if entry.Mark.Pressure.BrushTexture != nil {
+			scaled := PressureSample{pts[0][0], pts[0][1], pts[0][2] * p}
+			partialSpans = entry.Mark.Pressure.buildAlongStrokeSpans([]PressureSample{scaled})
+			if len(partialSpans) == 0 {
+				return nil
+			}
+		} else if entry.Mark.Pressure.OpacityPressure {
 			scaled := PressureSample{pts[0][0], pts[0][1], pts[0][2] * p}
 			partialSpans = entry.Mark.Pressure.buildSpans([]PressureSample{scaled})
 			if len(partialSpans) == 0 {
@@ -1814,7 +1899,12 @@ func (s *ProgressiveSession) drawPartialPressure(ctx context.Context, dst *image
 			return nil
 		}
 		entry.Mark.Pressure.appendPolylineOutline(&path, sliced)
-		if entry.Mark.Pressure.OpacityPressure {
+		if entry.Mark.Pressure.BrushTexture != nil {
+			partialSpans = entry.Mark.Pressure.buildAlongStrokeSpans(sliced)
+			if len(partialSpans) == 0 {
+				return nil
+			}
+		} else if entry.Mark.Pressure.OpacityPressure {
 			partialSpans = entry.Mark.Pressure.buildSpans(sliced)
 			if len(partialSpans) == 0 {
 				return nil
@@ -2309,6 +2399,7 @@ func (s *ProgressiveSession) markMask(ctx context.Context, key string, op Operat
 		scale:          scale,
 		path:           op.Path,
 		pressureSpans:  slices.Clone(op.PressureSpans),
+		brushTexture:   op.BrushTexture.Clone(),
 		clipPath:       op.ClipPath,
 		clipPaths:      slices.Clone(op.ClipPaths),
 		occlusionPaths: slices.Clone(op.OcclusionPaths),
@@ -2762,6 +2853,23 @@ func flattenContours(segments []segment) ([]flatContour, float64) {
 func MeasureOperation(mark Mark, op Operation) (MarkMetrics, error) {
 	if op.isDryStamp() {
 		return measureDry(mark, op), nil
+	}
+	if op.isCompositeVector() {
+		b := operationBounds(op)
+		if b.Empty {
+			return MarkMetrics{AspectRatio: 1.0}, nil
+		}
+		rect := image.Rect(int(math.Floor(b.MinX)), int(math.Floor(b.MinY)), int(math.Ceil(b.MaxX)), int(math.Ceil(b.MaxY)))
+		subCount := len(op.compositeVectorSubOps())
+		w, h := max(1.0, b.Width), max(1.0, b.Height)
+		aspect := max(w, h) / min(w, h)
+		return MarkMetrics{
+			Bounds:      rect,
+			ArcLength:   2 * (b.Width + b.Height),
+			Area:        b.Width * b.Height,
+			AspectRatio: aspect,
+			SubCount:    max(1, subCount),
+		}, nil
 	}
 	if mark.Pressure != nil && mark.OverridePath == "" && mark.Pressure.Available() {
 		g, err := buildMarkGeom(mark, op)

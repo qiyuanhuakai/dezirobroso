@@ -84,9 +84,24 @@ type EditOperation struct {
 	Destructive         bool                    `json:"destructive,omitempty"`
 	ClearWarp           bool                    `json:"clear_warp,omitempty"`
 	Symmetry            *pilot.SymmetrySpec     `json:"symmetry,omitempty"`
-	TargetLayerName     string                  `json:"target_layer_name,omitempty"`
-	ClearSourceSymmetry bool                    `json:"clear_source_symmetry,omitempty"`
-	LineartTint         OptionalLineartTint     `json:"lineart_tint,omitzero"`
+	TargetLayerName     string                    `json:"target_layer_name,omitempty"`
+	ClearSourceSymmetry bool                      `json:"clear_source_symmetry,omitempty"`
+	LineartTint         OptionalLineartTint       `json:"lineart_tint,omitzero"`
+	Perspective         *pilot.PerspectiveSpec    `json:"perspective,omitempty"`
+	ClearPerspective    bool                      `json:"clear_perspective,omitempty"`
+	PlaneProjection     *pilot.PlaneProjectionSpec `json:"plane_projection,omitempty"`
+	GridLayerID         string                    `json:"grid_layer_id,omitempty"`
+	GridLayerName       string                    `json:"grid_layer_name,omitempty"`
+	SourceShape         string                    `json:"source_shape,omitempty"`
+	RadiusPx            *float64                  `json:"radius_px,omitempty"`
+	TolerancePx         *float64                  `json:"tolerance_px,omitempty"`
+	Iterations          *int                      `json:"iterations,omitempty"`
+	PathBlend           *pilot.PathBlendSpec      `json:"path_blend,omitempty"`
+	CanvasWidth         int                       `json:"width,omitempty"`
+	CanvasHeight        int                       `json:"height,omitempty"`
+	Anchor              string                    `json:"anchor,omitempty"`
+	OffsetX             *float64                  `json:"offset_x,omitempty"`
+	OffsetY             *float64                  `json:"offset_y,omitempty"`
 }
 
 type PathEdit struct {
@@ -611,6 +626,11 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 				return err
 			}
 			continue
+		case "project_perspective", "fillet_path", "smooth_path", "blend_paths", "resize_canvas":
+			if err := validateV0437RequestFields(raw, tag.Op); err != nil {
+				return err
+			}
+			continue
 		case "set_material_rgb":
 		default:
 			return fmt.Errorf("E_UNSUPPORTED_OPERATION: %s", tag.Op)
@@ -997,7 +1017,8 @@ func markFields(data []byte) error {
 					return err
 				}
 			case "mask", "color_adjust", "effects", "symbol", "text", "image",
-				"smudge", "pattern", "speedlines", "symmetry", "warp":
+				"smudge", "pattern", "speedlines", "symmetry", "warp",
+				"ribbon", "art_brush", "path_blend", "speech_bubble":
 				if string(mark[key]) == "null" {
 					return fmt.Errorf("%s cannot be null", key)
 				}
@@ -1222,6 +1243,12 @@ func pressureFields(data []byte) error {
 		}
 		keys = append(keys, "opacity_pressure")
 	}
+	if raw, present := fields["brush_texture"]; present {
+		if string(raw) == "null" {
+			return errors.New("brush_texture cannot be null")
+		}
+		keys = append(keys, "brush_texture")
+	}
 	return requireObjectFields(fields, keys...)
 }
 
@@ -1324,6 +1351,33 @@ func (r Request) validate() error {
 			}
 			if op.ClearSourceSymmetry && !allowed[op.PartID] {
 				return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", op.PartID)
+			}
+		} else if op.Op == "blend_paths" && op.LayerID == "" && op.PathBlend != nil {
+			for i := 1; i <= op.PathBlend.Steps; i++ {
+				id := fmt.Sprintf("%s_%d", op.PartID, i)
+				if !allowed[id] {
+					return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", id)
+				}
+			}
+		} else if op.Op == "resize_canvas" {
+			if !allowed[CanvasMappingID] && !allowed[op.PartID] {
+				return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", CanvasMappingID)
+			}
+		} else if op.Op == "project_perspective" {
+			if (op.Perspective != nil || op.ClearPerspective) && !allowed[PerspectiveMappingID] {
+				return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", PerspectiveMappingID)
+			}
+			if op.GridLayerID != "" && !allowed[op.GridLayerID] {
+				return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", op.GridLayerID)
+			}
+			if op.PlaneProjection != nil {
+				target := op.LayerID
+				if target == "" {
+					target = op.PartID
+				}
+				if !allowed[target] {
+					return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", target)
+				}
 			}
 		} else if !allowed[op.PartID] {
 			return fmt.Errorf("E_WRITE_SCOPE: %q is outside allowed_write_ids", op.PartID)
@@ -1833,6 +1887,8 @@ func (op EditOperation) validate() error {
 		return validateV0415Op(op)
 	case "flood_fill", "expand_stroke", "warp_layer", "split_symmetry", "set_lineart_tint":
 		return validateV0425Op(op)
+	case "project_perspective", "fillet_path", "smooth_path", "blend_paths", "resize_canvas":
+		return validateV0437Op(op)
 	default:
 		return fmt.Errorf("E_UNSUPPORTED_OPERATION: %q", op.Op)
 	}
@@ -1892,7 +1948,7 @@ func validateAddedMarks(marks []pilot.Mark) error {
 		}
 		if mark.Text != nil {
 			sources++
-			if err := mark.Text.Validate(); err != nil {
+			if err := validateEditTextSpec(mark.Text); err != nil {
 				return fmt.Errorf("E_SCHEMA: paint %q text: %w", mark.ID, err)
 			}
 		}
@@ -1918,6 +1974,44 @@ func validateAddedMarks(marks []pilot.Mark) error {
 			sources++
 			if err := mark.Speedlines.Validate(); err != nil {
 				return fmt.Errorf("E_SCHEMA: paint %q speedlines: %w", mark.ID, err)
+			}
+		}
+		if mark.Ribbon != nil {
+			sources++
+			if mark.Stroke != 0 {
+				return fmt.Errorf("E_SCHEMA: ribbon %q cannot use a constant stroke", mark.ID)
+			}
+			if err := validateEditRibbonBrush(mark.Ribbon); err != nil {
+				return fmt.Errorf("E_SCHEMA: paint %q ribbon: %w", mark.ID, err)
+			}
+		}
+		if mark.ArtBrush != nil {
+			sources++
+			if mark.Stroke != 0 {
+				return fmt.Errorf("E_SCHEMA: art_brush %q cannot use a constant stroke", mark.ID)
+			}
+			if err := mark.ArtBrush.Validate(); err != nil {
+				return fmt.Errorf("E_SCHEMA: paint %q art_brush: %w", mark.ID, err)
+			}
+		}
+		if mark.PathBlend != nil {
+			sources++
+			if mark.Stroke != 0 {
+				return fmt.Errorf("E_SCHEMA: path_blend %q cannot use a constant stroke", mark.ID)
+			}
+			if err := validateEditPathBlend(mark.PathBlend); err != nil {
+				return fmt.Errorf("E_SCHEMA: paint %q path_blend: %w", mark.ID, err)
+			}
+		}
+		if mark.Bubble != nil {
+			if mark.Text == nil {
+				sources++
+			}
+			if mark.Stroke != 0 {
+				return fmt.Errorf("E_SCHEMA: speech_bubble %q cannot use a constant stroke", mark.ID)
+			}
+			if err := validateEditSpeechBubble(mark.Bubble); err != nil {
+				return fmt.Errorf("E_SCHEMA: paint %q speech_bubble: %w", mark.ID, err)
 			}
 		}
 		if !validID(mark.ID, 128) || sources != 1 {
@@ -2055,8 +2149,18 @@ func (s Store) Plan(ctx context.Context, request Request) (Proposal, error) {
 		return Proposal{}, err
 	}
 	baseForRebuild := before
+	if effects.canvasResized {
+		baseForRebuild.Width = effects.width
+		baseForRebuild.Height = effects.height
+	}
+	if effects.briefChanged {
+		baseForRebuild.Brief = effects.brief
+	}
 	if effects.paletteChanged {
 		baseForRebuild.Brief.Palette = effects.palette
+	}
+	if effects.perspectiveChanged {
+		baseForRebuild.Perspective = effects.perspective.Clone()
 	}
 	if effects.groupsChanged {
 		baseForRebuild.Groups = effects.groups

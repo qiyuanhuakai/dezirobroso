@@ -471,6 +471,19 @@ func runWorkspace(args []string) error {
 			PhysicsPreset                 bool                 `json:"physics_preset"`
 			WindTunnel                    bool                 `json:"wind_tunnel"`
 			FoldShading                   bool                 `json:"fold_shading"`
+			PerspectiveGrid               bool                 `json:"perspective_grid"`
+			PathFilletSmooth              bool                 `json:"path_fillet_smooth"`
+			RibbonBrush                   bool                 `json:"ribbon_brush"`
+			ColorBalanceSelectiveLUT      bool                 `json:"color_balance_selective_lut"`
+			UVBrushTexture                bool                 `json:"uv_brush_texture"`
+			AnimeAtmosphereFX             bool                 `json:"anime_atmosphere_fx"`
+			HalftoneRamp                  bool                 `json:"halftone_ramp"`
+			ArtBrush                      bool                 `json:"art_brush"`
+			PathBlend                     bool                 `json:"path_blend"`
+			SpeechBubble                  bool                 `json:"speech_bubble"`
+			RichTextSpans                 bool                 `json:"rich_text_spans"`
+			ResizeCanvas                  bool                 `json:"resize_canvas"`
+			PaletteAudit                  bool                 `json:"palette_audit"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -486,6 +499,7 @@ func runWorkspace(args []string) error {
 				"set_color_adjust", "set_effects",
 				"add_symbol", "remove_symbol",
 				"flood_fill", "expand_stroke", "warp_layer", "split_symmetry", "set_lineart_tint",
+				"project_perspective", "fillet_path", "smooth_path", "blend_paths", "resize_canvas",
 				"set_motion_parts", "set_inochi_rig", "clear_inochi_rig", "set_rig_preset", "remove_rig_preset",
 			},
 			RequestOperationLimit: workspace.MaxRequestOperations, DeclaredWriteIDLimit: workspace.MaxDeclaredWriteIDs,
@@ -520,6 +534,7 @@ func runWorkspace(args []string) error {
 				pilot.EffectDropShadow, pilot.EffectOuterGlow, pilot.EffectOutline,
 				pilot.EffectInnerShadow, pilot.EffectInnerGlow, pilot.EffectBloom, pilot.EffectLightWrap,
 				pilot.EffectMotionBlur, pilot.EffectRadialBlur, pilot.EffectChromaticAberration, pilot.EffectWetEdge,
+				pilot.EffectGodRays, pilot.EffectBokehBlur, pilot.EffectVignette, pilot.EffectFilmGrain, pilot.EffectHalftoneRamp,
 			},
 			HatchTaperCross:      true,
 			Symbols:              true,
@@ -544,7 +559,7 @@ func runWorkspace(args []string) error {
 			PickColorSampling:       true,
 			PickSampleRadiusMax:     pilot.MaxPixelSampleRadius,
 			PixelGuard:              pixelGuardCapability{[]string{"allowed_rect_xywh", "allowed_mask_shape_id"}, pilot.RenderProfile},
-			InspectionScopes:        []string{"workflow", "geometry", "motion", "motion-coverage", "value", "silhouette"},
+			InspectionScopes:        []string{"workflow", "geometry", "motion", "motion-coverage", "value", "silhouette", "palette"},
 			StagedPaintStudy:        true,
 			WorkflowComparison:      true,
 			AnimationBackend:        "inochi2d",
@@ -621,6 +636,19 @@ func runWorkspace(args []string) error {
 			PhysicsPreset:                 true,
 			WindTunnel:                    true,
 			FoldShading:                   true,
+			PerspectiveGrid:               true,
+			PathFilletSmooth:              true,
+			RibbonBrush:                   true,
+			ColorBalanceSelectiveLUT:      true,
+			UVBrushTexture:                true,
+			AnimeAtmosphereFX:             true,
+			HalftoneRamp:                  true,
+			ArtBrush:                      true,
+			PathBlend:                     true,
+			SpeechBubble:                  true,
+			RichTextSpans:                 true,
+			ResizeCanvas:                  true,
+			PaletteAudit:                  true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

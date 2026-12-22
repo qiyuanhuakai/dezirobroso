@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -51,23 +52,92 @@ func (p *PressureSample) UnmarshalJSON(data []byte) error {
 }
 
 type PressureSpan struct {
-	Path    string  `json:"path"`
-	Opacity uint16  `json:"opacity_q16"`
-	T       float64 `json:"t,omitempty"`
+	Path      string     `json:"path"`
+	Opacity   uint16     `json:"opacity_q16"`
+	T         float64    `json:"t,omitempty"`
+	Pressure  float64    `json:"pressure,omitempty"`
+	Start     [2]float64 `json:"start,omitempty"`
+	End       [2]float64 `json:"end,omitempty"`
+	ArcStart  float64    `json:"arc_start_px,omitempty"`
+	HalfWidth float64    `json:"half_width_px,omitempty"`
+}
+
+// LocalUV maps a document-space point (docX, docY) into along-stroke pixel coordinate uPx
+// and normalized cross-stroke coordinate vNorm in [-1, 1] using this span's axis metadata.
+func (s PressureSpan) LocalUV(docX, docY float64) (uPx, vNorm float64) {
+	dx := s.End[0] - s.Start[0]
+	dy := s.End[1] - s.Start[1]
+	segLen := math.Hypot(dx, dy)
+	rx := docX - s.Start[0]
+	ry := docY - s.Start[1]
+	var cross float64
+	if segLen > 1e-9 {
+		ux, uy := dx/segLen, dy/segLen
+		uPx = s.ArcStart + rx*ux + ry*uy
+		cross = -rx*uy + ry*ux
+	} else {
+		uPx = s.ArcStart + rx
+		cross = ry
+	}
+	if s.HalfWidth > 1e-9 {
+		vNorm = math.Max(-1.0, math.Min(1.0, cross/s.HalfWidth))
+	}
+	return uPx, vNorm
 }
 
 type PressureStroke struct {
-	Brush           string           `json:"brush"`
-	CoordinateSpace string           `json:"coordinate_space"`
-	PressureMode    string           `json:"pressure_mode"`
-	Sampling        string           `json:"sampling"`
-	MaxWidth        float64          `json:"max_width_px"`
-	TipAspect       float64          `json:"tip_aspect,omitempty"`
-	TipAngle        float64          `json:"tip_angle,omitempty"`
-	OpacityPressure bool             `json:"opacity_pressure,omitempty"`
-	OpacityMin      float64          `json:"opacity_min,omitempty"`
-	OpacityCurve    float64          `json:"opacity_curve,omitempty"`
-	Samples         []PressureSample `json:"samples"`
+	Brush           string            `json:"brush"`
+	CoordinateSpace string            `json:"coordinate_space"`
+	PressureMode    string            `json:"pressure_mode"`
+	Sampling        string            `json:"sampling"`
+	MaxWidth        float64           `json:"max_width_px"`
+	TipAspect       float64           `json:"tip_aspect,omitempty"`
+	TipAngle        float64           `json:"tip_angle,omitempty"`
+	OpacityPressure bool              `json:"opacity_pressure,omitempty"`
+	OpacityMin      float64           `json:"opacity_min,omitempty"`
+	OpacityCurve    float64           `json:"opacity_curve,omitempty"`
+	BrushTexture    *BrushTextureSpec `json:"brush_texture,omitempty"`
+	Samples         []PressureSample  `json:"samples"`
+}
+
+// Clone returns a deep copy of PressureStroke.
+func (s *PressureStroke) Clone() *PressureStroke {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.BrushTexture = s.BrushTexture.Clone()
+	if s.Samples != nil {
+		cp.Samples = slices.Clone(s.Samples)
+	}
+	return &cp
+}
+
+// Equal reports whether two PressureStroke values are structurally and numerically identical.
+func (s *PressureStroke) Equal(other *PressureStroke) bool {
+	if s == nil || other == nil {
+		return s == other
+	}
+	return s.Brush == other.Brush &&
+		s.CoordinateSpace == other.CoordinateSpace &&
+		s.PressureMode == other.PressureMode &&
+		s.Sampling == other.Sampling &&
+		s.MaxWidth == other.MaxWidth &&
+		s.TipAspect == other.TipAspect &&
+		s.TipAngle == other.TipAngle &&
+		s.OpacityPressure == other.OpacityPressure &&
+		s.OpacityMin == other.OpacityMin &&
+		s.OpacityCurve == other.OpacityCurve &&
+		s.BrushTexture.Equal(other.BrushTexture) &&
+		slices.Equal(s.Samples, other.Samples)
+}
+
+// Validate checks PressureStroke fields including optional BrushTexture.
+func (s *PressureStroke) Validate() error {
+	if s == nil {
+		return nil
+	}
+	return s.validate()
 }
 
 func (s PressureStroke) validate() error {
@@ -94,6 +164,11 @@ func (s PressureStroke) validate() error {
 		}
 	} else if s.OpacityMin != 0 || s.OpacityCurve != 0 {
 		return errors.New("opacity_min and opacity_curve require opacity_pressure")
+	}
+	if s.BrushTexture != nil {
+		if err := s.BrushTexture.Validate(); err != nil {
+			return err
+		}
 	}
 	if len(s.Samples) == 0 || len(s.Samples) > MaxPressureSamples {
 		return fmt.Errorf("E_RESOURCE_LIMIT: pressure recipe requires 1–%d samples", MaxPressureSamples)
@@ -163,7 +238,7 @@ func (s PressureStroke) outlineWithOptions(alongStroke bool) (string, []Pressure
 	if path.Len() == 0 {
 		return "M 0 0 Z", nil, nil // An explicit all-zero trajectory deposits no paint.
 	}
-	if alongStroke {
+	if alongStroke || s.BrushTexture != nil {
 		spans := s.buildAlongStrokeSpans(points)
 		if len(spans) == 0 {
 			return "M 0 0 Z", nil, nil
@@ -211,7 +286,16 @@ func (s PressureStroke) buildAlongStrokeSpans(points []PressureSample) []Pressur
 		if s.OpacityPressure {
 			opQ16 = clampU16Float(s.opacityFactor(points[0][2]) * 65535.0)
 		}
-		return []PressureSpan{{Path: pb.String(), Opacity: opQ16, T: 0}}
+		return []PressureSpan{{
+			Path:      pb.String(),
+			Opacity:   opQ16,
+			T:         0,
+			Pressure:  points[0][2],
+			Start:     [2]float64{points[0][0], points[0][1]},
+			End:       [2]float64{points[0][0], points[0][1]},
+			ArcStart:  0,
+			HalfWidth: r,
+		}}
 	}
 
 	const numSpans = 32
@@ -263,19 +347,27 @@ func (s PressureStroke) buildAlongStrokeSpans(points []PressureSample) []Pressur
 		if pb.Len() == 0 {
 			continue
 		}
+		pStart := segPts[0]
+		pEnd := segPts[len(segPts)-1]
+		midP := sampleAtDist(0.5 * (d0 + d1))[2]
 		opQ16 := uint16(65535)
 		if s.OpacityPressure {
-			midP := sampleAtDist(0.5 * (d0 + d1))[2]
 			opQ16 = clampU16Float(s.opacityFactor(midP) * 65535.0)
 			if opQ16 == 0 {
 				continue
 			}
 		}
 		t := float64(k) / float64(numSpans-1)
+		hw := max(midP*s.MaxWidth*0.5, 0.25)
 		spans = append(spans, PressureSpan{
-			Path:    pb.String(),
-			Opacity: opQ16,
-			T:       t,
+			Path:      pb.String(),
+			Opacity:   opQ16,
+			T:         t,
+			Pressure:  midP,
+			Start:     [2]float64{pStart[0], pStart[1]},
+			End:       [2]float64{pEnd[0], pEnd[1]},
+			ArcStart:  d0,
+			HalfWidth: hw,
 		})
 	}
 	return spans

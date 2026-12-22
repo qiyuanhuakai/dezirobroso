@@ -97,6 +97,10 @@ type Mark struct {
 	Speedlines   *SpeedlinesSpec  `json:"speedlines,omitempty"`
 	Symmetry     *SymmetrySpec    `json:"symmetry,omitempty"`
 	Warp         *WarpSpec        `json:"warp,omitempty"`
+	Ribbon       *RibbonBrush     `json:"ribbon,omitempty"`
+	ArtBrush     *ArtBrushSpec    `json:"art_brush,omitempty"`
+	PathBlend    *PathBlendSpec   `json:"path_blend,omitempty"`
+	Bubble       *SpeechBubbleSpec `json:"speech_bubble,omitempty"`
 }
 
 func (m Mark) DependsOnFringe() bool {
@@ -106,11 +110,12 @@ func (m Mark) DependsOnFringe() bool {
 func (m Mark) UsesShape(id string) bool {
 	maskUses := m.Mask != nil && m.Mask.Kind == MaskShape && m.Mask.Shape == id
 	textUses := m.Text != nil && m.Text.FollowShape == id
-	return id != "" && (m.Source == id || m.Clip == id || slices.Contains(m.Clips, id) || slices.Contains(m.OccludedBy, id) || maskUses || textUses)
+	blendUses := m.PathBlend != nil && (m.PathBlend.ShapeA == id || m.PathBlend.ShapeB == id)
+	return id != "" && (m.Source == id || m.Clip == id || slices.Contains(m.Clips, id) || slices.Contains(m.OccludedBy, id) || maskUses || textUses || blendUses)
 }
 
 func (m Mark) ShapeInputs() []string {
-	inputs := make([]string, 0, 4+len(m.Clips)+len(m.OccludedBy))
+	inputs := make([]string, 0, 6+len(m.Clips)+len(m.OccludedBy))
 	inputs = append(inputs, m.Source, m.Clip)
 	inputs = append(inputs, m.Clips...)
 	inputs = append(inputs, m.OccludedBy...)
@@ -120,11 +125,20 @@ func (m Mark) ShapeInputs() []string {
 	if m.Text != nil && m.Text.FollowShape != "" {
 		inputs = append(inputs, m.Text.FollowShape)
 	}
+	if m.PathBlend != nil {
+		if m.PathBlend.ShapeA != "" {
+			inputs = append(inputs, m.PathBlend.ShapeA)
+		}
+		if m.PathBlend.ShapeB != "" {
+			inputs = append(inputs, m.PathBlend.ShapeB)
+		}
+	}
 	return inputs
 }
 
 func (m Mark) HasUniformStroke() bool {
-	return m.Stroke > 0 && m.Pressure == nil && m.Hatch == nil && m.Dry == nil && m.Symbol == nil && m.Image == nil && m.Smudge == nil
+	return m.Stroke > 0 && m.Pressure == nil && m.Hatch == nil && m.Dry == nil && m.Symbol == nil && m.Image == nil && m.Smudge == nil &&
+		m.Ribbon == nil && m.ArtBrush == nil && m.PathBlend == nil && m.Bubble == nil
 }
 
 type Layer struct {
@@ -217,27 +231,38 @@ type Operation struct {
 	StrokeJoin      string          `json:"stroke_join,omitempty"`
 	StrokeDash      []float32       `json:"stroke_dash,omitempty"`
 	FillRule        string          `json:"fill_rule,omitempty"`
-	PressureBinding string          `json:"pressure_binding,omitempty"`
-	PressureSpans   []PressureSpan  `json:"pressure_spans,omitempty"`
-	HatchBinding    string          `json:"hatch_binding,omitempty"`
-	HatchSlots      []int           `json:"hatch_slots,omitempty"`
-	DryBinding      string           `json:"dry_binding,omitempty"`
-	DryGrains       []DryGrain       `json:"dry_grains,omitempty"`
-	Mask            *AlphaMask       `json:"mask,omitempty"`
-	ColorAdjust     *ColorAdjust     `json:"color_adjust,omitempty"`
-	Effects         []LayerEffect    `json:"effects,omitempty"`
-	Symbol          *SymbolStamp     `json:"symbol,omitempty"`
-	SymbolOps       []Operation      `json:"symbol_ops,omitempty"`
-	Text            *TextSpec        `json:"text,omitempty"`
-	Image           *RasterImageSpec `json:"image,omitempty"`
-	Smudge          *SmudgeBrush     `json:"smudge,omitempty"`
-	Pattern         *PatternFill     `json:"pattern,omitempty"`
-	PatternOps      []Operation      `json:"pattern_ops,omitempty"`
-	StampOps        []Operation      `json:"stamp_ops,omitempty"`
-	StampImage      *RasterImageSpec `json:"stamp_image,omitempty"`
-	Speedlines      *SpeedlinesSpec  `json:"speedlines,omitempty"`
-	Symmetry        *SymmetrySpec    `json:"symmetry,omitempty"`
-	Warp            *WarpSpec        `json:"warp,omitempty"`
+	PressureBinding   string             `json:"pressure_binding,omitempty"`
+	PressureSpans     []PressureSpan     `json:"pressure_spans,omitempty"`
+	BrushTexture      *BrushTextureSpec  `json:"brush_texture,omitempty"`
+	HatchBinding      string             `json:"hatch_binding,omitempty"`
+	HatchSlots        []int              `json:"hatch_slots,omitempty"`
+	DryBinding        string             `json:"dry_binding,omitempty"`
+	DryGrains         []DryGrain         `json:"dry_grains,omitempty"`
+	Mask              *AlphaMask         `json:"mask,omitempty"`
+	ColorAdjust       *ColorAdjust       `json:"color_adjust,omitempty"`
+	Effects           []LayerEffect      `json:"effects,omitempty"`
+	Symbol            *SymbolStamp       `json:"symbol,omitempty"`
+	SymbolOps         []Operation        `json:"symbol_ops,omitempty"`
+	Text              *TextSpec          `json:"text,omitempty"`
+	TextSpans         []CompiledTextSpan `json:"text_spans,omitempty"`
+	Image             *RasterImageSpec   `json:"image,omitempty"`
+	Smudge            *SmudgeBrush       `json:"smudge,omitempty"`
+	Pattern           *PatternFill       `json:"pattern,omitempty"`
+	PatternOps        []Operation        `json:"pattern_ops,omitempty"`
+	StampOps          []Operation        `json:"stamp_ops,omitempty"`
+	StampImage        *RasterImageSpec   `json:"stamp_image,omitempty"`
+	Speedlines        *SpeedlinesSpec    `json:"speedlines,omitempty"`
+	Symmetry          *SymmetrySpec      `json:"symmetry,omitempty"`
+	Warp              *WarpSpec          `json:"warp,omitempty"`
+	Ribbon            *RibbonBrush       `json:"ribbon,omitempty"`
+	RibbonFillPath    string             `json:"ribbon_fill_path,omitempty"`
+	RibbonOutlinePath string             `json:"ribbon_outline_path,omitempty"`
+	ArtBrush          *ArtBrushSpec      `json:"art_brush,omitempty"`
+	ArtBrushOps       []Operation        `json:"art_brush_ops,omitempty"`
+	PathBlend         *PathBlendSpec     `json:"path_blend,omitempty"`
+	BlendSteps        []Operation        `json:"blend_steps,omitempty"`
+	Bubble            *SpeechBubbleSpec  `json:"speech_bubble,omitempty"`
+	BubblePath        string             `json:"bubble_path,omitempty"`
 }
 
 func (op Operation) Equal(other Operation) bool {
@@ -251,18 +276,27 @@ func (op Operation) Equal(other Operation) bool {
 		op.StrokeJoin == other.StrokeJoin && slices.Equal(op.StrokeDash, other.StrokeDash) &&
 		op.FillRule == other.FillRule &&
 		op.PressureBinding == other.PressureBinding && slices.Equal(op.PressureSpans, other.PressureSpans) &&
+		op.BrushTexture.Equal(other.BrushTexture) &&
 		op.HatchBinding == other.HatchBinding &&
 		slices.Equal(op.HatchSlots, other.HatchSlots) && op.DryBinding == other.DryBinding &&
 		slices.Equal(op.DryGrains, other.DryGrains) &&
 		op.Mask.Equal(other.Mask) && op.ColorAdjust.Equal(other.ColorAdjust) &&
 		LayerEffectsEqual(op.Effects, other.Effects) && op.Symbol.Equal(other.Symbol) &&
 		slices.EqualFunc(op.SymbolOps, other.SymbolOps, func(a, b Operation) bool { return a.Equal(b) }) &&
-		op.Text.Equal(other.Text) && op.Image.Equal(other.Image) &&
+		op.Text.Equal(other.Text) && slices.Equal(op.TextSpans, other.TextSpans) &&
+		op.Image.Equal(other.Image) &&
 		op.Smudge.Equal(other.Smudge) && op.Pattern.Equal(other.Pattern) &&
 		slices.EqualFunc(op.PatternOps, other.PatternOps, func(a, b Operation) bool { return a.Equal(b) }) &&
 		slices.EqualFunc(op.StampOps, other.StampOps, func(a, b Operation) bool { return a.Equal(b) }) &&
 		op.StampImage.Equal(other.StampImage) && op.Speedlines.Equal(other.Speedlines) &&
-		op.Symmetry.Equal(other.Symmetry) && op.Warp.Equal(other.Warp)
+		op.Symmetry.Equal(other.Symmetry) && op.Warp.Equal(other.Warp) &&
+		op.Ribbon.Equal(other.Ribbon) && op.RibbonFillPath == other.RibbonFillPath &&
+		op.RibbonOutlinePath == other.RibbonOutlinePath &&
+		op.ArtBrush.Equal(other.ArtBrush) &&
+		slices.EqualFunc(op.ArtBrushOps, other.ArtBrushOps, func(a, b Operation) bool { return a.Equal(b) }) &&
+		op.PathBlend.Equal(other.PathBlend) &&
+		slices.EqualFunc(op.BlendSteps, other.BlendSteps, func(a, b Operation) bool { return a.Equal(b) }) &&
+		op.Bubble.Equal(other.Bubble) && op.BubblePath == other.BubblePath
 }
 
 func (op Operation) opacity() uint16 {
@@ -294,9 +328,10 @@ type Revision struct {
 	Parent      string            `json:"parent,omitempty"`
 	Width       int               `json:"width"`
 	Height      int               `json:"height"`
-	Profile     string            `json:"render_profile"`
-	Brief       Brief             `json:"brief"`
-	Shapes      map[string]Shape  `json:"shapes"`
+	Profile     string                     `json:"render_profile"`
+	Brief       Brief                      `json:"brief"`
+	Perspective *PerspectiveSpec           `json:"perspective,omitempty"`
+	Shapes      map[string]Shape           `json:"shapes"`
 	Groups      []LayerGroup      `json:"groups,omitempty"`
 	Symbols     map[string]Symbol `json:"symbols,omitempty"`
 	Layers      []Layer                    `json:"layers"`
@@ -548,7 +583,7 @@ func compileSymbolMarks(rev Revision, symID string, priorOps []Operation) ([]Ope
 	}
 	out := make([]Operation, 0, len(sym.Marks))
 	for _, sm := range sym.Marks {
-		if sm.Symbol != nil || (sm.Dry != nil && sm.Dry.StampSymbol != "") || (sm.Pattern != nil && sm.Pattern.Kind == PatternSymbol) {
+		if sm.Symbol != nil || sm.ArtBrush != nil || (sm.Dry != nil && sm.Dry.StampSymbol != "") || (sm.Pattern != nil && sm.Pattern.Kind == PatternSymbol) {
 			return nil, fmt.Errorf("symbol %q mark %q: nested symbols are not supported", symID, sm.ID)
 		}
 		compiled, err := compileOperation(rev, sm, priorByID[sm.ID])
@@ -570,7 +605,7 @@ func bindSymbolMarks(rev Revision, symID string, frozenOps []Operation) ([]Opera
 	}
 	boundOps := make([]Operation, len(sym.Marks))
 	for i, sm := range sym.Marks {
-		if sm.Symbol != nil || (sm.Dry != nil && sm.Dry.StampSymbol != "") || (sm.Pattern != nil && sm.Pattern.Kind == PatternSymbol) {
+		if sm.Symbol != nil || sm.ArtBrush != nil || (sm.Dry != nil && sm.Dry.StampSymbol != "") || (sm.Pattern != nil && sm.Pattern.Kind == PatternSymbol) {
 			return nil, fmt.Errorf("symbol %q mark %q: nested symbols are not supported", symID, sm.ID)
 		}
 		bop, err := bindOperation(rev, sm, frozenOps[i])
@@ -720,10 +755,13 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 		}
 	}
 	if mark.Text != nil {
-		if mark.Path != "" || mark.Source != "" || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Image != nil || mark.Smudge != nil || mark.Speedlines != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Image != nil || mark.Smudge != nil || mark.Speedlines != nil || mark.Ribbon != nil || mark.ArtBrush != nil || mark.PathBlend != nil {
 			return Operation{}, fmt.Errorf("text operation %q cannot also declare another geometry source", mark.ID)
 		}
-		textSpec := mark.Text.Clone()
+		textSpec, err := mark.Text.ResolvePalette(rev.Brief.Palette)
+		if err != nil {
+			return Operation{}, fmt.Errorf("text operation %q: %w", mark.ID, err)
+		}
 		if textSpec.FollowShape != "" {
 			if textSpec.FollowPath != "" {
 				return Operation{}, fmt.Errorf("text operation %q cannot specify both follow_shape and follow_path", mark.ID)
@@ -744,6 +782,151 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 				return Operation{}, fmt.Errorf("text operation %q: %w", mark.ID, err)
 			}
 			op.Path = compiled
+			if len(textSpec.Spans) > 0 {
+				spans, err := textSpec.CompileSpans()
+				if err != nil {
+					return Operation{}, fmt.Errorf("text operation %q: %w", mark.ID, err)
+				}
+				op.TextSpans = spans
+			}
+		}
+	}
+	if mark.Bubble != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Image != nil || mark.Smudge != nil || mark.Speedlines != nil || mark.Ribbon != nil || mark.ArtBrush != nil || mark.PathBlend != nil {
+			return Operation{}, fmt.Errorf("speech bubble operation %q cannot also declare another geometry source (except text)", mark.ID)
+		}
+		resolvedBubble, err := mark.Bubble.ResolvePalette(rev.Brief.Palette)
+		if err != nil {
+			return Operation{}, fmt.Errorf("speech bubble operation %q: %w", mark.ID, err)
+		}
+		if err := resolvedBubble.Validate(); err != nil {
+			return Operation{}, fmt.Errorf("speech bubble operation %q: %w", mark.ID, err)
+		}
+		op.Bubble = resolvedBubble
+		if mark.OverridePath == "" {
+			var autoBounds *BoundsInfo
+			if (resolvedBubble.Width == 0 || resolvedBubble.Height == 0) && mark.Text != nil && op.Path != "" {
+				tb, err := PathBounds(op.Path)
+				if err != nil {
+					return Operation{}, fmt.Errorf("speech bubble operation %q text bounds: %w", mark.ID, err)
+				}
+				autoBounds = &tb
+			}
+			bubblePath, err := resolvedBubble.CompilePath(autoBounds)
+			if err != nil {
+				return Operation{}, fmt.Errorf("speech bubble operation %q: %w", mark.ID, err)
+			}
+			op.BubblePath = bubblePath
+			if mark.Text == nil {
+				op.Path = bubblePath
+			}
+		}
+	}
+	if mark.Ribbon != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Text != nil || mark.Image != nil || mark.Smudge != nil || mark.Speedlines != nil || mark.ArtBrush != nil || mark.PathBlend != nil || mark.Bubble != nil {
+			return Operation{}, fmt.Errorf("ribbon operation %q cannot also declare another geometry source", mark.ID)
+		}
+		resolvedRibbon, err := mark.Ribbon.ResolvePalette(rev.Brief.Palette)
+		if err != nil {
+			return Operation{}, fmt.Errorf("ribbon operation %q: %w", mark.ID, err)
+		}
+		if err := resolvedRibbon.Validate(); err != nil {
+			return Operation{}, fmt.Errorf("ribbon operation %q: %w", mark.ID, err)
+		}
+		op.Ribbon = resolvedRibbon
+		if mark.OverridePath == "" {
+			fillPath, outlinePath, err := resolvedRibbon.CompilePaths()
+			if err != nil {
+				return Operation{}, fmt.Errorf("ribbon operation %q: %w", mark.ID, err)
+			}
+			op.RibbonFillPath = fillPath
+			op.RibbonOutlinePath = outlinePath
+			if fillPath != "" {
+				op.Path = fillPath
+			} else {
+				op.Path = dryEmptyPath
+			}
+		}
+	}
+	if mark.ArtBrush != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Stroke != 0 || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Text != nil || mark.Image != nil || mark.Smudge != nil || mark.Speedlines != nil || mark.Ribbon != nil || mark.PathBlend != nil || mark.Bubble != nil {
+			return Operation{}, fmt.Errorf("art_brush operation %q cannot also declare another geometry source", mark.ID)
+		}
+		if err := mark.ArtBrush.Validate(); err != nil {
+			return Operation{}, fmt.Errorf("art_brush operation %q: %w", mark.ID, err)
+		}
+		op.ArtBrush = mark.ArtBrush.Clone()
+		if mark.OverridePath == "" {
+			artOps, err := compileArtBrushOps(rev, op.ArtBrush)
+			if err != nil {
+				return Operation{}, fmt.Errorf("art_brush operation %q: %w", mark.ID, err)
+			}
+			op.ArtBrushOps = artOps
+			op.Path = dryEmptyPath
+		}
+	}
+	if mark.PathBlend != nil {
+		if mark.Path != "" || mark.Source != "" || mark.Pressure != nil || mark.Hatch != nil || mark.Dry != nil || mark.Symbol != nil || mark.Text != nil || mark.Image != nil || mark.Smudge != nil || mark.Speedlines != nil || mark.Ribbon != nil || mark.ArtBrush != nil || mark.Bubble != nil {
+			return Operation{}, fmt.Errorf("path_blend operation %q cannot also declare another geometry source", mark.ID)
+		}
+		resolvedBlend, err := mark.PathBlend.ResolvePalette(rev.Brief.Palette)
+		if err != nil {
+			return Operation{}, fmt.Errorf("path_blend operation %q: %w", mark.ID, err)
+		}
+		if resolvedBlend.ShapeA != "" {
+			if resolvedBlend.PathA != "" {
+				return Operation{}, fmt.Errorf("path_blend operation %q cannot specify both path_a and shape_a", mark.ID)
+			}
+			shapeA, ok := rev.Shapes[resolvedBlend.ShapeA]
+			if !ok || shapeA.Path == "" {
+				return Operation{}, fmt.Errorf("path_blend operation %q references missing shape_a %q", mark.ID, resolvedBlend.ShapeA)
+			}
+			resolvedBlend.PathA = shapeA.Path
+		}
+		if resolvedBlend.ShapeB != "" {
+			if resolvedBlend.PathB != "" {
+				return Operation{}, fmt.Errorf("path_blend operation %q cannot specify both path_b and shape_b", mark.ID)
+			}
+			shapeB, ok := rev.Shapes[resolvedBlend.ShapeB]
+			if !ok || shapeB.Path == "" {
+				return Operation{}, fmt.Errorf("path_blend operation %q references missing shape_b %q", mark.ID, resolvedBlend.ShapeB)
+			}
+			resolvedBlend.PathB = shapeB.Path
+		}
+		if err := resolvedBlend.Validate(); err != nil {
+			return Operation{}, fmt.Errorf("path_blend operation %q: %w", mark.ID, err)
+		}
+		op.PathBlend = resolvedBlend
+		if mark.OverridePath == "" {
+			steps, err := resolvedBlend.CompileSteps()
+			if err != nil {
+				return Operation{}, fmt.Errorf("path_blend operation %q: %w", mark.ID, err)
+			}
+			blendOps := make([]Operation, len(steps))
+			useMarkStroke := resolvedBlend.StrokeStart == 0 && resolvedBlend.StrokeEnd == 0 && mark.Stroke > 0
+			for i, st := range steps {
+				stepColor := st.Color
+				if stepColor == "" {
+					stepColor = resolvedColor
+				}
+				stepStroke := st.Stroke
+				if useMarkStroke {
+					stepStroke = mark.Stroke
+				}
+				blendOps[i] = Operation{
+					ID:         fmt.Sprintf("%s#step-%d", mark.ID, i),
+					Stage:      mark.Stage,
+					Path:       st.Path,
+					Color:      stepColor,
+					Stroke:     stepStroke,
+					StrokeCap:  mark.StrokeCap,
+					StrokeJoin: mark.StrokeJoin,
+					StrokeDash: slices.Clone(mark.StrokeDash),
+					FillRule:   mark.FillRule,
+				}
+			}
+			op.BlendSteps = blendOps
+			op.Path = dryEmptyPath
 		}
 	}
 	if mark.Speedlines != nil {
@@ -815,7 +998,10 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 			return Operation{}, fmt.Errorf("pressure operation %q: %w", mark.ID, err)
 		}
 		op.Path = frozen.Path
-		if mark.OverridePath == "" && (mark.Pressure.OpacityPressure || (resolvedGrad != nil && resolvedGrad.AlongStroke)) {
+		if mark.Pressure.BrushTexture != nil {
+			op.BrushTexture = mark.Pressure.BrushTexture.Clone()
+		}
+		if mark.OverridePath == "" && (mark.Pressure.OpacityPressure || mark.Pressure.BrushTexture != nil || (resolvedGrad != nil && resolvedGrad.AlongStroke)) {
 			op.PressureSpans = slices.Clone(frozen.PressureSpans)
 		}
 	}
@@ -911,6 +1097,69 @@ func bindOperation(rev Revision, mark Mark, frozen Operation) (Operation, error)
 		op.OcclusionPaths = append(op.OcclusionPaths, shape.Path)
 	}
 	return op, nil
+}
+
+func compileArtBrushOps(rev Revision, spec *ArtBrushSpec) ([]Operation, error) {
+	sym, ok := rev.Symbols[spec.SymbolID]
+	if !ok {
+		return nil, fmt.Errorf("references unknown symbol %q", spec.SymbolID)
+	}
+	if len(sym.Marks) == 0 {
+		return nil, fmt.Errorf("symbol %q has no marks", spec.SymbolID)
+	}
+	var baseOps []Operation
+	var symbolPaths []string
+	var boundsList []BoundsInfo
+	for _, sm := range sym.Marks {
+		if sm.Symbol != nil || sm.ArtBrush != nil || (sm.Dry != nil && sm.Dry.StampSymbol != "") || (sm.Pattern != nil && sm.Pattern.Kind == PatternSymbol) {
+			return nil, fmt.Errorf("symbol %q mark %q: nested symbols are not supported", spec.SymbolID, sm.ID)
+		}
+		if sm.Image != nil || sm.Smudge != nil || sm.Dry != nil {
+			return nil, fmt.Errorf("symbol %q mark %q: art brush requires vector symbol marks", spec.SymbolID, sm.ID)
+		}
+		compiled, err := compileOperation(rev, sm, Operation{})
+		if err != nil {
+			return nil, fmt.Errorf("symbol %q mark %q: %w", spec.SymbolID, sm.ID, err)
+		}
+		expanded := []Operation{compiled}
+		if compiled.isCompositeVector() {
+			expanded = compiled.compositeVectorSubOps()
+		}
+		for _, sub := range expanded {
+			if sub.Path == "" || sub.Path == dryEmptyPath {
+				continue
+			}
+			b, err := PathBounds(sub.Path)
+			if err != nil {
+				return nil, fmt.Errorf("symbol %q mark %q bounds: %w", spec.SymbolID, sm.ID, err)
+			}
+			if !b.Empty {
+				boundsList = append(boundsList, b)
+			}
+			sub.PressureBinding = ""
+			sub.PressureSpans = nil
+			sub.BrushTexture = nil
+			sub.HatchBinding = ""
+			sub.HatchSlots = nil
+			baseOps = append(baseOps, sub)
+			symbolPaths = append(symbolPaths, sub.Path)
+		}
+	}
+	if len(symbolPaths) == 0 {
+		return nil, fmt.Errorf("symbol %q has no vector paths", spec.SymbolID)
+	}
+	symBounds := UnionBounds(boundsList...)
+	if symBounds.Empty {
+		return nil, fmt.Errorf("symbol %q has empty vector bounds", spec.SymbolID)
+	}
+	deformedPaths, err := CompileArtBrushPaths(spec, symbolPaths, symBounds)
+	if err != nil {
+		return nil, err
+	}
+	for i := range baseOps {
+		baseOps[i].Path = deformedPaths[i]
+	}
+	return baseOps, nil
 }
 
 func (rev Revision) checkFrozen() error {

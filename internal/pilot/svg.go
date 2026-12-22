@@ -104,7 +104,37 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 				continue
 			}
 			if op.Symbol != nil {
+				if op.isCompositeVector() {
 				registerClip(op.ClipPath)
+				for _, cp := range op.ClipPaths {
+					registerClip(cp)
+				}
+				if len(op.OcclusionPaths) != 0 {
+					key := occlusionKey("", op.OcclusionPaths)
+					if maskIDs[key] == "" {
+						masks = append(masks, op.OcclusionPaths)
+						maskIDs[key] = "occlusion-" + strconv.Itoa(len(masks))
+					}
+				}
+				registerBlur(op.BlurRadius)
+				for _, subOp := range op.compositeVectorSubOps() {
+					registerClip(subOp.ClipPath)
+					for _, cp := range subOp.ClipPaths {
+						registerClip(cp)
+					}
+					if len(subOp.OcclusionPaths) != 0 {
+						key := occlusionKey("", subOp.OcclusionPaths)
+						if maskIDs[key] == "" {
+							masks = append(masks, subOp.OcclusionPaths)
+							maskIDs[key] = "occlusion-" + strconv.Itoa(len(masks))
+						}
+					}
+					registerGrad(subOp.Gradient)
+					registerBlur(subOp.BlurRadius)
+				}
+				continue
+			}
+			registerClip(op.ClipPath)
 				for _, cp := range op.ClipPaths {
 					registerClip(cp)
 				}
@@ -136,6 +166,36 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 						registerGrad(tOp.Gradient)
 						registerBlur(tOp.BlurRadius)
 					}
+				}
+				continue
+			}
+			if op.isCompositeVector() {
+				registerClip(op.ClipPath)
+				for _, cp := range op.ClipPaths {
+					registerClip(cp)
+				}
+				if len(op.OcclusionPaths) != 0 {
+					key := occlusionKey("", op.OcclusionPaths)
+					if maskIDs[key] == "" {
+						masks = append(masks, op.OcclusionPaths)
+						maskIDs[key] = "occlusion-" + strconv.Itoa(len(masks))
+					}
+				}
+				registerBlur(op.BlurRadius)
+				for _, subOp := range op.compositeVectorSubOps() {
+					registerClip(subOp.ClipPath)
+					for _, cp := range subOp.ClipPaths {
+						registerClip(cp)
+					}
+					if len(subOp.OcclusionPaths) != 0 {
+						key := occlusionKey("", subOp.OcclusionPaths)
+						if maskIDs[key] == "" {
+							masks = append(masks, subOp.OcclusionPaths)
+							maskIDs[key] = "occlusion-" + strconv.Itoa(len(masks))
+						}
+					}
+					registerGrad(subOp.Gradient)
+					registerBlur(subOp.BlurRadius)
 				}
 				continue
 			}
@@ -431,6 +491,43 @@ func WriteSVG(ctx context.Context, w io.Writer, rev Revision, layerID, profile s
 					}
 				}
 				doc.end("g")
+			} else if op.isCompositeVector() {
+				var allClips []string
+				if op.ClipPath != "" {
+					allClips = append(allClips, clipIDs[op.ClipPath])
+				}
+				for _, cp := range op.ClipPaths {
+					allClips = append(allClips, clipIDs[cp])
+				}
+				wrappers := 0
+				if len(op.OcclusionPaths) != 0 {
+					doc.start("g", "mask", "url(#"+maskIDs[occlusionKey("", op.OcclusionPaths)]+")")
+					wrappers++
+				}
+				for _, cid := range allClips {
+					doc.start("g", "clip-path", "url(#"+cid+")")
+					wrappers++
+				}
+				grpAttrs := []string{"data-mark-id", op.ID}
+				if opacity := op.opacity(); opacity != 65535 {
+					grpAttrs = append(grpAttrs, "opacity", strconv.FormatFloat(float64(opacity)/65535, 'f', -1, 64))
+				}
+				if cssBlend := svgMixBlendMode(op.BlendMode); cssBlend != "" {
+					grpAttrs = append(grpAttrs, "style", "mix-blend-mode:"+cssBlend)
+				}
+				if op.BlurRadius > 0 {
+					grpAttrs = append(grpAttrs, "filter", "url(#"+blurIDs[op.BlurRadius]+")")
+				}
+				doc.start("g", grpAttrs...)
+				for _, subOp := range op.compositeVectorSubOps() {
+					if err := emitVectorOp(subOp); err != nil {
+						return report, err
+					}
+				}
+				doc.end("g")
+				for range wrappers {
+					doc.end("g")
+				}
 			} else {
 				if err := emitVectorOp(op); err != nil {
 					return report, err
@@ -487,6 +584,9 @@ func svgLayerNeedsRaster(rev Revision, layer Layer, groupsByID map[string]LayerG
 }
 
 func svgOpNeedsRaster(op Operation) (needsRaster bool, isEmpty bool) {
+	if op.BrushTexture != nil {
+		return true, false
+	}
 	if op.isDryStamp() || len(op.PressureSpans) > 0 {
 		return true, len(op.DryGrains) == 0 && len(op.PressureSpans) == 0
 	}
@@ -503,6 +603,21 @@ func svgOpNeedsRaster(op Operation) (needsRaster bool, isEmpty bool) {
 		if op.Gradient.Kind == GradientConic || op.Gradient.Kind == GradientMesh || op.Gradient.AlongStroke ||
 			(op.Gradient.ColorSpace != "" && op.Gradient.ColorSpace != GradientSpaceSRGB) {
 			return true, false
+		}
+	}
+	if op.ArtBrush != nil {
+		if len(op.ArtBrushOps) == 0 {
+			return true, true
+		}
+		for _, subOp := range op.ArtBrushOps {
+			if nr, _ := svgOpNeedsRaster(subOp); nr {
+				return true, false
+			}
+		}
+	}
+	if op.PathBlend != nil {
+		if len(op.BlendSteps) == 0 {
+			return true, true
 		}
 	}
 	if op.Symbol != nil {

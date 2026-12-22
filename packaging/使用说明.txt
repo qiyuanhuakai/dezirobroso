@@ -1,4 +1,4 @@
-Dezirobroso v0.4.35 | Windows x64
+Dezirobroso v0.4.37 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -75,6 +75,32 @@ Direct3D 11 GPU 高斯模糊加速（export / painting-replay 支持 -gpu auto|o
   标准化后处理顺序：BlurRadius → Texture → ColorAdjust → LineartTint → Symmetry → Warp → Mask →
   Effects → ClipToBelow（级联栈）→ Opacity/BlendMode/ColorSpace 合成。
 
+高级 2D 商业绘画与漫画工具套件（v0.4.37）
+在零 CGO 纯 Go 引擎中新增九大高级插画、漫画与质感创作工具及 5 项原子编辑操作（ORA/PSD/SVG 导出与回放 t=1.0 1x/2x 零像素偏差一致）：
+- 1/2/3 点透视网格与平面投影（perspective：1pt/2pt/3pt、horizon_y/vp1/vp2/vp3/grid_divisions；
+  project_perspective 生成透视参考网格层并将图层或形状投影至 ground/left-wall/right-wall/ceiling 四角单应面）。
+- 路径倒圆角（fillet_path：精确相切圆弧）、三次贝塞尔平滑（smooth_path：Douglas-Peucker + Chaikin 0-4 次 +
+  向心 Catmull-Rom）与缎带/双线画笔（Mark.ribbon：收尖/压感可变宽闭合缎带或 double_line 平行双线，原生通过 strict-vector SVG）。
+- 色彩平衡（color_balance：shadows/midtones/highlights 三区调色与 preserve_luminosity）、可选颜色
+  （selective_color：最多 12 条 reds-magentas/neutrals/whites/blacks/custom 规则）与 Adobe .cube 3D/1D LUT
+  （lut_3d：支持 file 或 inline_cube，3D LUT 采用精确 6 单形四面体插值）；ColorAdjust 内部顺序为
+  Levels → Curves → ColorBalance → SelectiveColor → Temp/HSL/Contrast → GradientMap → LUT3D。
+- 沿笔触 UV 干媒介肌理笔刷（pressure_stroke.brush_texture：pencil/charcoal/dry-bristle/crayon/chalk，
+  结合画布锁定纸纹与沿弧长 UV 刷毛纤维及干枯衰减 streak_fade）。
+- 5 种动漫氛围/镜头/网点图层特效（共 16 种）：god-rays（体积光束）、bokeh-blur（多边形散景虚化）、
+  vignette（暗角）、film-grain（黑白/彩色胶片颗粒）与 halftone-ramp（明度驱动网点）；PatternFill 新增方向性渐变网点
+  （ramp_start/ramp_end/ramp_span_px/ramp_angle_degrees）。
+- 沿路径弯曲艺术笔刷（Mark.art_brush：stretch/repeat 将矢量符号沿曲线连续变形）与多步路径融合
+  （Mark.path_blend / blend_paths：1-64 步弧长重采样形态融合与色彩/线宽插值），均原生兼容 strict-vector SVG。
+- 漫画对白气泡（Mark.speech_bubble：oval/rounded/cloud/shout/flash，支持平滑并集尖尾、思考圆点及与 text 共存时
+  width/height=0 自动适配文字包围盒）与富文本多样式段（text.spans、skew_x_deg、outline_color/outline_width_px），
+  原生通过 strict-vector SVG。
+- 安全画布缩放/裁切/扩展（resize_canvas：支持九宫格锚点 top-left..bottom-right 或显式 offset_x/offset_y，
+  同步平移形状、辅助线、锚点、透视灭点、蒙版与笔画）与 OKLab 配色和谐度审计：
+  dezirobroso inspect -scope palette [-out palette-card.png] [-max-swatches N]
+  （MCP：workbench_inspect include_palette_audit=True / palette_out / palette_max_swatches）。
+- 工作区新增 5 项原子编辑操作：project_perspective、fillet_path、smooth_path、blend_paths 与 resize_canvas。
+
 绘画回放与 2.5D 拆层爆炸
 打开目录工程后，点击顶栏「绘画回放」（或启动命令行传入 -replay），可切换编排回放、
 真实历史与版本演进，拖动进度、逐笔步进、筛选图层、开关实时画笔光标、包含差分换图层、
@@ -131,7 +157,7 @@ Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 在 MCP 客户端添加 stdio 服务。command 填入安装目录下
 dezirobroso-mcp\dezirobroso-mcp.exe 的完整路径。
 args 填入两个参数：--workspace 和画稿工作区的完整路径。
-MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 67 个整合工具（含 16 个核心 Inochi2D / 桌宠工具、5 个 v0.4.20 跨领域工具：workbench_generate_normal_map、workbench_transfer_rig、workbench_compile_pixel、workbench_optimize_mesh、workbench_stroke_vfx，6 个 v0.4.30 动作与 Live2D 创新工具：workbench_apply_motion_fx、workbench_synthesize_head_turn、workbench_compile_cast_shadows、workbench_choreograph_prosody、workbench_retarget_motion、workbench_audit_collisions，6 个 v0.4.31 多视角转身与 DZI6 工具：workbench_compile_turnaround、workbench_generate_side_guide、workbench_build_correspondent_mesh、workbench_adaptive_remesh、workbench_rig_doctor、workbench_render_dzi6_postfx，以及 4 个 v0.4.35 发丝与布料动态工具：workbench_generate_ribbon_mesh、workbench_apply_physics_preset、workbench_run_wind_tunnel、workbench_compile_fold_shading；workbench_export_inochi 支持 rig_preset 与 auto_normal_map/normal_profile/normal_strength；workbench_capabilities 返回 nijilive_renderer_available、v0.4.20/v0.4.25/v0.4.30 能力标志、v0.4.31 的 turnaround_compile/side_guide/correspondent_mesh/dzi6_postfx/adaptive_remesh/rig_doctor 及 v0.4.35 的 ribbon_mesh/physics_preset/wind_tunnel/fold_shading 标志），覆盖分层绘画、几何/明度/剪影检查、参考与差分审计、像素编译与体检、回放配乐、动作创新管线、多视角转身、DZI6 后处理渲染与发丝布料动态增强。Inochi2D 双后端 DZI6 验证组件（dezirobroso-inochi.exe 与 dezirobroso-nijilive.exe）随安装包分发。
+MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 67 个整合工具（含 16 个核心 Inochi2D / 桌宠工具、5 个 v0.4.20 跨领域工具：workbench_generate_normal_map、workbench_transfer_rig、workbench_compile_pixel、workbench_optimize_mesh、workbench_stroke_vfx，6 个 v0.4.30 动作与 Live2D 创新工具：workbench_apply_motion_fx、workbench_synthesize_head_turn、workbench_compile_cast_shadows、workbench_choreograph_prosody、workbench_retarget_motion、workbench_audit_collisions，6 个 v0.4.31 多视角转身与 DZI6 工具：workbench_compile_turnaround、workbench_generate_side_guide、workbench_build_correspondent_mesh、workbench_adaptive_remesh、workbench_rig_doctor、workbench_render_dzi6_postfx，以及 4 个 v0.4.35 发丝与布料动态工具：workbench_generate_ribbon_mesh、workbench_apply_physics_preset、workbench_run_wind_tunnel、workbench_compile_fold_shading；workbench_inspect 支持 include_palette_audit/palette_out/palette_max_swatches；workbench_export_inochi 支持 rig_preset 与 auto_normal_map/normal_profile/normal_strength；workbench_capabilities 返回 nijilive_renderer_available、v0.4.20/v0.4.25/v0.4.30 能力标志、v0.4.31 的 turnaround_compile/side_guide/correspondent_mesh/dzi6_postfx/adaptive_remesh/rig_doctor、v0.4.35 的 ribbon_mesh/physics_preset/wind_tunnel/fold_shading，以及 v0.4.37 的 13 项绘画能力标志 perspective_grid/path_fillet_smooth/ribbon_brush/color_balance_selective_lut/uv_brush_texture/anime_atmosphere_fx/halftone_ramp/art_brush/path_blend/speech_bubble/rich_text_spans/resize_canvas/palette_audit），覆盖分层绘画、几何/明度/剪影/配色和谐度检查、参考与差分审计、像素编译与体检、回放配乐、动作创新管线、多视角转身、DZI6 后处理渲染与发丝布料动态增强。Inochi2D 双后端 DZI6 验证组件（dezirobroso-inochi.exe 与 dezirobroso-nijilive.exe）随安装包分发。
 从 v0.1.0 升级时，把命令和参数替换为以上配置。
 工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
 布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置

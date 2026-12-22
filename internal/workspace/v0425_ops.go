@@ -400,8 +400,18 @@ func validateV0425Op(op EditOperation) error {
 
 func (e *editEffects) buildCurrentRevision(before pilot.Revision) (pilot.Revision, error) {
 	base := before
+	if e.canvasResized {
+		base.Width = e.width
+		base.Height = e.height
+	}
+	if e.briefChanged {
+		base.Brief = e.brief
+	}
 	if e.paletteChanged {
 		base.Brief.Palette = e.palette
+	}
+	if e.perspectiveChanged {
+		base.Perspective = e.perspective.Clone()
 	}
 	if e.groupsChanged {
 		base.Groups = e.groups
@@ -607,13 +617,12 @@ func warpMarkInPlace(
 		m.Gradient = pilot.TransformGradient(m.Gradient, warpFn, 1, 0, "")
 	}
 	if m.Pressure != nil {
-		p := *m.Pressure
-		p.Samples = make([]pilot.PressureSample, len(m.Pressure.Samples))
-		for si, s := range m.Pressure.Samples {
+		p := m.Pressure.Clone()
+		for si, s := range p.Samples {
 			nx, ny := warpFn(s[0], s[1])
 			p.Samples[si] = pilot.PressureSample{nx, ny, s[2]}
 		}
-		m.Pressure = &p
+		m.Pressure = p
 	}
 	if m.Hatch != nil {
 		nh, err := pilot.TransformHatch(m.Hatch, warpFn, 1, 0, "")
@@ -705,6 +714,65 @@ func warpMarkInPlace(
 		ni.X = cx - ni.Width*0.5
 		ni.Y = cy - ni.Height*0.5
 		m.Image = ni
+	}
+	if m.Ribbon != nil {
+		nr := m.Ribbon.Clone()
+		wp, err := warpPathFn(nr.Path)
+		if err != nil {
+			return fmt.Errorf("ribbon: %w", err)
+		}
+		nr.Path = wp
+		m.Ribbon = nr
+	}
+	if m.ArtBrush != nil {
+		na := m.ArtBrush.Clone()
+		wp, err := warpPathFn(na.Path)
+		if err != nil {
+			return fmt.Errorf("art_brush: %w", err)
+		}
+		na.Path = wp
+		m.ArtBrush = na
+	}
+	if m.PathBlend != nil {
+		nb := m.PathBlend.Clone()
+		pa := nb.PathA
+		if nb.ShapeA != "" {
+			if sh, ok := shapes[nb.ShapeA]; ok && sh.Path != "" {
+				pa = sh.Path
+				nb.ShapeA = ""
+			}
+		}
+		pb := nb.PathB
+		if nb.ShapeB != "" {
+			if sh, ok := shapes[nb.ShapeB]; ok && sh.Path != "" {
+				pb = sh.Path
+				nb.ShapeB = ""
+			}
+		}
+		if pa != "" {
+			wp, err := warpPathFn(pa)
+			if err != nil {
+				return fmt.Errorf("path_blend path_a: %w", err)
+			}
+			nb.PathA = wp
+		}
+		if pb != "" {
+			wp, err := warpPathFn(pb)
+			if err != nil {
+				return fmt.Errorf("path_blend path_b: %w", err)
+			}
+			nb.PathB = wp
+		}
+		m.PathBlend = nb
+	}
+	if m.Bubble != nil {
+		nb := m.Bubble.Clone()
+		nb.X, nb.Y = warpFn(nb.X, nb.Y)
+		if nb.TailX != nil && nb.TailY != nil {
+			tx, ty := warpFn(*nb.TailX, *nb.TailY)
+			*nb.TailX, *nb.TailY = tx, ty
+		}
+		m.Bubble = nb
 	}
 	return nil
 }
@@ -806,9 +874,8 @@ func (e *editEffects) splitSymmetry(before pilot.Revision, op EditOperation) err
 			m.Gradient = pilot.TransformGradient(m.Gradient, cp.Fn, 1, cp.RotDeg, cp.FlipAxis)
 		}
 		if m.Pressure != nil {
-			p := *m.Pressure
-			p.Samples = make([]pilot.PressureSample, len(m.Pressure.Samples))
-			for si, s := range m.Pressure.Samples {
+			p := m.Pressure.Clone()
+			for si, s := range p.Samples {
 				nx, ny := cp.Fn(s[0], s[1])
 				p.Samples[si] = pilot.PressureSample{nx, ny, s[2]}
 			}
@@ -822,7 +889,7 @@ func (e *editEffects) splitSymmetry(before pilot.Revision, op EditOperation) err
 				}
 				p.TipAngle = ang
 			}
-			m.Pressure = &p
+			m.Pressure = p
 		}
 		if m.Hatch != nil {
 			nh, err := pilot.TransformHatch(m.Hatch, cp.Fn, 1, cp.RotDeg, cp.FlipAxis)
@@ -901,6 +968,47 @@ func (e *editEffects) splitSymmetry(before pilot.Revision, op EditOperation) err
 		}
 		if m.Pattern != nil {
 			m.Pattern = m.Pattern.Transform(cp.Fn, 1, cp.RotDeg, cp.FlipAxis)
+		}
+		if m.Ribbon != nil {
+			nr, err := m.Ribbon.Transform(cp.Fn, 1)
+			if err != nil {
+				return fmt.Errorf("E_GEOMETRY: mark %q ribbon: %w", orig.ID, err)
+			}
+			m.Ribbon = nr
+		}
+		if m.ArtBrush != nil {
+			na, err := m.ArtBrush.Transform(cp.Fn, 1)
+			if err != nil {
+				return fmt.Errorf("E_GEOMETRY: mark %q art_brush: %w", orig.ID, err)
+			}
+			m.ArtBrush = na
+		}
+		if m.PathBlend != nil {
+			nb := m.PathBlend.Clone()
+			if nb.ShapeA != "" {
+				if sh, ok := e.shapes[nb.ShapeA]; ok && sh.Path != "" {
+					nb.PathA = sh.Path
+					nb.ShapeA = ""
+				}
+			}
+			if nb.ShapeB != "" {
+				if sh, ok := e.shapes[nb.ShapeB]; ok && sh.Path != "" {
+					nb.PathB = sh.Path
+					nb.ShapeB = ""
+				}
+			}
+			nb, err := nb.Transform(cp.Fn, 1)
+			if err != nil {
+				return fmt.Errorf("E_GEOMETRY: mark %q path_blend: %w", orig.ID, err)
+			}
+			m.PathBlend = nb
+		}
+		if m.Bubble != nil {
+			nb, err := m.Bubble.Transform(cp.Fn, 1)
+			if err != nil {
+				return fmt.Errorf("E_GEOMETRY: mark %q speech_bubble: %w", orig.ID, err)
+			}
+			m.Bubble = nb
 		}
 		m.Symmetry = nil
 		mirroredMarks[i] = m

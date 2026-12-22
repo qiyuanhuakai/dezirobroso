@@ -80,10 +80,13 @@ function Invoke-Tool($name, $arguments) {
 }
 
 try {
-    Invoke-Message 'initialize' @{
+    $init = Invoke-Message 'initialize' @{
         protocolVersion = '2025-06-18'; capabilities = @{}
         clientInfo = @{ name = 'dezirobroso-installer-test'; version = '1.0' }
-    } | Out-Null
+    }
+    if ($init.serverInfo.version -ne '0.4.37') {
+        throw "Expected MCP ServerVersion 0.4.37, got '$($init.serverInfo.version)'"
+    }
     Send-Message @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
     $pythonModules = $server.Modules | Where-Object ModuleName -Match '^python\d*\.dll$'
     if ($pythonModules) {
@@ -119,6 +122,16 @@ try {
     if (!$capabilities.ribbon_mesh -or !$capabilities.physics_preset -or !$capabilities.wind_tunnel -or !$capabilities.fold_shading -or
         !$capabilities.engine.ribbon_mesh -or !$capabilities.engine.physics_preset -or !$capabilities.engine.wind_tunnel -or !$capabilities.engine.fold_shading) {
         throw 'MCP did not report all four v0.4.35 hair/cloth physics capabilities'
+    }
+    foreach ($flag in @(
+        'perspective_grid', 'path_fillet_smooth', 'ribbon_brush',
+        'color_balance_selective_lut', 'uv_brush_texture', 'anime_atmosphere_fx',
+        'halftone_ramp', 'art_brush', 'path_blend', 'speech_bubble',
+        'rich_text_spans', 'resize_canvas', 'palette_audit'
+    )) {
+        if (!$capabilities[$flag] -or !$capabilities.engine[$flag]) {
+            throw "MCP did not report v0.4.37 capability '$flag'"
+        }
     }
     $drawing = Invoke-Tool 'workbench_init_reference_ink' @{
         reference = 'reference.png'; guides = @{ title = '墨线安装测试'; regions = @() }

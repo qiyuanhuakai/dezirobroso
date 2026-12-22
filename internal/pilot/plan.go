@@ -13,9 +13,10 @@ const PlanFormat = "dezirobroso-plan-p0b-v1"
 
 type Plan struct {
 	Format      string            `json:"format"`
-	Canvas      [2]int            `json:"canvas"`
-	Brief       Brief             `json:"brief"`
-	Shapes      map[string]Shape  `json:"shapes"`
+	Canvas      [2]int                     `json:"canvas"`
+	Brief       Brief                      `json:"brief"`
+	Perspective *PerspectiveSpec           `json:"perspective,omitempty"`
+	Shapes      map[string]Shape           `json:"shapes"`
 	Groups      []LayerGroup      `json:"groups,omitempty"`
 	Symbols     map[string]Symbol `json:"symbols,omitempty"`
 	Layers      []Layer                    `json:"layers"`
@@ -25,7 +26,7 @@ type Plan struct {
 }
 
 func (rev Revision) Plan() Plan {
-	return Plan{Format: PlanFormat, Canvas: [2]int{rev.Width, rev.Height}, Brief: rev.Brief,
+	return Plan{Format: PlanFormat, Canvas: [2]int{rev.Width, rev.Height}, Brief: rev.Brief, Perspective: rev.Perspective.Clone(),
 		Shapes: rev.Shapes, Groups: rev.Groups, Symbols: rev.Symbols, Layers: rev.Layers, Rig: rev.Rig, RigPresets: CloneInochiRigPresets(rev.RigPresets), MotionParts: rev.MotionParts}
 }
 
@@ -57,7 +58,7 @@ func projectFromPlan(plan Plan) (Project, error) {
 		return Project{}, err
 	}
 	rev := Revision{ID: "r001", Width: plan.Canvas[0], Height: plan.Canvas[1], Profile: RenderProfile,
-		Brief: plan.Brief, Shapes: shapes, Groups: plan.Groups, Symbols: plan.Symbols, Layers: plan.Layers, Rig: plan.Rig, RigPresets: CloneInochiRigPresets(plan.RigPresets), MotionParts: plan.MotionParts}
+		Brief: plan.Brief, Perspective: plan.Perspective.Clone(), Shapes: shapes, Groups: plan.Groups, Symbols: plan.Symbols, Layers: plan.Layers, Rig: plan.Rig, RigPresets: CloneInochiRigPresets(plan.RigPresets), MotionParts: plan.MotionParts}
 	if plan.Brief.PaintStudy != nil && rev.studyStage() != Lineart {
 		return Project{}, errors.New("E_PAINT_STUDY: start with a lineart-only plan and add color to a saved revision")
 	}
@@ -83,6 +84,9 @@ func (rev Revision) Validate() error {
 	}
 	if err := rev.validateBrief(); err != nil {
 		return err
+	}
+	if err := rev.Perspective.Validate(); err != nil {
+		return fmt.Errorf("perspective: %w", err)
 	}
 	for id, shape := range rev.Shapes {
 		if id == "" {
@@ -199,6 +203,58 @@ func validatePaint(op Operation) error {
 	}
 	if err := op.Warp.Validate(); err != nil {
 		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.BrushTexture.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if err := op.Ribbon.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if op.RibbonFillPath != "" {
+		if _, err := parsePath(op.RibbonFillPath); err != nil {
+			return fmt.Errorf("operation %q ribbon_fill_path: %w", op.ID, err)
+		}
+	}
+	if op.RibbonOutlinePath != "" {
+		if _, err := parseContours(op.RibbonOutlinePath, true); err != nil {
+			return fmt.Errorf("operation %q ribbon_outline_path: %w", op.ID, err)
+		}
+	}
+	if err := op.ArtBrush.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	for _, subOp := range op.ArtBrushOps {
+		if err := validatePaint(subOp); err != nil {
+			return fmt.Errorf("operation %q art_brush op %q: %w", op.ID, subOp.ID, err)
+		}
+	}
+	if err := op.PathBlend.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	for _, subOp := range op.BlendSteps {
+		if err := validatePaint(subOp); err != nil {
+			return fmt.Errorf("operation %q blend step %q: %w", op.ID, subOp.ID, err)
+		}
+	}
+	if err := op.Bubble.Validate(); err != nil {
+		return fmt.Errorf("operation %q: %w", op.ID, err)
+	}
+	if op.BubblePath != "" {
+		if _, err := parsePath(op.BubblePath); err != nil {
+			return fmt.Errorf("operation %q bubble_path: %w", op.ID, err)
+		}
+	}
+	for i, sp := range op.TextSpans {
+		if sp.Path != "" {
+			if _, err := parsePath(sp.Path); err != nil {
+				return fmt.Errorf("operation %q text_spans[%d]: %w", op.ID, i, err)
+			}
+		}
+		if sp.Color != "" {
+			if _, err := parseColor(sp.Color); err != nil {
+				return fmt.Errorf("operation %q text_spans[%d] color: %w", op.ID, i, err)
+			}
+		}
 	}
 	for _, subOp := range op.SymbolOps {
 		if err := validatePaint(subOp); err != nil {

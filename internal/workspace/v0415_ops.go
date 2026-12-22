@@ -1008,9 +1008,8 @@ func (e *editEffects) transformLayer(before pilot.Revision, op EditOperation) er
 			m.Gradient = pilot.TransformGradient(m.Gradient, fn, avgScale, tf.Angle, tf.Flip)
 		}
 		if m.Pressure != nil {
-			p := *m.Pressure
-			p.Samples = make([]pilot.PressureSample, len(m.Pressure.Samples))
-			for si, s := range m.Pressure.Samples {
+			p := m.Pressure.Clone()
+			for si, s := range p.Samples {
 				nx, ny := fn(s[0], s[1])
 				p.Samples[si] = pilot.PressureSample{nx, ny, s[2]}
 			}
@@ -1027,7 +1026,7 @@ func (e *editEffects) transformLayer(before pilot.Revision, op EditOperation) er
 				}
 				p.TipAngle = ang
 			}
-			m.Pressure = &p
+			m.Pressure = p
 		}
 		if m.Hatch != nil {
 			nh, err := pilot.TransformHatch(m.Hatch, fn, avgScale, tf.Angle, tf.Flip)
@@ -1068,6 +1067,9 @@ func (e *editEffects) transformLayer(before pilot.Revision, op EditOperation) er
 			nt.LetterSpacing *= math.Abs(sx)
 			if nt.MaxWidth > 0 {
 				nt.MaxWidth *= math.Abs(sx)
+			}
+			if nt.OutlineWidth > 0 && avgScale != 1 {
+				nt.OutlineWidth *= float32(avgScale)
 			}
 			follow := nt.FollowPath
 			if nt.FollowShape != "" && !tf.IncludeShapes {
@@ -1122,6 +1124,47 @@ func (e *editEffects) transformLayer(before pilot.Revision, op EditOperation) er
 		}
 		if m.Symbol != nil {
 			m.Symbol = pilot.TransformSymbolStamp(m.Symbol, fn, avgScale, tf.Angle, tf.Flip)
+		}
+		if m.Ribbon != nil {
+			nr, err := m.Ribbon.Transform(fn, avgScale)
+			if err != nil {
+				return fmt.Errorf("E_GEOMETRY: mark %q ribbon: %w", m.ID, err)
+			}
+			m.Ribbon = nr
+		}
+		if m.ArtBrush != nil {
+			na, err := m.ArtBrush.Transform(fn, avgScale)
+			if err != nil {
+				return fmt.Errorf("E_GEOMETRY: mark %q art_brush: %w", m.ID, err)
+			}
+			m.ArtBrush = na
+		}
+		if m.PathBlend != nil {
+			nb := m.PathBlend.Clone()
+			if nb.ShapeA != "" && !tf.IncludeShapes {
+				if sh, ok := e.shapes[nb.ShapeA]; ok && sh.Path != "" {
+					nb.PathA = sh.Path
+					nb.ShapeA = ""
+				}
+			}
+			if nb.ShapeB != "" && !tf.IncludeShapes {
+				if sh, ok := e.shapes[nb.ShapeB]; ok && sh.Path != "" {
+					nb.PathB = sh.Path
+					nb.ShapeB = ""
+				}
+			}
+			nb, err := nb.Transform(fn, avgScale)
+			if err != nil {
+				return fmt.Errorf("E_GEOMETRY: mark %q path_blend: %w", m.ID, err)
+			}
+			m.PathBlend = nb
+		}
+		if m.Bubble != nil {
+			nb, err := m.Bubble.Transform(fn, avgScale)
+			if err != nil {
+				return fmt.Errorf("E_GEOMETRY: mark %q speech_bubble: %w", m.ID, err)
+			}
+			m.Bubble = nb
 		}
 		if len(m.Effects) > 0 {
 			ne := pilot.CloneLayerEffects(m.Effects)
@@ -1247,7 +1290,9 @@ func markStructEqual(a, b pilot.Mark) bool {
 		a.Symbol.Equal(b.Symbol) && a.Text.Equal(b.Text) && a.Image.Equal(b.Image) &&
 		a.Smudge.Equal(b.Smudge) && a.Pattern.Equal(b.Pattern) &&
 		a.Speedlines.Equal(b.Speedlines) && a.Symmetry.Equal(b.Symmetry) &&
-		a.Warp.Equal(b.Warp)
+		a.Warp.Equal(b.Warp) && a.Ribbon.Equal(b.Ribbon) &&
+		a.ArtBrush.Equal(b.ArtBrush) && a.PathBlend.Equal(b.PathBlend) &&
+		a.Bubble.Equal(b.Bubble)
 }
 
 func optionalU16Eq(a, b *uint16) bool {

@@ -337,3 +337,134 @@ func TestTextSpecLocalTTFAndTTCAndCJKFonts(t *testing.T) {
 		}
 	}
 }
+
+
+func TestTextSpecRichSpansSkewOutlineAndPalette(t *testing.T) {
+	ts := &TextSpec{
+		X:            20,
+		Y:            60,
+		Size:         20,
+		Font:         FontSans,
+		SkewX:        12,
+		OutlineColor: "$outline",
+		OutlineWidth: 2.5,
+		Spans: []TextSpan{
+			{Content: "Hello ", Color: "$primary"},
+			{Content: "BOOM", Color: "$accent", Size: 32, Font: FontBold, OffsetY: -6, SkewX: 20},
+			{Content: "!", Size: 20, Font: FontMono},
+		},
+	}
+	resolved, err := ts.ResolvePalette(map[string]string{
+		"outline": "#111111",
+		"primary": "#223344",
+		"accent":  "#ee2244",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePalette failed: %v", err)
+	}
+	if resolved.OutlineColor != "#111111" || resolved.Spans[0].Color != "#223344" || resolved.Spans[1].Color != "#ee2244" {
+		t.Fatalf("unexpected resolved text palette: %+v", resolved)
+	}
+	if err := resolved.Validate(); err != nil {
+		t.Fatalf("Validate failed: %v", err)
+	}
+	cp := resolved.Clone()
+	if !resolved.Equal(cp) {
+		t.Fatal("Clone should equal original")
+	}
+	cp.Spans[1].Size = 40
+	if resolved.Equal(cp) {
+		t.Fatal("Clone must deep-copy Spans")
+	}
+
+	compiled, err := resolved.CompileSpans()
+	if err != nil {
+		t.Fatalf("CompileSpans failed: %v", err)
+	}
+	if len(compiled) != 3 {
+		t.Fatalf("expected 3 compiled spans, got %d", len(compiled))
+	}
+	if compiled[0].Color != "#223344" || compiled[1].Color != "#ee2244" || compiled[2].Color != "" {
+		t.Fatalf("unexpected compiled span colors: %+v", compiled)
+	}
+
+	// Verify continuous baseline advance: span 0 < span 1 < span 2 horizontally,
+	// and span 1 is taller & shifted upward due to Size=32 and OffsetY=-6.
+	b0, err := PathBounds(compiled[0].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1, err := PathBounds(compiled[1].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := PathBounds(compiled[2].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !(b0.MaxX < b1.MinX+2 && b1.MaxX < b2.MinX+2) {
+		t.Fatalf("spans should advance continuously left-to-right: b0=[%g..%g] b1=[%g..%g] b2=[%g..%g]",
+			b0.MinX, b0.MaxX, b1.MinX, b1.MaxX, b2.MinX, b2.MaxX)
+	}
+	if !(b1.Height > b0.Height*1.3 && b1.MinY < b0.MinY-6) {
+		t.Fatalf("span 1 expected taller and shifted up: b0=%+v b1=%+v", b0, b1)
+	}
+
+	// CompilePath joins all span paths seamlessly for backward compatibility.
+	joined, err := resolved.CompilePath()
+	if err != nil {
+		t.Fatalf("CompilePath failed: %v", err)
+	}
+	bJoined, err := PathBounds(joined)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bJoined.MinX > b0.MinX+1 || bJoined.MaxX < b2.MaxX-1 {
+		t.Fatalf("joined CompilePath bounds should cover all spans: joined=%+v", bJoined)
+	}
+
+	// SkewX shifts the top of tall glyphs rightward relative to unskewed glyphs.
+	upright := &TextSpec{Content: "I", X: 40, Y: 80, Size: 40, Font: FontSans}
+	skewed := upright.Clone()
+	skewed.SkewX = 25
+	pUp, err := upright.CompilePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pSk, err := skewed.CompilePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bUp, _ := PathBounds(pUp)
+	bSk, _ := PathBounds(pSk)
+	if !(bSk.MaxX > bUp.MaxX+8) {
+		t.Fatalf("positive SkewX=25 should slant glyph top rightward: upright MaxX=%g skewed MaxX=%g", bUp.MaxX, bSk.MaxX)
+	}
+
+	// Rich spans along a curved path and in vertical mode compile cleanly too.
+	onPath := resolved.Clone()
+	onPath.FollowPath = "M 10 120 Q 120 20 230 120"
+	onPathSpans, err := onPath.CompileSpans()
+	if err != nil || len(onPathSpans) != 3 {
+		t.Fatalf("rich spans FollowPath failed: len=%d err=%v", len(onPathSpans), err)
+	}
+	vertRich := resolved.Clone()
+	vertRich.Vertical = true
+	vertSpans, err := vertRich.CompileSpans()
+	if err != nil || len(vertSpans) != 3 {
+		t.Fatalf("rich spans Vertical failed: len=%d err=%v", len(vertSpans), err)
+	}
+
+	// Validation rejects out-of-range skew, outline_width, or empty span content.
+	bad := []*TextSpec{
+		{Content: "hi", X: 0, Y: 0, Size: 16, SkewX: 60},
+		{Content: "hi", X: 0, Y: 0, Size: 16, OutlineWidth: 40},
+		{X: 0, Y: 0, Size: 16, Spans: []TextSpan{{Content: ""}}},
+		{X: 0, Y: 0, Size: 16, Spans: []TextSpan{{Content: "a", SkewX: -50}}},
+	}
+	for i, b := range bad {
+		if err := b.Validate(); err == nil {
+			t.Errorf("case %d: expected validation error for %+v", i, b)
+		}
+	}
+}

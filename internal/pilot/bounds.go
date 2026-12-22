@@ -388,6 +388,76 @@ func operationBounds(op Operation) BoundsInfo {
 	if op.Symbol != nil && len(op.SymbolOps) > 0 {
 		return symbolInstanceBounds(op)
 	}
+	if len(op.ArtBrushOps) > 0 {
+		items := make([]BoundsInfo, 0, len(op.ArtBrushOps))
+		for _, sub := range op.ArtBrushOps {
+			if b := operationBounds(sub); !b.Empty {
+				items = append(items, b)
+			}
+		}
+		return UnionBounds(items...)
+	}
+	if len(op.BlendSteps) > 0 {
+		items := make([]BoundsInfo, 0, len(op.BlendSteps))
+		for _, sub := range op.BlendSteps {
+			if b := operationBounds(sub); !b.Empty {
+				items = append(items, b)
+			}
+		}
+		return UnionBounds(items...)
+	}
+	if op.Ribbon != nil && (op.RibbonFillPath != "" || op.RibbonOutlinePath != "") {
+		var items []BoundsInfo
+		if op.RibbonFillPath != "" {
+			if b, err := PathBounds(op.RibbonFillPath); err == nil && !b.Empty {
+				items = append(items, b)
+			}
+		}
+		if op.RibbonOutlinePath != "" {
+			if b, err := PathBounds(op.RibbonOutlinePath); err == nil && !b.Empty {
+				ow := op.Ribbon.OutlineWidth
+				if ow <= 0 && op.Ribbon.DoubleLine {
+					ow = 2.0
+				}
+				if ow > 0 {
+					pad := ow * 0.5
+					b.MinX -= pad
+					b.MinY -= pad
+					b.MaxX += pad
+					b.MaxY += pad
+					b.X, b.Y = b.MinX, b.MinY
+					b.Width, b.Height = b.MaxX-b.MinX, b.MaxY-b.MinY
+				}
+				items = append(items, b)
+			}
+		}
+		return UnionBounds(items...)
+	}
+	if op.Bubble != nil && op.BubblePath != "" {
+		var items []BoundsInfo
+		if b, err := PathBounds(op.BubblePath); err == nil && !b.Empty {
+			ow := float64(op.Bubble.OutlineWidth)
+			if ow <= 0 && op.Bubble.OutlineColor != "" {
+				ow = 2.0
+			}
+			if ow > 0 {
+				pad := ow * 0.5
+				b.MinX -= pad
+				b.MinY -= pad
+				b.MaxX += pad
+				b.MaxY += pad
+				b.X, b.Y = b.MinX, b.MinY
+				b.Width, b.Height = b.MaxX-b.MinX, b.MaxY-b.MinY
+			}
+			items = append(items, b)
+		}
+		if op.Text != nil && op.Path != "" {
+			if tb, err := PathBounds(op.Path); err == nil && !tb.Empty {
+				items = append(items, tb)
+			}
+		}
+		return UnionBounds(items...)
+	}
 	if len(op.DryGrains) > 0 {
 		return dryGrainsBounds(op.DryGrains)
 	}
@@ -412,6 +482,20 @@ func operationBounds(op Operation) BoundsInfo {
 	}
 	if op.Stroke > 0 && !b.Empty {
 		pad := float64(op.Stroke) * 0.5
+		b.MinX -= pad
+		b.MinY -= pad
+		b.MaxX += pad
+		b.MaxY += pad
+		b.X = b.MinX
+		b.Y = b.MinY
+		b.Width = b.MaxX - b.MinX
+		b.Height = b.MaxY - b.MinY
+	} else if op.Text != nil && !b.Empty && (op.Text.OutlineWidth > 0 || op.Text.OutlineColor != "") {
+		ow := float64(op.Text.OutlineWidth)
+		if ow <= 0 {
+			ow = 2.0
+		}
+		pad := ow * 0.5
 		b.MinX -= pad
 		b.MinY -= pad
 		b.MaxX += pad
@@ -474,6 +558,20 @@ func InspectGeometry(rev Revision) GeometryReport {
 					if path == "" && mark.Text != nil {
 						if compiled, err := mark.Text.CompilePath(); err == nil {
 							path = compiled
+						}
+					}
+					if path == "" && mark.Ribbon != nil {
+						if fillP, outP, err := mark.Ribbon.CompilePaths(); err == nil {
+							if fillP != "" {
+								path = fillP
+							} else {
+								path = outP
+							}
+						}
+					}
+					if path == "" && mark.Bubble != nil {
+						if bp, err := mark.Bubble.CompilePath(nil); err == nil {
+							path = bp
 						}
 					}
 					if path == "" && mark.Source != "" {

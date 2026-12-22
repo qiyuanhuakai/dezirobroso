@@ -29,32 +29,59 @@ const (
 	FontCJKSans  = "cjk-sans"
 	FontCJKSerif = "cjk-serif"
 
-	MaxTextLength = 1024
+	MaxTextLength       = 1024
+	maxTextSkewDeg      = 45.0
+	maxTextOutlineWidth = 32.0
 )
+
+// TextSpan defines a styled inline run within a TextSpec sharing a continuous baseline.
+type TextSpan struct {
+	Content  string  `json:"content"`
+	Color    string  `json:"color,omitempty"`
+	Size     float64 `json:"size_px,omitempty"`
+	Font     string  `json:"font,omitempty"`
+	FontFile string  `json:"font_file,omitempty"`
+	OffsetY  float64 `json:"offset_y_px,omitempty"`
+	SkewX    float64 `json:"skew_x_deg,omitempty"`
+}
+
+// CompiledTextSpan holds the compiled closed vector contours and optional override fill color
+// for a single styled text span (empty Color inherits the parent mark's color).
+type CompiledTextSpan struct {
+	Path  string
+	Color string
+}
 
 // TextSpec defines deterministic vector text rendered directly into closed Bézier contours.
 type TextSpec struct {
-	Content       string  `json:"content"`
-	X             float64 `json:"x"`
-	Y             float64 `json:"y"`
-	Size          float64 `json:"size_px"`
-	Align         string  `json:"align,omitempty"`
-	LineHeight    float64 `json:"line_height,omitempty"`
-	LetterSpacing float64 `json:"letter_spacing_px,omitempty"`
-	Font          string  `json:"font,omitempty"`
-	MaxWidth      float64 `json:"max_width_px,omitempty"`
-	FontFile      string  `json:"font_file,omitempty"`
-	Vertical      bool    `json:"vertical,omitempty"`
-	FollowPath    string  `json:"follow_path,omitempty"`
-	FollowShape   string  `json:"follow_shape,omitempty"`
+	Content       string     `json:"content"`
+	Spans         []TextSpan `json:"spans,omitempty"`
+	X             float64    `json:"x"`
+	Y             float64    `json:"y"`
+	Size          float64    `json:"size_px"`
+	Align         string     `json:"align,omitempty"`
+	LineHeight    float64    `json:"line_height,omitempty"`
+	LetterSpacing float64    `json:"letter_spacing_px,omitempty"`
+	Font          string     `json:"font,omitempty"`
+	MaxWidth      float64    `json:"max_width_px,omitempty"`
+	FontFile      string     `json:"font_file,omitempty"`
+	Vertical      bool       `json:"vertical,omitempty"`
+	FollowPath    string     `json:"follow_path,omitempty"`
+	FollowShape   string     `json:"follow_shape,omitempty"`
+	SkewX         float64    `json:"skew_x_deg,omitempty"`
+	OutlineColor  string     `json:"outline_color,omitempty"`
+	OutlineWidth  float32    `json:"outline_width_px,omitempty"`
 }
 
-// Clone returns a copy of TextSpec.
+// Clone returns a deep copy of TextSpec.
 func (t *TextSpec) Clone() *TextSpec {
 	if t == nil {
 		return nil
 	}
 	cp := *t
+	if t.Spans != nil {
+		cp.Spans = slices.Clone(t.Spans)
+	}
 	return &cp
 }
 
@@ -63,19 +90,76 @@ func (t *TextSpec) Equal(other *TextSpec) bool {
 	if t == nil || other == nil {
 		return t == other
 	}
-	return *t == *other
+	return t.Content == other.Content &&
+		slices.Equal(t.Spans, other.Spans) &&
+		t.X == other.X &&
+		t.Y == other.Y &&
+		t.Size == other.Size &&
+		t.Align == other.Align &&
+		t.LineHeight == other.LineHeight &&
+		t.LetterSpacing == other.LetterSpacing &&
+		t.Font == other.Font &&
+		t.MaxWidth == other.MaxWidth &&
+		t.FontFile == other.FontFile &&
+		t.Vertical == other.Vertical &&
+		t.FollowPath == other.FollowPath &&
+		t.FollowShape == other.FollowShape &&
+		t.SkewX == other.SkewX &&
+		t.OutlineColor == other.OutlineColor &&
+		t.OutlineWidth == other.OutlineWidth
 }
 
-// Validate checks content length, font, alignment, size, coordinates, and spacing fields.
+// Validate checks content/spans length, font, alignment, size, coordinates, skew, outline, and spacing fields.
 func (t *TextSpec) Validate() error {
 	if t == nil {
 		return nil
 	}
-	if t.Content == "" {
-		return fmt.Errorf("text content must not be empty")
-	}
-	if utf8.RuneCountInString(t.Content) > MaxTextLength {
-		return fmt.Errorf("text content exceeds max length %d", MaxTextLength)
+	if len(t.Spans) == 0 {
+		if t.Content == "" {
+			return fmt.Errorf("text content must not be empty")
+		}
+		if utf8.RuneCountInString(t.Content) > MaxTextLength {
+			return fmt.Errorf("text content exceeds max length %d", MaxTextLength)
+		}
+	} else {
+		totalRunes := 0
+		for i, sp := range t.Spans {
+			if sp.Content == "" {
+				return fmt.Errorf("text span[%d] content must not be empty", i)
+			}
+			totalRunes += utf8.RuneCountInString(sp.Content)
+			if sp.Color != "" {
+				if _, err := parseColor(sp.Color); err != nil {
+					return fmt.Errorf("text span[%d] color: %w", i, err)
+				}
+			}
+			if math.IsNaN(sp.Size) || math.IsInf(sp.Size, 0) || (sp.Size != 0 && (sp.Size <= 0 || sp.Size > 1024)) {
+				return fmt.Errorf("text span[%d] size_px must be 0 or in (0, 1024]", i)
+			}
+			switch sp.Font {
+			case "", FontSans, FontBold, FontMono, FontCJKSans, FontCJKSerif:
+			default:
+				return fmt.Errorf("unsupported text span[%d] font %q", i, sp.Font)
+			}
+			if sp.FontFile != "" {
+				if len(sp.FontFile) > 1024 || strings.ContainsRune(sp.FontFile, 0) {
+					return fmt.Errorf("invalid text span[%d] font_file path", i)
+				}
+				ext := strings.ToLower(filepath.Ext(sp.FontFile))
+				if ext != ".ttf" && ext != ".ttc" {
+					return fmt.Errorf("text span[%d] font_file must be a .ttf or .ttc file, got %q", i, ext)
+				}
+			}
+			if math.IsNaN(sp.OffsetY) || math.IsInf(sp.OffsetY, 0) || math.Abs(sp.OffsetY) > 1024 {
+				return fmt.Errorf("text span[%d] offset_y_px must be in [-1024, 1024]", i)
+			}
+			if math.IsNaN(sp.SkewX) || math.IsInf(sp.SkewX, 0) || math.Abs(sp.SkewX) > maxTextSkewDeg {
+				return fmt.Errorf("text span[%d] skew_x_deg must be in [-%g, %g]", i, maxTextSkewDeg, maxTextSkewDeg)
+			}
+		}
+		if totalRunes > MaxTextLength {
+			return fmt.Errorf("text spans total length exceeds max length %d", MaxTextLength)
+		}
 	}
 	if !finiteCoord(t.X) || !finiteCoord(t.Y) {
 		return fmt.Errorf("text coordinates out of range")
@@ -119,7 +203,43 @@ func (t *TextSpec) Validate() error {
 	if math.IsNaN(t.MaxWidth) || math.IsInf(t.MaxWidth, 0) || t.MaxWidth < 0 || t.MaxWidth > PathCoordinateLimit {
 		return fmt.Errorf("text max_width_px must be in [0, %d]", PathCoordinateLimit)
 	}
+	if math.IsNaN(t.SkewX) || math.IsInf(t.SkewX, 0) || math.Abs(t.SkewX) > maxTextSkewDeg {
+		return fmt.Errorf("text skew_x_deg must be in [-%g, %g]", maxTextSkewDeg, maxTextSkewDeg)
+	}
+	if t.OutlineColor != "" {
+		if _, err := parseColor(t.OutlineColor); err != nil {
+			return fmt.Errorf("text outline_color: %w", err)
+		}
+	}
+	if math.IsNaN(float64(t.OutlineWidth)) || math.IsInf(float64(t.OutlineWidth), 0) || t.OutlineWidth < 0 || t.OutlineWidth > maxTextOutlineWidth {
+		return fmt.Errorf("text outline_width_px must be in [0, %g]", maxTextOutlineWidth)
+	}
 	return nil
+}
+
+// ResolvePalette returns a cloned TextSpec with "$token" outline_color and per-span colors resolved.
+func (t *TextSpec) ResolvePalette(palette map[string]string) (*TextSpec, error) {
+	if t == nil {
+		return nil, nil
+	}
+	out := t.Clone()
+	if out.OutlineColor != "" {
+		resolved, err := resolvePaletteColor(palette, out.OutlineColor)
+		if err != nil {
+			return nil, fmt.Errorf("text outline_color: %w", err)
+		}
+		out.OutlineColor = resolved
+	}
+	for i := range out.Spans {
+		if out.Spans[i].Color != "" {
+			resolved, err := resolvePaletteColor(palette, out.Spans[i].Color)
+			if err != nil {
+				return nil, fmt.Errorf("text span[%d] color: %w", i, err)
+			}
+			out.Spans[i].Color = resolved
+		}
+	}
+	return out, nil
 }
 
 // Transform translates and scales TextSpec in place (if non-nil).
@@ -130,12 +250,27 @@ func (t *TextSpec) Transform(dx, dy, sx, sy float64) {
 	t.X = t.X*sx + dx
 	t.Y = t.Y*sy + dy
 	if sy != 0 {
-		t.Size *= math.Abs(sy)
+		absY := math.Abs(sy)
+		t.Size *= absY
+		for i := range t.Spans {
+			if t.Spans[i].Size > 0 {
+				t.Spans[i].Size *= absY
+			}
+			if t.Spans[i].OffsetY != 0 {
+				t.Spans[i].OffsetY *= absY
+			}
+		}
 	}
 	if sx != 0 {
 		t.LetterSpacing *= math.Abs(sx)
 		if t.MaxWidth > 0 {
 			t.MaxWidth *= math.Abs(sx)
+		}
+	}
+	if t.OutlineWidth > 0 && (sx != 0 || sy != 0) {
+		avgScale := 0.5 * (math.Abs(sx) + math.Abs(sy))
+		if avgScale > 0 {
+			t.OutlineWidth = float32(dryClampFloat(float64(t.OutlineWidth)*avgScale, 0.25, maxTextOutlineWidth))
 		}
 	}
 	if t.FollowPath != "" {
@@ -897,18 +1032,56 @@ func (f *ttfFont) wrapLines(content string, maxWidth, scale, letterSpacing float
 	return lines
 }
 
-// CompilePath converts TextSpec into a deterministic closed vector path ("M ... Q ... L ... Z")
-// supporting horizontal, vertical (top-to-bottom right-to-left CJK/manga), and text-on-path layouts.
-func (t *TextSpec) CompilePath() (string, error) {
+// CompileSpans compiles TextSpec (including rich inline Spans with per-span size/font/
+// skew/offsetY/color) into per-span closed vector paths sharing continuous baseline advance.
+func (t *TextSpec) CompileSpans() ([]CompiledTextSpan, error) {
 	if t == nil {
-		return "", fmt.Errorf("text spec is nil")
+		return nil, fmt.Errorf("text spec is nil")
 	}
 	if err := t.Validate(); err != nil {
-		return "", err
+		return nil, err
 	}
 	if t.FollowPath == "" && t.FollowShape != "" {
-		return "", fmt.Errorf("text follow_shape %q must be resolved to follow_path before compiling", t.FollowShape)
+		return nil, fmt.Errorf("text follow_shape %q must be resolved to follow_path before compiling", t.FollowShape)
 	}
+	if len(t.Spans) == 0 {
+		path, err := t.compileSingleRun()
+		if err != nil {
+			return nil, err
+		}
+		return []CompiledTextSpan{{Path: path}}, nil
+	}
+	return t.compileRichSpans()
+}
+
+// CompilePath converts TextSpec into a deterministic closed vector path ("M ... Q ... L ... Z")
+// supporting horizontal, vertical (top-to-bottom right-to-left CJK/manga), text-on-path,
+// skew, and rich multi-span layouts (joining all span paths seamlessly for backward compatibility).
+func (t *TextSpec) CompilePath() (string, error) {
+	spans, err := t.CompileSpans()
+	if err != nil {
+		return "", err
+	}
+	if len(spans) == 1 {
+		return spans[0].Path, nil
+	}
+	var joined strings.Builder
+	for _, sp := range spans {
+		if sp.Path == "" {
+			continue
+		}
+		if joined.Len() > 0 {
+			joined.WriteByte(' ')
+		}
+		joined.WriteString(sp.Path)
+	}
+	if joined.Len() == 0 {
+		return "", fmt.Errorf("text produced no visible glyph contours")
+	}
+	return joined.String(), nil
+}
+
+func (t *TextSpec) compileSingleRun() (string, error) {
 	font, err := loadFontForSpec(t)
 	if err != nil {
 		return "", err
@@ -927,6 +1100,7 @@ func (t *TextSpec) CompilePath() (string, error) {
 		return t.compileVertical(font, scale, lineStep)
 	}
 
+	shear := math.Tan(t.SkewX * math.Pi / 180.0)
 	lines := font.wrapLines(t.Content, t.MaxWidth, scale, t.LetterSpacing)
 	var out strings.Builder
 
@@ -944,9 +1118,10 @@ func (t *TextSpec) CompilePath() (string, error) {
 		runes := []rune(line)
 		for ri, r := range runes {
 			gid := font.glyphIndex(r)
-			// Flip TTF Y-up to document Y-down around baseline.
+			// Flip TTF Y-up to document Y-down around baseline, applying optional italic skew.
 			xf := ttfAffine{
 				a: scale,
+				c: scale * shear,
 				d: -scale,
 				e: cursorX,
 				f: baselineY,
@@ -968,6 +1143,320 @@ func (t *TextSpec) CompilePath() (string, error) {
 		return "", fmt.Errorf("text produced no visible glyph contours")
 	}
 	return out.String(), nil
+}
+
+type resolvedTextSpan struct {
+	index   int
+	content string
+	color   string
+	size    float64
+	font    *ttfFont
+	scale   float64
+	offsetY float64
+	shear   float64
+}
+
+type styledGlyph struct {
+	spanIdx int
+	r       rune
+	gid     uint16
+	font    *ttfFont
+	scale   float64
+	size    float64
+	adv     float64
+	offsetY float64
+	shear   float64
+}
+
+func (t *TextSpec) resolveRichSpans() ([]resolvedTextSpan, error) {
+	resolved := make([]resolvedTextSpan, len(t.Spans))
+	for i, sp := range t.Spans {
+		size := sp.Size
+		if size == 0 {
+			size = t.Size
+		}
+		fontFile := sp.FontFile
+		if fontFile == "" && sp.Font == "" {
+			fontFile = t.FontFile
+		}
+		fontName := sp.Font
+		if fontName == "" && fontFile == "" {
+			fontName = t.Font
+		}
+		var font *ttfFont
+		var err error
+		if fontFile != "" {
+			font, err = loadFontFile(fontFile)
+		} else {
+			font, err = loadBuiltinFont(fontName)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("text span[%d]: %w", i, err)
+		}
+		skewDeg := sp.SkewX
+		if skewDeg == 0 {
+			skewDeg = t.SkewX
+		}
+		resolved[i] = resolvedTextSpan{
+			index:   i,
+			content: sp.Content,
+			color:   sp.Color,
+			size:    size,
+			font:    font,
+			scale:   size / font.unitsPerEm,
+			offsetY: sp.OffsetY,
+			shear:   math.Tan(skewDeg * math.Pi / 180.0),
+		}
+	}
+	return resolved, nil
+}
+
+func (t *TextSpec) splitRichLines(spans []resolvedTextSpan) [][]styledGlyph {
+	var paragraphs [][]styledGlyph
+	var cur []styledGlyph
+	for _, sp := range spans {
+		norm := strings.ReplaceAll(sp.content, "\r\n", "\n")
+		for _, r := range norm {
+			if r == '\n' {
+				paragraphs = append(paragraphs, cur)
+				cur = nil
+				continue
+			}
+			gid := sp.font.glyphIndex(r)
+			cur = append(cur, styledGlyph{
+				spanIdx: sp.index,
+				r:       r,
+				gid:     gid,
+				font:    sp.font,
+				scale:   sp.scale,
+				size:    sp.size,
+				adv:     sp.font.advanceWidth(gid) * sp.scale,
+				offsetY: sp.offsetY,
+				shear:   sp.shear,
+			})
+		}
+	}
+	paragraphs = append(paragraphs, cur)
+	if t.MaxWidth <= 0 || t.FollowPath != "" || t.Vertical {
+		return paragraphs
+	}
+
+	measureRun := func(gs []styledGlyph) float64 {
+		var w float64
+		for i, g := range gs {
+			w += g.adv
+			if i < len(gs)-1 {
+				w += t.LetterSpacing
+			}
+		}
+		return w
+	}
+
+	var lines [][]styledGlyph
+	for _, para := range paragraphs {
+		if len(para) == 0 {
+			lines = append(lines, nil)
+			continue
+		}
+		var line []styledGlyph
+		for _, g := range para {
+			cand := append(slices.Clone(line), g)
+			if len(line) > 0 && measureRun(cand) > t.MaxWidth {
+				lines = append(lines, line)
+				line = []styledGlyph{g}
+			} else {
+				line = cand
+			}
+		}
+		if len(line) > 0 {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func (t *TextSpec) compileRichSpans() ([]CompiledTextSpan, error) {
+	spans, err := t.resolveRichSpans()
+	if err != nil {
+		return nil, err
+	}
+	lineHeight := t.LineHeight
+	if lineHeight == 0 {
+		lineHeight = 1.2
+	}
+	builders := make([]strings.Builder, len(spans))
+	lines := t.splitRichLines(spans)
+
+	if t.FollowPath != "" {
+		edges, totalLen, err := buildTextPathEdges(t.FollowPath)
+		if err != nil {
+			return nil, err
+		}
+		normalOff := 0.0
+		for li, line := range lines {
+			var lineW float64
+			maxSize := t.Size
+			for i, g := range line {
+				lineW += g.adv
+				if i < len(line)-1 {
+					lineW += t.LetterSpacing
+				}
+				if g.size > maxSize {
+					maxSize = g.size
+				}
+			}
+			if li > 0 {
+				normalOff += maxSize * lineHeight
+			}
+			cursorDist := 0.0
+			switch t.Align {
+			case TextAlignCenter:
+				cursorDist = (totalLen - lineW) * 0.5
+			case TextAlignRight:
+				cursorDist = totalLen - lineW
+			}
+			for i, g := range line {
+				sampleDist := cursorDist + g.adv*0.5
+				px, py, tx, ty := sampleTextPathEdge(edges, sampleDist)
+				effNormal := normalOff + g.offsetY
+				ox := px + (-ty)*effNormal
+				oy := py + tx*effNormal
+				xf := ttfAffine{
+					a: g.scale * tx,
+					b: g.scale * ty,
+					c: g.scale * (g.shear*tx + ty),
+					d: g.scale * (g.shear*ty - tx),
+					e: ox - 0.5*g.adv*tx,
+					f: oy - 0.5*g.adv*ty,
+				}
+				var contours [][]ttfPoint
+				g.font.extractGlyphContours(g.gid, xf, 0, &contours)
+				for _, c := range contours {
+					if err := writeContourPath(&builders[g.spanIdx], c); err != nil {
+						return nil, err
+					}
+				}
+				cursorDist += g.adv
+				if i < len(line)-1 {
+					cursorDist += t.LetterSpacing
+				}
+			}
+		}
+	} else if t.Vertical {
+		colX := t.X
+		for ci, col := range lines {
+			maxSize := t.Size
+			var colH float64
+			for i, g := range col {
+				if g.size > maxSize {
+					maxSize = g.size
+				}
+				colH += g.size
+				if i < len(col)-1 {
+					colH += t.LetterSpacing
+				}
+			}
+			if ci > 0 {
+				colX -= maxSize * lineHeight
+			}
+			cursorY := t.Y
+			switch t.Align {
+			case TextAlignCenter:
+				cursorY -= colH * 0.5
+			case TextAlignRight:
+				cursorY -= colH
+			}
+			for i, g := range col {
+				ascentPx := g.font.ascender * g.scale
+				if ascentPx <= 0 {
+					ascentPx = g.size * 0.85
+				}
+				gx := colX - g.adv*0.5
+				gy := cursorY + ascentPx + g.offsetY
+				xf := ttfAffine{
+					a: g.scale,
+					c: g.scale * g.shear,
+					d: -g.scale,
+					e: gx,
+					f: gy,
+				}
+				var contours [][]ttfPoint
+				g.font.extractGlyphContours(g.gid, xf, 0, &contours)
+				for _, c := range contours {
+					if err := writeContourPath(&builders[g.spanIdx], c); err != nil {
+						return nil, err
+					}
+				}
+				if i < len(col)-1 {
+					step := g.size + t.LetterSpacing
+					if step < g.size*0.1 {
+						step = g.size * 0.1
+					}
+					cursorY += step
+				}
+			}
+		}
+	} else {
+		baselineY := t.Y
+		for li, line := range lines {
+			var lineW float64
+			maxSize := t.Size
+			for i, g := range line {
+				lineW += g.adv
+				if i < len(line)-1 {
+					lineW += t.LetterSpacing
+				}
+				if g.size > maxSize {
+					maxSize = g.size
+				}
+			}
+			if li > 0 {
+				baselineY += maxSize * lineHeight
+			}
+			cursorX := t.X
+			switch t.Align {
+			case TextAlignCenter:
+				cursorX -= lineW * 0.5
+			case TextAlignRight:
+				cursorX -= lineW
+			}
+			for i, g := range line {
+				xf := ttfAffine{
+					a: g.scale,
+					c: g.scale * g.shear,
+					d: -g.scale,
+					e: cursorX,
+					f: baselineY + g.offsetY,
+				}
+				var contours [][]ttfPoint
+				g.font.extractGlyphContours(g.gid, xf, 0, &contours)
+				for _, c := range contours {
+					if err := writeContourPath(&builders[g.spanIdx], c); err != nil {
+						return nil, err
+					}
+				}
+				cursorX += g.adv
+				if i < len(line)-1 {
+					cursorX += t.LetterSpacing
+				}
+			}
+		}
+	}
+
+	var result []CompiledTextSpan
+	for i, sp := range spans {
+		if builders[i].Len() == 0 {
+			continue
+		}
+		result = append(result, CompiledTextSpan{
+			Path:  builders[i].String(),
+			Color: sp.color,
+		})
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("text produced no visible glyph contours")
+	}
+	return result, nil
 }
 
 func (t *TextSpec) wrapVerticalColumns(content string, maxHeight, glyphStep float64) []string {
@@ -1009,6 +1498,7 @@ func (t *TextSpec) compileVertical(font *ttfFont, scale, colStep float64) (strin
 		ascentPx = t.Size * 0.85
 	}
 
+	shear := math.Tan(t.SkewX * math.Pi / 180.0)
 	var out strings.Builder
 	for ci, col := range cols {
 		// Traditional CJK/manga vertical layout: columns flow right-to-left.
@@ -1033,6 +1523,7 @@ func (t *TextSpec) compileVertical(font *ttfFont, scale, colStep float64) (strin
 			gy := cursorY + ascentPx
 			xf := ttfAffine{
 				a: scale,
+				c: scale * shear,
 				d: -scale,
 				e: gx,
 				f: gy,
@@ -1121,6 +1612,7 @@ func (t *TextSpec) compileOnPath(font *ttfFont, scale, lineStep float64) (string
 	if err != nil {
 		return "", err
 	}
+	shear := math.Tan(t.SkewX * math.Pi / 180.0)
 	lines := strings.Split(strings.ReplaceAll(t.Content, "\r\n", "\n"), "\n")
 	var out strings.Builder
 
@@ -1146,12 +1638,12 @@ func (t *TextSpec) compileOnPath(font *ttfFont, scale, lineStep float64) (string
 			ox := px + (-ty)*normalOff
 			oy := py + tx*normalOff
 
-			// Rotate glyph around its baseline center (adv*0.5, 0) to align with tangent (tx, ty).
+			// Rotate glyph around its baseline center (adv*0.5, 0) to align with tangent (tx, ty) + optional skew.
 			xf := ttfAffine{
 				a: scale * tx,
 				b: scale * ty,
-				c: scale * ty,
-				d: -scale * tx,
+				c: scale * (shear*tx + ty),
+				d: scale * (shear*ty - tx),
 				e: ox - 0.5*adv*tx,
 				f: oy - 0.5*adv*ty,
 			}

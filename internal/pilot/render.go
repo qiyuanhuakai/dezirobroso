@@ -1350,6 +1350,21 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 	if err := op.Warp.Validate(); err != nil {
 		return err
 	}
+	if err := op.BrushTexture.Validate(); err != nil {
+		return err
+	}
+	if err := op.Ribbon.Validate(); err != nil {
+		return err
+	}
+	if err := op.ArtBrush.Validate(); err != nil {
+		return err
+	}
+	if err := op.PathBlend.Validate(); err != nil {
+		return err
+	}
+	if err := op.Bubble.Validate(); err != nil {
+		return err
+	}
 	size := dst.Bounds().Size()
 	clip, err := pass.operationClip(ctx, size, op)
 	if err != nil {
@@ -1451,6 +1466,11 @@ func (pass *rasterPass) drawOperation(ctx context.Context, dst *image.RGBA64, op
 			putRGBA64(tmp, active)
 		}
 		return ctx.Err()
+	}
+
+	// Composite vector marks (Ribbon, ArtBrush, PathBlend, SpeechBubble, Rich Text).
+	if op.isCompositeVector() {
+		return pass.drawCompositeVectorOperation(ctx, dst, clip, op, opacity, scale)
 	}
 
 	var pp *PreparedPattern
@@ -1710,6 +1730,221 @@ func (pass *rasterPass) drawSymbolOperation(ctx context.Context, dst *image.RGBA
 	return ctx.Err()
 }
 
+func (op Operation) hasRichText() bool {
+	return op.Text != nil && (len(op.TextSpans) > 0 || op.Text.OutlineWidth > 0 || op.Text.OutlineColor != "")
+}
+
+func (op Operation) isCompositeVector() bool {
+	return op.Ribbon != nil || op.ArtBrush != nil || op.PathBlend != nil || op.Bubble != nil || op.hasRichText()
+}
+
+func (op Operation) appendRichTextSubOps(out []Operation) []Operation {
+	if op.Text == nil {
+		return out
+	}
+	ow := op.Text.OutlineWidth
+	if ow <= 0 && op.Text.OutlineColor != "" {
+		ow = 2.0
+	}
+	if ow > 0 && op.Path != "" {
+		oc := op.Text.OutlineColor
+		if oc == "" {
+			oc = "#000000"
+		}
+		out = append(out, Operation{
+			ID:         op.ID + "#text-outline",
+			Stage:      op.Stage,
+			Path:       op.Path,
+			Color:      oc,
+			Stroke:     ow,
+			StrokeCap:  StrokeCapRound,
+			StrokeJoin: StrokeJoinRound,
+		})
+	}
+	if len(op.TextSpans) > 0 {
+		for i, sp := range op.TextSpans {
+			if sp.Path == "" {
+				continue
+			}
+			col := sp.Color
+			inheritPaint := col == ""
+			if inheritPaint {
+				col = op.Color
+			}
+			sub := Operation{
+				ID:       fmt.Sprintf("%s#span-%d", op.ID, i),
+				Stage:    op.Stage,
+				Path:     sp.Path,
+				Color:    col,
+				FillRule: op.FillRule,
+			}
+			if inheritPaint {
+				sub.Gradient = op.Gradient
+				sub.Pattern = op.Pattern
+				sub.PatternOps = op.PatternOps
+			}
+			out = append(out, sub)
+		}
+		return out
+	}
+	if op.Path != "" {
+		out = append(out, Operation{
+			ID:         op.ID + "#text-fill",
+			Stage:      op.Stage,
+			Path:       op.Path,
+			Color:      op.Color,
+			Gradient:   op.Gradient,
+			Pattern:    op.Pattern,
+			PatternOps: op.PatternOps,
+			FillRule:   op.FillRule,
+		})
+	}
+	return out
+}
+
+func (op Operation) compositeVectorSubOps() []Operation {
+	if op.Ribbon != nil {
+		var out []Operation
+		if !op.Ribbon.DoubleLine && op.RibbonFillPath != "" {
+			out = append(out, Operation{
+				ID:         op.ID + "#ribbon-fill",
+				Stage:      op.Stage,
+				Path:       op.RibbonFillPath,
+				Color:      op.Color,
+				Gradient:   op.Gradient,
+				Pattern:    op.Pattern,
+				PatternOps: op.PatternOps,
+				FillRule:   op.FillRule,
+			})
+		}
+		if op.RibbonOutlinePath != "" {
+			ow := float32(op.Ribbon.OutlineWidth)
+			if ow <= 0 && op.Ribbon.DoubleLine {
+				ow = 2.0
+			}
+			if ow > 0 {
+				oc := op.Ribbon.OutlineColor
+				if oc == "" {
+					oc = op.Color
+				}
+				if oc == "" {
+					oc = "#000000"
+				}
+				out = append(out, Operation{
+					ID:         op.ID + "#ribbon-outline",
+					Stage:      op.Stage,
+					Path:       op.RibbonOutlinePath,
+					Color:      oc,
+					Stroke:     ow,
+					StrokeCap:  op.Ribbon.OutlineCap,
+					StrokeJoin: op.Ribbon.OutlineJoin,
+				})
+			}
+		}
+		return out
+	}
+	if op.ArtBrush != nil {
+		return op.ArtBrushOps
+	}
+	if op.PathBlend != nil {
+		return op.BlendSteps
+	}
+	if op.Bubble != nil {
+		var out []Operation
+		if op.BubblePath != "" {
+			fc := op.Bubble.FillColor
+			if fc == "" {
+				if op.Text == nil && op.Color != "" {
+					fc = op.Color
+				} else {
+					fc = "#ffffff"
+				}
+			}
+			fillOp := Operation{
+				ID:       op.ID + "#bubble-fill",
+				Stage:    op.Stage,
+				Path:     op.BubblePath,
+				Color:    fc,
+				FillRule: op.FillRule,
+			}
+			if op.Text == nil {
+				fillOp.Gradient = op.Gradient
+				fillOp.Pattern = op.Pattern
+				fillOp.PatternOps = op.PatternOps
+			}
+			out = append(out, fillOp)
+			ow := op.Bubble.OutlineWidth
+			if ow <= 0 && op.Bubble.OutlineColor != "" {
+				ow = 2.0
+			}
+			if ow > 0 {
+				oc := op.Bubble.OutlineColor
+				if oc == "" {
+					oc = "#000000"
+				}
+				out = append(out, Operation{
+					ID:         op.ID + "#bubble-outline",
+					Stage:      op.Stage,
+					Path:       op.BubblePath,
+					Color:      oc,
+					Stroke:     ow,
+					StrokeCap:  StrokeCapRound,
+					StrokeJoin: StrokeJoinRound,
+				})
+			}
+		}
+		if op.Text != nil {
+			out = op.appendRichTextSubOps(out)
+		}
+		return out
+	}
+	if op.hasRichText() {
+		return op.appendRichTextSubOps(nil)
+	}
+	return nil
+}
+
+func (pass *rasterPass) drawCompositeVectorOperation(ctx context.Context, dst *image.RGBA64, clip *image.Alpha16, op Operation, opacity uint16, scale int) error {
+	subOps := op.compositeVectorSubOps()
+	if len(subOps) == 0 {
+		return nil
+	}
+	useSpace := pass.colorSpace != "" && pass.colorSpace != ColorSpaceSRGB && op.BlendMode != BlendErase
+	needsIsolated := opacity < 65535 || !isNormalBlend(op.BlendMode) || op.BlurRadius > 0 ||
+		(op.Texture != nil && op.Texture.Strength > 0) || clip != nil || useSpace
+	if !needsIsolated {
+		for _, sub := range subOps {
+			if err := pass.drawOperation(ctx, dst, sub); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	}
+	tmp := getRGBA64(dst.Bounds())
+	prevCS := pass.colorSpace
+	pass.colorSpace = ""
+	for _, sub := range subOps {
+		if err := pass.drawOperation(ctx, tmp, sub); err != nil {
+			pass.colorSpace = prevCS
+			putRGBA64(tmp, tmp.Rect)
+			return err
+		}
+	}
+	pass.colorSpace = prevCS
+	active := rgba64AlphaBounds(tmp)
+	if !active.Empty() {
+		if op.BlurRadius > 0 {
+			active = blurRGBA64In(tmp, active, float64(op.BlurRadius)*float64(scale))
+		}
+		if op.Texture != nil && op.Texture.Strength > 0 {
+			applyTextureRGBA64In(tmp, active, op.Texture, scale)
+		}
+		compositeOffscreenLayerMaskedInSpace(dst, tmp, active, opacity, op.BlendMode, prevCS, clip)
+	}
+	putRGBA64(tmp, active)
+	return ctx.Err()
+}
+
 func drawCoverageRow(dst *image.RGBA64, samples []uint32, spanT []float64, centerline *strokeCenterline, size image.Point, area image.Rectangle, y int, clip *image.Alpha16,
 	opacity, r, g, b uint16, pg *preparedGradient, pp *PreparedPattern, op Operation, scale int, hasTex, simpleBlend, useSpace bool, colorSpace string) {
 	{
@@ -1888,6 +2123,7 @@ func (pass *rasterPass) rasterizeOperationCoverage(size image.Point, op Operatio
 		}
 		combined := pass.spanBuf
 		lo, hi := size.Y, 0
+		invScale := 1.0 / float64(max(1, pass.scale))
 		for _, span := range op.PressureSpans {
 			if span.Opacity == 0 {
 				continue
@@ -1903,11 +2139,35 @@ func (pass *rasterPass) rasterizeOperationCoverage(size image.Point, op Operatio
 				continue
 			}
 			lo, hi = min(lo, cLo), max(hi, cHi)
-			for i, c := range cov[cLo*size.X : cHi*size.X] {
-				if c != 0 {
-					v := uint32(mul16(uint16(c), span.Opacity))
-					if v > combined[cLo*size.X+i] {
-						combined[cLo*size.X+i] = v
+			if op.BrushTexture != nil {
+				for y := cLo; y < cHi; y++ {
+					docY := (float64(y) + 0.5) * invScale
+					rowBase := y * size.X
+					for x := range size.X {
+						c := cov[rowBase+x]
+						if c == 0 {
+							continue
+						}
+						v := mul16(uint16(c), span.Opacity)
+						if v == 0 {
+							continue
+						}
+						docX := (float64(x) + 0.5) * invScale
+						uPx, vNorm := span.LocalUV(docX, docY)
+						texCov := op.BrushTexture.EvaluateCoverage(docX, docY, uPx, vNorm, span.Pressure, span.T)
+						v = mul16(v, clampU16Float(texCov*65535.0))
+						if uint32(v) > combined[rowBase+x] {
+							combined[rowBase+x] = uint32(v)
+						}
+					}
+				}
+			} else {
+				for i, c := range cov[cLo*size.X : cHi*size.X] {
+					if c != 0 {
+						v := uint32(mul16(uint16(c), span.Opacity))
+						if v > combined[cLo*size.X+i] {
+							combined[cLo*size.X+i] = v
+						}
 					}
 				}
 			}
@@ -1934,8 +2194,25 @@ func paintRGB(op Operation) (uint64, error) {
 	if !(op.Stroke >= 0 && op.Stroke <= MaxStrokeWidth) {
 		return 0, fmt.Errorf("expected stroke width in [0, %d]", MaxStrokeWidth)
 	}
-	if (op.Gradient != nil || op.Pattern != nil || op.Smudge != nil || op.BlendMode == BlendErase || op.Symbol != nil || op.Image != nil) && op.Color == "" {
-		return 0, nil
+	if op.Color == "" {
+		if op.Gradient != nil || op.Pattern != nil || op.Smudge != nil || op.BlendMode == BlendErase ||
+			op.Symbol != nil || op.Image != nil || op.ArtBrush != nil || op.PathBlend != nil ||
+			(op.Bubble != nil && op.Text == nil) ||
+			(op.Ribbon != nil && op.Ribbon.DoubleLine && op.Ribbon.OutlineColor != "") {
+			return 0, nil
+		}
+		if op.Text != nil && len(op.TextSpans) > 0 {
+			allColored := true
+			for _, sp := range op.TextSpans {
+				if sp.Color == "" {
+					allColored = false
+					break
+				}
+			}
+			if allColored {
+				return 0, nil
+			}
+		}
 	}
 	return parseColor(op.Color)
 }
@@ -2206,6 +2483,7 @@ func (pass *rasterPass) rasterizeOperationCoverageAlongStroke(size image.Point, 
 	tSum := make([]float64, n)
 	wSum := make([]float64, n)
 	lo, hi := size.Y, 0
+	invScale := 1.0 / float64(max(1, pass.scale))
 	for _, span := range op.PressureSpans {
 		if span.Opacity == 0 {
 			continue
@@ -2220,19 +2498,50 @@ func (pass *rasterPass) rasterizeOperationCoverageAlongStroke(size image.Point, 
 			continue
 		}
 		lo, hi = min(lo, cLo), max(hi, cHi)
-		base := cLo * size.X
-		for i, c := range cov[base : cHi*size.X] {
-			if c == 0 {
-				continue
+		if op.BrushTexture != nil {
+			for y := cLo; y < cHi; y++ {
+				docY := (float64(y) + 0.5) * invScale
+				rowBase := y * size.X
+				for x := range size.X {
+					c := cov[rowBase+x]
+					if c == 0 {
+						continue
+					}
+					v16 := mul16(uint16(c), span.Opacity)
+					if v16 == 0 {
+						continue
+					}
+					docX := (float64(x) + 0.5) * invScale
+					uPx, vNorm := span.LocalUV(docX, docY)
+					texCov := op.BrushTexture.EvaluateCoverage(docX, docY, uPx, vNorm, span.Pressure, span.T)
+					v := uint32(mul16(v16, clampU16Float(texCov*65535.0)))
+					if v == 0 {
+						continue
+					}
+					idx := rowBase + x
+					if v > combined[idx] {
+						combined[idx] = v
+					}
+					wf := float64(v)
+					tSum[idx] += wf * span.T
+					wSum[idx] += wf
+				}
 			}
-			v := uint32(mul16(uint16(c), span.Opacity))
-			idx := base + i
-			if v > combined[idx] {
-				combined[idx] = v
+		} else {
+			base := cLo * size.X
+			for i, c := range cov[base : cHi*size.X] {
+				if c == 0 {
+					continue
+				}
+				v := uint32(mul16(uint16(c), span.Opacity))
+				idx := base + i
+				if v > combined[idx] {
+					combined[idx] = v
+				}
+				wf := float64(v)
+				tSum[idx] += wf * span.T
+				wSum[idx] += wf
 			}
-			wf := float64(v)
-			tSum[idx] += wf * span.T
-			wSum[idx] += wf
 		}
 	}
 	if hi <= lo {

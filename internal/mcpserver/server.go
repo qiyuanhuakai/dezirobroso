@@ -142,7 +142,7 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_inspect",
-		Description: "Inspect a saved revision, its drawing readiness, ordered motion parts, optional geometry bounds/centroids, optional motion coverage, optional Rec.709 luminance value check, and optional silhouette/dual-background alpha halo diagnostics.",
+		Description: "Inspect a saved revision, its drawing readiness, ordered motion parts, optional geometry bounds/centroids, optional motion coverage, optional Rec.709 luminance value check, optional silhouette/dual-background alpha halo diagnostics, and optional OKLab dominant palette harmony & saturation audit.",
 		InputSchema: objSchema(map[string]any{
 			"project":                  strProp(),
 			"revision":                 strProp(),
@@ -155,6 +155,9 @@ func NewServer(ws *Workspace) *Server {
 			"silhouette_out":           strProp(),
 			"dual_bg_out":              strProp(),
 			"silhouette_layers":        arrProp("string"),
+			"include_palette_audit":    boolProp(false),
+			"palette_out":              strProp(),
+			"palette_max_swatches":     intProp(6),
 		}, "project"),
 		Handler: s.handleInspect,
 	})
@@ -177,7 +180,7 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_plan_edit",
-		Description: "Dry-run an edit request against the current revision to verify write scope and stage impact. Supports v0.4.15 ops (transform_layer, boolean_path, add_group, remove_group, set_group_style, set_layer_group, set_color_adjust, set_effects, add_symbol, remove_symbol) and v0.4.25 ops (flood_fill, expand_stroke, warp_layer, split_symmetry, set_lineart_tint).",
+		Description: "Dry-run an edit request against the current revision to verify write scope and stage impact. Supports v0.4.15 ops (transform_layer, boolean_path, add_group, remove_group, set_group_style, set_layer_group, set_color_adjust, set_effects, add_symbol, remove_symbol), v0.4.25 ops (flood_fill, expand_stroke, warp_layer, split_symmetry, set_lineart_tint), and v0.4.37 ops (project_perspective, fillet_path, smooth_path, blend_paths, resize_canvas).",
 		InputSchema: objSchema(map[string]any{
 			"project": strProp(),
 			"request": mapProp(nil),
@@ -186,7 +189,7 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_preview_edit",
-		Description: "Preview an explicit workbench edit request, returning the frozen proposal and rendered preview PNG. Supports v0.4.15 ops (transform_layer, boolean_path, add_group, remove_group, set_group_style, set_layer_group, set_color_adjust, set_effects, add_symbol, remove_symbol) and v0.4.25 ops (flood_fill, expand_stroke, warp_layer, split_symmetry, set_lineart_tint).",
+		Description: "Preview an explicit workbench edit request, returning the frozen proposal and rendered preview PNG. Supports v0.4.15 ops (transform_layer, boolean_path, add_group, remove_group, set_group_style, set_layer_group, set_color_adjust, set_effects, add_symbol, remove_symbol), v0.4.25 ops (flood_fill, expand_stroke, warp_layer, split_symmetry, set_lineart_tint), and v0.4.37 ops (project_perspective, fillet_path, smooth_path, blend_paths, resize_canvas).",
 		InputSchema: objSchema(map[string]any{
 			"project": strProp(),
 			"request": mapProp(nil),

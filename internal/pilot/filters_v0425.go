@@ -475,6 +475,24 @@ func ApplyEffectsToBufferWithUnderneath(ctx context.Context, src, underneath *im
 			if err := applyBloom(cur, eff, scf); err != nil {
 				return nil, err
 			}
+		case EffectGodRays:
+			var err error
+			cur, err = applyGodRays(cur, eff, scf)
+			if err != nil {
+				return nil, err
+			}
+		case EffectBokehBlur:
+			cur = applyBokehBlur(cur, eff, scf)
+		case EffectVignette:
+			if err := applyVignette(cur, eff, scf); err != nil {
+				return nil, err
+			}
+		case EffectFilmGrain:
+			applyFilmGrain(cur, eff, scf)
+		case EffectHalftoneRamp:
+			if err := applyHalftoneRamp(cur, eff, scf); err != nil {
+				return nil, err
+			}
 		}
 	}
 

@@ -68,6 +68,19 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"physics_preset":              true,
 		"wind_tunnel":                 true,
 		"fold_shading":                true,
+		"perspective_grid":            true,
+		"path_fillet_smooth":          true,
+		"ribbon_brush":                true,
+		"color_balance_selective_lut": true,
+		"uv_brush_texture":            true,
+		"anime_atmosphere_fx":         true,
+		"halftone_ramp":               true,
+		"art_brush":                   true,
+		"path_blend":                  true,
+		"speech_bubble":               true,
+		"rich_text_spans":             true,
+		"resize_canvas":               true,
+		"palette_audit":               true,
 	}, nil
 }
 
@@ -309,6 +322,18 @@ func (s *Server) handleInspect(args map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	includePalette, _, err := optBool(args, "include_palette_audit", false)
+	if err != nil {
+		return nil, err
+	}
+	paletteOut, _, err := optString(args, "palette_out", "")
+	if err != nil {
+		return nil, err
+	}
+	paletteMaxSwatches, hasPaletteMax, err := optInt(args, "palette_max_swatches", 0)
+	if err != nil {
+		return nil, err
+	}
 	path, err := s.Workspace.Path(project)
 	if err != nil {
 		return nil, err
@@ -453,6 +478,25 @@ func (s *Server) handleInspect(args map[string]any) (map[string]any, error) {
 			return nil, err
 		}
 		result["silhouette"] = silRep
+	}
+	if includePalette || paletteOut != "" {
+		flags := []string{"inspect", "-scope", "palette", "-rev", revID}
+		if paletteOut != "" {
+			resolvedOut, err := s.Workspace.Path(paletteOut)
+			if err != nil {
+				return nil, err
+			}
+			flags = append(flags, "-out", resolvedOut)
+		}
+		if hasPaletteMax && paletteMaxSwatches > 0 {
+			flags = append(flags, "-max-swatches", strconv.Itoa(paletteMaxSwatches))
+		}
+		flags = append(flags, path)
+		palRep, err := s.Workspace.Run(flags...)
+		if err != nil {
+			return nil, err
+		}
+		result["palette_audit"] = palRep
 	}
 	return result, nil
 }

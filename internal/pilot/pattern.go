@@ -35,6 +35,10 @@ type PatternFill struct {
 	Foreground string           `json:"foreground,omitempty"`
 	Background string           `json:"background,omitempty"`
 	Density    float64          `json:"density,omitempty"`
+	RampStart  float64          `json:"ramp_start,omitempty"`
+	RampEnd    float64          `json:"ramp_end,omitempty"`
+	RampSpan   float64          `json:"ramp_span_px,omitempty"`
+	RampAngle  float64          `json:"ramp_angle_degrees,omitempty"`
 	SymbolID   string           `json:"symbol_id,omitempty"`
 	Image      *RasterImageSpec `json:"image,omitempty"`
 }
@@ -64,6 +68,10 @@ func (p *PatternFill) Equal(other *PatternFill) bool {
 		p.Foreground == other.Foreground &&
 		p.Background == other.Background &&
 		p.Density == other.Density &&
+		p.RampStart == other.RampStart &&
+		p.RampEnd == other.RampEnd &&
+		p.RampSpan == other.RampSpan &&
+		p.RampAngle == other.RampAngle &&
 		p.SymbolID == other.SymbolID &&
 		p.Image.Equal(other.Image)
 }
@@ -95,6 +103,18 @@ func (p *PatternFill) Validate() error {
 	}
 	if math.IsNaN(p.Density) || math.IsInf(p.Density, 0) || p.Density < 0 || p.Density > 1 {
 		return fmt.Errorf("pattern density must be in [0, 1]")
+	}
+	if math.IsNaN(p.RampStart) || math.IsInf(p.RampStart, 0) || p.RampStart < 0 || p.RampStart > 1 {
+		return fmt.Errorf("pattern ramp_start must be in [0, 1]")
+	}
+	if math.IsNaN(p.RampEnd) || math.IsInf(p.RampEnd, 0) || p.RampEnd < 0 || p.RampEnd > 1 {
+		return fmt.Errorf("pattern ramp_end must be in [0, 1]")
+	}
+	if math.IsNaN(p.RampSpan) || math.IsInf(p.RampSpan, 0) || (p.RampSpan != 0 && (p.RampSpan < 1 || p.RampSpan > float64(PathCoordinateLimit*2))) {
+		return fmt.Errorf("pattern ramp_span_px must be 0 or in [1, %d]", PathCoordinateLimit*2)
+	}
+	if math.IsNaN(p.RampAngle) || math.IsInf(p.RampAngle, 0) || p.RampAngle < -360 || p.RampAngle > 360 {
+		return fmt.Errorf("pattern ramp_angle_degrees must be in [-360, 360]")
 	}
 	if p.Foreground != "" {
 		if _, err := parseColor(p.Foreground); err != nil {
@@ -170,9 +190,15 @@ func (p *PatternFill) Transform(fn func(x, y float64) (float64, float64), scaleF
 			baseScale = 1.0
 		}
 		out.Scale = dryClampFloat(baseScale*scaleFactor, minPatternScale, maxPatternScale)
+		if out.RampSpan > 0 {
+			out.RampSpan = dryClampFloat(out.RampSpan*scaleFactor, 1, float64(PathCoordinateLimit*2))
+		}
 	}
 	if rotDeg != 0 || flipAxis != "" {
 		out.Angle = dryTransformAbsAngle(out.Angle, rotDeg, flipAxis)
+		if out.RampStart != 0 || out.RampEnd != 0 || out.RampAngle != 0 {
+			out.RampAngle = dryTransformAbsAngle(out.RampAngle, rotDeg, flipAxis)
+		}
 	}
 	return out
 }
@@ -190,6 +216,31 @@ type PreparedPattern struct {
 	cos     float64
 	sin     float64
 	nearest bool
+
+	// Directional screentone/procedural ramp fields (zero-cost when rampEnabled is false).
+	rampEnabled bool
+	kind        string
+	fg          color.RGBA64
+	bg          color.RGBA64
+	periodX     float64
+	periodY     float64
+	rampStart   float64
+	rampEnd     float64
+	rampInvSpan float64
+	rampCos     float64
+	rampSin     float64
+}
+
+func (p *PatternFill) hasDirectionalRamp() bool {
+	if p == nil || (p.RampStart == 0 && p.RampEnd == 0) {
+		return false
+	}
+	switch p.Kind {
+	case PatternScreentone, PatternDots, PatternStripes, PatternCrosshatch:
+		return true
+	default:
+		return false
+	}
 }
 
 // PreparePattern prepares a seamless tile and sampling parameters at the given render scale.
@@ -207,6 +258,49 @@ func (p *PatternFill) PreparePattern(tileImg *image.RGBA64, scale int) (*Prepare
 	effScale := p.Scale
 	if effScale == 0 {
 		effScale = 1.0
+	}
+
+	if tileImg == nil && p.hasDirectionalRamp() {
+		fg, err := parsePatternColor(p.Foreground, true)
+		if err != nil {
+			return nil, err
+		}
+		bg, err := parsePatternColor(p.Background, false)
+		if err != nil {
+			return nil, err
+		}
+		periodX := p.TileWidth * effScale * sc
+		periodY := p.TileHeight * effScale * sc
+		if periodX <= 1e-6 || periodY <= 1e-6 {
+			return nil, fmt.Errorf("pattern tile period is too small")
+		}
+		rampSpan := p.RampSpan
+		if rampSpan == 0 {
+			rampSpan = p.TileHeight * 4.0
+		}
+		scaledSpan := rampSpan * effScale * sc
+		if scaledSpan <= 1e-6 {
+			return nil, fmt.Errorf("pattern ramp span is too small")
+		}
+		sin, cos := math.Sincos(p.Angle * math.Pi / 180.0)
+		rSin, rCos := math.Sincos(p.RampAngle * math.Pi / 180.0)
+		return &PreparedPattern{
+			offsetX:     p.OffsetX * sc,
+			offsetY:     p.OffsetY * sc,
+			cos:         cos,
+			sin:         sin,
+			rampEnabled: true,
+			kind:        p.Kind,
+			fg:          fg,
+			bg:          bg,
+			periodX:     periodX,
+			periodY:     periodY,
+			rampStart:   p.RampStart,
+			rampEnd:     p.RampEnd,
+			rampInvSpan: 1.0 / scaledSpan,
+			rampCos:     rCos,
+			rampSin:     rSin,
+		}, nil
 	}
 
 	var tile *image.RGBA64
@@ -265,7 +359,13 @@ func (p *PatternFill) PreparePattern(tileImg *image.RGBA64, scale int) (*Prepare
 // Sample evaluates the premultiplied 16-bit RGBA64 color at output raster pixel (px, py)
 // using rotated, offset, periodically wrapped bilinear or nearest sampling.
 func (pp *PreparedPattern) Sample(px, py int) color.RGBA64 {
-	if pp == nil || pp.tile == nil || pp.tileW <= 0 || pp.tileH <= 0 {
+	if pp == nil {
+		return color.RGBA64{}
+	}
+	if pp.rampEnabled {
+		return pp.sampleRamped(px, py)
+	}
+	if pp.tile == nil || pp.tileW <= 0 || pp.tileH <= 0 {
 		return color.RGBA64{}
 	}
 	dx := (float64(px) + 0.5) - pp.offsetX
@@ -316,6 +416,47 @@ func (pp *PreparedPattern) Sample(px, py int) color.RGBA64 {
 	r := min(a, clampU16Float(w00*float64(c00.R)+w10*float64(c10.R)+w01*float64(c01.R)+w11*float64(c11.R)))
 	g := min(a, clampU16Float(w00*float64(c00.G)+w10*float64(c10.G)+w01*float64(c01.G)+w11*float64(c11.G)))
 	b := min(a, clampU16Float(w00*float64(c00.B)+w10*float64(c10.B)+w01*float64(c01.B)+w11*float64(c11.B)))
+	return color.RGBA64{R: r, G: g, B: b, A: a}
+}
+
+func (pp *PreparedPattern) sampleRamped(px, py int) color.RGBA64 {
+	// 2x2 subpixel supersampling evaluates smoothly graduated screentone/dots/stripes/crosshatch density.
+	const ss = 2
+	const invSS = 1.0 / float64(ss)
+	const invSamples = 1.0 / float64(ss*ss)
+
+	var cov float64
+	for sy := range ss {
+		sdy := (float64(py) + (float64(sy)+0.5)*invSS) - pp.offsetY
+		for sx := range ss {
+			sdx := (float64(px) + (float64(sx)+0.5)*invSS) - pp.offsetX
+			rampProj := sdx*pp.rampCos + sdy*pp.rampSin
+			t := clamp01(rampProj * pp.rampInvSpan)
+			density := pp.rampStart + t*(pp.rampEnd-pp.rampStart)
+			if density <= 1e-6 {
+				continue
+			}
+			if density >= 1.0-1e-6 {
+				cov += invSamples
+				continue
+			}
+			lx := sdx*pp.cos + sdy*pp.sin
+			ly := -sdx*pp.sin + sdy*pp.cos
+			uRaw := lx / pp.periodX
+			vRaw := ly / pp.periodY
+			u := uRaw - math.Floor(uRaw)
+			v := vRaw - math.Floor(vRaw)
+			if patternSampleMask(pp.kind, u, v, pp.periodX, pp.periodY, density) {
+				cov += invSamples
+			}
+		}
+	}
+
+	inv := 1.0 - cov
+	a := clampU16Float(float64(pp.bg.A)*inv + float64(pp.fg.A)*cov)
+	r := min(a, clampU16Float(float64(pp.bg.R)*inv+float64(pp.fg.R)*cov))
+	g := min(a, clampU16Float(float64(pp.bg.G)*inv+float64(pp.fg.G)*cov))
+	b := min(a, clampU16Float(float64(pp.bg.B)*inv+float64(pp.fg.B)*cov))
 	return color.RGBA64{R: r, G: g, B: b, A: a}
 }
 

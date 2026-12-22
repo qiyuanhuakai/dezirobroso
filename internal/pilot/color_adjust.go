@@ -25,6 +25,11 @@ const (
 	EffectRadialBlur          = "radial-blur"
 	EffectChromaticAberration = "chromatic-aberration"
 	EffectWetEdge             = "wet-edge"
+	EffectGodRays             = "god-rays"
+	EffectBokehBlur           = "bokeh-blur"
+	EffectVignette            = "vignette"
+	EffectFilmGrain           = "film-grain"
+	EffectHalftoneRamp        = "halftone-ramp"
 	MaxLayerEffects           = 8
 	MaxEffectSpread           = 64
 
@@ -780,8 +785,11 @@ type ColorAdjust struct {
 	GradientMap         []GradientStop `json:"gradient_map,omitempty"`
 	GradientMapStrength float64        `json:"gradient_map_strength,omitempty"`
 	GradientMapSpace    string         `json:"gradient_map_space,omitempty"`
-	Curves              *ToneCurves    `json:"curves,omitempty"`
-	Levels              *ToneLevels    `json:"levels,omitempty"`
+	Curves              *ToneCurves          `json:"curves,omitempty"`
+	Levels              *ToneLevels          `json:"levels,omitempty"`
+	ColorBalance        *ColorBalanceSpec    `json:"color_balance,omitempty"`
+	SelectiveColor      []SelectiveColorRule `json:"selective_color,omitempty"`
+	LUT3D               *LUT3DSpec           `json:"lut_3d,omitempty"`
 }
 
 func (c *ColorAdjust) effectiveGradientMapStrength() float64 {
@@ -819,6 +827,11 @@ func (c *ColorAdjust) Clone() *ColorAdjust {
 	}
 	cp.Curves = c.Curves.Clone()
 	cp.Levels = c.Levels.Clone()
+	cp.ColorBalance = c.ColorBalance.Clone()
+	if c.SelectiveColor != nil {
+		cp.SelectiveColor = append([]SelectiveColorRule(nil), c.SelectiveColor...)
+	}
+	cp.LUT3D = c.LUT3D.Clone()
 	return &cp
 }
 
@@ -848,14 +861,18 @@ func (c *ColorAdjust) Equal(other *ColorAdjust) bool {
 		c.GradientMapSpace == other.GradientMapSpace &&
 		gradientMapStopsEqual(c.GradientMap, other.GradientMap) &&
 		c.Curves.Equal(other.Curves) &&
-		c.Levels.Equal(other.Levels)
+		c.Levels.Equal(other.Levels) &&
+		c.ColorBalance.Equal(other.ColorBalance) &&
+		selectiveColorRulesEqual(c.SelectiveColor, other.SelectiveColor) &&
+		c.LUT3D.Equal(other.LUT3D)
 }
 
 // IsZero reports whether ColorAdjust performs no change.
 func (c *ColorAdjust) IsZero() bool {
 	return c == nil || (c.HueShift == 0 && c.Saturation == 0 && c.Lightness == 0 &&
 		c.Contrast == 0 && c.Temperature == 0 &&
-		len(c.GradientMap) == 0 && c.Curves.IsZero() && c.Levels.IsZero())
+		len(c.GradientMap) == 0 && c.Curves.IsZero() && c.Levels.IsZero() &&
+		c.ColorBalance.IsZero() && selectiveColorRulesZero(c.SelectiveColor) && c.LUT3D.IsZero())
 }
 
 // ResolvePalette returns a deep copy of c with "$token" colors in GradientMap expanded against palette.
@@ -924,6 +941,15 @@ func (c *ColorAdjust) Validate() error {
 		return err
 	}
 	if err := c.Levels.Validate(); err != nil {
+		return err
+	}
+	if err := c.ColorBalance.Validate(); err != nil {
+		return err
+	}
+	if err := validateSelectiveColorRules(c.SelectiveColor); err != nil {
+		return err
+	}
+	if err := c.LUT3D.Validate(); err != nil {
 		return err
 	}
 	return nil
@@ -1046,7 +1072,7 @@ func buildGradientMapLUT(stops []GradientStop, cs string) ([curveLUTSize][3]floa
 }
 
 // ApplyRGBA64 applies color grading in place to a premultiplied RGBA64 image buffer
-// in order: Levels -> Curves -> HSL/Contrast/Temperature -> GradientMap.
+// in order: Levels -> Curves -> ColorBalance -> SelectiveColor -> Temp/HSL/Contrast -> GradientMap -> LUT3D.
 func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 	if img == nil || c.IsZero() {
 		return
@@ -1112,12 +1138,24 @@ func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 	doTemp := c.Temperature != 0
 	doContrast := c.Contrast != 0
 
+	doColorBalance := !c.ColorBalance.IsZero()
+	doSelective := !selectiveColorRulesZero(c.SelectiveColor)
+
 	var gradLUT [curveLUTSize][3]float64
 	doGradMap := false
 	gradStrength := c.effectiveGradientMapStrength()
 	if len(c.GradientMap) >= MinGradientMapStops && gradStrength > 0 {
 		gradLUT, doGradMap = buildGradientMapLUT(c.GradientMap, c.effectiveGradientMapSpace())
 	}
+
+	var cubeLUT *CubeLUT
+	lutStrength := c.LUT3D.effectiveStrength()
+	if !c.LUT3D.IsZero() && lutStrength > 0 {
+		if resolved, err := c.LUT3D.Resolve(); err == nil {
+			cubeLUT = resolved
+		}
+	}
+	doLUT := cubeLUT != nil && lutStrength > 0
 
 	parallelRows(b.Min.Y, b.Max.Y, b.Dx()*4, func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
@@ -1156,7 +1194,17 @@ func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 					bl = sampleLUT4096(&curveBLUT, bl)
 				}
 
-				// 3. Temperature / HSL / Contrast (order preserved bit-for-bit with legacy)
+				// 3. Color Balance
+				if doColorBalance {
+					r, g, bl = applyColorBalancePixel(r, g, bl, c.ColorBalance)
+				}
+
+				// 4. Selective Color
+				if doSelective {
+					r, g, bl = applySelectiveColorPixel(r, g, bl, c.SelectiveColor)
+				}
+
+				// 5. Temperature / HSL / Contrast (order preserved bit-for-bit with legacy)
 				if doTemp {
 					r = clamp01(r + tempShift)
 					bl = clamp01(bl - tempShift)
@@ -1177,7 +1225,7 @@ func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 					bl = clamp01((bl-0.5)*contrastFactor + 0.5)
 				}
 
-				// 4. Gradient Map
+				// 6. Gradient Map
 				if doGradMap {
 					lum := clamp01(0.2126*r + 0.7152*g + 0.0722*bl)
 					f := lum * float64(curveLUTSize-1)
@@ -1202,6 +1250,18 @@ func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 					}
 				}
 
+				// 7. 3D/1D .cube LUT
+				if doLUT {
+					lr, lg, lb := cubeLUT.Eval(r, g, bl)
+					if lutStrength >= 1.0 {
+						r, g, bl = lr, lg, lb
+					} else {
+						r = clamp01(r + lutStrength*(lr-r))
+						g = clamp01(g + lutStrength*(lg-g))
+						bl = clamp01(bl + lutStrength*(lb-bl))
+					}
+				}
+
 				af := float64(pa)
 				rOut := min(pa, clampU16Float(r*af))
 				gOut := min(pa, clampU16Float(g*af))
@@ -1220,21 +1280,27 @@ func (c *ColorAdjust) ApplyRGBA64(img *image.RGBA64) {
 
 // LayerEffect defines a non-destructive layer effect (drop-shadow, outer-glow,
 // outline, inner-shadow, inner-glow, bloom, light-wrap, motion-blur, radial-blur,
-// chromatic-aberration, or wet-edge).
+// chromatic-aberration, wet-edge, god-rays, bokeh-blur, vignette, film-grain, or
+// halftone-ramp).
 type LayerEffect struct {
-	Kind       string   `json:"kind"`
-	Color      string   `json:"color,omitempty"`
-	Opacity    *uint16  `json:"opacity_q16,omitempty"`
-	OffsetX    float32  `json:"offset_x_px,omitempty"`
-	OffsetY    float32  `json:"offset_y_px,omitempty"`
-	BlurRadius float32  `json:"blur_radius_px,omitempty"`
-	Spread     float32  `json:"spread_px,omitempty"`
-	Threshold  float64  `json:"threshold,omitempty"`
-	Angle      float64  `json:"angle_degrees,omitempty"`
-	CenterX    *float64 `json:"center_x,omitempty"`
-	CenterY    *float64 `json:"center_y,omitempty"`
-	Mode       string   `json:"mode,omitempty"`
-	Strength   float64  `json:"strength,omitempty"`
+	Kind          string   `json:"kind"`
+	Color         string   `json:"color,omitempty"`
+	Opacity       *uint16  `json:"opacity_q16,omitempty"`
+	OffsetX       float32  `json:"offset_x_px,omitempty"`
+	OffsetY       float32  `json:"offset_y_px,omitempty"`
+	BlurRadius    float32  `json:"blur_radius_px,omitempty"`
+	Spread        float32  `json:"spread_px,omitempty"`
+	Threshold     float64  `json:"threshold,omitempty"`
+	Angle         float64  `json:"angle_degrees,omitempty"`
+	CenterX       *float64 `json:"center_x,omitempty"`
+	CenterY       *float64 `json:"center_y,omitempty"`
+	Mode          string   `json:"mode,omitempty"`
+	Strength      float64  `json:"strength,omitempty"`
+	Sides         int      `json:"sides,omitempty"`
+	HighlightGain float64  `json:"highlight_gain,omitempty"`
+	Seed          uint32   `json:"seed,omitempty"`
+	Decay         float64  `json:"decay,omitempty"`
+	Invert        bool     `json:"invert,omitempty"`
 }
 
 func (e LayerEffect) opacity() uint16 {
@@ -1298,15 +1364,21 @@ func (e *LayerEffect) Equal(other *LayerEffect) bool {
 		float64PtrEqual(e.CenterX, other.CenterX) &&
 		float64PtrEqual(e.CenterY, other.CenterY) &&
 		e.Mode == other.Mode &&
-		e.Strength == other.Strength
+		e.Strength == other.Strength &&
+		e.Sides == other.Sides &&
+		e.HighlightGain == other.HighlightGain &&
+		e.Seed == other.Seed &&
+		e.Decay == other.Decay &&
+		e.Invert == other.Invert
 }
 
-// Validate checks effect kind, color, offsets, blur radius, spread, and v0.4.25 effect parameters.
+// Validate checks effect kind, color, offsets, blur radius, spread, and v0.4.25/v0.4.37 effect parameters.
 func (e LayerEffect) Validate() error {
 	switch e.Kind {
 	case EffectDropShadow, EffectOuterGlow, EffectOutline,
 		EffectInnerShadow, EffectInnerGlow, EffectBloom, EffectLightWrap,
-		EffectMotionBlur, EffectRadialBlur, EffectChromaticAberration, EffectWetEdge:
+		EffectMotionBlur, EffectRadialBlur, EffectChromaticAberration, EffectWetEdge,
+		EffectGodRays, EffectBokehBlur, EffectVignette, EffectFilmGrain, EffectHalftoneRamp:
 	default:
 		return fmt.Errorf("unsupported layer effect kind %q", e.Kind)
 	}
@@ -1339,6 +1411,15 @@ func (e LayerEffect) Validate() error {
 	if math.IsNaN(e.Strength) || math.IsInf(e.Strength, 0) || e.Strength < 0 || e.Strength > 1 {
 		return fmt.Errorf("layer effect strength must be in [0, 1]")
 	}
+	if e.Sides != 0 && (e.Sides < 5 || e.Sides > 8) {
+		return fmt.Errorf("layer effect sides must be 0 or in [5, 8]")
+	}
+	if math.IsNaN(e.HighlightGain) || math.IsInf(e.HighlightGain, 0) || e.HighlightGain < 0 || e.HighlightGain > 8 {
+		return fmt.Errorf("layer effect highlight_gain must be in [0, 8]")
+	}
+	if math.IsNaN(e.Decay) || math.IsInf(e.Decay, 0) || (e.Decay != 0 && (e.Decay < 0.5 || e.Decay > 0.99)) {
+		return fmt.Errorf("layer effect decay must be in [0.5, 0.99]")
+	}
 	switch e.Kind {
 	case EffectRadialBlur:
 		switch e.Mode {
@@ -1351,6 +1432,30 @@ func (e LayerEffect) Validate() error {
 		case "", "radial", "linear":
 		default:
 			return fmt.Errorf("chromatic-aberration mode must be \"radial\" or \"linear\", got %q", e.Mode)
+		}
+	case EffectGodRays:
+		switch e.Mode {
+		case "", "bright", "emit", "occlude":
+		default:
+			return fmt.Errorf("god-rays mode must be \"bright\", \"emit\", or \"occlude\", got %q", e.Mode)
+		}
+	case EffectFilmGrain:
+		switch e.Mode {
+		case "", "mono", "color":
+		default:
+			return fmt.Errorf("film-grain mode must be \"mono\" or \"color\", got %q", e.Mode)
+		}
+		if e.Spread != 0 && (e.Spread < 1 || e.Spread > 8) {
+			return fmt.Errorf("film-grain spread_px must be in [1, 8]")
+		}
+	case EffectHalftoneRamp:
+		switch e.Mode {
+		case "", "dots", "lines", "diamonds":
+		default:
+			return fmt.Errorf("halftone-ramp mode must be \"dots\", \"lines\", or \"diamonds\", got %q", e.Mode)
+		}
+		if e.Spread != 0 && (e.Spread < 2 || e.Spread > MaxEffectSpread) {
+			return fmt.Errorf("halftone-ramp spread_px must be in [2, %d]", MaxEffectSpread)
 		}
 	default:
 		if e.Mode != "" {
