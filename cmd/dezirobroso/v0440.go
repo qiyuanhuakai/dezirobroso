@@ -491,12 +491,18 @@ func runJointCap(args []string) error {
 
 func runOutfitPacker(args []string) error {
 	fs := flag.NewFlagSet("outfit-packer", flag.ContinueOnError)
-	var outfitsCSV, inpPath, switchParam, outJSONPath string
-	var dedupHash bool
+	var outfitsCSV, inpPath, mergeINPsCSV, outINPPath, switchParam, outJSONPath string
+	var dedupHash, compactAtlas bool
+	var atlasSize, atlasPad int
 
 	def := outfitpacker.DefaultOptions()
 	fs.StringVar(&outfitsCSV, "outfits", "", "comma-separated NAME=DIR_OR_PLAN outfit entries")
-	fs.StringVar(&inpPath, "inp", "", "combined multi-outfit .inp file to analyze")
+	fs.StringVar(&inpPath, "inp", "", "combined multi-outfit .inp file to analyze or compact")
+	fs.StringVar(&mergeINPsCSV, "merge-inps", "", "comma-separated NAME=FILE.inp entries to merge into -out-inp")
+	fs.StringVar(&outINPPath, "out-inp", "", "output .inp path for -merge-inps or -compact-atlas")
+	fs.BoolVar(&compactAtlas, "compact-atlas", false, "pack eligible textures into shared MaxRects PNG atlases (with -inp and -out-inp)")
+	fs.IntVar(&atlasSize, "atlas-size", 2048, "maximum atlas page size in pixels for -compact-atlas")
+	fs.IntVar(&atlasPad, "atlas-pad", 2, "padding in pixels between packed sprites for -compact-atlas")
 	fs.StringVar(&switchParam, "switch-param", def.SwitchParamName, "switch parameter name for outfit visibility")
 	fs.BoolVar(&dedupHash, "dedup-hash", def.DeduplicateByHash, "deduplicate identical textures by SHA-256 hash")
 	fs.StringVar(&outJSONPath, "out-json", "", "optional output JSON report path")
@@ -508,17 +514,98 @@ func runOutfitPacker(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: outfit-packer (-outfits NAME=DIR_OR_PLAN,... | -inp FILE.inp) [-switch-param NAME] [-dedup-hash=true] [-out-json FILE.json]")
+		return errors.New("usage: outfit-packer (-outfits NAME=DIR_OR_PLAN,... | -inp FILE.inp [-compact-atlas -out-inp OUT.inp [-atlas-size N] [-atlas-pad N]] | -merge-inps NAME=A.inp,NAME2=B.inp -out-inp MERGED.inp) [-switch-param NAME] [-dedup-hash=true] [-out-json FILE.json]")
 	}
 	hasOutfits := strings.TrimSpace(outfitsCSV) != ""
 	hasINP := strings.TrimSpace(inpPath) != ""
-	if hasOutfits == hasINP {
-		return errors.New("E_SCHEMA: outfit-packer requires exactly one of -outfits or -inp")
+	hasMerge := strings.TrimSpace(mergeINPsCSV) != ""
+	modeCount := 0
+	if hasOutfits {
+		modeCount++
+	}
+	if hasINP {
+		modeCount++
+	}
+	if hasMerge {
+		modeCount++
+	}
+	if modeCount != 1 {
+		return errors.New("E_SCHEMA: outfit-packer requires exactly one of -outfits, -inp, or -merge-inps")
 	}
 
 	pOpts := def
 	pOpts.SwitchParamName = strings.TrimSpace(switchParam)
 	pOpts.DeduplicateByHash = dedupHash
+
+	if hasMerge {
+		if strings.TrimSpace(outINPPath) == "" {
+			return errors.New("E_SCHEMA: outfit-packer -merge-inps requires -out-inp")
+		}
+		entries := parseCSVList(mergeINPsCSV)
+		inputs := make([]outfitpacker.NamedINP, 0, len(entries))
+		for _, entry := range entries {
+			name, path, ok := strings.Cut(entry, "=")
+			name = strings.TrimSpace(name)
+			path = strings.TrimSpace(path)
+			if !ok || name == "" || path == "" {
+				return fmt.Errorf("E_SCHEMA: invalid -merge-inps entry %q (expected NAME=FILE.inp)", entry)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			inputs = append(inputs, outfitpacker.NamedINP{Name: name, Data: data})
+		}
+		report, err := pilot.MergeOutfitsINPFiles(inputs, outINPPath, pOpts)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(outJSONPath) != "" {
+			if err := writeJSONFileCLI(outJSONPath, report); err != nil {
+				return err
+			}
+		}
+		return printJSON(struct {
+			Status  string                   `json:"status"`
+			OutINP  string                   `json:"out_inp"`
+			OutJSON string                   `json:"out_json,omitempty"`
+			Report  *outfitpacker.PackReport `json:"report"`
+		}{
+			Status:  "ok",
+			OutINP:  outINPPath,
+			OutJSON: outJSONPath,
+			Report:  report,
+		})
+	}
+
+	if hasINP && compactAtlas {
+		if strings.TrimSpace(outINPPath) == "" {
+			return errors.New("E_SCHEMA: outfit-packer -compact-atlas requires -out-inp")
+		}
+		atlasReport, err := pilot.CompactINPAtlasesFile(inpPath, outINPPath, outfitpacker.AtlasOptions{
+			MaxAtlasSize: atlasSize,
+			PaddingPx:    atlasPad,
+		})
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(outJSONPath) != "" {
+			if err := writeJSONFileCLI(outJSONPath, atlasReport); err != nil {
+				return err
+			}
+		}
+		return printJSON(struct {
+			Status  string                    `json:"status"`
+			OutINP  string                    `json:"out_inp"`
+			OutJSON string                    `json:"out_json,omitempty"`
+			Atlas   *outfitpacker.AtlasReport `json:"atlas"`
+		}{
+			Status:  "ok",
+			OutINP:  outINPPath,
+			OutJSON: outJSONPath,
+			Atlas:   atlasReport,
+		})
+	}
 
 	var report *outfitpacker.PackReport
 	var err error

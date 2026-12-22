@@ -14,7 +14,7 @@ import (
 // ServerName and ServerVersion match the MCP server metadata expected by clients.
 const (
 	ServerName    = "dezirobroso-workbench"
-	ServerVersion = "0.4.40"
+	ServerVersion = "0.4.45"
 )
 
 // ToolHandler executes a registered MCP tool with decoded JSON arguments and
@@ -31,13 +31,24 @@ type Tool struct {
 
 // Server is a pure-Go MCP JSON-RPC 2.0 server over stdio.
 type Server struct {
-	Workspace *Workspace
-	order     []string
-	tools     map[string]Tool
+	Workspace      *Workspace
+	profile        string
+	allOrder       []string
+	allTools       map[string]Tool
+	order          []string
+	tools          map[string]Tool
+	legacyHandlers map[string]ToolHandler
 }
 
 // Register adds a tool to the server in registration order.
 func (s *Server) Register(t Tool) {
+	if s.allTools == nil {
+		s.allTools = make(map[string]Tool)
+	}
+	if _, exists := s.allTools[t.Name]; !exists {
+		s.allOrder = append(s.allOrder, t.Name)
+	}
+	s.allTools[t.Name] = t
 	if s.tools == nil {
 		s.tools = make(map[string]Tool)
 	}
@@ -45,6 +56,72 @@ func (s *Server) Register(t Tool) {
 		s.order = append(s.order, t.Name)
 	}
 	s.tools[t.Name] = t
+}
+
+// RegisterLegacy registers a hidden backward-compatible tool alias that remains
+// callable via CallTool and tools/call without appearing in tools/list.
+func (s *Server) RegisterLegacy(name string, h ToolHandler) {
+	if s.legacyHandlers == nil {
+		s.legacyHandlers = make(map[string]ToolHandler)
+	}
+	s.legacyHandlers[name] = h
+}
+
+// SetProfile filters the exposed tools/list catalog to "all" (40), "live2d" (37),
+// or "pixel" (10). Legacy alias handlers remain callable regardless of profile.
+func (s *Server) SetProfile(profile string) error {
+	p := strings.ToLower(strings.TrimSpace(profile))
+	if p == "" {
+		p = "all"
+	}
+	var allowed func(name string) bool
+	switch p {
+	case "all":
+		allowed = func(string) bool { return true }
+	case "live2d":
+		allowed = func(name string) bool {
+			switch name {
+			case "workbench_painting_replay", "workbench_pixel_studio", "workbench_pet_package":
+				return false
+			default:
+				return true
+			}
+		}
+	case "pixel":
+		pixelSet := map[string]bool{
+			"workbench_capabilities":     true,
+			"workbench_init":             true,
+			"workbench_fork_drawing":     true,
+			"workbench_inspect":          true,
+			"workbench_pick":             true,
+			"workbench_preview_edit":     true,
+			"workbench_commit":           true,
+			"workbench_restore_revision": true,
+			"workbench_export_drawing":   true,
+			"workbench_pixel_studio":     true,
+		}
+		allowed = func(name string) bool { return pixelSet[name] }
+	default:
+		return fmt.Errorf("unsupported MCP profile %q (expected all|live2d|pixel)", profile)
+	}
+	s.profile = p
+	s.order = s.order[:0]
+	s.tools = make(map[string]Tool, len(s.allOrder))
+	for _, name := range s.allOrder {
+		if allowed(name) {
+			s.order = append(s.order, name)
+			s.tools[name] = s.allTools[name]
+		}
+	}
+	return nil
+}
+
+// Profile returns the active MCP tool catalog profile ("all", "live2d", or "pixel").
+func (s *Server) Profile() string {
+	if s.profile == "" {
+		return "all"
+	}
+	return s.profile
 }
 
 // Tools returns all registered tools in deterministic registration order.
@@ -61,16 +138,32 @@ func (s *Server) ToolNames() []string {
 	return append([]string(nil), s.order...)
 }
 
-// CallTool invokes a named tool directly (useful for Go tests and in-process callers).
+// CallTool invokes a named tool (or hidden legacy alias) directly.
 func (s *Server) CallTool(name string, args map[string]any) (map[string]any, error) {
-	t, ok := s.tools[name]
-	if !ok {
-		return nil, fmt.Errorf("unknown tool: %s", name)
-	}
 	if args == nil {
 		args = map[string]any{}
 	}
-	return t.Handler(args)
+	if t, ok := s.tools[name]; ok {
+		return t.Handler(args)
+	}
+	if t, ok := s.allTools[name]; ok {
+		return t.Handler(args)
+	}
+	if h, ok := s.legacyHandlers[name]; ok {
+		return h(args)
+	}
+	return nil, fmt.Errorf("unknown tool: %s", name)
+}
+
+func (s *Server) hasCallableTool(name string) bool {
+	if _, ok := s.tools[name]; ok {
+		return true
+	}
+	if _, ok := s.allTools[name]; ok {
+		return true
+	}
+	_, ok := s.legacyHandlers[name]
+	return ok
 }
 
 type rpcRequest struct {
@@ -163,7 +256,7 @@ func (s *Server) HandleMessage(raw []byte) ([]byte, error) {
 				Error:   &rpcError{Code: -32602, Message: "invalid params: " + err.Error()},
 			})
 		}
-		if _, ok := s.tools[params.Name]; !ok {
+		if !s.hasCallableTool(params.Name) {
 			return json.Marshal(rpcResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,

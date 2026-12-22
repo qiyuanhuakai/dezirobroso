@@ -15,6 +15,7 @@ import (
 	"dezirobroso/internal/inochi"
 	"dezirobroso/internal/petpack"
 	"dezirobroso/internal/pilot"
+	"dezirobroso/internal/rigreview"
 	"dezirobroso/internal/workspace"
 )
 
@@ -28,7 +29,7 @@ const usage = `dezirobroso
   inochi-edit [-node ID | -recipe REQUEST -out NEW.inp] MODEL.inp
   inochi-render [-zoom N] [-fit] [-half] [-width N] [-height N] [-no-physics] [-pose JSON | -timeline FILE | -pet-demo NEW.json | -pet-idle NEW.json] [-compare FILE] -out NEW_DIR MODEL.inp|PET.dzpet
   inochi-render -strip FRAME [-crop "[x,y,width,height]"] -timeline FILE -out NEW.png MODEL.inp|PET.dzpet
-  rig-audit [-sdk] [-timeline FILE] MODEL.inp|MODEL.inx|PET.dzpet
+  rig-audit [-sdk] [-timeline FILE] [-parity-before FILE.inp] [-combo-stress] MODEL.inp|MODEL.inx|PET.dzpet
   transition-audit (-timeline FILE MODEL.inp | -frames DIR) [-crop x,y,w,h] [-out DIR]
   capture-check MODEL.inp|PET.dzpet RECEIPT.json [TIMELINE.json]
   observe [-rev ID] [-from ID] -scope layer:ID|shape:ID|mark:ID [-context PX] -out DIRECTORY PROJECT
@@ -36,7 +37,7 @@ const usage = `dezirobroso
   variant (list|sheet|audit) [-rev ID] [-group GROUP] [-scale N] [-out PATH] PROJECT
   pick (-at X,Y | -points FILE) [-rev ID | -proposal FILE] [-mode full|lineart|base] [-scale N] [-limit N] [-include-occluded] DIRECTORY
   export -format png|ora|svg|psd|inp|dzpet|zip|aseprite|spine|godot [-profile PROFILE] [-rev ID | -proposal FILE] [-inochi-rig FILE] [-rig-preset NAME] [-allow-controller-loss] [-inochi-stage-zoom N] [-auto-normal] [-normal-profile dome|pillow|bevel|cylinder|flat|face_sdf] [-normal-strength F] [-normal-mode composite|per_layer] [-normal-face-mode flat|sdf_shadow|rim_only|dome] [-layer ID | -variant GROUP=NAME,... | -motion-part ID] [-scale N] [-timeout DURATION] -out FILE_OR_DIR PROJECT
-  auto-rig (-psd FILE.psd (-out FILE.inp | -measure-only) | -project DIR_OR_PLAN [-rev ID] [-measure-only] [-out-rig FILE.json] [-apply]) [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]
+  auto-rig (-psd FILE.psd (-out FILE.inp | -measure-only) | -project DIR_OR_PLAN [-rev ID] [-measure-only] [-tier standard|s|s_plus] [-out-rig FILE.json] [-apply]) [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]
   normal-map -project DIR_OR_PLAN [-rev ID] [-profile dome|pillow|bevel|cylinder|flat|face_sdf] [-mode composite|per_layer] [-face-mode flat|sdf_shadow|rim_only|dome] [-light-mode anime|rim_only|physical] [-radius N] [-strength F] [-double-shadow-guard F] [-silhouette-weight F] [-local-relief F] [-rim-strength F] [-variant GROUP=NAME,...] [-rig FILE.json] [-include-hidden] [-relight] [-cel-steps N] -out DIR_OR_PNG
   transfer-rig -old DIR_OR_PLAN [-old-rev ID] -new DIR_OR_PLAN [-new-rev ID] [-rig FILE.json] [-method hybrid|mvc|rbf] [-repair-folds=true] [-out-rig FILE.json] [-apply]
   pixel-compile -project DIR_OR_PLAN [-rev ID] -width N -height N -out DIR [-max-colors N] [-clean-outline=true] [-remove-orphans=true] [-auto-outline] [-dither F] [-aseprite=true] [-frames N]
@@ -62,8 +63,13 @@ const usage = `dezirobroso
   vbridger-mouth -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-cols N] [-rows N] [-max-open F] [-vbridger=true] [-out-rig FILE.json] [-apply]
   jelly-eye -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-wave-lag F] [-jelly-freq F] [-jelly-damping F] [-detune F] [-out-rig FILE.json] [-apply]
   joint-cap (-in PART.png | -project DIR_OR_PLAN [-rev ID] -part ID) [-kind elbow|knee|wrist|shoulder|finger] [-cx F -cy F] [-radius F] [-overlap F] [-bleed N] [-crease=true] -out-dir DIR
-  outfit-packer (-outfits NAME=DIR_OR_PLAN,... | -inp FILE.inp) [-switch-param NAME] [-dedup-hash=true] [-out-json FILE.json]
+  outfit-packer (-outfits NAME=DIR_OR_PLAN,... | -inp FILE.inp [-compact-atlas -out-inp OUT.inp [-atlas-size N] [-atlas-pad N]] | -merge-inps NAME=A.inp,NAME2=B.inp -out-inp MERGED.inp) [-switch-param NAME] [-dedup-hash=true] [-out-json FILE.json]
   tier-audit (-inp FILE.inp | -project DIR_OR_PLAN [-rev ID] [-rig FILE.json]) [-out-json FILE.json] [-out-md FILE.md]
+  split-parity -before BEFORE.inp -after AFTER.inp [-before-png A.png -after-png B.png] [-out-json FILE.json]
+  combo-stress -model IN.inp [-max-combos N] [-min-area F] [-max-disp F] [-out-json FILE.json] [-out-timeline FILE.json]
+  rig-mirror -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-dir left_to_right|right_to_left] [-detune F] [-out-rig FILE.json] [-apply]
+  corner-synth -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-params P1,P2] [-damping F] [-preserve-existing] [-out-rig FILE.json] [-apply]
+  part-inpaint (-in BASE.png [-occluder MASK.png] | -project DIR_OR_PLAN [-rev ID] -part ID [-occluder-part ID]) [-expand N] [-no-exclude-dark] -out FILE.png [-out-overlay FILE.png]
   plan -request FILE [-timeout DURATION] DIRECTORY
   preview -request FILE [-timeout DURATION] -out CANDIDATE_DIR DIRECTORY
   commit -proposal FILE [-timeout DURATION] DIRECTORY
@@ -173,6 +179,16 @@ func run(args []string) error {
 		return runOutfitPacker(args[1:])
 	case "tier-audit":
 		return runTierAudit(args[1:])
+	case "split-parity":
+		return runSplitParity(args[1:])
+	case "combo-stress":
+		return runComboStress(args[1:])
+	case "rig-mirror":
+		return runRigMirror(args[1:])
+	case "corner-synth":
+		return runCornerSynth(args[1:])
+	case "part-inpaint":
+		return runPartInpaint(args[1:])
 	case "pet-import":
 		return runPetImport(args[1:])
 	case "inochi-edit":
@@ -194,12 +210,15 @@ func run(args []string) error {
 		flags := flag.NewFlagSet("rig-audit", flag.ContinueOnError)
 		sdk := flags.Bool("sdk", false, "sample actual SDK mesh deformation with physics, requires -timeline")
 		take := flags.String("timeline", "", "check combined mesh offsets at each recorded frame")
+		parityBefore := flags.String("parity-before", "", "optional baseline .inp file to compute split_parity against")
+		comboStress := flags.Bool("combo-stress", false, "run multi-axis extreme corner combination stress audit")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if flags.NArg() != 1 || *sdk && *take == "" {
-			return errors.New("usage: rig-audit [-sdk -timeline FILE] MODEL.inp|MODEL.inx|PET.dzpet")
+			return errors.New("usage: rig-audit [-sdk -timeline FILE] [-parity-before FILE.inp] [-combo-stress] MODEL.inp|MODEL.inx|PET.dzpet")
 		}
+		var baseReport any
 		if *take != "" {
 			m, err := petpack.Load(flags.Arg(0))
 			if err != nil {
@@ -214,19 +233,43 @@ func run(args []string) error {
 				if err != nil {
 					return err
 				}
-				return printJSON(report)
+				baseReport = report
+			} else {
+				combined, err := m.AuditPoses(t)
+				if err != nil {
+					return err
+				}
+				baseReport = combined
 			}
-			combined, err := m.AuditPoses(t)
+		} else {
+			report, err := petpack.Audit(flags.Arg(0))
 			if err != nil {
 				return err
 			}
-			return printJSON(combined)
+			baseReport = report
 		}
-		report, err := petpack.Audit(flags.Arg(0))
+		if strings.TrimSpace(*parityBefore) == "" && !*comboStress {
+			return printJSON(baseReport)
+		}
+		outMap, err := marshalReportToMap(baseReport)
 		if err != nil {
 			return err
 		}
-		return printJSON(report)
+		if strings.TrimSpace(*parityBefore) != "" {
+			sp, err := rigreview.AuditSplitParity(*parityBefore, flags.Arg(0), rigreview.SplitParityOptions{})
+			if err != nil {
+				return err
+			}
+			outMap["split_parity"] = sp
+		}
+		if *comboStress {
+			cs, err := rigreview.AuditComboStress(flags.Arg(0), rigreview.ComboStressOptions{})
+			if err != nil {
+				return err
+			}
+			outMap["combo_stress"] = cs
+		}
+		return printJSON(outMap)
 	case "ref-audit":
 		flags := flag.NewFlagSet("ref-audit", flag.ContinueOnError)
 		refPath := flags.String("ref", "", "reference PNG path")

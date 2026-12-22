@@ -49,7 +49,7 @@
 
 ### 1. 网格翻折、结构、插值与动态审计（`rig-audit`）
 
-运行 `dezirobroso rig-audit -sdk -timeline FILE model.inp`（或无时间线静态扫描 `dezirobroso rig-audit model.inp` / MCP `workbench_audit_inochi_rig(artifact="model.inp", sdk=True, timeline=...)`）。v0.4.10 的 `rigreview.AuditReader` 已原生支持 `Cubic`（1D/2D Catmull-Rom）、`Nearest`/`Stepped` 离散关键帧（消除离散切图在线性中点处的误报）、稀疏关键点、`Composite` 与 `MeshGroup`，同时 `inoverify` / `inochi-info` 会回报 `runtime_profile`（`stock-inochi-0.8` 或 `nijilive-ext`）、`required_backend`、`nijilive_features` 及与官方 Inochi Session 0.8 的兼容性告警。对照 `checked_bindings` 与 `unsupported_bindings`，检查 `at_risk_intervals` / `at_risk_samples` 和最多 32 条 `examples`；启用 `-sdk` 时同时输出 `motion_findings` 与 `swap_findings` 结构诊断（含 `SDKAudit.Backend` 与 `SDKAudit.ProtocolVersion`）：
+运行 `dezirobroso rig-audit [-sdk -timeline FILE] [-parity-before FILE.inp] [-combo-stress] model.inp`（或无时间线静态扫描 `dezirobroso rig-audit model.inp` / MCP `workbench_audit_rig` 或旧名 `workbench_audit_inochi_rig(artifact="model.inp", sdk=True, timeline=...)`）。v0.4.10 的 `rigreview.AuditReader` 已原生支持 `Cubic`（1D/2D Catmull-Rom）、`Nearest`/`Stepped` 离散关键帧（消除离散切图在线性中点处的误报）、稀疏关键点、`Composite` 与 `MeshGroup`，同时 `inoverify` / `inochi-info` 会回报 `runtime_profile`（`stock-inochi-0.8` 或 `nijilive-ext`）、`required_backend`、`nijilive_features` 及与官方 Inochi Session 0.8 的兼容性告警。v0.4.45 新增 `-parity-before`（拆分一致性，独立命令 `split-parity`）、`-combo-stress`（组合极值压测，独立命令 `combo-stress`）与 12 项 `rigreview` 结构规则。对照 `checked_bindings` 与 `unsupported_bindings`，检查 `at_risk_intervals` / `at_risk_samples` 和最多 32 条 `examples`；启用 `-sdk` 时同时输出 `motion_findings` 与 `swap_findings` 结构诊断（含 `SDKAudit.Backend` 与 `SDKAudit.ProtocolVersion`）：
 
 - **运动轨迹审计（`motion_findings`）**：
   - `FAIL_PHYSICS_CLAMP_PLATEAU`：物理摆件连续多帧撞死在 `±1.0` 限位墙导致卡顿。
@@ -68,6 +68,11 @@
   - `FAIL_EYE_SUBPART_BLINK_LEAK`：眨眼或 `笑眼` 将同侧 `iris-*` `opacity` 降至 `0` 时，独立悬浮瞳孔/高光（`eye-pupil-*`/`eye-hi-*`）仍保持 `opacity > 0.05` 导致闭眼残瞳。
   - `FAIL_PROP_OCCLUDED_BY_HAIR` / `FAIL_LIMB_OCCLUDED_BY_HAIR`：按 Inochi2D 有效累加 `zsort` 检测手持道具或同侧承载臂/袖是否被前发（`long-lock`/`temple`/`fringe`）遮挡。
   - `FAIL_EAR_YAW_NO_FORESHORTEN`：`头部左右` 下的耳朵缺少近大远小横向透视压缩（远侧横向跨度 `< 18%` 宽）。
+- **12 项 `rigreview` 结构规则（v0.4.45，`structural_audit`）**：
+  - `runtime_compat_stepped`、`runtime_compat_transform_name`、`runtime_compat_zero_opacity`
+  - `mouth_double_layer`、`prop_swap_incomplete`
+  - `crouch_foot_lift`、`crouch_shoe_squash`、`leg_bow_rotation`
+  - `skirt_updraft_thigh_exposure`、`unmasked_undershadow`、`sleeve_wind_clip`、`hair_root_detachment`
 
 `motion` 按绑定给出局部网格单位的峰值移动和最下排顶点移动。比较 `peak_width_change_pct` 与 `peak_row_span_change_pct`。前者看外框，后者看静止时同一高度的最左、最右顶点在关键姿势里的水平跨度。只在 `horizontal_rows` 大于零时解释后者。网格底排不一定正好位于衣领，用可见标志点复核。不同画风和发型不共用固定比例阈值。
 

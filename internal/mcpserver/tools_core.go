@@ -87,6 +87,14 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"joint_cap":                   true,
 		"outfit_packer":               true,
 		"tier_audit":                  true,
+		"split_parity":                true,
+		"combo_stress":                true,
+		"rig_mirror":                  true,
+		"corner_synth":                true,
+		"part_inpaint":                true,
+		"structural_audit":            true,
+		"outfit_merge_inp":            true,
+		"mcp_profiles":                true,
 	}, nil
 }
 

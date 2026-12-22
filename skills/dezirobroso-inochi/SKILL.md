@@ -1,11 +1,11 @@
 ---
 name: dezirobroso-inochi
-description: 用 Dezirobroso（v0.4.40）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）、自动色线（lineart_tint）、画布安全缩放（resize_canvas）与 OKLab 配色和谐度审计（inspect -scope palette）原画前置、双底色剪影边缘体检、多套装绑定预设（rig_presets / -rig-preset）、商业 S+ 升级工具（hand-rig、vbridger-mouth、jelly-eye、joint-cap、outfit-packer、tier-audit）、头发/布料带状网格（ribbon-mesh）、语义物理预设（physics-preset）、虚拟风洞脉冲验证（wind-tunnel）、褶皱曲率动态光影（fold-shading）、多视角转身绑定（turnaround-compile）、侧面解剖投影参考（side-guide）、同构对应网格（correspondent-mesh）、应变热点自适应重构（adaptive-remesh）、全自动扫查自愈（rig-doctor）、DZI6 动态 zSort 与零冲突后效（render-postfx）、PSD/工程自动绑定、2.5D 伪三维转头网格综合、二次元动态投影编译、二阶弹簧次级运动、声学韵律直出表演、跨角色动作重定向、2D 碰撞防穿模钳制、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
+description: 用 Dezirobroso（v0.4.45）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）、自动色线（lineart_tint）、画布安全缩放（resize_canvas）与 OKLab 配色和谐度审计（inspect -scope palette）原画前置、双底色剪影边缘体检、多套装绑定预设（rig_presets / -rig-preset）、v0.4.45 拆分一致性/组合极值压测/双边镜像/四角合成/遮挡补画与 12 项结构规则审计（split-parity、combo-stress、rig-mirror、corner-synth、part-inpaint、rig-audit -parity-before/-combo-stress、outfit-packer -merge-inps/-compact-atlas、auto-rig -tier standard|s|s_plus）、商业 S+ 升级工具（hand-rig、vbridger-mouth、jelly-eye、joint-cap、outfit-packer、tier-audit）、头发/布料带状网格（ribbon-mesh）、语义物理预设（physics-preset）、虚拟风洞脉冲验证（wind-tunnel）、褶皱曲率动态光影（fold-shading）、多视角转身绑定（turnaround-compile）、侧面解剖投影参考（side-guide）、同构对应网格（correspondent-mesh）、应变热点自适应重构（adaptive-remesh）、全自动扫查自愈（rig-doctor）、DZI6 动态 zSort 与零冲突后效（render-postfx）、PSD/工程自动绑定、2.5D 伪三维转头网格综合、二次元动态投影编译、二阶弹簧次级运动、声学韵律直出表演、跨角色动作重定向、2D 碰撞防穿模钳制、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
 ---
 
-# Inochi2D 虚拟主播（v0.4.40）
+# Inochi2D 虚拟主播（v0.4.45）
 
-从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 73 项 MCP 工具（含 16 项 Inochi2D 工具、5 项 v0.4.20 升级工具、v0.4.25 与 v0.4.37 绘画/诊断扩展、6 项 v0.4.30 动作/动态投影/防穿模工具、6 项 v0.4.31 转身/`DZI6`/重构/自愈工具、4 项 v0.4.35 头发/布料物理与褶皱光影工具与 6 项 v0.4.40 商业 S+ 绑定工具，对应能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、`turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`、`ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading`、`hand_rig`、`vbridger_mouth`、`jelly_eye`、`joint_cap`、`outfit_packer`、`tier_audit` 以及 v0.4.37 绘画能力标志 `resize_canvas`/`palette_audit` 等）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
+从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、**40 项整合 MCP 工具**（`--profile all`: 40 / `--profile live2d`: 37 / `--profile pixel`: 10；全部 73 项旧版工具名仍可通过 `legacyHandlers` 调用，新整合入口含 `workbench_audit_rig`、`workbench_test_motion`、`workbench_compile_rig_part`、`workbench_mesh_tool`、`workbench_compile_shading`、`workbench_rig_mirror`、`workbench_corner_synth`、`workbench_part_inpaint`、`workbench_ora`、`workbench_painting_replay`、`workbench_pixel_studio`、`workbench_pet_package`，对应能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、`turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`、`ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading`、`hand_rig`、`vbridger_mouth`、`jelly_eye`、`joint_cap`、`outfit_packer`、`tier_audit` 以及 **v0.4.45 8 项能力标志** `split_parity`、`combo_stress`、`rig_mirror`、`corner_synth`、`part_inpaint`、`structural_audit`、`outfit_merge_inp`、`mcp_profiles` 等）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
 
 ## Tier 1：官方 Inochi2D v0.8.7 原生能力全量解锁
 
@@ -29,8 +29,8 @@ description: 用 Dezirobroso（v0.4.40）制作或修复 Inochi2D 虚拟主播�
   # PSD 一步直出已校验的 .inp（支持 ARKit-52、VBridger、2D 骨骼、禁物理、改用规则网格）
   dezirobroso auto-rig -psd character.psd -out model.inp [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]
 
-  # 对现有目录工程/plan 生成 InochiRig JSON，并可用 -apply 事务性写入 set_inochi_rig
-  dezirobroso auto-rig -project PROJECT [-rev ID] [-out-rig rig.json] [-apply] [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]
+  # 对现有目录工程/plan 生成 InochiRig JSON，并可用 -apply 事务性写入 set_inochi_rig（v0.4.45 支持 -tier standard|s|s_plus）
+  dezirobroso auto-rig -project PROJECT [-rev ID] [-tier standard|s|s_plus] [-out-rig rig.json] [-apply] [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]
   ```
   MCP 对应工具为 `workbench_measure_layers`（传入 `psd_path` 或 `project`，可选 `revision`、`role_overrides`、`alpha_threshold`）与 `workbench_auto_rig_inochi`（传入 `psd_path` 或 `project`，可选 `enable_arkit52`、`enable_vbridger`、`enable_skeleton`、`disable_physics`、`mesh_mode=""|"grid"`、`role_overrides`、`commit`）。
 - **内置纯 Go 2D 骨骼引擎（`internal/skeleton`）**：无需外部脚本计算，内置 FK、2-Bone / FABRIK IK、LBS 与保体积二维对偶四元数蒙皮（`SkinDQS`）、曲线形变器（`PathDeformer`）、跨部件接缝焊接（`WeldConstraint`）以及薄板样条/多二次曲面/高斯核 **RBF 桥（`RBFBridges` / `CompileRBF`）**。在 `stock-inochi-0.8` 下由 `pilot.CompileSkeletonIntoRig` 自动执行 `BakeJoint1D` / `BakeJoint2D`（DQS 柔性关节烘焙为标准形变绑定）与 `BakeClipToFKAngles`（IK 轨迹解缠烘焙为原生 `.inp` `"animations"`）；在 `nijilive-ext` 下直接输出原生 `PathDeformer`、`GridDeformer` 与 `welded` 字段。
@@ -85,8 +85,18 @@ S+ 商业升级推荐清单：`tier-audit` → `joint-cap` → `hand-rig` → `v
 - **VBridger 口型网格编译（`vbridger-mouth` / `workbench_compile_vbridger_mouth`）**：`dezirobroso vbridger-mouth -project DIR_OR_PLAN [-cols N] [-rows N] [-max-open F] [-vbridger=true] [-out-rig FILE.json] [-apply]`，编译高密度口部形变网格与 VBridger 细分表情参数。
 - **果冻眼波浪与颤动编译（`jelly-eye` / `workbench_compile_jelly_eye`）**：`dezirobroso jelly-eye -project DIR_OR_PLAN [-wave-lag F] [-jelly-freq F] [-jelly-damping F] [-detune F] [-out-rig FILE.json] [-apply]`，生成瞳孔/虹膜/高光波浪相位滞后与失谐果冻物理颤动。
 - **关节胶囊拆分（`joint-cap` / `workbench_split_joint_capsule`）**：`dezirobroso joint-cap (-in PART.png | -project DIR_OR_PLAN -part ID) [-kind elbow|knee|wrist|shoulder|finger] [-cx F] [-cy F] [-radius F] [-overlap F] [-bleed] [-crease=true] -out-dir DIR`，拆分重叠圆弧端盖、可选避描边补肉并生成内侧折痕遮罩。
-- **多服装打包与哈希去重（`outfit-packer` / `workbench_pack_outfits`）**：`dezirobroso outfit-packer (-outfits NAME=DIR_OR_PLAN,... | -inp FILE.inp) [-switch-param NAME] [-dedup-hash=true] [-out-json FILE.json]`，将多套服装整合到单切换参数并按贴图哈希去重。
+- **多服装打包与哈希去重（`outfit-packer` / `workbench_pack_outfits`）**：`dezirobroso outfit-packer (-outfits NAME=DIR_OR_PLAN,... | -inp FILE.inp [-compact-atlas -out-inp OUT.inp [-atlas-size N] [-atlas-pad N]] | -merge-inps NAME=A.inp,NAME2=B.inp -out-inp MERGED.inp) [-switch-param NAME] [-dedup-hash=true] [-out-json FILE.json]`，将多套服装整合/合并到单切换参数、按贴图哈希去重并可选 MaxRects 图集紧凑打包。
 - **商业 S+ 评级审计（`tier-audit` / `workbench_audit_commercial_tier`）**：`dezirobroso tier-audit (-inp FILE.inp | -project DIR_OR_PLAN) [-out-json FILE.json] [-out-md FILE.md]`，输出商业 S+ 评级报告与待补强清单。
+
+## v0.4.45 质量门禁、双边镜像、四角合成与遮挡补画
+
+- **拆分一致性检查（`split-parity` / `rig-audit -parity-before`）**：`dezirobroso split-parity -before BEFORE.inp -after AFTER.inp [-before-png A.png -after-png B.png] [-out-json FILE.json]`，也可通过 `dezirobroso rig-audit -parity-before FILE.inp MODEL.inp` 或 MCP `workbench_audit_rig` 执行。
+- **组合极值压测（`combo-stress` / `rig-audit -combo-stress`）**：`dezirobroso combo-stress -model IN.inp [-max-combos N] [-min-area F] [-max-disp F] [-out-json FILE.json] [-out-timeline FILE.json]`，也可通过 `dezirobroso rig-audit -combo-stress MODEL.inp` 执行。
+- **双边对称镜像（`rig-mirror` / `workbench_rig_mirror`）**：`dezirobroso rig-mirror -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-dir left_to_right|right_to_left] [-detune F] [-out-rig FILE.json] [-apply]`，镜像形变、通道与摆锤并注入失谐比例。
+- **二维参数四角合成（`corner-synth` / `workbench_corner_synth`）**：`dezirobroso corner-synth -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-params P1,P2] [-damping F] [-preserve-existing] [-out-rig FILE.json] [-apply]`。
+- **遮挡区域补画（`part-inpaint` / `workbench_part_inpaint`）**：`dezirobroso part-inpaint (-in BASE.png [-occluder MASK.png] | -project DIR_OR_PLAN [-rev ID] -part ID [-occluder-part ID]) [-expand N] [-no-exclude-dark] -out FILE.png [-out-overlay FILE.png]`。
+- **12 项 `rigreview` 结构规则**：`runtime_compat_stepped`、`runtime_compat_transform_name`、`runtime_compat_zero_opacity`、`mouth_double_layer`、`prop_swap_incomplete`、`crouch_foot_lift`、`crouch_shoe_squash`、`leg_bow_rotation`、`skirt_updraft_thigh_exposure`、`unmasked_undershadow`、`sleeve_wind_clip`、`hair_root_detachment`。
+- **整合 MCP 入口**：`workbench_audit_rig`、`workbench_test_motion`、`workbench_compile_rig_part`、`workbench_mesh_tool`、`workbench_compile_shading`、`workbench_rig_mirror`、`workbench_corner_synth`、`workbench_part_inpaint`、`workbench_pet_package`。
 
 ## Tier 3：双后端路由与 `DZI6` 动态 `zSort` / 实时顶点覆盖
 

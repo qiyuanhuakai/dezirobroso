@@ -14,9 +14,20 @@ import (
 )
 
 type Part struct {
-	ID       uint32 `json:"uuid"`
-	Name     string
-	Type     string
+	ID        uint32 `json:"uuid"`
+	Name      string
+	Type      string
+	ZSort     float64  `json:"zsort"`
+	Opacity   *float64 `json:"opacity"`
+	Transform struct {
+		Trans []float64 `json:"trans"`
+		Rot   []float64 `json:"rot"`
+		Scale []float64 `json:"scale"`
+	} `json:"transform"`
+	Masks []struct {
+		Source uint32 `json:"source"`
+		Mode   string `json:"mode"`
+	} `json:"masks"`
 	Children []*Part
 	Mesh     struct {
 		Verts   []float64
@@ -31,9 +42,12 @@ type binding struct {
 	Set         [][]bool `json:"isSet"`
 }
 type parameter struct {
-	Name     string
-	Axis     [][]float64 `json:"axis_points"`
-	Bindings []binding
+	Name      string
+	MergeMode string      `json:"merge_mode"`
+	Min       []float64   `json:"min"`
+	Max       []float64   `json:"max"`
+	Axis      [][]float64 `json:"axis_points"`
+	Bindings  []binding
 }
 type model struct {
 	Nodes *Part
@@ -59,16 +73,17 @@ type Motion struct {
 	Width     float64 `json:"peak_width_change_pct"`
 }
 type Report struct {
-	Cells    int       `json:"sampled_2d_cells"`
-	Samples  int       `json:"sampled_2d_poses"`
-	Hash     string    `json:"model_sha256"`
-	Parts    int       `json:"parts"`
-	Checked  int       `json:"checked_bindings"`
-	Skipped  int       `json:"unsupported_bindings"`
-	Risks    int       `json:"at_risk_intervals"`
-	Findings []Finding `json:"examples"`
-	Motion   []Motion  `json:"motion"`
-	Scope    string    `json:"scope"`
+	Cells            int               `json:"sampled_2d_cells"`
+	Samples          int               `json:"sampled_2d_poses"`
+	Hash             string            `json:"model_sha256"`
+	Parts            int               `json:"parts"`
+	Checked          int               `json:"checked_bindings"`
+	Skipped          int               `json:"unsupported_bindings"`
+	Risks            int               `json:"at_risk_intervals"`
+	Findings         []Finding         `json:"examples"`
+	Motion           []Motion          `json:"motion"`
+	StructuralIssues []StructuralIssue `json:"structural_issues,omitempty"`
+	Scope            string            `json:"scope"`
 }
 
 func digest(path string) (string, error) {
@@ -93,33 +108,42 @@ func Audit(path string) (Report, error) {
 	return AuditReader(f)
 }
 
-// AuditReader also supports validating in-memory edits before writing them.
-func AuditReader(f io.Reader) (Report, error) {
-	var r Report
-	var e error
+// readModel parses an INP stream's TRNSRTS JSON chunk and computes the full
+// stream SHA-256 digest without performing deformation checks.
+func readModel(f io.Reader) (model, string, error) {
+	var m model
 	var head [12]byte
-	if _, e = io.ReadFull(f, head[:]); e != nil || string(head[:8]) != "TRNSRTS\x00" {
-		return r, fmt.Errorf("invalid INP signature")
+	if _, e := io.ReadFull(f, head[:]); e != nil || string(head[:8]) != "TRNSRTS\x00" {
+		return m, "", fmt.Errorf("invalid INP signature")
 	}
 	n := binary.BigEndian.Uint32(head[8:])
 	if n == 0 || n > 64<<20 {
-		return r, fmt.Errorf("INP model JSON must be nonempty and at most 64 MiB, got %d bytes", n)
+		return m, "", fmt.Errorf("INP model JSON must be nonempty and at most 64 MiB, got %d bytes", n)
 	}
 	buf := make([]byte, n)
-	if _, e = io.ReadFull(f, buf); e != nil {
-		return r, e
+	if _, e := io.ReadFull(f, buf); e != nil {
+		return m, "", e
 	}
-	var m model
-	if e = json.Unmarshal(buf, &m); e != nil {
-		return r, e
+	if e := json.Unmarshal(buf, &m); e != nil {
+		return m, "", e
 	}
 	h := sha256.New()
 	h.Write(head[:])
 	h.Write(buf)
-	if _, e = io.Copy(h, f); e != nil {
+	if _, e := io.Copy(h, f); e != nil {
+		return m, "", e
+	}
+	return m, fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+// AuditReader also supports validating in-memory edits before writing them.
+func AuditReader(f io.Reader) (Report, error) {
+	var r Report
+	m, hash, e := readModel(f)
+	if e != nil {
 		return r, e
 	}
-	r.Hash = fmt.Sprintf("%x", h.Sum(nil))
+	r.Hash = hash
 	r.Scope = "Independent local 1D/2D deformation checks (Linear, Cubic, Nearest, Stepped; sparse keys skipped). Check masks, combined poses, physics and appearance in Inochi Session."
 	parts := map[uint32]*Part{}
 	deformTargets := map[uint32]*Part{}
@@ -277,6 +301,7 @@ func AuditReader(f io.Reader) (Report, error) {
 			r.Checked++
 		}
 	}
+	r.StructuralIssues = inspectStructural(&m)
 	return r, nil
 }
 
@@ -712,6 +737,9 @@ func (r Report) Summary() string {
 	}
 	if r.Checked == 0 {
 		s += "没有可检查的形变。"
+	}
+	if len(r.StructuralIssues) > 0 {
+		s += fmt.Sprintf(" 结构与遮挡缺陷 %d 处。", len(r.StructuralIssues))
 	}
 	return s + " 组合动作和遮挡请在 Session 回放复核。"
 }

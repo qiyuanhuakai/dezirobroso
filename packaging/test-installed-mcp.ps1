@@ -84,8 +84,8 @@ try {
         protocolVersion = '2025-06-18'; capabilities = @{}
         clientInfo = @{ name = 'dezirobroso-installer-test'; version = '1.0' }
     }
-    if ($init.serverInfo.version -ne '0.4.40') {
-        throw "Expected MCP ServerVersion 0.4.40, got '$($init.serverInfo.version)'"
+    if ($init.serverInfo.version -ne '0.4.45') {
+        throw "Expected MCP ServerVersion 0.4.45, got '$($init.serverInfo.version)'"
     }
     Send-Message @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
     $pythonModules = $server.Modules | Where-Object ModuleName -Match '^python\d*\.dll$'
@@ -93,8 +93,8 @@ try {
         throw "Pure-Go MCP unexpectedly loaded Python DLL(s): $($pythonModules.ModuleName -join ', ')"
     }
     $tools = (Invoke-Message 'tools/list' @{}).tools
-    if ($tools.Count -ne 73) {
-        throw "Expected 73 MCP tools, got $($tools.Count)"
+    if ($tools.Count -ne 40) {
+        throw "Expected 40 MCP tools, got $($tools.Count)"
     }
     $capabilities = Invoke-Tool 'workbench_capabilities' @{}
     if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available -or !$capabilities.inochi_renderer_available) {
@@ -139,6 +139,14 @@ try {
     )) {
         if (!$capabilities[$flag] -or !$capabilities.engine[$flag]) {
             throw "MCP did not report v0.4.40 capability '$flag'"
+        }
+    }
+    foreach ($flag in @(
+        'split_parity', 'combo_stress', 'rig_mirror', 'corner_synth',
+        'part_inpaint', 'structural_audit', 'outfit_merge_inp', 'mcp_profiles'
+    )) {
+        if (!$capabilities[$flag] -or !$capabilities.engine[$flag]) {
+            throw "MCP did not report v0.4.45 capability '$flag'"
         }
     }
     $drawing = Invoke-Tool 'workbench_init_reference_ink' @{

@@ -60,8 +60,10 @@ func BuildHandRigForRevision(ctx context.Context, rev Revision, rig *InochiRig, 
 
 	pass := rasterPass{scale: 1}
 	partInputs := make([]handrig.PartInput, 0, len(layout.drawings))
+	boundsByID := make(map[string]image.Rectangle, len(layout.drawings))
 	for _, d := range layout.drawings {
 		bounds, pivot := v0440PartBoundsAndPivot(ctx, rev, d, out, &pass)
+		boundsByID[d.part.ID] = bounds
 		partInputs = append(partInputs, handrig.PartInput{
 			PartID: d.part.ID,
 			Name:   d.part.Name,
@@ -100,6 +102,7 @@ func BuildHandRigForRevision(ctx context.Context, rev Revision, rig *InochiRig, 
 
 	for _, plan := range plans {
 		// Merge bones into out.Skeleton with deterministic suffixing on collision.
+		remap := make(map[string]string, len(plan.Bones))
 		if len(plan.Bones) > 0 {
 			if out.Skeleton == nil {
 				out.Skeleton = &skeleton.Skeleton{}
@@ -108,7 +111,6 @@ func BuildHandRigForRevision(ctx context.Context, rev Revision, rig *InochiRig, 
 			if plan.Side == handrig.SideLeft {
 				suffix = "_L"
 			}
-			remap := make(map[string]string, len(plan.Bones))
 			toAdd := make([]skeleton.Bone, 0, len(plan.Bones))
 			for _, b := range plan.Bones {
 				newName := b.Name
@@ -138,11 +140,65 @@ func BuildHandRigForRevision(ctx context.Context, rev Revision, rig *InochiRig, 
 			out.Skeleton.Bones = append(out.Skeleton.Bones, toAdd...)
 		}
 
+		// Attach smooth finger skin weights for target finger parts with rest meshes.
+		roleByPartID := make(map[string]string, len(plan.DetectedParts))
+		for role, partID := range plan.DetectedParts {
+			if partID == "" {
+				continue
+			}
+			roleByPartID[partID] = role
+			if len(plan.Bones) == 0 || out.Skeleton == nil {
+				continue
+			}
+			verts, _, ok := v0440PartRestVertsAndBounds(out, partID, boundsByID)
+			if !ok {
+				continue
+			}
+			skin := handrig.BuildFingerSkinWeights(verts, plan.Bones, role)
+			if skin == nil || len(skin.Vertices) == 0 {
+				continue
+			}
+			// Remap bone names if renamed due to collision across hands.
+			for vi := range skin.Vertices {
+				for wi := range skin.Vertices[vi].Weights {
+					bn := skin.Vertices[vi].Weights[wi].Bone
+					if mapped, exists := remap[bn]; exists {
+						skin.Vertices[vi].Weights[wi].Bone = mapped
+					}
+				}
+			}
+			if out.Skeleton.Skin == nil {
+				out.Skeleton.Skin = make(map[string]skeleton.PartSkin)
+			}
+			out.Skeleton.Skin[partID] = *skin
+		}
+
 		// Merge parameters idempotently (skip empty-channel or <2-key parameters which BindInochiRig rejects).
 		for _, ps := range plan.Parameters {
 			param := v0440ConvertHandParam(ps)
 			if len(param.Channels) == 0 || len(param.Keys) < 2 {
 				continue
+			}
+			// Synthesize curved finger-curl mesh deformations for target finger parts with rest meshes.
+			if strings.Contains(strings.ToLower(param.Name), "curl") {
+				seen := make(map[string]bool)
+				for _, ch := range param.Channels {
+					if seen[ch.PartID] {
+						continue
+					}
+					seen[ch.PartID] = true
+					if _, isDetected := roleByPartID[ch.PartID]; !isDetected {
+						continue
+					}
+					verts, b4, ok := v0440PartRestVertsAndBounds(out, ch.PartID, boundsByID)
+					if !ok {
+						continue
+					}
+					defs := handrig.SynthesizeFingerCurlDeforms(verts, b4, baseOpts.MaxCurlDeg, param.Keys)
+					if len(defs) == len(param.Keys) {
+						v0440UpsertDeformation(&param, ch.PartID, v0440DeformsToOffsets(defs))
+					}
+				}
 			}
 			upsertV0440Parameter(out, param)
 		}
@@ -196,8 +252,10 @@ func CompileVBridgerMouthForRevision(ctx context.Context, rev Revision, rig *Ino
 
 	pass := rasterPass{scale: 1}
 	partInputs := make([]vbridgermouth.PartInput, 0, len(layout.drawings))
+	mouthBoundsByID := make(map[string]image.Rectangle, len(layout.drawings))
 	for _, d := range layout.drawings {
 		bounds, pivot := v0440PartBoundsAndPivot(ctx, rev, d, out, &pass)
+		mouthBoundsByID[d.part.ID] = bounds
 		partInputs = append(partInputs, vbridgermouth.PartInput{
 			PartID: d.part.ID,
 			Name:   d.part.Name,
@@ -242,10 +300,28 @@ func CompileVBridgerMouthForRevision(ctx context.Context, rev Revision, rig *Ino
 	}
 
 	// Merge mouth parameters idempotently (skip empty-channel parameters).
+	// For the 2D Mouth grid parameter, populate real curved X-major lip-arc
+	// deformations for target mouth parts that have rest meshes.
 	for _, mp := range plan.Parameters {
 		param := v0440ConvertMouthParam(mp)
 		if len(param.Channels) == 0 {
 			continue
+		}
+		if mp.IsVec2 && len(param.Keys) > 0 && len(param.KeysY) > 0 {
+			expectedKeys := len(param.Keys) * len(param.KeysY)
+			for role, partID := range plan.DetectedRoles {
+				if partID == "" {
+					continue
+				}
+				verts, b4, ok := v0440PartRestVertsAndBounds(out, partID, mouthBoundsByID)
+				if !ok {
+					continue
+				}
+				defs := vbridgermouth.SynthesizeLipArcDeforms(role, verts, b4, mOpts)
+				if len(defs) == expectedKeys {
+					v0440UpsertDeformation(&param, partID, v0440DeformsToOffsets(defs))
+				}
+			}
 		}
 		upsertV0440Parameter(out, param)
 	}
@@ -294,8 +370,10 @@ func CompileJellyEyeForRevision(ctx context.Context, rev Revision, rig *InochiRi
 
 	pass := rasterPass{scale: 1}
 	partInputs := make([]jellyeye.PartInput, 0, len(layout.drawings))
+	eyeBoundsByID := make(map[string]image.Rectangle, len(layout.drawings))
 	for _, d := range layout.drawings {
 		bounds, pivot := v0440PartBoundsAndPivot(ctx, rev, d, out, &pass)
+		eyeBoundsByID[d.part.ID] = bounds
 		partInputs = append(partInputs, jellyeye.PartInput{
 			PartID: d.part.ID,
 			Name:   d.part.Name,
@@ -331,10 +409,54 @@ func CompileJellyEyeForRevision(ctx context.Context, rev Revision, rig *InochiRi
 		})
 	}
 
+	// Map lash/crease/aegyo-sal part IDs to their semantic eye role for curved wave-blink deforms.
+	waveLashRoles := make(map[string]jellyeye.EyeRole)
+	for _, sp := range plan.Sides {
+		if sp == nil {
+			continue
+		}
+		for role, partID := range sp.DetectedRoles {
+			if partID == "" {
+				continue
+			}
+			switch role {
+			case jellyeye.RoleLashUpper,
+				jellyeye.RoleLashUpperInner,
+				jellyeye.RoleLashUpperMid,
+				jellyeye.RoleLashUpperOuter,
+				jellyeye.RoleLashLower,
+				jellyeye.RoleEyelidCrease,
+				jellyeye.RoleAegyoSal:
+				waveLashRoles[partID] = role
+			}
+		}
+	}
+
 	for _, ep := range plan.Parameters {
 		param := v0440ConvertEyeParam(ep)
 		if len(param.Channels) == 0 {
 			continue
+		}
+		if strings.Contains(strings.ToLower(param.Name), "blink") && len(param.Keys) > 0 {
+			seen := make(map[string]bool)
+			for _, ch := range param.Channels {
+				if seen[ch.PartID] {
+					continue
+				}
+				seen[ch.PartID] = true
+				role, isWave := waveLashRoles[ch.PartID]
+				if !isWave {
+					continue
+				}
+				verts, b4, ok := v0440PartRestVertsAndBounds(out, ch.PartID, eyeBoundsByID)
+				if !ok {
+					continue
+				}
+				defs := jellyeye.SynthesizeWaveLashDeforms(role, verts, b4, param.Keys, eOpts)
+				if len(defs) == len(param.Keys) {
+					v0440UpsertDeformation(&param, ch.PartID, v0440DeformsToOffsets(defs))
+				}
+			}
 		}
 		upsertV0440Parameter(out, param)
 	}
@@ -1075,4 +1197,53 @@ func clampFloat64(v, lo, hi float64) float64 {
 		return hi
 	}
 	return v
+}
+
+func v0440PartRestVertsAndBounds(rig *InochiRig, partID string, boundsByID map[string]image.Rectangle) ([][2]float64, [4]float64, bool) {
+	if rig == nil || rig.Meshes == nil {
+		return nil, [4]float64{}, false
+	}
+	grid, ok := rig.Meshes[partID]
+	if !ok {
+		return nil, [4]float64{}, false
+	}
+	if grid.Topology == nil && (grid.Columns < 2 || grid.Rows < 2) {
+		return nil, [4]float64{}, false
+	}
+	b := boundsByID[partID]
+	if b.Empty() {
+		return nil, [4]float64{}, false
+	}
+	verts, _ := extractMeshVertsTris(grid, b)
+	if len(verts) == 0 {
+		return nil, [4]float64{}, false
+	}
+	return verts, [4]float64{float64(b.Min.X), float64(b.Min.Y), float64(b.Max.X), float64(b.Max.Y)}, true
+}
+
+func v0440DeformsToOffsets(defs [][][2]float32) [][][]float32 {
+	out := make([][][]float32, len(defs))
+	for ki, frame := range defs {
+		row := make([][]float32, len(frame))
+		for vi, v := range frame {
+			row[vi] = []float32{v[0], v[1]}
+		}
+		out[ki] = row
+	}
+	return out
+}
+
+func v0440UpsertDeformation(param *InochiParameter, partID string, offsets [][][]float32) {
+	def := InochiDeformation{
+		PartID:          partID,
+		Offsets:         offsets,
+		InterpolateMode: "Linear",
+	}
+	for i := range param.Deformations {
+		if param.Deformations[i].PartID == partID {
+			param.Deformations[i] = def
+			return
+		}
+	}
+	param.Deformations = append(param.Deformations, def)
 }

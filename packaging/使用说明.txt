@@ -1,4 +1,4 @@
-Dezirobroso v0.4.40 | Windows x64
+Dezirobroso v0.4.45 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -144,8 +144,15 @@ pixel-compile、mesh-opt 与 stroke-vfx，v0.4.30 的六个动作与 Live2D 命�
 - joint-cap：按 elbow/knee/wrist/shoulder/finger 拆分关节胶囊体，输出重叠圆弧余量、底色补肉与折痕层。
 - outfit-packer：将多套服装源或 .inp 编译为统一换装切换参数方案并按贴图内容哈希去重。
 - tier-audit：对 .inp 或工程绑定执行商业级交付分级审计并可选导出 JSON 与 Markdown 报告。
+以及 v0.4.45 新增的工具整合、一致性审计与绑定深化命令：
+- split-parity：对比拆件/改稿前后 .inp（及可选 PNG）一致性。
+- combo-stress：多参数组合极限压力测试并导出诊断 JSON 与时间线。
+- rig-mirror：左右对称绑定镜像与频率失谐。
+- corner-synth：2D 参数四角对角线形变自动合成。
+- part-inpaint：被遮挡部件纯底色外扩补肉修补与叠加诊断图。
+（并升级 rig-audit 输出 12 条 structural_issues 与 -parity-before/-combo-stress、outfit-packer 支持 -merge-inps/-compact-atlas、auto-rig 支持 -tier standard|s|s_plus。）
 操作和命令行示例见安装目录 inochi-studio.md（更多说明见仓库 docs/v0430-motion-innovations.md、
-docs/v0431-turnaround-and-dzi6.md、docs/v0435-hair-cloth-motion.md 与 docs/v0440-commercial-super-rig.md）。同步 SVG 贴图需另装 resvg。
+docs/v0431-turnaround-and-dzi6.md、docs/v0435-hair-cloth-motion.md、docs/v0440-commercial-super-rig.md 与 docs/v0445-consolidation-and-parity.md）。同步 SVG 贴图需另装 resvg。
 
 Agent Skill
 按需把安装目录 skills 下的以下文件夹分别复制到 %USERPROFILE%\.codex\skills，
@@ -164,7 +171,7 @@ Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 在 MCP 客户端添加 stdio 服务。command 填入安装目录下
 dezirobroso-mcp\dezirobroso-mcp.exe 的完整路径。
 args 填入两个参数：--workspace 和画稿工作区的完整路径。
-MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，提供 73 个整合工具（含 16 个核心 Inochi2D / 桌宠工具、5 个 v0.4.20 跨领域工具：workbench_generate_normal_map、workbench_transfer_rig、workbench_compile_pixel、workbench_optimize_mesh、workbench_stroke_vfx，6 个 v0.4.30 动作与 Live2D 创新工具：workbench_apply_motion_fx、workbench_synthesize_head_turn、workbench_compile_cast_shadows、workbench_choreograph_prosody、workbench_retarget_motion、workbench_audit_collisions，6 个 v0.4.31 多视角转身与 DZI6 工具：workbench_compile_turnaround、workbench_generate_side_guide、workbench_build_correspondent_mesh、workbench_adaptive_remesh、workbench_rig_doctor、workbench_render_dzi6_postfx，4 个 v0.4.35 发丝与布料动态工具：workbench_generate_ribbon_mesh、workbench_apply_physics_preset、workbench_run_wind_tunnel、workbench_compile_fold_shading，以及 6 个 v0.4.40 商业级超级绑定工具：workbench_build_hand_rig、workbench_compile_vbridger_mouth、workbench_compile_jelly_eye、workbench_split_joint_capsule、workbench_pack_outfits、workbench_audit_commercial_tier；workbench_inspect 支持 include_palette_audit/palette_out/palette_max_swatches；workbench_export_inochi 支持 rig_preset 与 auto_normal_map/normal_profile/normal_strength；workbench_capabilities 返回 nijilive_renderer_available、v0.4.20/v0.4.25/v0.4.30 能力标志、v0.4.31 的 turnaround_compile/side_guide/correspondent_mesh/dzi6_postfx/adaptive_remesh/rig_doctor、v0.4.35 的 ribbon_mesh/physics_preset/wind_tunnel/fold_shading、v0.4.37 的 13 项绘画能力标志 perspective_grid/path_fillet_smooth/ribbon_brush/color_balance_selective_lut/uv_brush_texture/anime_atmosphere_fx/halftone_ramp/art_brush/path_blend/speech_bubble/rich_text_spans/resize_canvas/palette_audit，以及 v0.4.40 的 hand_rig/vbridger_mouth/jelly_eye/joint_cap/outfit_packer/tier_audit），覆盖分层绘画、几何/明度/剪影/配色和谐度检查、参考与差分审计、像素编译与体检、回放配乐、动作创新管线、多视角转身、DZI6 后处理渲染、发丝布料动态增强与商业级超级绑定质检。Inochi2D 双后端 DZI6 验证组件（dezirobroso-inochi.exe 与 dezirobroso-nijilive.exe）随安装包分发。
+MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，v0.4.45 整合为 40 个统一工具（支持 --profile all = 40 / --profile live2d = 37 / --profile pixel = 10，并通过 legacyHandlers 静默兼容全部 73 个历史工具名，详见 docs/v0445-consolidation-and-parity.md）。workbench_capabilities 返回 v0.4.45 新增标志 split_parity/combo_stress/rig_mirror/corner_synth/part_inpaint/structural_audit/outfit_merge_inp/mcp_profiles 及 v0.4.20–v0.4.40 全部能力标志。Inochi2D 双后端 DZI6 验证组件（dezirobroso-inochi.exe 与 dezirobroso-nijilive.exe）随安装包分发。
 从 v0.1.0 升级时，把命令和参数替换为以上配置。
 工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
 布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置

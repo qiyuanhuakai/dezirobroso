@@ -19,12 +19,13 @@ import (
 
 func runAutoRig(args []string) error {
 	fs := flag.NewFlagSet("auto-rig", flag.ContinueOnError)
-	var psdPath, projectPath, revID, outPath, outRigPath, rolesCSV string
+	var psdPath, projectPath, revID, outPath, outRigPath, rolesCSV, tier string
 	var measureOnly, applyRig, arkit52, vbridger, enableSkeleton, noPhysics, useGrid bool
 
 	fs.StringVar(&psdPath, "psd", "", "layered 8-bit RGB/Grayscale PSD input file")
 	fs.StringVar(&projectPath, "project", "", "project directory or plan JSON file")
 	fs.StringVar(&revID, "rev", "", "revision ID for -project mode (default current)")
+	fs.StringVar(&tier, "tier", "standard", "auto-rig tier for -project mode: standard, s, or s_plus")
 	fs.StringVar(&outPath, "out", "", "output .inp path for -psd mode")
 	fs.StringVar(&outRigPath, "out-rig", "", "output InochiRig JSON path for -project mode")
 	fs.BoolVar(&measureOnly, "measure-only", false, "measure layers and print JSON report without writing a rig")
@@ -156,9 +157,24 @@ func runAutoRig(args []string) error {
 		return printJSON(report)
 	}
 
-	rig, report, err := pilot.AutoRigRevision(&rev, rigOpts)
-	if err != nil {
-		return err
+	var rig *pilot.InochiRig
+	var report *autorig.MeasureReport
+	var tieredReport *pilot.TieredAutoRigReport
+	normTier := strings.ToLower(strings.TrimSpace(tier))
+	if normTier != "" && normTier != "standard" {
+		rig, tieredReport, err = pilot.AutoRigTiered(ctx, rev, pilot.TieredAutoRigOptions{
+			Tier:    normTier,
+			AutoRig: rigOpts,
+		})
+		if err != nil {
+			return err
+		}
+		report = &autorig.MeasureReport{}
+	} else {
+		rig, report, err = pilot.AutoRigRevision(&rev, rigOpts)
+		if err != nil {
+			return err
+		}
 	}
 
 	if outRigPath != "" {
@@ -207,12 +223,14 @@ func runAutoRig(args []string) error {
 		RevisionID      string                  `json:"revision_id"`
 		OutRig          string                  `json:"out_rig,omitempty"`
 		Applied         bool                    `json:"applied,omitempty"`
-		AppliedReceipt  *workspace.Receipt      `json:"applied_receipt,omitempty"`
-		ParameterCount  int                     `json:"parameter_count"`
-		GroupCount      int                     `json:"group_count"`
-		PendulumCount   int                     `json:"pendulum_count"`
-		HasSkeleton     bool                    `json:"has_skeleton,omitempty"`
-		Warnings        []autorig.HealthWarning `json:"warnings,omitempty"`
+		AppliedReceipt  *workspace.Receipt         `json:"applied_receipt,omitempty"`
+		Tier            string                     `json:"tier,omitempty"`
+		TierReport      *pilot.TieredAutoRigReport `json:"tier_report,omitempty"`
+		ParameterCount  int                        `json:"parameter_count"`
+		GroupCount      int                        `json:"group_count"`
+		PendulumCount   int                        `json:"pendulum_count"`
+		HasSkeleton     bool                       `json:"has_skeleton,omitempty"`
+		Warnings        []autorig.HealthWarning    `json:"warnings,omitempty"`
 	}{
 		Status:          "ok",
 		Mode:            "project_auto_rig",
@@ -221,6 +239,8 @@ func runAutoRig(args []string) error {
 		OutRig:          outRigPath,
 		Applied:         applyRig,
 		AppliedReceipt:  appliedReceipt,
+		Tier:            normTier,
+		TierReport:      tieredReport,
 		ParameterCount:  len(rig.Parameters),
 		GroupCount:      len(rig.Groups),
 		PendulumCount:   len(rig.Pendulums),

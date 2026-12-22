@@ -158,90 +158,52 @@ func mustFailContaining(t *testing.T, srv *Server, tool string, args map[string]
 }
 
 var expectedTools = map[string]bool{
-	// 1. Core (11)
-	"workbench_capabilities":       true,
-	"workbench_init":               true,
-	"workbench_init_reference_ink": true,
-	"workbench_fork_drawing":       true,
-	"workbench_inspect":            true,
-	"workbench_pick":               true,
-	"workbench_plan_edit":          true,
-	"workbench_preview_edit":       true,
-	"workbench_commit":             true,
-	"workbench_restore_revision":   true,
-	"workbench_export_drawing":     true,
-	// 2. Reference & Audits (6)
-	"workbench_ref_audit":          true,
-	"workbench_variant":            true,
-	"workbench_align_reference":    true,
-	"workbench_review_likeness":    true,
-	"workbench_diagnose_reference": true,
-	"workbench_diagnose_region":    true,
-	// 3. OpenRaster (2)
-	"workbench_inspect_ora":     true,
-	"workbench_split_ora_layer": true,
-	// 4. Pixel (7)
-	"workbench_import_pixel":         true,
-	"workbench_edit_pixel":           true,
-	"workbench_replace_pixel_frame":  true,
-	"workbench_pixel_animation":      true,
-	"workbench_export_pixel":         true,
-	"workbench_compare_pixel_frames": true,
-	"workbench_pixel_review":         true,
-	// 5. Replay & Soundtrack (4)
-	"workbench_replay_timeline": true,
-	"workbench_replay_frame":    true,
-	"workbench_replay_export":   true,
-	"workbench_soundtrack":      true,
-	// 6. Inochi2D & Pet (16)
-	"workbench_inspect_inochi":       true,
-	"workbench_render_inochi":        true,
-	"workbench_export_inochi":        true,
-	"workbench_measure_layers":       true,
-	"workbench_auto_rig_inochi":      true,
-	"workbench_import_pet":           true,
+	// 1. Core (9)
+	"workbench_capabilities":     true,
+	"workbench_init":             true,
+	"workbench_fork_drawing":     true,
+	"workbench_inspect":          true,
+	"workbench_pick":             true,
+	"workbench_preview_edit":     true,
+	"workbench_commit":           true,
+	"workbench_restore_revision": true,
+	"workbench_export_drawing":   true,
+	// 2. Ref/Layer Prep (5)
+	"workbench_align_reference": true,
+	"workbench_ref_audit":       true,
+	"workbench_variant":         true,
+	"workbench_ora":             true,
+	"workbench_part_inpaint":    true,
+	// 3. Inochi Core (7)
+	"workbench_inspect_inochi":      true,
+	"workbench_render_inochi":       true,
+	"workbench_export_inochi":       true,
+	"workbench_measure_layers":      true,
+	"workbench_auto_rig_inochi":     true,
 	"workbench_edit_inochi":         true,
 	"workbench_sync_inochi_texture": true,
-	"workbench_edit_pet_rig":        true,
-	"workbench_prepare_live_cloth":  true,
-	"workbench_audit_inochi_rig":    true,
-	"workbench_transition_audit":    true,
-	"workbench_check_inochi_capture": true,
-	"workbench_verify_inochi":       true,
-	"workbench_review_motion":       true,
-	"workbench_sweep_inochi":        true,
-	// 7. v0.4.20 Normal Map, Rig Transfer, Pixel Compiler, Mesh Opt & VFX (5)
-	"workbench_generate_normal_map": true,
-	"workbench_transfer_rig":        true,
-	"workbench_compile_pixel":       true,
-	"workbench_optimize_mesh":       true,
-	"workbench_stroke_vfx":          true,
-	// 8. v0.4.30 MotionFX, 2.5D Head-Turn, Cast Shadows, Prosody, Retarget & Collision2D (6)
-	"workbench_apply_motion_fx":      true,
+	// 4. Live2D Compilers (13)
+	"workbench_mesh_tool":            true,
+	"workbench_transfer_rig":         true,
+	"workbench_rig_mirror":           true,
+	"workbench_corner_synth":         true,
 	"workbench_synthesize_head_turn": true,
-	"workbench_compile_cast_shadows": true,
+	"workbench_compile_turnaround":   true,
+	"workbench_compile_shading":      true,
+	"workbench_apply_physics_preset": true,
+	"workbench_apply_motion_fx":      true,
 	"workbench_choreograph_prosody":  true,
 	"workbench_retarget_motion":      true,
-	"workbench_audit_collisions":     true,
-	// 9. v0.4.31 Turnaround, Side Guide, Corrmesh, Adaptmesh, Rig Doctor & DZI6 PostFX (6)
-	"workbench_compile_turnaround":       true,
-	"workbench_generate_side_guide":      true,
-	"workbench_build_correspondent_mesh": true,
-	"workbench_adaptive_remesh":          true,
-	"workbench_rig_doctor":               true,
-	"workbench_render_dzi6_postfx":       true,
-	// 10. v0.4.35 Hair/Cloth Ribbon Mesh, Physics Presets, Wind-Tunnel & Fold Shading (4)
-	"workbench_generate_ribbon_mesh": true,
-	"workbench_apply_physics_preset": true,
-	"workbench_run_wind_tunnel":      true,
-	"workbench_compile_fold_shading": true,
-	// 11. v0.4.40 Commercial Rigging (6)
-	"workbench_build_hand_rig":          true,
-	"workbench_compile_vbridger_mouth":  true,
-	"workbench_compile_jelly_eye":       true,
-	"workbench_split_joint_capsule":     true,
-	"workbench_pack_outfits":            true,
-	"workbench_audit_commercial_tier":   true,
+	"workbench_compile_rig_part":     true,
+	"workbench_pack_outfits":         true,
+	// 5. Unified Audit & Motion QA (3)
+	"workbench_audit_rig":   true,
+	"workbench_test_motion": true,
+	"workbench_rig_doctor":  true,
+	// 6. Optional Profiles (3)
+	"workbench_painting_replay": true,
+	"workbench_pixel_studio":    true,
+	"workbench_pet_package":     true,
 }
 
 var removedLegacyTools = []string{
@@ -289,7 +251,7 @@ func TestStdioJSONRPCRoundTripAndToolCount(t *testing.T) {
 		t.Fatalf("protocolVersion = %v", initRes["protocolVersion"])
 	}
 	info := initRes["serverInfo"].(map[string]any)
-	if info["name"] != ServerName || info["version"] != ServerVersion || ServerVersion != "0.4.40" {
+	if info["name"] != ServerName || info["version"] != ServerVersion || ServerVersion != "0.4.45" {
 		t.Fatalf("serverInfo = %v", info)
 	}
 
@@ -308,8 +270,8 @@ func TestStdioJSONRPCRoundTripAndToolCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := resp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 73 {
-		t.Fatalf("tool count = %d, want 73", len(tools))
+	if len(tools) != 40 {
+		t.Fatalf("tool count = %d, want 40", len(tools))
 	}
 	gotNames := map[string]bool{}
 	for _, raw := range tools {

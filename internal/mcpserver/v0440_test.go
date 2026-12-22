@@ -96,11 +96,11 @@ func makeSyntheticLimbPNGForMCP(t *testing.T, path string) {
 func TestV0440_MCP_AllSixToolsAndCapabilities(t *testing.T) {
 	root, _, srv := makeTestServer(t)
 
-	if ServerVersion != "0.4.40" {
-		t.Fatalf("ServerVersion = %q, want 0.4.40", ServerVersion)
+	if ServerVersion != "0.4.45" {
+		t.Fatalf("ServerVersion = %q, want 0.4.45", ServerVersion)
 	}
-	if got := len(srv.Tools()); got != 73 {
-		t.Fatalf("registered tool count = %d, want 73", got)
+	if got := len(srv.Tools()); got != 40 {
+		t.Fatalf("registered tool count = %d, want 40", got)
 	}
 
 	caps, err := srv.CallTool("workbench_capabilities", nil)

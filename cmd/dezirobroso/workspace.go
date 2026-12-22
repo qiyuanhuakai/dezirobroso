@@ -490,6 +490,14 @@ func runWorkspace(args []string) error {
 			JointCap                      bool                 `json:"joint_cap"`
 			OutfitPacker                  bool                 `json:"outfit_packer"`
 			TierAudit                     bool                 `json:"tier_audit"`
+			SplitParity                   bool                 `json:"split_parity"`
+			ComboStress                   bool                 `json:"combo_stress"`
+			RigMirror                     bool                 `json:"rig_mirror"`
+			CornerSynth                   bool                 `json:"corner_synth"`
+			PartInpaint                   bool                 `json:"part_inpaint"`
+			StructuralAudit               bool                 `json:"structural_audit"`
+			OutfitMergeINP                bool                 `json:"outfit_merge_inp"`
+			MCPProfiles                   bool                 `json:"mcp_profiles"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -661,6 +669,14 @@ func runWorkspace(args []string) error {
 			JointCap:                      true,
 			OutfitPacker:                  true,
 			TierAudit:                     true,
+			SplitParity:                   true,
+			ComboStress:                   true,
+			RigMirror:                     true,
+			CornerSynth:                   true,
+			PartInpaint:                   true,
+			StructuralAudit:               true,
+			OutfitMergeINP:                true,
+			MCPProfiles:                   true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

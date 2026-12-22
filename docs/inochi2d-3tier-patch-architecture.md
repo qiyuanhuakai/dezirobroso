@@ -1,6 +1,6 @@
-# Inochi2D 三层增强与混合骨骼架构说明（v0.4.10–v0.4.40）
+# Inochi2D 三层增强与混合骨骼架构说明（v0.4.10–v0.4.45）
 
-本文档记录 `dezirobroso` 对 Inochi2D 工作流的三层（Tier 1 / Tier 2 / Tier 3）纯 Go 增强架构（v0.4.10 起，v0.4.20 扩充 2.5D 自动法线、无损绑定迁移、ARAP 自愈/补肉与步进沸腾线烘焙，v0.4.30 新增二阶动力学/重叠/拖影、2.5D 耦合转头网格、暖色 Multiply+Mask 动态投影、WAV 声学韵律编排、跨体型动作重定向、2D 发袖防穿模碰撞与多外观绑定预设 `rig_presets`，v0.4.31 升级 **`DZI6`** 双后端协议并新增多视角转身绑定、侧面解剖投影辅助图、同构对应网格、应变热点自适应重划分与统一体检修复编排器，v0.4.35 新增流线型中轴带状网格、7 套语义动漫材质物理预设、纯 Go 虚拟风洞与刚体不变折痕动态明暗/天使环高光滑动，v0.4.40 新增五指 FK 手部绑定、VBridger 口型编译、果冻眼、关节胶囊体拆件补肉、多套装换装打包去重与商业级交付分级审计）、关键代码路径、导出兼容策略以及双后端运行机制。详解另见[v0.4.20 跨领域纯 Go 增强文档](v0420-cross-domain-upgrades.md)、[v0.4.30 纯 Go 动作与 Live2D 创新文档](v0430-motion-innovations.md)、[v0.4.31 多视角转身绑定与 DZI6 协同文档](v0431-turnaround-and-dzi6.md)、[v0.4.35 发丝与布料动态文档](v0435-hair-cloth-motion.md)与[v0.4.40 商业级超级绑定文档](v0440-commercial-super-rig.md)。
+本文档记录 `dezirobroso` 对 Inochi2D 工作流的三层（Tier 1 / Tier 2 / Tier 3）纯 Go 增强架构（v0.4.10 起，v0.4.20 扩充 2.5D 自动法线、无损绑定迁移、ARAP 自愈/补肉与步进沸腾线烘焙，v0.4.30 新增二阶动力学/重叠/拖影、2.5D 耦合转头网格、暖色 Multiply+Mask 动态投影、WAV 声学韵律编排、跨体型动作重定向、2D 发袖防穿模碰撞与多外观绑定预设 `rig_presets`，v0.4.31 升级 **`DZI6`** 双后端协议并新增多视角转身绑定、侧面解剖投影辅助图、同构对应网格、应变热点自适应重划分与统一体检修复编排器，v0.4.35 新增流线型中轴带状网格、7 套语义动漫材质物理预设、纯 Go 虚拟风洞与刚体不变折痕动态明暗/天使环高光滑动，v0.4.40 新增五指 FK 手部绑定、VBridger 口型编译、果冻眼、关节胶囊体拆件补肉、多套装换装打包去重与商业级交付分级审计，v0.4.45 整合为 40 个 MCP 工具并新增 `split-parity`/`combo-stress`/`rig-mirror`/`corner-synth`/`part-inpaint`、12 条结构审计规则及四大编译器深化）、关键代码路径、导出兼容策略以及双后端运行机制。详解另见[v0.4.20 跨领域纯 Go 增强文档](v0420-cross-domain-upgrades.md)、[v0.4.30 纯 Go 动作与 Live2D 创新文档](v0430-motion-innovations.md)、[v0.4.31 多视角转身绑定与 DZI6 协同文档](v0431-turnaround-and-dzi6.md)、[v0.4.35 发丝与布料动态文档](v0435-hair-cloth-motion.md)、[v0.4.40 商业级超级绑定文档](v0440-commercial-super-rig.md)与[v0.4.45 工具整合与一致性审计文档](v0445-consolidation-and-parity.md)。
 
 ---
 
@@ -167,16 +167,14 @@ Tier 1 完整激活官方 Inochi2D v0.8.7 已内置但旧版管线未暴露的�
   - v0.4.31 扩展命令：`turnaround-compile`、`side-guide`、`correspondent-mesh`、`adaptive-remesh`、`rig-doctor`、`render-postfx`（详见[v0.4.31 多视角转身绑定与 DZI6 协同文档](v0431-turnaround-and-dzi6.md)）。
   - v0.4.35 扩展命令：`ribbon-mesh`、`physics-preset`、`wind-tunnel`、`fold-shading`（详见[v0.4.35 发丝与布料动态文档](v0435-hair-cloth-motion.md)）。
   - v0.4.40 扩展命令：`hand-rig`、`vbridger-mouth`、`jelly-eye`、`joint-cap`、`outfit-packer`、`tier-audit`（详见[v0.4.40 商业级超级绑定文档](v0440-commercial-super-rig.md)）。
+  - v0.4.45 扩展命令：`split-parity`、`combo-stress`、`rig-mirror`、`corner-synth`、`part-inpaint`，并升级 `rig-audit`（12 条 `structural_issues` 规则、`-parity-before`、`-combo-stress`）、`outfit-packer`（`-merge-inps`、`-compact-atlas`）与 `auto-rig`（`-tier standard|s|s_plus`）（详见[v0.4.45 工具整合与一致性审计文档](v0445-consolidation-and-parity.md)）。
 - **双后端渲染进程（均支持 `DZI6`）**：
   - 默认后端：`dezirobroso-inochi.exe`（官方 Inochi2D v0.8.7，对应 `stock-inochi-0.8`）。
   - 扩展后端：`dezirobroso-nijilive.exe`（独立 sidecar，对应 `nijilive-ext`，按需路由，未安装时显式返回 `ErrNijiliveNotInstalled`）。
-- **MCP 工具（`internal/mcpserver/`，共 73 个整合工具，含 16 个核心 Inochi2D 与桌宠工具、5 个 v0.4.20 扩展工具、6 个 v0.4.30 动作/Live2D 创新工具、6 个 v0.4.31 多视角转身/`DZI6` 工具、4 个 v0.4.35 发丝/布料动态工具与 6 个 v0.4.40 商业级超级绑定工具）**：
-  - `workbench_capabilities` 环境状态包含 `inochi_renderer_available`、`nijilive_renderer_available`，v0.4.20 标志 `auto_normal_map`/`rig_transfer`/`pixel_compile`/`mesh_opt`/`stroke_vfx`，v0.4.30 标志 `motion_fx`/`head_turn_25d`/`cast_shadows`/`prosody_choreograph`/`motion_retarget`/`collision_2d`/`multi_rig_presets`，v0.4.31 标志 `turnaround_compile`/`side_guide`/`correspondent_mesh`/`dzi6_postfx`/`adaptive_remesh`/`rig_doctor`，v0.4.35 标志 `ribbon_mesh`/`physics_preset`/`wind_tunnel`/`fold_shading`，以及 v0.4.40 标志 `hand_rig`/`vbridger_mouth`/`jelly_eye`/`joint_cap`/`outfit_packer`/`tier_audit`。
+- **MCP 工具（`internal/mcpserver/`，`ServerVersion = "0.4.45"`，共 40 个整合工具：`--profile all` = 40 / `live2d` = 37 / `pixel` = 10，并通过 `legacyHandlers` 静默兼容全部 73 个历史工具名）**：
+  - `workbench_capabilities` 环境状态包含 `inochi_renderer_available`、`nijilive_renderer_available`，v0.4.20–v0.4.40 全部能力标志，以及 v0.4.45 新增标志 `split_parity`/`combo_stress`/`rig_mirror`/`corner_synth`/`part_inpaint`/`structural_audit`/`outfit_merge_inp`/`mcp_profiles`。
   - `workbench_export_inochi` 支持可选 `format`（`inp` / `zip` / `dzpet` / `spine` / `godot`）、`profile`（`stock-inochi-0.8` / `inochi2d-0.8` / `nijilive-ext`）、`rig_preset` 以及 `auto_normal_map` / `normal_profile`（含 `flat`/`face_sdf`）/ `normal_mode`（`composite`/`per_layer`）/ `normal_face_mode`（`flat`/`sdf_shadow`/`rim_only`/`dome`）/ `normal_strength`。
   - `workbench_measure_layers`：量测 PSD（`psd_path`）或当前工程 `MotionPart`（`project`/`revision`）图层的包围盒、质心、角色与体检告警（支持 `role_overrides`、`alpha_threshold`）。
-  - `workbench_auto_rig_inochi`：对指定 `psd_path` 一步生成 `.inp`，或对当前工程生成并事务性写入 `InochiRig`（支持 `enable_arkit52`、`enable_vbridger`、`enable_skeleton`、`disable_physics`、`mesh_mode`、`role_overrides`、`commit`）。
-  - v0.4.20 新增工具：`workbench_generate_normal_map`、`workbench_transfer_rig`、`workbench_compile_pixel`、`workbench_optimize_mesh`、`workbench_stroke_vfx`。
-  - v0.4.30 新增工具：`workbench_apply_motion_fx`、`workbench_synthesize_head_turn`、`workbench_compile_cast_shadows`、`workbench_choreograph_prosody`、`workbench_retarget_motion`、`workbench_audit_collisions`。
-  - v0.4.31 新增工具：`workbench_compile_turnaround`、`workbench_generate_side_guide`、`workbench_build_correspondent_mesh`、`workbench_adaptive_remesh`、`workbench_rig_doctor`、`workbench_render_dzi6_postfx`。
-  - v0.4.35 新增工具：`workbench_generate_ribbon_mesh`、`workbench_apply_physics_preset`、`workbench_run_wind_tunnel`、`workbench_compile_fold_shading`。
-  - v0.4.40 新增工具：`workbench_build_hand_rig`、`workbench_compile_vbridger_mouth`、`workbench_compile_jelly_eye`、`workbench_split_joint_capsule`、`workbench_pack_outfits`、`workbench_audit_commercial_tier`。
+  - `workbench_auto_rig_inochi`：对指定 `psd_path` 一步生成 `.inp`，或对当前工程生成并事务性写入 `InochiRig`（支持 `tier`、`enable_arkit52`、`enable_vbridger`、`enable_skeleton`、`disable_physics`、`mesh_mode`、`role_overrides`、`commit`）。
+  - v0.4.45 整合入口与新增工具：`workbench_rig_mirror`、`workbench_corner_synth`、`workbench_part_inpaint`、`workbench_mesh_tool`、`workbench_compile_shading`、`workbench_compile_rig_part`、`workbench_pack_outfits`（支持 `merge_inps`/`compact_atlas`）、`workbench_audit_rig`、`workbench_test_motion`（完整 40 工具分组见[v0.4.45 工具整合与一致性审计文档](v0445-consolidation-and-parity.md)）。
+  - 历史别名保留（`legacyHandlers` 静默兼容）：v0.4.20–v0.4.40 的全部 73 个旧工具名仍可通过 `tools/call` 正常调用。

@@ -3,9 +3,9 @@ name: dezirobroso
 description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿、拆分 OpenRaster（ORA），以及生成绘画回放时间线与导出过程视频。也用于查找工作台功能和选择专项流程。
 ---
 
-# 分层绘画与参考临摹（v0.4.40）
+# 分层绘画与参考临摹（v0.4.45）
 
-通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.40`，共 73 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具、6 项 v0.4.30 2D 动作/动态投影/防穿模创新工具、6 项 v0.4.31 多视角转身/DZI6/自适应重构/自愈体检工具、4 项 v0.4.35 头发/布料物理与褶皱光影工具、6 项 v0.4.40 商业 S+ 绑定升级工具、`nijilive_renderer_available` 检测、v0.4.25 八大绘画工具能力标志、v0.4.30 能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、v0.4.31 能力标志 `turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`、v0.4.35 能力标志 `ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading`、v0.4.37 13 项高阶绘画能力标志 `perspective_grid`、`path_fillet_smooth`、`ribbon_brush`、`color_balance_selective_lut`、`uv_brush_texture`、`anime_atmosphere_fx`、`halftone_ramp`、`art_brush`、`path_blend`、`speech_bubble`、`rich_text_spans`、`resize_canvas`、`palette_audit`，以及 v0.4.40 6 项商业 S+ 绑定能力标志 `hand_rig`、`vbridger_mouth`、`jelly_eye`、`joint_cap`、`outfit_packer`、`tier_audit`）的能力和输入限制。工程操作、几何/明度/剪影/配色和谐度检查、参考诊断、自动绑定与多目标导出、多套装预设（`rig_presets` / `export -rig-preset`）、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 与 v0.4.37 完整 2D 绘画原语与原子编辑操作、v0.4.30 六大动作与 Live2D 创新工作流、v0.4.31 多视角转身与 `DZI6` 协同增强、v0.4.35 头发/布料绑定与验证工作流、v0.4.40 商业 S+ 手部/VBridger 口型/果冻眼/关节胶囊/多服装打包/商业评级体检工作流、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
+通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.45`，共 **40 项整合 MCP 工具**，`--profile all`: 40 / `--profile live2d`: 37 / `--profile pixel`: 10；全部 73 项旧版工具名仍可通过 `legacyHandlers` 向后兼容调用。含 `nijilive_renderer_available` 检测、v0.4.25 八大绘画工具能力标志、v0.4.30 能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、v0.4.31 能力标志 `turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`、v0.4.35 能力标志 `ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading`、v0.4.37 13 项高阶绘画能力标志 `perspective_grid`、`path_fillet_smooth`、`ribbon_brush`、`color_balance_selective_lut`、`uv_brush_texture`、`anime_atmosphere_fx`、`halftone_ramp`、`art_brush`、`path_blend`、`speech_bubble`、`rich_text_spans`、`resize_canvas`、`palette_audit`、v0.4.40 6 项商业 S+ 绑定能力标志 `hand_rig`、`vbridger_mouth`、`jelly_eye`、`joint_cap`、`outfit_packer`、`tier_audit`，以及 **v0.4.45 8 项新能力标志** `split_parity`、`combo_stress`、`rig_mirror`、`corner_synth`、`part_inpaint`、`structural_audit`、`outfit_merge_inp`、`mcp_profiles`）的能力和输入限制。工程操作、几何/明度/剪影/配色和谐度检查、参考诊断、自动绑定与多目标导出、多套装预设（`rig_presets` / `export -rig-preset`）、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 与 v0.4.37 完整 2D 绘画原语与原子编辑操作、v0.4.30 六大动作与 Live2D 创新工作流、v0.4.31 多视角转身与 `DZI6` 协同增强、v0.4.35 头发/布料绑定与验证工作流、v0.4.40 商业 S+ 手部/VBridger 口型/果冻眼/关节胶囊/多服装打包/商业评级体检工作流、v0.4.45 拆分一致性/组合极值压测/双边镜像/四角合成/遮挡补画/12 项结构规则审计/多服装 `.inp` 合并与图集打包工作流、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
 
 ## 从参考到可编辑原稿
 
@@ -85,6 +85,21 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 - **多服装打包与哈希去重（`outfit-packer`）**：`dezirobroso outfit-packer (-outfits NAME=DIR_OR_PLAN,... | -inp FILE.inp) [-switch-param NAME] [-dedup-hash=true] [-out-json FILE.json]`（MCP `workbench_pack_outfits`），将多套服装整合为单切换参数预设并按内容哈希去重共享贴图。
 - **商业 S+ 评级审计（`tier-audit`）**：`dezirobroso tier-audit (-inp FILE.inp | -project DIR_OR_PLAN) [-out-json FILE.json] [-out-md FILE.md]`（MCP `workbench_audit_commercial_tier`），量化评估模型是否达到商业 S+ 标准并输出缺失项清单。
 - **S+ 商业升级推荐清单**：`tier-audit` → `joint-cap` → `hand-rig` → `vbridger-mouth` → `jelly-eye` → `outfit-packer` → `ribbon-mesh` / `physics-preset` / `fold-shading` / `wind-tunnel` → `rig-doctor` → 导出 `.inp`。
+
+## v0.4.45 整合 MCP 工具集、质量门禁、双边镜像、四角合成与遮挡补画
+
+- **MCP 工具整合与 Profiles**：40 项整合 MCP 工具按 `--profile all`（40）/ `--profile live2d`（37）/ `--profile pixel`（10）裁剪暴露；全部 73 项旧版工具名仍可通过 `legacyHandlers` 调用。新增整合入口包括 `workbench_audit_rig`、`workbench_test_motion`、`workbench_compile_rig_part`、`workbench_mesh_tool`、`workbench_compile_shading`、`workbench_rig_mirror`、`workbench_corner_synth`、`workbench_part_inpaint`、`workbench_ora`、`workbench_painting_replay`、`workbench_pixel_studio`、`workbench_pet_package`。
+- **5 项新增 CLI 命令**：
+  - `split-parity`：对比拆层前后 `.inp`（及可选渲染 PNG）的几何/像素一致性。
+  - `combo-stress`：多轴极值角组合压测并可选导出压测姿态时间线。
+  - `rig-mirror`：左↔右对称镜像形变、通道与摆锤（支持 `-dir` 与 `-detune` 频率失谐）。
+  - `corner-synth`：为二维参数自动合成四角组合形变（支持 `-params`、`-damping`、`-preserve-existing`）。
+  - `part-inpaint`：遮挡区域自动补画并可选输出审核叠加图（`-out-overlay`）。
+- **3 项升级 CLI 命令**：
+  - `rig-audit`：新增 `-parity-before FILE.inp` 与 `-combo-stress`。
+  - `outfit-packer`：新增 `-merge-inps NAME=FILE.inp,...` 与 `-compact-atlas`（配合 `-out-inp`、`-atlas-size`、`-atlas-pad`）进行多服装 `.inp` 合并与 MaxRects 图集紧凑打包。
+  - `auto-rig`：新增 `-tier standard|s|s_plus` 分级绑定输出。
+- **12 项 `rigreview` 结构审计规则**：`runtime_compat_stepped`、`runtime_compat_transform_name`、`runtime_compat_zero_opacity`、`mouth_double_layer`、`prop_swap_incomplete`、`crouch_foot_lift`、`crouch_shoe_squash`、`leg_bow_rotation`、`skirt_updraft_thigh_exposure`、`unmasked_undershadow`、`sleeve_wind_clip`、`hair_root_detachment`。
 
 ## 专项任务
 
