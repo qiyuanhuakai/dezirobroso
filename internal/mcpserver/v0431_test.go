@@ -172,11 +172,11 @@ func findDZI6BinaryForMCPTest(t *testing.T) string {
 func TestV0431_MCP_AllSixToolsAndCapabilities(t *testing.T) {
 	root, _, srv := makeTestServer(t)
 
-	if ServerVersion != "0.4.31" {
-		t.Fatalf("ServerVersion = %q, want 0.4.31", ServerVersion)
+	if ServerVersion != "0.4.35" {
+		t.Fatalf("ServerVersion = %q, want 0.4.35", ServerVersion)
 	}
-	if got := len(srv.Tools()); got != 63 {
-		t.Fatalf("registered tool count = %d, want 63", got)
+	if got := len(srv.Tools()); got != 67 {
+		t.Fatalf("registered tool count = %d, want 67", got)
 	}
 
 	caps, err := srv.CallTool("workbench_capabilities", nil)

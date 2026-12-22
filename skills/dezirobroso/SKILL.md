@@ -3,9 +3,9 @@ name: dezirobroso
 description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿、拆分 OpenRaster（ORA），以及生成绘画回放时间线与导出过程视频。也用于查找工作台功能和选择专项流程。
 ---
 
-# 分层绘画与参考临摹（v0.4.31）
+# 分层绘画与参考临摹（v0.4.35）
 
-通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.31`，共 63 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具、6 项 v0.4.30 2D 动作/动态投影/防穿模创新工具、6 项 v0.4.31 多视角转身/DZI6/自适应重构/自愈体检工具、`nijilive_renderer_available` 检测、v0.4.25 八大绘画工具能力标志、v0.4.30 能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`，以及 v0.4.31 能力标志 `turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh` 与 `rig_doctor`）的能力和输入限制。工程操作、几何/明度/剪影检查、参考诊断、自动绑定与多目标导出、多套装预设（`rig_presets` / `export -rig-preset`）、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 完整 2D 绘画原语与 5 项新编辑操作、v0.4.30 六大动作与 Live2D 创新工作流、v0.4.31 多视角转身与 `DZI6` 协同增强、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
+通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.35`，共 67 项 MCP 工具，含 16 项 Inochi2D/桌宠工具、5 项 v0.4.20 跨域创作升级工具、6 项 v0.4.30 2D 动作/动态投影/防穿模创新工具、6 项 v0.4.31 多视角转身/DZI6/自适应重构/自愈体检工具、4 项 v0.4.35 头发/布料物理与褶皱光影工具、`nijilive_renderer_available` 检测、v0.4.25 八大绘画工具能力标志、v0.4.30 能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、v0.4.31 能力标志 `turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`，以及 v0.4.35 能力标志 `ribbon_mesh`、`physics_preset`、`wind_tunnel` 与 `fold_shading`）的能力和输入限制。工程操作、几何/明度/剪影检查、参考诊断、自动绑定与多目标导出、多套装预设（`rig_presets` / `export -rig-preset`）、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 完整 2D 绘画原语与 5 项新编辑操作、v0.4.30 六大动作与 Live2D 创新工作流、v0.4.31 多视角转身与 `DZI6` 协同增强、v0.4.35 头发/布料绑定与验证工作流、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
 
 ## 从参考到可编辑原稿
 
@@ -67,6 +67,14 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
 - **应变热点自适应重构网格（`adaptive-remesh`）**：`dezirobroso adaptive-remesh -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-target-ratio F] [-parts ID,...] [-repair-folds=true] [-out-rig FILE.json] [-apply]`（MCP `workbench_adaptive_remesh`），按形变 Green-Lagrange 应变与骨骼权重梯度加密关键区、稀疏刚性区，并通过 `rigtransfer` 无损迁移形变与蒙皮。
 - **多角度全自动扫查与自愈（`rig-doctor`）**：`dezirobroso rig-doctor -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-fix=true] [-heal-arap=true] [-clamp-collisions=true] [-bleed] [-bleed-margin N] [-fix-ghosting=true] [-out-rig FILE.json] [-apply]`（MCP `workbench_rig_doctor`），统一调度 ARAP 翻折/过拉伸修复、碰撞摆幅钳制、转身重影修复与可选关节自动补肉。
 - **`DZI6` 零冲突后效与动态 `zSort` 渲染（`render-postfx`）**：`dezirobroso render-postfx -model IN.inp -out OUT.png [-width N] [-height N] [-rim-strength F] [-rim-width F] [-light-x F] [-light-y F] [-rim-color #RRGGBB] [-bloom-strength F] [-bloom-threshold F] [-bloom-radius F] [-fxaa F] [-zsort UUID=VAL,...]`（MCP `workbench_render_dzi6_postfx`），双后端（`dezirobroso-inochi` / `dezirobroso-nijilive`）统一升级至 `DZI6`，通过 `LightState` 总线协同 `DisplayLightController` 环境染色、`castshadow` 正片叠底遮罩投影与 `DZI6` 仅外轮廓边缘光 / 高阈值辉光 / 可选 FXAA（零着色器冲突、不压暗面部肤色）。
+
+## v0.4.35 头发/布料带状网格、语义物理预设、虚拟风洞与褶皱光影
+
+- **沿流向带状网格生成（`ribbon-mesh`）**：`dezirobroso ribbon-mesh -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-parts ID,...] [-segments N] [-cols N] [-tip-bias F] [-root auto|top|bottom|left|right|anchor] [-skeleton] [-bones N] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]`（MCP `workbench_generate_ribbon_mesh`），为长发、丝带、裙摆、袖片和尾巴生成沿中轴流向对齐的带状网格并重采样现有参数形变，可选附加脊柱骨骼与平滑蒙皮权重。
+- **语义材质物理预设（`physics-preset`）**：`dezirobroso physics-preset [-list] [-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] -preset fine_hair|long_hair|heavy_braid|silk_ribbon|pleated_skirt|heavy_cloak|fluffy_tail [-parts ID,...] [-stages N] [-detune F] [-disable-detune] [-gravity-scale F] [-frequency-scale F] [-damping-scale F] [-gain-scale F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]]`（MCP `workbench_apply_physics_preset`），提供 7 套语义材质预设与多级 S 曲线摆锤级联、自动左右频率失谐及固定根部摆动形变。
+- **纯 Go 虚拟风洞脉冲验证（`wind-tunnel`）**：`dezirobroso wind-tunnel -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-impulse head_flick_stop|jump_land|gust_pulse|steady_breeze] [-duration F] [-fps F] [-amplitude F] [-preset NAME] [-roles LAYER=ROLE,...] [-out-sheet FILE.png] [-out-json FILE.json]`（MCP `workbench_run_wind_tunnel`），对摆锤与 XPBD 发束/布料链执行脉冲仿真，量化收敛/回弹/漂移/穿模指标并输出诊断联系表 PNG 与 JSON 报告。
+- **褶皱曲率动态光影编译（`fold-shading`）**：`dezirobroso fold-shading -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-parts ID,...] [-shadow-map PART=SHADOW,...] [-highlight-map PART=HL,...] [-shadow-base F] [-shadow-max F] [-highlight-blend Screen|AddGlow] [-slide-gain F] [-max-slide F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]`（MCP `workbench_compile_fold_shading`），按关键形态网格曲率自动配对伴随阴影/高光层，编译兼容 stock Inochi2D v0.8.7 的 `Multiply`/`Screen`/`AddGlow` 样式、`Mask` 与 `Linear` 透明度/高光滑动通道。
+- **推荐头发/布料流程**：`ribbon-mesh` → `physics-preset` → `fold-shading` → `wind-tunnel` → `rig-doctor` → 导出 `.inp`。
 
 ## 专项任务
 

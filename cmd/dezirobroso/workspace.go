@@ -467,6 +467,10 @@ func runWorkspace(args []string) error {
 			DZI6PostFX                    bool                 `json:"dzi6_postfx"`
 			AdaptiveRemesh                bool                 `json:"adaptive_remesh"`
 			RigDoctor                     bool                 `json:"rig_doctor"`
+			RibbonMesh                    bool                 `json:"ribbon_mesh"`
+			PhysicsPreset                 bool                 `json:"physics_preset"`
+			WindTunnel                    bool                 `json:"wind_tunnel"`
+			FoldShading                   bool                 `json:"fold_shading"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -613,6 +617,10 @@ func runWorkspace(args []string) error {
 			DZI6PostFX:                    true,
 			AdaptiveRemesh:                true,
 			RigDoctor:                     true,
+			RibbonMesh:                    true,
+			PhysicsPreset:                 true,
+			WindTunnel:                    true,
+			FoldShading:                   true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

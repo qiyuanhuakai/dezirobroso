@@ -64,6 +64,10 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"dzi6_postfx":                 true,
 		"adaptive_remesh":             true,
 		"rig_doctor":                  true,
+		"ribbon_mesh":                 true,
+		"physics_preset":              true,
+		"wind_tunnel":                 true,
+		"fold_shading":                true,
 	}, nil
 }
 

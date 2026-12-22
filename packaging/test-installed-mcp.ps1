@@ -90,8 +90,8 @@ try {
         throw "Pure-Go MCP unexpectedly loaded Python DLL(s): $($pythonModules.ModuleName -join ', ')"
     }
     $tools = (Invoke-Message 'tools/list' @{}).tools
-    if ($tools.Count -ne 63) {
-        throw "Expected 63 MCP tools, got $($tools.Count)"
+    if ($tools.Count -ne 67) {
+        throw "Expected 67 MCP tools, got $($tools.Count)"
     }
     $capabilities = Invoke-Tool 'workbench_capabilities' @{}
     if (!$capabilities.live_cloth_driver_available -or !$capabilities.inochi_toolkit_available -or !$capabilities.inochi_renderer_available) {
@@ -115,6 +115,10 @@ try {
         !$capabilities.engine.turnaround_compile -or !$capabilities.engine.side_guide -or !$capabilities.engine.correspondent_mesh -or
         !$capabilities.engine.dzi6_postfx -or !$capabilities.engine.adaptive_remesh -or !$capabilities.engine.rig_doctor) {
         throw 'MCP did not report all six v0.4.31 turnaround & DZI6 capabilities'
+    }
+    if (!$capabilities.ribbon_mesh -or !$capabilities.physics_preset -or !$capabilities.wind_tunnel -or !$capabilities.fold_shading -or
+        !$capabilities.engine.ribbon_mesh -or !$capabilities.engine.physics_preset -or !$capabilities.engine.wind_tunnel -or !$capabilities.engine.fold_shading) {
+        throw 'MCP did not report all four v0.4.35 hair/cloth physics capabilities'
     }
     $drawing = Invoke-Tool 'workbench_init_reference_ink' @{
         reference = 'reference.png'; guides = @{ title = '墨线安装测试'; regions = @() }

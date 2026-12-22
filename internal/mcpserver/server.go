@@ -99,7 +99,7 @@ func withProps(base map[string]any, extra map[string]any) map[string]any {
 	return out
 }
 
-// NewServer creates a Server with all 63 Dezirobroso workbench MCP tools registered.
+// NewServer creates a Server with all 67 Dezirobroso workbench MCP tools registered.
 func NewServer(ws *Workspace) *Server {
 	s := &Server{Workspace: ws}
 
@@ -1147,6 +1147,94 @@ func NewServer(ws *Workspace) *Server {
 			"out_png":         strProp(),
 		}, "artifact"),
 		Handler: s.handleRenderDZI6PostFX,
+	})
+
+	// =========================================================================
+	// 10. v0.4.35 Hair/Cloth Ribbon Mesh, Physics Presets, Wind-Tunnel & Fold Shading (4 tools)
+	// =========================================================================
+
+	s.Register(Tool{
+		Name:        "workbench_generate_ribbon_mesh",
+		Description: "Generate flow-aligned quad-strip ribbon meshes for elongated hair, ribbon, cloth, skirt, sleeve, or tail parts, resampling existing parameter deformations and optionally attaching spine bones and skin weights.",
+		InputSchema: objSchema(map[string]any{
+			"project":          strProp(),
+			"revision":         strProp(),
+			"rig":              strProp(),
+			"parts":            arrProp("string"),
+			"spine_segments":   intProp(8),
+			"cross_cols":       intProp(3),
+			"tip_density_bias": numProp(1.5),
+			"root_mode":        enumProp("auto", "auto", "top", "bottom", "left", "right", "anchor"),
+			"attach_skeleton":  boolProp(false),
+			"bone_count":       intProp(4),
+			"role_overrides":   mapProp(strProp()),
+			"out_rig":          strProp(),
+			"commit":           boolProp(true),
+		}, "project"),
+		Handler: s.handleGenerateRibbonMesh,
+	})
+	s.Register(Tool{
+		Name:        "workbench_apply_physics_preset",
+		Description: "List built-in semantic material physics presets (list_only=true) or apply a multi-stage S-curve pendulum cascade with automatic bilateral L/R frequency detuning and pinned-root sway deformations to an InochiRig.",
+		InputSchema: objSchema(map[string]any{
+			"project":         strProp(),
+			"list_only":       boolProp(false),
+			"revision":        strProp(),
+			"rig":             strProp(),
+			"preset":          strProp(),
+			"parts":           arrProp("string"),
+			"stage_count":     intProp(0),
+			"detune_ratio":    numProp(0),
+			"disable_detune":  boolProp(false),
+			"gravity_scale":   numProp(0),
+			"frequency_scale": numProp(0),
+			"damping_scale":   numProp(0),
+			"gain_scale":      numProp(0),
+			"role_overrides":  mapProp(strProp()),
+			"out_rig":         strProp(),
+			"commit":          boolProp(true),
+		}),
+		Handler: s.handleApplyPhysicsPreset,
+	})
+	s.Register(Tool{
+		Name:        "workbench_run_wind_tunnel",
+		Description: "Run a pure-Go virtual wind-tunnel impulse simulation against a revision's pendulums and XPBD hair/cloth chains, returning quantitative settling/rebound/drift/penetration metrics, findings, diagnostic contact sheet PNG, and JSON report.",
+		InputSchema: objSchema(map[string]any{
+			"project":        strProp(),
+			"revision":       strProp(),
+			"rig":            strProp(),
+			"impulse":        enumProp("gust_pulse", "head_flick_stop", "jump_land", "gust_pulse", "steady_breeze"),
+			"duration_sec":   numProp(0),
+			"fps":            numProp(0),
+			"amplitude":      numProp(0),
+			"preset":         strProp(),
+			"parts":          arrProp("string"),
+			"role_overrides": mapProp(strProp()),
+			"out_sheet":      strProp(),
+			"out_json":       strProp(),
+		}, "project"),
+		Handler: s.handleRunWindTunnel,
+	})
+	s.Register(Tool{
+		Name:        "workbench_compile_fold_shading",
+		Description: "Analyze mesh keyform curvature for hair/cloth parts, auto-pair companion shadow and highlight layers, and compile stock Inochi2D v0.8.7 Multiply/Screen/AddGlow styles, independence-safe Mask links, and Linear opacity/slide parameter channels.",
+		InputSchema: objSchema(map[string]any{
+			"project":              strProp(),
+			"revision":             strProp(),
+			"rig":                  strProp(),
+			"parts":                arrProp("string"),
+			"shadow_map":           mapProp(strProp()),
+			"highlight_map":        mapProp(strProp()),
+			"shadow_base_opacity":  numProp(0.05),
+			"shadow_max_opacity":   numProp(0.65),
+			"highlight_blend_mode": enumProp("Screen", "Screen", "AddGlow"),
+			"highlight_slide_gain": numProp(0.5),
+			"max_slide_px":         numProp(18.0),
+			"role_overrides":       mapProp(strProp()),
+			"out_rig":              strProp(),
+			"commit":               boolProp(true),
+		}, "project"),
+		Handler: s.handleCompileFoldShading,
 	})
 
 	return s

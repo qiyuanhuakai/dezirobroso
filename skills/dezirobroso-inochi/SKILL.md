@@ -1,11 +1,11 @@
 ---
 name: dezirobroso-inochi
-description: 用 Dezirobroso（v0.4.31）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）与自动色线（lineart_tint）原画前置、双底色剪影边缘体检、多套装绑定预设（rig_presets / -rig-preset）、多视角转身绑定（turnaround-compile）、侧面解剖投影参考（side-guide）、同构对应网格（correspondent-mesh）、应变热点自适应重构（adaptive-remesh）、全自动扫查自愈（rig-doctor）、DZI6 动态 zSort 与零冲突后效（render-postfx）、PSD/工程自动绑定、2.5D 伪三维转头网格综合、二次元动态投影编译、二阶弹簧次级运动、声学韵律直出表演、跨角色动作重定向、2D 碰撞防穿模钳制、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
+description: 用 Dezirobroso（v0.4.35）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）与自动色线（lineart_tint）原画前置、双底色剪影边缘体检、多套装绑定预设（rig_presets / -rig-preset）、头发/布料带状网格（ribbon-mesh）、语义物理预设（physics-preset）、虚拟风洞脉冲验证（wind-tunnel）、褶皱曲率动态光影（fold-shading）、多视角转身绑定（turnaround-compile）、侧面解剖投影参考（side-guide）、同构对应网格（correspondent-mesh）、应变热点自适应重构（adaptive-remesh）、全自动扫查自愈（rig-doctor）、DZI6 动态 zSort 与零冲突后效（render-postfx）、PSD/工程自动绑定、2.5D 伪三维转头网格综合、二次元动态投影编译、二阶弹簧次级运动、声学韵律直出表演、跨角色动作重定向、2D 碰撞防穿模钳制、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
 ---
 
-# Inochi2D 虚拟主播（v0.4.31）
+# Inochi2D 虚拟主播（v0.4.35）
 
-从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 63 项 MCP 工具（含 16 项 Inochi2D 工具、5 项 v0.4.20 升级工具、v0.4.25 绘画/诊断扩展、6 项 v0.4.30 动作/动态投影/防穿模工具与 6 项 v0.4.31 转身/`DZI6`/重构/自愈工具，对应能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、`turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
+从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、全部 67 项 MCP 工具（含 16 项 Inochi2D 工具、5 项 v0.4.20 升级工具、v0.4.25 绘画/诊断扩展、6 项 v0.4.30 动作/动态投影/防穿模工具、6 项 v0.4.31 转身/`DZI6`/重构/自愈工具与 4 项 v0.4.35 头发/布料物理与褶皱光影工具，对应能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、`turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`、`ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading`）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
 
 ## Tier 1：官方 Inochi2D v0.8.7 原生能力全量解锁
 
@@ -67,6 +67,15 @@ description: 用 Dezirobroso（v0.4.31）制作或修复 Inochi2D 虚拟主播�
 - **应变热点自适应重构网格（`adaptive-remesh` / `workbench_adaptive_remesh`）**：`dezirobroso adaptive-remesh -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-target-ratio F] [-parts ID,...] [-repair-folds=true] [-out-rig FILE.json] [-apply]`，依 Green-Lagrange 应变与权重梯度在关节/表情热点加密、刚性区精简，并通过 `rigtransfer` 无损迁移形变与蒙皮。
 - **统一多角度扫查与一键自愈（`rig-doctor` / `workbench_rig_doctor`）**：`dezirobroso rig-doctor -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-fix=true] [-heal-arap=true] [-clamp-collisions=true] [-bleed] [-bleed-margin N] [-fix-ghosting=true] [-out-rig FILE.json] [-apply]`，一次性扫查并自动修复翻折/过拉伸网格（含两两极端组合姿态）、碰撞穿模摆件、转身重影交叉淡化及可选关节自动补肉。
 - **零冲突光照协同（`LightState` 总线）**：统一由 `inochi.SyncLightState` 对齐三层互不打架的光效：① `DisplayLightController` 整体环境 `tint`/`screenTint` 染色、② `castshadow` 刘海→脸/头→颈/颈→胸 `Multiply` + `Mask` 动态阴影（联动 `Light::X`/`Light::Y`）、③ `DZI6` 仅外轮廓边缘光（Rim Light，绝不压暗面部肤色）/ 高阈值辉光（Bloom `>= 0.92`）/ 可选预乘 Alpha FXAA（默认 `0` 保像素锐利）。
+
+## v0.4.35 头发/布料带状网格、语义物理预设、风洞验证与褶皱光影
+
+推荐流程：`ribbon-mesh` → `physics-preset` → `fold-shading` → `wind-tunnel` → `rig-doctor` → 导出 `.inp`。
+
+- **沿流向带状网格（`ribbon-mesh` / `workbench_generate_ribbon_mesh`）**：`dezirobroso ribbon-mesh -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-parts ID,...] [-segments N] [-cols N] [-tip-bias F] [-root auto|top|bottom|left|right|anchor] [-skeleton] [-bones N] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]`，为发束、丝带、裙摆、衣袖与尾巴生成顺流向四边形带状网格并重采样现有参数形变，可选附加脊柱骨骼与平滑蒙皮权重。
+- **语义材质物理预设（`physics-preset` / `workbench_apply_physics_preset`）**：`dezirobroso physics-preset [-list] [-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] -preset fine_hair|long_hair|heavy_braid|silk_ribbon|pleated_skirt|heavy_cloak|fluffy_tail [-parts ID,...] [-stages N] [-detune F] [-disable-detune] [-gravity-scale F] [-frequency-scale F] [-damping-scale F] [-gain-scale F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]]`，内置 7 套语义材质预设，自动生成多级 S 曲线摆锤级联、左右频率失谐与根部固定摆动形变。
+- **虚拟风洞脉冲验证（`wind-tunnel` / `workbench_run_wind_tunnel`）**：`dezirobroso wind-tunnel -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-impulse head_flick_stop|jump_land|gust_pulse|steady_breeze] [-duration F] [-fps F] [-amplitude F] [-preset NAME] [-roles LAYER=ROLE,...] [-out-sheet FILE.png] [-out-json FILE.json]`，纯 Go 驱动摆锤与 XPBD 发束/布料链做脉冲仿真，回报收敛/回弹/漂移/穿模指标、诊断联系表 PNG 与 JSON 报告。
+- **褶皱曲率动态光影（`fold-shading` / `workbench_compile_fold_shading`）**：`dezirobroso fold-shading -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-parts ID,...] [-shadow-map PART=SHADOW,...] [-highlight-map PART=HL,...] [-shadow-base F] [-shadow-max F] [-highlight-blend Screen|AddGlow] [-slide-gain F] [-max-slide F] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]`，依关键形态曲率自动配对阴影/高光伴随层，编译官方 v0.8.7 原生 `Multiply`/`Screen`/`AddGlow`、`Mask` 与 `Linear` 透明度/高光滑动通道。
 
 ## Tier 3：双后端路由与 `DZI6` 动态 `zSort` / 实时顶点覆盖
 
