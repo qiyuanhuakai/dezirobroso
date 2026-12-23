@@ -230,6 +230,56 @@ func TestInspectStructuralClean(t *testing.T) {
 	}
 }
 
+func TestInspectEyeFXAndBraceletRules(t *testing.T) {
+	bad := &model{
+		Nodes: &Part{
+			ID: 1, Name: "Elbow_R", Type: "Node",
+			Children: []*Part{
+				{ID: 10, Name: "eye_fx_heart_L", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 11, Name: "summer-right-bracelet", Type: "Part", ZSort: -18.75},
+				{ID: 12, Name: "spring-right-forearm-default", Type: "Part", ZSort: -18.70},
+				{ID: 13, Name: "common_R_hand_palm_back", Type: "Part", ZSort: -71.00},
+			},
+		},
+		Param: []parameter{
+			{Name: "画面左眼眨眼", Axis: [][]float64{{0, 1}, {0}}},
+			{Name: "笑眼", Axis: [][]float64{{0, 1}, {0}}, Bindings: []binding{
+				{Node: 10, Kind: "opacity", Values: mustRaw(t, [][]float64{{1}, {0.5}})},
+			}},
+		},
+	}
+	issues := inspectStructural(bad)
+	if !hasRule(issues, "eyefx_visible_when_closed") {
+		t.Errorf("expected eyefx_visible_when_closed, got %+v", issues)
+	}
+	if !hasRule(issues, "accessory_behind_limb") {
+		t.Errorf("expected accessory_behind_limb, got %+v", issues)
+	}
+
+	good := &model{
+		Nodes: &Part{
+			ID: 1, Name: "Elbow_R", Type: "Node",
+			Children: []*Part{
+				{ID: 10, Name: "eye_fx_heart_L", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 11, Name: "summer-right-bracelet", Type: "Part", ZSort: -71.25},
+				{ID: 12, Name: "spring-right-forearm-default", Type: "Part", ZSort: -18.70},
+				{ID: 13, Name: "common_R_hand_palm_back", Type: "Part", ZSort: -71.00},
+			},
+		},
+		Param: []parameter{
+			{Name: "画面左眼眨眼", Axis: [][]float64{{0, 1}, {0}}, Bindings: []binding{
+				{Node: 10, Kind: "opacity", Values: mustRaw(t, [][]float64{{1}, {0}})},
+			}},
+			{Name: "笑眼", Axis: [][]float64{{0, 1}, {0}}, Bindings: []binding{
+				{Node: 10, Kind: "opacity", Values: mustRaw(t, [][]float64{{1}, {0}})},
+			}},
+		},
+	}
+	if got := inspectStructural(good); len(got) != 0 {
+		t.Fatalf("expected 0 issues for clean eye_fx + bracelet rig, got %+v", got)
+	}
+}
+
 func TestInspectStructuralEnglishAliasesAndHairBand(t *testing.T) {
 	m := &model{
 		Nodes: &Part{
@@ -309,5 +359,81 @@ func TestInspectStructuralEnglishAliasesAndHairBand(t *testing.T) {
 		if !hasRule(got, rule) {
 			t.Errorf("expected rule %q via EN alias / dynamic band, got %+v", rule, got)
 		}
+	}
+}
+
+func TestInspectShoesAndBaseHandSwapRules(t *testing.T) {
+	bad := &model{
+		Nodes: &Part{
+			ID: 1, Name: "Root", Type: "Node",
+			Children: []*Part{
+				{ID: 10, Name: "spring-shoe-left", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 11, Name: "spring-shoe-right", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 20, Name: "common_R_hand_palm_back", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 21, Name: "petal_common_R_hand_palm_back", Type: "Part", Opacity: fptr(1.0)},
+			},
+		},
+		Param: []parameter{
+			{
+				Name: "衣装切换", Axis: [][]float64{{0, 0.5, 1.0}, {0}},
+				Bindings: []binding{
+					{Node: 10, Kind: "opacity", Values: mustRaw(t, [][]float64{{1}, {0}, {0}})},
+					{Node: 11, Kind: "opacity", Values: mustRaw(t, [][]float64{{1}, {0}, {0}})},
+				},
+			},
+			{
+				Name: "右手持麦演唱", Axis: [][]float64{{0, 1}, {0}},
+				Bindings: []binding{
+					{Node: 20, Kind: "opacity", Values: mustRaw(t, [][]float64{{1}, {0}})},
+				},
+			},
+		},
+	}
+	gotBad := inspectStructural(bad)
+	if !hasRule(gotBad, "outfit_missing_shoes") {
+		t.Errorf("expected outfit_missing_shoes, got %+v", gotBad)
+	}
+	if !hasRule(gotBad, "prop_swap_base_hand_visible") {
+		t.Errorf("expected prop_swap_base_hand_visible, got %+v", gotBad)
+	}
+
+	good := &model{
+		Nodes: &Part{
+			ID: 1, Name: "Root", Type: "Node",
+			Children: []*Part{
+				{ID: 10, Name: "spring-shoe-left", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 11, Name: "spring-shoe-right", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 12, Name: "petal-shoe-left", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 13, Name: "petal-shoe-right", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 14, Name: "summer-shoe-left", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 15, Name: "summer-shoe-right", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 20, Name: "common_R_hand_palm_back", Type: "Part", Opacity: fptr(1.0)},
+				{ID: 21, Name: "petal_common_R_hand_palm_back", Type: "Part", Opacity: fptr(1.0)},
+			},
+		},
+		Param: []parameter{
+			{
+				Name: "衣装切换", Axis: [][]float64{{0, 0.5, 1.0}, {0}},
+				Bindings: []binding{
+					{Node: 10, Kind: "opacity", Values: mustRaw(t, [][]float64{{1}, {0}, {0}})},
+					{Node: 11, Kind: "opacity", Values: mustRaw(t, [][]float64{{1}, {0}, {0}})},
+					{Node: 12, Kind: "opacity", Values: mustRaw(t, [][]float64{{0}, {1}, {0}})},
+					{Node: 13, Kind: "opacity", Values: mustRaw(t, [][]float64{{0}, {1}, {0}})},
+					{Node: 14, Kind: "opacity", Values: mustRaw(t, [][]float64{{0}, {0}, {1}})},
+					{Node: 15, Kind: "opacity", Values: mustRaw(t, [][]float64{{0}, {0}, {1}})},
+				},
+			},
+			{
+				Name: "右手持麦演唱", Axis: [][]float64{{0, 1}, {0}},
+				Bindings: []binding{
+					{Node: 20, Kind: "opacity", Values: mustRaw(t, [][]float64{{1}, {0}})},
+					{Node: 21, Kind: "opacity", Values: mustRaw(t, [][]float64{{1}, {0}})},
+				},
+			},
+		},
+	}
+	gotGood := inspectStructural(good)
+	if hasRule(gotGood, "outfit_missing_shoes") || hasRule(gotGood, "prop_swap_base_hand_visible") {
+		t.Errorf("expected clean shoe & base hand checks, got %+v", gotGood)
 	}
 }

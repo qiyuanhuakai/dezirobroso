@@ -3,9 +3,9 @@ name: dezirobroso
 description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿与风格、编辑分层原稿、拆分 OpenRaster（ORA），以及生成绘画回放时间线与导出过程视频。也用于查找工作台功能和选择专项流程。
 ---
 
-# 分层绘画与参考临摹（v0.4.45）
+# 分层绘画与参考临摹（v0.4.47）
 
-通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.45`，共 **40 项整合 MCP 工具**，`--profile all`: 40 / `--profile live2d`: 37 / `--profile pixel`: 10；全部 73 项旧版工具名仍可通过 `legacyHandlers` 向后兼容调用。含 `nijilive_renderer_available` 检测、v0.4.25 八大绘画工具能力标志、v0.4.30 能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、v0.4.31 能力标志 `turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`、v0.4.35 能力标志 `ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading`、v0.4.37 13 项高阶绘画能力标志 `perspective_grid`、`path_fillet_smooth`、`ribbon_brush`、`color_balance_selective_lut`、`uv_brush_texture`、`anime_atmosphere_fx`、`halftone_ramp`、`art_brush`、`path_blend`、`speech_bubble`、`rich_text_spans`、`resize_canvas`、`palette_audit`、v0.4.40 6 项商业 S+ 绑定能力标志 `hand_rig`、`vbridger_mouth`、`jelly_eye`、`joint_cap`、`outfit_packer`、`tier_audit`，以及 **v0.4.45 8 项新能力标志** `split_parity`、`combo_stress`、`rig_mirror`、`corner_synth`、`part_inpaint`、`structural_audit`、`outfit_merge_inp`、`mcp_profiles`）的能力和输入限制。工程操作、几何/明度/剪影/配色和谐度检查、参考诊断、自动绑定与多目标导出、多套装预设（`rig_presets` / `export -rig-preset`）、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 与 v0.4.37 完整 2D 绘画原语与原子编辑操作、v0.4.30 六大动作与 Live2D 创新工作流、v0.4.31 多视角转身与 `DZI6` 协同增强、v0.4.35 头发/布料绑定与验证工作流、v0.4.40 商业 S+ 手部/VBridger 口型/果冻眼/关节胶囊/多服装打包/商业评级体检工作流、v0.4.45 拆分一致性/组合极值压测/双边镜像/四角合成/遮挡补画/12 项结构规则审计/多服装 `.inp` 合并与图集打包工作流、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
+通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对当前版本（`v0.4.47`，共 **40 项整合 MCP 工具**，`--profile all`: 40 / `--profile live2d`: 37 / `--profile pixel`: 10；全部 73 项旧版工具名仍可通过 `legacyHandlers` 向后兼容调用。含 `nijilive_renderer_available` 检测、v0.4.25 八大绘画工具能力标志、v0.4.30 能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、v0.4.31 能力标志 `turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`、v0.4.35 能力标志 `ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading`、v0.4.37 13 项高阶绘画能力标志 `perspective_grid`、`path_fillet_smooth`、`ribbon_brush`、`color_balance_selective_lut`、`uv_brush_texture`、`anime_atmosphere_fx`、`halftone_ramp`、`art_brush`、`path_blend`、`speech_bubble`、`rich_text_spans`、`resize_canvas`、`palette_audit`、v0.4.40 6 项商业 S+ 绑定能力标志 `hand_rig`、`vbridger_mouth`、`jelly_eye`、`joint_cap`、`outfit_packer`、`tier_audit`，以及 **v0.4.45 8 项新能力标志** `split_parity`、`combo_stress`、`rig_mirror`、`corner_synth`、`part_inpaint`、`structural_audit`、`outfit_merge_inp`、`mcp_profiles`）的能力和输入限制。工程操作、几何/明度/剪影/配色和谐度检查、参考诊断、自动绑定与多目标导出、多套装预设（`rig_presets` / `export -rig-preset`）、v0.4.20 法线/无损换装迁移/像素编译/ARAP 补肉/沸腾线特效、v0.4.25 与 v0.4.37 完整 2D 绘画原语与原子编辑操作、v0.4.30 六大动作与 Live2D 创新工作流、v0.4.31 多视角转身与 `DZI6` 协同增强、v0.4.35 头发/布料绑定与验证工作流、v0.4.40 商业 S+ 手部/VBridger 口型/果冻眼/关节胶囊/多服装打包/商业评级体检工作流、v0.4.45 拆分一致性/组合极值压测/双边镜像/四角合成/遮挡补画/12 项结构规则审计/多服装 `.inp` 合并与图集打包工作流、绘画回放和 ORA 命令见[操作示例](references/workflows.md)。
 
 ## 从参考到可编辑原稿
 
@@ -100,6 +100,11 @@ description: 使用 Dezirobroso 管理绘画工程、临摹参考、诊断线稿
   - `outfit-packer`：新增 `-merge-inps NAME=FILE.inp,...` 与 `-compact-atlas`（配合 `-out-inp`、`-atlas-size`、`-atlas-pad`）进行多服装 `.inp` 合并与 MaxRects 图集紧凑打包。
   - `auto-rig`：新增 `-tier standard|s|s_plus` 分级绑定输出。
 - **12 项 `rigreview` 结构审计规则**：`runtime_compat_stepped`、`runtime_compat_transform_name`、`runtime_compat_zero_opacity`、`mouth_double_layer`、`prop_swap_incomplete`、`crouch_foot_lift`、`crouch_shoe_squash`、`leg_bow_rotation`、`skirt_updraft_thigh_exposure`、`unmasked_undershadow`、`sleeve_wind_clip`、`hair_root_detachment`。
+- **握持与闭链 IK 命令（能力标志 `grip_kit`、`prop_ik`、`leg_ik`）**：
+  - `grip-kit -inp IN.inp [-side left|right|both] [-param NAME] [-prop NODE] [-fix-opacity=true] [-lift-zsort=true] [-fix-squash=true] [-out-inp OUT.inp] [-out-json FILE.json]`
+  - `prop-ik -inp IN.inp -prop NODE [-mode dual_arm|one_hand] [-preset gamepad_play|sword_flourish|mic_sway|cup_sip|two_hand_slash] [-traj FILE.json] [-grip-l X,Y] [-grip-r X,Y] [-amp F] [-param NAME] [-out-inp OUT.inp] [-out-json FILE.json]`
+  - `leg-ik -inp IN.inp [-mode crouch|jump|both] [-crouch-param NAME] [-jump-param NAME] [-drop F] [-jump-height F] [-max-bow F] [-shadow-node NODE] [-out-inp OUT.inp] [-out-json FILE.json]`
+  - MCP：`workbench_compile_rig_part(part_type="grip_kit"|"prop_ik"|"leg_ik", ...)`（旧别名：`workbench_build_grip_kit`、`workbench_solve_prop_ik`、`workbench_solve_leg_ik`）。
 
 ## 专项任务
 

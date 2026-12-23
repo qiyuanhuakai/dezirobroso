@@ -1,4 +1,4 @@
-Dezirobroso v0.4.45 | Windows x64
+Dezirobroso v0.4.47 | Windows x64
 
 从开始菜单打开 Dezirobroso 绘画工作台。工作台可打开目录工程、OpenRaster
 （.ora）以及 Aseprite 动画（.ase 和 .aseprite）。使用“像素动画”面板预览、
@@ -144,6 +144,11 @@ pixel-compile、mesh-opt 与 stroke-vfx，v0.4.30 的六个动作与 Live2D 命�
 - joint-cap：按 elbow/knee/wrist/shoulder/finger 拆分关节胶囊体，输出重叠圆弧余量、底色补肉与折痕层。
 - outfit-packer：将多套服装源或 .inp 编译为统一换装切换参数方案并按贴图内容哈希去重。
 - tier-audit：对 .inp 或工程绑定执行商业级交付分级审计并可选导出 JSON 与 Markdown 报告。
+以及 v0.4.47 新增的道具握持与闭链动作命令：
+- grip-kit：为手持道具编译三明治握持遮罩层与挂点（palm/back/prop）。
+- prop-ik：双臂闭链 props IK 求解与轨迹烘焙。
+- leg-ik：2.5D 锁脚蹲跳与重心联动 IK 求解。
+（保留 v0.4.45 全部 40 个整合 MCP 工具与 73 个历史工具名兼容。）
 以及 v0.4.45 新增的工具整合、一致性审计与绑定深化命令：
 - split-parity：对比拆件/改稿前后 .inp（及可选 PNG）一致性。
 - combo-stress：多参数组合极限压力测试并导出诊断 JSON 与时间线。
@@ -171,7 +176,7 @@ Skill 可以直接使用 CLI。只需 CLI 时可以跳过 MCP 设置。
 在 MCP 客户端添加 stdio 服务。command 填入安装目录下
 dezirobroso-mcp\dezirobroso-mcp.exe 的完整路径。
 args 填入两个参数：--workspace 和画稿工作区的完整路径。
-MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，v0.4.45 整合为 40 个统一工具（支持 --profile all = 40 / --profile live2d = 37 / --profile pixel = 10，并通过 legacyHandlers 静默兼容全部 73 个历史工具名，详见 docs/v0445-consolidation-and-parity.md）。workbench_capabilities 返回 v0.4.45 新增标志 split_parity/combo_stress/rig_mirror/corner_synth/part_inpaint/structural_audit/outfit_merge_inp/mcp_profiles 及 v0.4.20–v0.4.40 全部能力标志。Inochi2D 双后端 DZI6 验证组件（dezirobroso-inochi.exe 与 dezirobroso-nijilive.exe）随安装包分发。
+MCP 为纯 Go 原生单文件可执行程序（无需 Python 运行时），会自动找到同一安装中的 CLI，v0.4.45 整合为 40 个统一工具（支持 --profile all = 40 / --profile live2d = 37 / --profile pixel = 10，并通过 legacyHandlers 静默兼容全部 73 个历史工具名，详见 docs/v0445-consolidation-and-parity.md）。workbench_capabilities 返回 v0.4.47 新增标志 grip_kit/prop_ik/leg_ik、v0.4.45 标志 split_parity/combo_stress/rig_mirror/corner_synth/part_inpaint/structural_audit/outfit_merge_inp/mcp_profiles 及 v0.4.20–v0.4.40 全部能力标志。Inochi2D 双后端 DZI6 验证组件（dezirobroso-inochi.exe 与 dezirobroso-nijilive.exe）随安装包分发。
 从 v0.1.0 升级时，把命令和参数替换为以上配置。
 工作区必须已存在。MCP 生成的文件默认保存在工作区下 out\agent-workbench。
 布料运行器 dezirobroso-cloth.exe 随应用安装。实时布料包需要匹配的模型、配置

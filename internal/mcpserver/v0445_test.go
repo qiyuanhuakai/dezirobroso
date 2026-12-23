@@ -86,8 +86,8 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 	wsDir, _, srv := makeTestServer(t)
 
 	// 1. Version & profile counts
-	if ServerVersion != "0.4.45" {
-		t.Fatalf("ServerVersion = %q, want 0.4.45", ServerVersion)
+	if ServerVersion != "0.4.47" {
+		t.Fatalf("ServerVersion = %q, want 0.4.47", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 40 {
 		t.Fatalf("default profile tool count = %d, want 40", got)
@@ -117,6 +117,7 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 	for _, flag := range []string{
 		"split_parity", "combo_stress", "rig_mirror", "corner_synth",
 		"part_inpaint", "structural_audit", "outfit_merge_inp", "mcp_profiles",
+		"grip_kit", "prop_ik", "leg_ik",
 	} {
 		if caps[flag] != true {
 			t.Fatalf("capability %q missing or false on top-level", flag)
@@ -236,4 +237,146 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(wsDir, "merged_mcp.inp")); err != nil || fi.Size() == 0 {
 		t.Fatalf("merged_mcp.inp missing or empty: %v", err)
 	}
+
+	// 7. Test v0.4.46 grip_kit, prop_ik, leg_ik via both workbench_compile_rig_part and legacy aliases
+	v0446Doc := map[string]any{
+		"meta": map[string]any{"name": "mcp-v0446-test", "version": "0.8.7"},
+		"nodes": map[string]any{
+			"uuid": 1, "name": "Root", "type": "Node",
+			"transform": map[string]any{"trans": []float64{0, 0, 0}},
+			"children": []any{
+				map[string]any{"uuid": 2, "name": "TorsoRoot", "type": "Node", "transform": map[string]any{"trans": []float64{0, 120, 0}}},
+				map[string]any{"uuid": 3, "name": "GroundShadow", "type": "Part", "transform": map[string]any{"trans": []float64{0, 600, 0}}},
+				map[string]any{
+					"uuid": 10, "name": "ArmRoot_L", "type": "Node",
+					"transform": map[string]any{"trans": []float64{-60, -40, 0}},
+					"children": []any{
+						map[string]any{
+							"uuid": 11, "name": "Elbow_L", "type": "Node",
+							"transform": map[string]any{"trans": []float64{-45, 65, 0}},
+							"children": []any{
+								map[string]any{
+									"uuid": 12, "name": "Wrist_L", "type": "Node", "opacity": 1.0, "zsort": -16.0,
+									"transform": map[string]any{"trans": []float64{55, 45, 0}},
+									"children": []any{
+										map[string]any{"uuid": 13, "name": "palm_back_L", "type": "Part", "opacity": 0.0, "zsort": -10.0},
+										map[string]any{"uuid": 14, "name": "HandSocket_L", "type": "Node", "opacity": 0.0, "zsort": -72.5},
+										map[string]any{"uuid": 15, "name": "grip_front_L", "type": "Part", "opacity": 1.0, "zsort": -60.0},
+									},
+								},
+							},
+						},
+					},
+				},
+				map[string]any{
+					"uuid": 20, "name": "ArmRoot_R", "type": "Node",
+					"transform": map[string]any{"trans": []float64{60, -40, 0}},
+					"children": []any{
+						map[string]any{
+							"uuid": 21, "name": "Elbow_R", "type": "Node",
+							"transform": map[string]any{"trans": []float64{45, 65, 0}},
+							"children": []any{
+								map[string]any{
+									"uuid": 22, "name": "Wrist_R", "type": "Node", "opacity": 1.0, "zsort": -16.0,
+									"transform": map[string]any{"trans": []float64{-55, 45, 0}},
+								},
+							},
+						},
+					},
+				},
+				map[string]any{"uuid": 30, "name": "Gamepad", "type": "Part", "transform": map[string]any{"trans": []float64{0, 70, 0}}},
+				map[string]any{
+					"uuid": 40, "name": "Hip_L", "type": "Node",
+					"transform": map[string]any{"trans": []float64{-65, 220, 0}},
+					"children": []any{
+						map[string]any{
+							"uuid": 41, "name": "Knee_L", "type": "Node",
+							"transform": map[string]any{"trans": []float64{-4, 190, 0}},
+							"children": []any{
+								map[string]any{"uuid": 42, "name": "Ankle_L", "type": "Node", "transform": map[string]any{"trans": []float64{2, 185, 0}}},
+							},
+						},
+					},
+				},
+				map[string]any{
+					"uuid": 50, "name": "Hip_R", "type": "Node",
+					"transform": map[string]any{"trans": []float64{65, 220, 0}},
+					"children": []any{
+						map[string]any{
+							"uuid": 51, "name": "Knee_R", "type": "Node",
+							"transform": map[string]any{"trans": []float64{4, 190, 0}},
+							"children": []any{
+								map[string]any{"uuid": 52, "name": "Ankle_R", "type": "Node", "transform": map[string]any{"trans": []float64{-2, 185, 0}}},
+							},
+						},
+					},
+				},
+			},
+		},
+		"param": []any{},
+	}
+	v0446Raw, err := json.Marshal(v0446Doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v0446Buf bytes.Buffer
+	v0446Buf.WriteString("TRNSRTS\x00")
+	_ = binary.Write(&v0446Buf, binary.BigEndian, uint32(len(v0446Raw)))
+	v0446Buf.Write(v0446Raw)
+	v0446Buf.WriteString("TEX_SECT\x00\x00\x00\x00")
+	if err := os.WriteFile(filepath.Join(wsDir, "v0446.inp"), v0446Buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Separate legik fixture using "puppet" root key
+	v0446LegDoc := map[string]any{
+		"meta":   v0446Doc["meta"],
+		"puppet": v0446Doc["nodes"],
+		"param":  []any{},
+	}
+	v0446LegRaw, err := json.Marshal(v0446LegDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v0446LegBuf bytes.Buffer
+	v0446LegBuf.WriteString("TRNSRTS\x00")
+	_ = binary.Write(&v0446LegBuf, binary.BigEndian, uint32(len(v0446LegRaw)))
+	v0446LegBuf.Write(v0446LegRaw)
+	v0446LegBuf.WriteString("TEX_SECT\x00\x00\x00\x00")
+	if err := os.WriteFile(filepath.Join(wsDir, "v0446_leg_in.inp"), v0446LegBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mustCall(t, srv, "workbench_compile_rig_part", map[string]any{
+		"part_type": "grip_kit",
+		"inp":       "v0446.inp",
+		"side":      "left",
+		"out_inp":   "v0446_grip.inp",
+	})
+	mustCall(t, srv, "workbench_compile_rig_part", map[string]any{
+		"part_type": "prop_ik",
+		"inp":       "v0446.inp",
+		"prop":      "Gamepad",
+		"preset":    "gamepad_play",
+		"out_inp":   "v0446_prop.inp",
+	})
+	mustCall(t, srv, "workbench_compile_rig_part", map[string]any{
+		"part_type":   "leg_ik",
+		"inp":         "v0446_leg_in.inp",
+		"mode":        "both",
+		"shadow_node": "GroundShadow",
+		"out_inp":     "v0446_leg.inp",
+	})
+	mustCall(t, srv, "workbench_build_grip_kit", map[string]any{
+		"inp":  "v0446.inp",
+		"side": "left",
+	})
+	mustCall(t, srv, "workbench_solve_prop_ik", map[string]any{
+		"inp":    "v0446.inp",
+		"prop":   "Gamepad",
+		"preset": "mic_sway",
+	})
+	mustCall(t, srv, "workbench_solve_leg_ik", map[string]any{
+		"inp":  "v0446_leg_in.inp",
+		"mode": "crouch",
+	})
 }

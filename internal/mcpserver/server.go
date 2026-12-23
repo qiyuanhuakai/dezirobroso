@@ -728,9 +728,36 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_compile_rig_part",
-		Description: "Compile commercial rigging parts: part_type='hand', 'vbridger_mouth', 'jelly_eye', or 'joint_capsule'.",
+		Description: "Compile commercial rigging parts: part_type='hand', 'vbridger_mouth', 'jelly_eye', 'joint_capsule', 'grip_kit', 'prop_ik', or 'leg_ik'.",
 		InputSchema: objSchema(map[string]any{
-			"part_type":            enumProp("hand", "hand", "vbridger_mouth", "jelly_eye", "joint_capsule"),
+			"part_type":            enumProp("hand", "hand", "vbridger_mouth", "jelly_eye", "joint_capsule", "grip_kit", "prop_ik", "leg_ik"),
+			"inp":                  strProp(),
+			"out_inp":              strProp(),
+			"mode":                 strProp(),
+			"param":                strProp(),
+			"param_name":           strProp(),
+			"prop":                 strProp(),
+			"prop_node":            strProp(),
+			"preset":               strProp(),
+			"amp":                  numProp(1.0),
+			"amplitude":            numProp(1.0),
+			"fps":                  numProp(30.0),
+			"keyframes":            arrProp("object"),
+			"grip_anchor_l":        arrProp("number"),
+			"grip_anchor_r":        arrProp("number"),
+			"fix_opacity":          boolProp(true),
+			"lift_zsort":           boolProp(true),
+			"fix_squash":           boolProp(true),
+			"drop":                 numProp(),
+			"max_drop_px":          numProp(),
+			"jump_height":          numProp(),
+			"jump_height_px":       numProp(),
+			"max_bow":              numProp(),
+			"max_bow_rad":          numProp(),
+			"crouch_param":         strProp(),
+			"jump_param":           strProp(),
+			"shadow_node":          strProp(),
+			"ground_shadow_node":   strProp(),
 			"project":              strProp(),
 			"revision":             strProp(),
 			"rig":                  strProp(),
@@ -1119,6 +1146,9 @@ func NewServer(ws *Workspace) *Server {
 	s.RegisterLegacy("workbench_split_joint_capsule", s.handleSplitJointCapsule)
 	s.RegisterLegacy("workbench_pack_outfits", s.handlePackOutfits)
 	s.RegisterLegacy("workbench_audit_commercial_tier", s.handleAuditCommercialTier)
+	s.RegisterLegacy("workbench_build_grip_kit", s.handleBuildGripKit)
+	s.RegisterLegacy("workbench_solve_prop_ik", s.handleSolvePropIK)
+	s.RegisterLegacy("workbench_solve_leg_ik", s.handleSolveLegIK)
 
 	return s
 }

@@ -70,6 +70,9 @@ const usage = `dezirobroso
   rig-mirror -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-dir left_to_right|right_to_left] [-detune F] [-out-rig FILE.json] [-apply]
   corner-synth -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-params P1,P2] [-damping F] [-preserve-existing] [-out-rig FILE.json] [-apply]
   part-inpaint (-in BASE.png [-occluder MASK.png] | -project DIR_OR_PLAN [-rev ID] -part ID [-occluder-part ID]) [-expand N] [-no-exclude-dark] -out FILE.png [-out-overlay FILE.png]
+  grip-kit -inp IN.inp [-out-inp OUT.inp] [-side left|right|both] [-param NAME] [-prop NAME] [-fix-opacity=true] [-lift-zsort=true] [-fix-squash=true] [-out-json FILE.json]
+  prop-ik -inp IN.inp -prop NODE [-mode dual_arm|one_hand] [-preset gamepad_play|sword_flourish|mic_sway|cup_sip|two_hand_slash | -traj FILE.json] [-param NAME] [-grip-l X,Y] [-grip-r X,Y] [-amp F] [-out-inp OUT.inp] [-out-json FILE.json]
+  leg-ik -inp IN.inp [-mode crouch|jump|both] [-drop F] [-jump-height F] [-max-bow F] [-crouch-param NAME] [-jump-param NAME] [-shadow-node NAME] [-out-inp OUT.inp] [-out-json FILE.json]
   plan -request FILE [-timeout DURATION] DIRECTORY
   preview -request FILE [-timeout DURATION] -out CANDIDATE_DIR DIRECTORY
   commit -proposal FILE [-timeout DURATION] DIRECTORY
@@ -189,6 +192,12 @@ func run(args []string) error {
 		return runCornerSynth(args[1:])
 	case "part-inpaint":
 		return runPartInpaint(args[1:])
+	case "grip-kit":
+		return runGripKit(args[1:])
+	case "prop-ik":
+		return runPropIK(args[1:])
+	case "leg-ik":
+		return runLegIK(args[1:])
 	case "pet-import":
 		return runPetImport(args[1:])
 	case "inochi-edit":

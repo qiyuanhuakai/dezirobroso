@@ -230,6 +230,10 @@ func inspectStructural(m *model) []StructuralIssue {
 	issues = append(issues, checkUnmaskedUndershadow(ctx)...)
 	issues = append(issues, checkSleeveWindClip(ctx)...)
 	issues = append(issues, checkHairRootDetachment(ctx)...)
+	issues = append(issues, checkEyeFXVisibleWhenClosed(ctx)...)
+	issues = append(issues, checkAccessoryBehindLimb(ctx)...)
+	issues = append(issues, checkOutfitMissingShoes(ctx)...)
+	issues = append(issues, checkPropSwapBaseHandVisible(ctx)...)
 	return issues
 }
 
@@ -683,6 +687,216 @@ func checkHairRootDetachment(ctx *structuralContext) []StructuralIssue {
 					Parameter: wn, Part: n.Name, NodeID: n.ID,
 					Value: math.Round(peak*10) / 10, Limit: 6.0,
 					Detail: fmt.Sprintf("%s displaces upper hair/ear root region (y<=%.1f) of %s by %.1f px (>6 px)", wn, yLimit, n.Name, peak),
+				})
+			}
+		}
+	}
+	return issues
+}
+
+// checkEyeFXVisibleWhenClosed flags eye_fx_sparkle/heart/star parts that fail to fade to <=0.05
+// when the corresponding eye blink parameter or smile-eye (笑眼) reaches max key 1.0.
+func checkEyeFXVisibleWhenClosed(ctx *structuralContext) []StructuralIssue {
+	var issues []StructuralIssue
+	opacityAtLast := func(pName string, nodeID uint32) (float64, bool) {
+		p, ok := ctx.paramByName[pName]
+		if !ok || len(p.Axis) == 0 || len(p.Axis[0]) < 2 {
+			return 1.0, false
+		}
+		lastIdx := len(p.Axis[0]) - 1
+		for _, b := range p.Bindings {
+			if b.Node == nodeID && b.Kind == "opacity" {
+				return scalarAt(b, lastIdx)
+			}
+		}
+		return 1.0, false
+	}
+	for _, n := range ctx.nodes {
+		if n.Type != "Part" {
+			continue
+		}
+		nl := strings.ToLower(n.Name)
+		if !(strings.HasPrefix(nl, "eye_fx_sparkle_") || strings.HasPrefix(nl, "eye_fx_heart_") || strings.HasPrefix(nl, "eye_fx_star_")) {
+			continue
+		}
+		blinkParam := "画面左眼眨眼"
+		if strings.HasSuffix(nl, "_r") {
+			blinkParam = "画面右眼眨眼"
+		}
+		for _, checkParam := range []string{blinkParam, "笑眼"} {
+			if _, exists := ctx.paramByName[checkParam]; !exists {
+				continue
+			}
+			op, bound := opacityAtLast(checkParam, n.ID)
+			if !bound || op > 0.05 {
+				issues = append(issues, StructuralIssue{
+					Rule: "eyefx_visible_when_closed", Severity: "error",
+					Parameter: checkParam, Part: n.Name, NodeID: n.ID,
+					Value: math.Round(op*1000) / 1000, Limit: 0.05,
+					Detail: fmt.Sprintf("%s stays visible (opacity=%.2f) when %s=1.0", n.Name, op, checkParam),
+				})
+			}
+		}
+	}
+	return issues
+}
+
+// checkAccessoryBehindLimb flags bracelet parts whose zsort renders behind matching-side forearm or hand parts.
+func checkAccessoryBehindLimb(ctx *structuralContext) []StructuralIssue {
+	var issues []StructuralIssue
+	for _, n := range ctx.nodes {
+		if n.Type != "Part" || !strings.Contains(strings.ToLower(n.Name), "bracelet") {
+			continue
+		}
+		nl := strings.ToLower(n.Name)
+		side := ""
+		if strings.Contains(nl, "left") || strings.HasSuffix(nl, "_l") {
+			side = "left"
+		} else if strings.Contains(nl, "right") || strings.HasSuffix(nl, "_r") {
+			side = "right"
+		}
+		if side == "" {
+			continue
+		}
+		for _, ch := range ctx.nodes {
+			if ch == nil || ch.Type != "Part" || ch.ID == n.ID {
+				continue
+			}
+			cn := strings.ToLower(ch.Name)
+			if side == "left" && !(strings.Contains(cn, "left-forearm-default") || strings.Contains(cn, "common_l_hand_palm_back")) {
+				continue
+			}
+			if side == "right" && !(strings.Contains(cn, "right-forearm-default") || strings.Contains(cn, "common_r_hand_palm_back")) {
+				continue
+			}
+			// In Inochi2D, lower zsort renders in front of higher zsort.
+			if n.ZSort >= ch.ZSort {
+				issues = append(issues, StructuralIssue{
+					Rule: "accessory_behind_limb", Severity: "error",
+					Part: n.Name, NodeID: n.ID,
+					Value: n.ZSort, Limit: ch.ZSort,
+					Detail: fmt.Sprintf("%s (zsort=%.2f) renders behind %s (zsort=%.2f)", n.Name, n.ZSort, ch.Name, ch.ZSort),
+				})
+			}
+		}
+	}
+	return issues
+}
+
+// checkOutfitMissingShoes verifies every 衣装切换 outfit key keeps at least one left and one right shoe visible.
+func checkOutfitMissingShoes(ctx *structuralContext) []StructuralIssue {
+	var issues []StructuralIssue
+	p, ok := ctx.paramByName["衣装切换"]
+	if !ok || len(p.Axis) == 0 || len(p.Axis[0]) < 2 {
+		return issues
+	}
+	kCount := len(p.Axis[0])
+	opBindings := map[uint32]binding{}
+	for _, b := range p.Bindings {
+		if b.Kind == "opacity" {
+			opBindings[b.Node] = b
+		}
+	}
+	for ki := 0; ki < kCount; ki++ {
+		hasLeft, hasRight := false, false
+		for _, n := range ctx.nodes {
+			if n == nil || n.Type != "Part" {
+				continue
+			}
+			nl := strings.ToLower(n.Name)
+			if !strings.Contains(nl, "shoe") {
+				continue
+			}
+			op := nodeOpacity(n)
+			if b, bound := opBindings[n.ID]; bound {
+				if v, okV := scalarAt(b, ki); okV {
+					op = v
+				}
+			}
+			if op > 0.5 {
+				if strings.Contains(nl, "left") || strings.HasSuffix(nl, "_l") {
+					hasLeft = true
+				}
+				if strings.Contains(nl, "right") || strings.HasSuffix(nl, "_r") {
+					hasRight = true
+				}
+			}
+		}
+		if !hasLeft {
+			issues = append(issues, StructuralIssue{
+				Rule: "outfit_missing_shoes", Severity: "error",
+				Parameter: "衣装切换", Part: "shoe_left",
+				Value: float64(ki), Limit: 1.0,
+				Detail: fmt.Sprintf("衣装切换 key index %d (val=%.2f) has no visible left shoe (opacity>0.5)", ki, p.Axis[0][ki]),
+			})
+		}
+		if !hasRight {
+			issues = append(issues, StructuralIssue{
+				Rule: "outfit_missing_shoes", Severity: "error",
+				Parameter: "衣装切换", Part: "shoe_right",
+				Value: float64(ki), Limit: 1.0,
+				Detail: fmt.Sprintf("衣装切换 key index %d (val=%.2f) has no visible right shoe (opacity>0.5)", ki, p.Axis[0][ki]),
+			})
+		}
+	}
+	return issues
+}
+
+// checkPropSwapBaseHandVisible flags common_<side>_hand_palm_back parts that stay visible when a
+// hand/prop swap parameter reaches 1.0 (causes overlapping double hands).
+func checkPropSwapBaseHandVisible(ctx *structuralContext) []StructuralIssue {
+	var issues []StructuralIssue
+	specs := []struct {
+		param string
+		sides []string
+	}{
+		{"左手高位挥手", []string{"l"}},
+		{"右手持麦演唱", []string{"r"}},
+		{"Prop::Sword", []string{"l"}},
+		{"Prop::Gamepad", []string{"l", "r"}},
+	}
+	for _, sp := range specs {
+		p, ok := ctx.paramByName[sp.param]
+		if !ok || len(p.Axis) == 0 || len(p.Axis[0]) < 2 {
+			continue
+		}
+		lastIdx := len(p.Axis[0]) - 1
+		opBindings := map[uint32]binding{}
+		for _, b := range p.Bindings {
+			if b.Kind == "opacity" {
+				opBindings[b.Node] = b
+			}
+		}
+		for _, n := range ctx.nodes {
+			if n == nil || n.Type != "Part" {
+				continue
+			}
+			nl := strings.ToLower(n.Name)
+			matchSide := ""
+			for _, side := range sp.sides {
+				if strings.Contains(nl, "common_"+side+"_hand_palm_back") {
+					matchSide = side
+					break
+				}
+			}
+			if matchSide == "" {
+				continue
+			}
+			b, bound := opBindings[n.ID]
+			op := nodeOpacity(n)
+			if bound {
+				if v, okV := scalarAt(b, lastIdx); okV {
+					op = v
+				} else {
+					bound = false
+				}
+			}
+			if !bound || op > 0.05 {
+				issues = append(issues, StructuralIssue{
+					Rule: "prop_swap_base_hand_visible", Severity: "error",
+					Parameter: sp.param, Part: n.Name, NodeID: n.ID,
+					Value: math.Round(op*1000) / 1000, Limit: 0.05,
+					Detail: fmt.Sprintf("%s stays visible (bound=%v opacity=%.2f) when %s=1.0", n.Name, bound, op, sp.param),
 				})
 			}
 		}

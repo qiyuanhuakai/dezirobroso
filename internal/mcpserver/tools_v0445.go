@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -12,9 +13,12 @@ import (
 	"strings"
 
 	"dezirobroso/internal/cornersynth"
+	"dezirobroso/internal/gripkit"
+	"dezirobroso/internal/legik"
 	"dezirobroso/internal/outfitpacker"
 	"dezirobroso/internal/partinpaint"
 	"dezirobroso/internal/pilot"
+	"dezirobroso/internal/propik"
 	"dezirobroso/internal/rigmirror"
 	"dezirobroso/internal/rigreview"
 )
@@ -258,9 +262,246 @@ func (s *Server) handleCompileRigPart(args map[string]any) (map[string]any, erro
 		return s.handleCompileJellyEye(args)
 	case "joint_capsule":
 		return s.handleSplitJointCapsule(args)
+	case "grip_kit":
+		return s.handleBuildGripKit(args)
+	case "prop_ik":
+		return s.handleSolvePropIK(args)
+	case "leg_ik":
+		return s.handleSolveLegIK(args)
 	default:
-		return nil, fmt.Errorf("unsupported workbench_compile_rig_part part_type %q (expected hand|vbridger_mouth|jelly_eye|joint_capsule)", partType)
+		return nil, fmt.Errorf("unsupported workbench_compile_rig_part part_type %q (expected hand|vbridger_mouth|jelly_eye|joint_capsule|grip_kit|prop_ik|leg_ik)", partType)
 	}
+}
+
+func (s *Server) handleBuildGripKit(args map[string]any) (map[string]any, error) {
+	inpArg, err := reqString(args, "inp")
+	if err != nil {
+		return nil, err
+	}
+	inPath, err := s.Workspace.Path(inpArg)
+	if err != nil {
+		return nil, err
+	}
+	outINP := ""
+	if outArg, _, err := optString(args, "out_inp", ""); err != nil {
+		return nil, err
+	} else if strings.TrimSpace(outArg) != "" {
+		outINP, err = s.Workspace.Path(outArg)
+		if err != nil {
+			return nil, err
+		}
+	}
+	opts := gripkit.DefaultOptions()
+	if sideStr, _, err := optString(args, "side", string(opts.Side)); err != nil {
+		return nil, err
+	} else {
+		opts.Side = gripkit.Side(strings.ToLower(strings.TrimSpace(sideStr)))
+	}
+	if p, _, err := optString(args, "param_name", ""); err == nil && strings.TrimSpace(p) != "" {
+		opts.ParamName = p
+	} else if p, _, err := optString(args, "param", ""); err == nil && strings.TrimSpace(p) != "" {
+		opts.ParamName = p
+	}
+	if p, _, err := optString(args, "prop_node", ""); err == nil && strings.TrimSpace(p) != "" {
+		opts.PropNode = p
+	} else if p, _, err := optString(args, "prop", ""); err == nil && strings.TrimSpace(p) != "" {
+		opts.PropNode = p
+	}
+	if v, _, err := optBool(args, "fix_opacity", opts.AutoFixZeroOpacity); err != nil {
+		return nil, err
+	} else {
+		opts.AutoFixZeroOpacity = v
+	}
+	if v, _, err := optBool(args, "lift_zsort", opts.AutoLiftWristZSort); err != nil {
+		return nil, err
+	} else {
+		opts.AutoLiftWristZSort = v
+	}
+	if v, _, err := optBool(args, "fix_squash", opts.DisableFingerSquash); err != nil {
+		return nil, err
+	} else {
+		opts.DisableFingerSquash = v
+	}
+	report, err := pilot.AuditAndFixGripKitINP(inPath, outINP, opts)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"status":  "ok",
+		"out_inp": outINP,
+		"report":  report,
+	}, nil
+}
+
+func (s *Server) handleSolvePropIK(args map[string]any) (map[string]any, error) {
+	inpArg, err := reqString(args, "inp")
+	if err != nil {
+		return nil, err
+	}
+	inPath, err := s.Workspace.Path(inpArg)
+	if err != nil {
+		return nil, err
+	}
+	propNode, _, err := optString(args, "prop_node", "")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(propNode) == "" {
+		propNode, err = reqString(args, "prop")
+		if err != nil {
+			return nil, err
+		}
+	}
+	outINP := ""
+	if outArg, _, err := optString(args, "out_inp", ""); err != nil {
+		return nil, err
+	} else if strings.TrimSpace(outArg) != "" {
+		outINP, err = s.Workspace.Path(outArg)
+		if err != nil {
+			return nil, err
+		}
+	}
+	amp, _, err := optFloat(args, "amp", 1.0)
+	if err != nil {
+		return nil, err
+	}
+	if a2, hasA2, err := optFloat(args, "amplitude", amp); err == nil && hasA2 {
+		amp = a2
+	}
+	var kfs []propik.Keyframe
+	var mode propik.Mode
+	if rawKFs, hasKFs, err := optMapSlice(args, "keyframes"); err != nil {
+		return nil, err
+	} else if hasKFs && len(rawKFs) > 0 {
+		for _, item := range rawKFs {
+			var kf propik.Keyframe
+			b, err := json.Marshal(item)
+			if err != nil {
+				return nil, err
+			}
+			if err := json.Unmarshal(b, &kf); err != nil {
+				return nil, err
+			}
+			kfs = append(kfs, kf)
+		}
+		mode = propik.ModeDualArm
+	} else {
+		preset, _, err := optString(args, "preset", "gamepad_play")
+		if err != nil {
+			return nil, err
+		}
+		kfs, mode, err = propik.PresetTrajectory(preset, amp)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if modeStr, hasMode, err := optString(args, "mode", ""); err != nil {
+		return nil, err
+	} else if hasMode && strings.TrimSpace(modeStr) != "" {
+		mode = propik.Mode(strings.ToLower(strings.TrimSpace(modeStr)))
+	}
+	paramName, _, err := optString(args, "param_name", "")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(paramName) == "" {
+		if p, _, err := optString(args, "param", ""); err == nil && strings.TrimSpace(p) != "" {
+			paramName = p
+		} else {
+			paramName = "Prop::" + propNode
+		}
+	}
+	fps, _, err := optFloat(args, "fps", propik.DefaultFPS)
+	if err != nil {
+		return nil, err
+	}
+	spec := propik.PropSpec{PropNode: propNode}
+	if gl, hasGL, err := optFloatSlice(args, "grip_anchor_l"); err == nil && hasGL && len(gl) == 2 {
+		spec.GripAnchorL = [2]float64{gl[0], gl[1]}
+	}
+	if gr, hasGR, err := optFloatSlice(args, "grip_anchor_r"); err == nil && hasGR && len(gr) == 2 {
+		spec.GripAnchorR = [2]float64{gr[0], gr[1]}
+	}
+	report, err := pilot.BakePropIKINP(inPath, outINP, propik.SolveRequest{
+		Mode:      mode,
+		ParamName: paramName,
+		FPS:       fps,
+		Prop:      spec,
+		Keyframes: kfs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"status":  "ok",
+		"out_inp": outINP,
+		"report":  report,
+	}, nil
+}
+
+func (s *Server) handleSolveLegIK(args map[string]any) (map[string]any, error) {
+	inpArg, err := reqString(args, "inp")
+	if err != nil {
+		return nil, err
+	}
+	inPath, err := s.Workspace.Path(inpArg)
+	if err != nil {
+		return nil, err
+	}
+	outINP := ""
+	if outArg, _, err := optString(args, "out_inp", ""); err != nil {
+		return nil, err
+	} else if strings.TrimSpace(outArg) != "" {
+		outINP, err = s.Workspace.Path(outArg)
+		if err != nil {
+			return nil, err
+		}
+	}
+	mode, _, err := optString(args, "mode", "both")
+	if err != nil {
+		return nil, err
+	}
+	cOpts := legik.DefaultCrouchOptions()
+	jOpts := legik.DefaultJumpOptions()
+	if v, has, err := optFloat(args, "drop", cOpts.MaxDropPx); err == nil && has {
+		cOpts.MaxDropPx = v
+	}
+	if v, has, err := optFloat(args, "max_drop_px", cOpts.MaxDropPx); err == nil && has {
+		cOpts.MaxDropPx = v
+	}
+	if v, has, err := optFloat(args, "max_bow", cOpts.MaxBowRad); err == nil && has {
+		cOpts.MaxBowRad = v
+	}
+	if v, has, err := optFloat(args, "max_bow_rad", cOpts.MaxBowRad); err == nil && has {
+		cOpts.MaxBowRad = v
+	}
+	if v, _, err := optString(args, "crouch_param", cOpts.ParamName); err == nil && strings.TrimSpace(v) != "" {
+		cOpts.ParamName = v
+	}
+	if v, has, err := optFloat(args, "jump_height", jOpts.JumpHeightPx); err == nil && has {
+		jOpts.JumpHeightPx = v
+	}
+	if v, has, err := optFloat(args, "jump_height_px", jOpts.JumpHeightPx); err == nil && has {
+		jOpts.JumpHeightPx = v
+	}
+	if v, _, err := optString(args, "jump_param", jOpts.ParamName); err == nil && strings.TrimSpace(v) != "" {
+		jOpts.ParamName = v
+	}
+	if v, _, err := optString(args, "shadow_node", ""); err == nil && strings.TrimSpace(v) != "" {
+		jOpts.GroundShadowNode = v
+	}
+	if v, _, err := optString(args, "ground_shadow_node", ""); err == nil && strings.TrimSpace(v) != "" {
+		jOpts.GroundShadowNode = v
+	}
+	report, err := pilot.BakeLegIKINP(inPath, outINP, strings.ToLower(strings.TrimSpace(mode)), cOpts, jOpts)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"status":  "ok",
+		"out_inp": outINP,
+		"report":  report,
+	}, nil
 }
 
 func (s *Server) handlePackOutfitsConsolidated(args map[string]any) (map[string]any, error) {

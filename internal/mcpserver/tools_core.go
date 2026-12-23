@@ -95,6 +95,9 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"structural_audit":            true,
 		"outfit_merge_inp":            true,
 		"mcp_profiles":                true,
+		"grip_kit":                    true,
+		"prop_ik":                     true,
+		"leg_ik":                      true,
 	}, nil
 }
 

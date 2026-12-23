@@ -11,8 +11,8 @@ import (
 func TestV0425_MCP_VersionCapabilitiesAndInspectValueSilhouette(t *testing.T) {
 	root, _, srv := makeTestServer(t)
 
-	if ServerVersion != "0.4.45" {
-		t.Fatalf("ServerVersion = %q, want 0.4.45", ServerVersion)
+	if ServerVersion != "0.4.47" {
+		t.Fatalf("ServerVersion = %q, want 0.4.47", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 40 {
 		t.Fatalf("registered tool count = %d, want 40", got)

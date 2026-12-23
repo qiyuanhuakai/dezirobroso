@@ -12,6 +12,9 @@
 - `structural_audit`
 - `outfit_merge_inp`
 - `mcp_profiles`
+- `grip_kit`
+- `prop_ik`
+- `leg_ik`
 
 ---
 
@@ -86,6 +89,20 @@
 
 新增 `-tier standard|s|s_plus`（MCP：`workbench_auto_rig_inochi` 传入 `tier`），按交付等级自动编排绑定管线。
 
+### 2.4 握持与闭链 IK 专用命令（`grip-kit`、`prop-ik`、`leg-ik`）
+
+纯 Go（`CGO_ENABLED=0`）原生 `.inp` 握持与闭链 IK 求解/烘焙工具，保持官方 Inochi2D v0.8.7 兼容，统一挂接至 `workbench_compile_rig_part`（`part_type="grip_kit"|"prop_ik"|"leg_ik"`），同时通过 `legacyHandlers` 静默兼容 `workbench_build_grip_kit`、`workbench_solve_prop_ik` 与 `workbench_solve_leg_ik`：
+
+- **通用三明治握持手与 `zSort` 修复（`grip-kit`）**：
+  `dezirobroso grip-kit -inp IN.inp [-side left|right|both] [-param NAME] [-prop NODE] [-fix-opacity=true] [-lift-zsort=true] [-fix-squash=true] [-out-inp OUT.inp] [-out-json FILE.json]`
+  MCP：`workbench_compile_rig_part(part_type="grip_kit", ...)`（旧别名：`workbench_build_grip_kit`）
+- **单/双手道具闭链 IK 求解与烘焙（`prop-ik`）**：
+  `dezirobroso prop-ik -inp IN.inp -prop NODE [-mode dual_arm|one_hand] [-preset gamepad_play|sword_flourish|mic_sway|cup_sip|two_hand_slash] [-traj FILE.json] [-grip-l X,Y] [-grip-r X,Y] [-amp F] [-param NAME] [-out-inp OUT.inp] [-out-json FILE.json]`
+  MCP：`workbench_compile_rig_part(part_type="prop_ik", ...)`（旧别名：`workbench_solve_prop_ik`）
+- **双脚钉地 2.5D 屈膝下蹲与四阶段抛物线跳跃（`leg-ik`）**：
+  `dezirobroso leg-ik -inp IN.inp [-mode crouch|jump|both] [-crouch-param NAME] [-jump-param NAME] [-drop F] [-jump-height F] [-max-bow F] [-shadow-node NODE] [-out-inp OUT.inp] [-out-json FILE.json]`
+  MCP：`workbench_compile_rig_part(part_type="leg_ik", ...)`（旧别名：`workbench_solve_leg_ik`）
+
 ---
 
 ## 3. 深化的 v0.4.40 商业级编译器
@@ -129,6 +146,6 @@
 - `workbench_mesh_tool(mode="ribbon"|"adaptive"|"arap"|"bleed"|"correspondent")`
 - `workbench_compile_turnaround(action="compile"|"side_guide")`
 - `workbench_compile_shading(mode="normal_map"|"cast_shadow"|"fold_shading")`
-- `workbench_compile_rig_part(part_type="hand"|"vbridger_mouth"|"jelly_eye"|"joint_capsule")`
+- `workbench_compile_rig_part(part_type="hand"|"vbridger_mouth"|"jelly_eye"|"joint_capsule"|"grip_kit"|"prop_ik"|"leg_ik")`（新增旧别名兼容：`workbench_build_grip_kit`、`workbench_solve_prop_ik`、`workbench_solve_leg_ik`）
 - `workbench_audit_rig(checks=["structural"|"sdk"|"verify"|"capture"|"transition"|"collision"|"tier"|"split_parity"|"combo_stress"])`
 - `workbench_test_motion(mode="sweep"|"wind_tunnel"|"review_frames")`

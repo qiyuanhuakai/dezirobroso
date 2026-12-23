@@ -498,6 +498,9 @@ func runWorkspace(args []string) error {
 			StructuralAudit               bool                 `json:"structural_audit"`
 			OutfitMergeINP                bool                 `json:"outfit_merge_inp"`
 			MCPProfiles                   bool                 `json:"mcp_profiles"`
+			GripKit                       bool                 `json:"grip_kit"`
+			PropIK                        bool                 `json:"prop_ik"`
+			LegIK                         bool                 `json:"leg_ik"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -677,6 +680,9 @@ func runWorkspace(args []string) error {
 			StructuralAudit:               true,
 			OutfitMergeINP:                true,
 			MCPProfiles:                   true,
+			GripKit:                       true,
+			PropIK:                        true,
+			LegIK:                         true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

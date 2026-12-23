@@ -1,4 +1,4 @@
-# Workbench workflows (v0.4.45)
+# Workbench workflows (v0.4.47)
 
 ## Locate the tool
 
@@ -277,12 +277,16 @@ S+ commercial upgrade checklist: `tier-audit` → `joint-cap` → `hand-rig` →
 - **Consolidated MCP entry points & profiles** (`--profile all`: 40 / `--profile live2d`: 37 / `--profile pixel`: 10; all 73 legacy names kept via `legacyHandlers`):
   - `workbench_audit_rig` (unified rig/tier/collision/transition/capture/split-parity/combo-stress/structural audits)
   - `workbench_test_motion` (`mode="sweep"|"wind_tunnel"|"review_frames"`)
-  - `workbench_compile_rig_part` (`part_type="hand"|"vbridger_mouth"|"jelly_eye"|"joint_capsule"`)
+  - `workbench_compile_rig_part` (`part_type="hand"|"vbridger_mouth"|"jelly_eye"|"joint_capsule"|"grip_kit"|"prop_ik"|"leg_ik"`; legacy aliases: `workbench_build_grip_kit`, `workbench_solve_prop_ik`, `workbench_solve_leg_ik`)
   - `workbench_mesh_tool` (`mode="ribbon"|"adaptive"|"arap"|"bleed"|"correspondent"`)
   - `workbench_compile_shading` (`mode="normal_map"|"cast_shadow"|"fold_shading"`)
   - `workbench_rig_mirror`, `workbench_corner_synth`, `workbench_part_inpaint`
   - `workbench_ora` (`action="inspect"|"split"`), `workbench_painting_replay` (`action="timeline"|"frame"|"export"|"soundtrack"`), `workbench_pixel_studio` (`action="import"|"edit"|"replace_frame"|"animation"|"export"|"compare"|"review"|"compile"`), `workbench_pet_package` (`action="import_pet"|"edit_pet_rig"|"prepare_live_cloth"|"stroke_vfx"`)
 - **12 `rigreview` structural rules**: `runtime_compat_stepped`, `runtime_compat_transform_name`, `runtime_compat_zero_opacity`, `mouth_double_layer`, `prop_swap_incomplete`, `crouch_foot_lift`, `crouch_shoe_squash`, `leg_bow_rotation`, `skirt_updraft_thigh_exposure`, `unmasked_undershadow`, `sleeve_wind_clip`, `hair_root_detachment`.
+- **Grip & closed-chain IK tools** (capability flags `grip_kit`, `prop_ik`, `leg_ik`):
+  - `grip-kit`: `dezirobroso grip-kit -inp IN.inp [-side left|right|both] [-param NAME] [-prop NODE] [-fix-opacity=true] [-lift-zsort=true] [-fix-squash=true] [-out-inp OUT.inp] [-out-json FILE.json]`
+  - `prop-ik`: `dezirobroso prop-ik -inp IN.inp -prop NODE [-mode dual_arm|one_hand] [-preset gamepad_play|sword_flourish|mic_sway|cup_sip|two_hand_slash] [-traj FILE.json] [-grip-l X,Y] [-grip-r X,Y] [-amp F] [-param NAME] [-out-inp OUT.inp] [-out-json FILE.json]`
+  - `leg-ik`: `dezirobroso leg-ik -inp IN.inp [-mode crouch|jump|both] [-crouch-param NAME] [-jump-param NAME] [-drop F] [-jump-height F] [-max-bow F] [-shadow-node NODE] [-out-inp OUT.inp] [-out-json FILE.json]`
 
 ## OpenRaster
 
