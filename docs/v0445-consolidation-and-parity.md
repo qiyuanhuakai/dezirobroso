@@ -15,6 +15,10 @@
 - `grip_kit`
 - `prop_ik`
 - `leg_ik`
+- `contact_seam_audit`
+- `anatomical_rom_guard`
+- `grasp_taxonomy`
+- `ballistic_jump`
 
 ---
 
@@ -100,8 +104,28 @@
   `dezirobroso prop-ik -inp IN.inp -prop NODE [-mode dual_arm|one_hand] [-preset gamepad_play|sword_flourish|mic_sway|cup_sip|two_hand_slash] [-traj FILE.json] [-grip-l X,Y] [-grip-r X,Y] [-amp F] [-param NAME] [-out-inp OUT.inp] [-out-json FILE.json]`
   MCP：`workbench_compile_rig_part(part_type="prop_ik", ...)`（旧别名：`workbench_solve_prop_ik`）
 - **双脚钉地 2.5D 屈膝下蹲与四阶段抛物线跳跃（`leg-ik`）**：
-  `dezirobroso leg-ik -inp IN.inp [-mode crouch|jump|both] [-crouch-param NAME] [-jump-param NAME] [-drop F] [-jump-height F] [-max-bow F] [-shadow-node NODE] [-out-inp OUT.inp] [-out-json FILE.json]`
+  `dezirobroso leg-ik -inp IN.inp [-mode crouch|jump|both] [-crouch-param NAME] [-jump-param NAME] [-drop F] [-jump-height F] [-max-bow F] [-shadow-node NODE] [-jump-style excited_hop|cheerful_jump|ballet_leap|heavy_land] [-jump-fps N] [-jump-duration F] [-out-timeline FILE.json] [-out-inp OUT.inp] [-out-json FILE.json]`
   MCP：`workbench_compile_rig_part(part_type="leg_ik", ...)`（旧别名：`workbench_solve_leg_ik`）
+
+### 2.5 生物力学三重守卫（能力标志 `contact_seam_audit`、`anatomical_rom_guard`、`grasp_taxonomy`、`ballistic_jump`，MCP 维持 40 工具 / `0.4.50`）
+
+- **关节接触缝与解剖 ROM 审计（`rig-audit`）**：
+  `dezirobroso rig-audit [-contact-audit] [-contact-strip FILE.png] [-rom-audit] MODEL.inp`
+  - `-contact-audit`：自动发现 `calf_shoe` / `shoe_outsole` / `thigh_calf` / `upper_arm_forearm` / `forearm_wrist` / `neck_face` 接触对，输出 `contact_audit`；`-contact-strip FILE.png` 隐式运行接触审计并输出每格 256×256 的 4× 放大接缝条带 PNG。
+  - `-rom-audit`：校验肘屈曲、腕扭转、指屈伸/肌腱耦合、膝外翻及头倾 ROM 上限，输出 `rom_audit`。
+  - MCP：`workbench_audit_rig(checks=["contact", "rom"], artifact="MODEL.inp", contact_strip="strip.png")`。
+- **6 类握持原型与道具可供性解析（`grip-kit`）**：
+  - `-list-grasps`：无需 `-inp`，直接输出全部 6 类握持原型 JSON（`power_cylinder`、`two_hand_rim`、`pinch_precision`、`cradle_palm`、`hook_carry`、`open_present`）。
+  - `-grasp auto|KIND`：当 `auto` 且传入 `-prop` 时按中英关键词自动匹配握持原型，在报告中附带 `grasp_spec`。
+  - MCP：`workbench_compile_rig_part(part_type="grip_kit", list_grasps=true | grasp="auto", prop=...)`。
+- **5 阶段抛物线弹道跳跃（`leg-ik`）**：
+  - `-jump-style excited_hop|cheerful_jump|ballet_leap|heavy_land`（可选 `-jump-fps`、`-jump-duration`、`-out-timeline FILE.json`）：调用 `legik.GenerateBallisticJump` 生成 `Linear` 插值的 5 阶段弹道时间线与 `ballistic_audit`（支持仅传 `-inp` 不覆写 `-out-inp`）。
+  - MCP：`workbench_compile_rig_part(part_type="leg_ik", jump_style="cheerful_jump", jump_fps=30, out_timeline="jump.json")`。
+- **手性朝向 3 通道拓扑、道具反挂 `PropRig` 与真像素尺度/穿模守卫**（能力标志 `hand_chirality_solver`、`prop_penetration_audit`、`prop_rig_blueprint`、`hand_scale_parity_audit`，保持 40 工具 / `0.4.50`）：
+  - **手性真值表与 `PropRig` 蓝图/注入（`grip-kit`）**：`-palm-facing toward_self|toward_camera|inward_medial|downward`、`-prop-facing default|screen_facing_user|display_to_camera`、`-topology`、`-prop-rig-blueprint`（支持无 `-inp` 独立输出）、`-inject-prop-rig`（向 `-out-inp` 注入 `PropRig_<PropID>`、`DodgeMask` 与 `Nearest` 显隐绑定）。
+  - **手-道具穿模与错层审计（`rig-audit`）**：`-prop-penetration [-prop-node NODE] [-prop-facing F] [-palm-facing F] [-penetration-map FILE.png]`（输出 512×512 红蓝品红穿模诊断图）。
+  - **真 Alpha 像素手部尺度守恒审计（`rig-audit`）**：`-hand-scale`（直接解码 `TEX_SECT` PNG Alpha 包围盒，识破透明留白画布导致的缩水手与空 Alpha 死层）。
+  - MCP：`workbench_compile_rig_part(part_type="grip_kit", palm_facing=..., prop_facing=..., topology=true, prop_rig_blueprint=true, inject_prop_rig=...)` 与 `workbench_audit_rig(checks=["prop_penetration","hand_scale"], prop_node=..., prop_facing=..., penetration_map=...)`。
 
 ---
 
@@ -147,5 +171,5 @@
 - `workbench_compile_turnaround(action="compile"|"side_guide")`
 - `workbench_compile_shading(mode="normal_map"|"cast_shadow"|"fold_shading")`
 - `workbench_compile_rig_part(part_type="hand"|"vbridger_mouth"|"jelly_eye"|"joint_capsule"|"grip_kit"|"prop_ik"|"leg_ik")`（新增旧别名兼容：`workbench_build_grip_kit`、`workbench_solve_prop_ik`、`workbench_solve_leg_ik`）
-- `workbench_audit_rig(checks=["structural"|"sdk"|"verify"|"capture"|"transition"|"collision"|"tier"|"split_parity"|"combo_stress"])`
+- `workbench_audit_rig(checks=["structural"|"sdk"|"verify"|"capture"|"transition"|"collision"|"tier"|"split_parity"|"combo_stress"|"contact"|"rom"|"prop_penetration"|"hand_scale"])`
 - `workbench_test_motion(mode="sweep"|"wind_tunnel"|"review_frames")`

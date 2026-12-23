@@ -23,7 +23,7 @@ type StructuralIssue struct {
 // Parameter alias groups supporting both Chinese and English naming conventions.
 var (
 	mouthOpenAliases = []string{"张口", "MouthOpen"}
-	crouchAliases    = []string{"身体起伏与屈膝", "BodySquat", "BodyBounce"}
+	crouchAliases    = []string{"身体起伏与屈膝", "BodySquat", "BodyBounce", "BodyCrouch"}
 	kneeBendAliases  = []string{"左膝弯曲", "右膝弯曲", "KneeBend_L", "KneeBend_R"}
 )
 
@@ -331,6 +331,7 @@ func checkPropSwapIncomplete(ctx *structuralContext) []StructuralIssue {
 		hidHand := map[string]bool{}
 		bentElbow := map[string]bool{}
 		hidDefaultFA := map[string]bool{}
+		usesSandwichGrip := map[string]bool{}
 		for _, b := range p.Bindings {
 			n := ctx.nodes[b.Node]
 			if n == nil {
@@ -338,6 +339,14 @@ func checkPropSwapIncomplete(ctx *structuralContext) []StructuralIssue {
 			}
 			nl := strings.ToLower(n.Name)
 			if b.Kind == "opacity" {
+				if v, ok := scalarAt(b, lastIdx); ok && v >= 0.5 && strings.HasPrefix(nl, "grip_") {
+					if strings.HasSuffix(nl, "_l") {
+						usesSandwichGrip["L"] = true
+					}
+					if strings.HasSuffix(nl, "_r") {
+						usesSandwichGrip["R"] = true
+					}
+				}
 				if v, ok := scalarAt(b, lastIdx); ok && v <= 0.05 {
 					if strings.Contains(nl, "common_l_hand") || strings.Contains(nl, "finger_") && strings.HasSuffix(nl, "_l") {
 						hidHand["L"] = true
@@ -365,6 +374,10 @@ func checkPropSwapIncomplete(ctx *structuralContext) []StructuralIssue {
 			}
 		}
 		for _, side := range []string{"L", "R"} {
+			if usesSandwichGrip[side] {
+				// v0.4.47 HandSocket + sandwich grip keeps real forearm bones visible!
+				continue
+			}
 			if hidHand[side] && bentElbow[side] && !hidDefaultFA[side] {
 				faName := "spring-left-forearm-default"
 				if side == "R" {
@@ -443,31 +456,41 @@ func checkCrouchFootAndShoe(ctx *structuralContext) []StructuralIssue {
 			}
 			kTx, kTy := nodeTrans(knee)
 			aTx, aTy := nodeTrans(ank)
-			h := getJV(n.ID, 0)
-			k := getJV(knee.ID, 0)
-			a := getJV(ank.ID, 0)
-			rotY := func(x, y, rz float64) float64 {
-				return x*math.Sin(rz) + y*math.Cos(rz)
+			keyIdxList := []int{0}
+			if crouchName == "BodyCrouch" {
+				keyIdxList = []int{len(p.Axis[0]) - 1}
 			}
-			restAnkY := kTy + aTy
-			curAnkY := h.ty + rotY(kTx, kTy*h.sy, h.rz) + rotY(aTx, aTy*h.sy*k.sy, h.rz+k.rz)
-			deltaAnkY := curAnkY - restAnkY
-			if math.Abs(deltaAnkY) > 6.0 {
-				issues = append(issues, StructuralIssue{
-					Rule: "crouch_foot_lift", Severity: "error",
-					Parameter: p.Name, Part: n.Name, NodeID: n.ID,
-					Value: math.Round(deltaAnkY*100) / 100, Limit: 6.0,
-					Detail: fmt.Sprintf("ankle shifts vertically by %.2f px at crouch key (should stay planted within ±6 px)", deltaAnkY),
-				})
-			}
-			netSY := h.sy * k.sy * a.sy
-			if math.Abs(netSY-1.0) > 0.04 {
-				issues = append(issues, StructuralIssue{
-					Rule: "crouch_shoe_squash", Severity: "error",
-					Parameter: p.Name, Part: ank.Name, NodeID: ank.ID,
-					Value: math.Round(netSY*1000) / 1000, Limit: 0.04,
-					Detail: fmt.Sprintf("cumulative Hip*Knee*Ankle scale.y=%.3f squashes shoe (must stay 1.00±0.04)", netSY),
-				})
+			for _, ki := range keyIdxList {
+				h := getJV(n.ID, ki)
+				// Accumulate ancestor transform.t.y (e.g. TorsoRoot PelvisTY) for hierarchical rigs.
+				for anc := ctx.parents[n.ID]; anc != nil; anc = ctx.parents[anc.ID] {
+					h.ty += getJV(anc.ID, ki).ty
+				}
+				k := getJV(knee.ID, ki)
+				a := getJV(ank.ID, ki)
+				rotY := func(x, y, rz float64) float64 {
+					return x*math.Sin(rz) + y*math.Cos(rz)
+				}
+				restAnkY := kTy + aTy
+				curAnkY := h.ty + rotY(kTx, kTy*h.sy, h.rz) + rotY(aTx, aTy*h.sy*k.sy, h.rz+k.rz)
+				deltaAnkY := curAnkY - restAnkY
+				if math.Abs(deltaAnkY) > 6.0 {
+					issues = append(issues, StructuralIssue{
+						Rule: "crouch_foot_lift", Severity: "error",
+						Parameter: p.Name, Part: n.Name, NodeID: n.ID,
+						Value: math.Round(deltaAnkY*100) / 100, Limit: 6.0,
+						Detail: fmt.Sprintf("ankle shifts vertically by %.2f px at crouch key (should stay planted within ±6 px)", deltaAnkY),
+					})
+				}
+				netSY := h.sy * k.sy * a.sy
+				if math.Abs(netSY-1.0) > 0.04 {
+					issues = append(issues, StructuralIssue{
+						Rule: "crouch_shoe_squash", Severity: "error",
+						Parameter: p.Name, Part: ank.Name, NodeID: ank.ID,
+						Value: math.Round(netSY*1000) / 1000, Limit: 0.04,
+						Detail: fmt.Sprintf("cumulative Hip*Knee*Ankle scale.y=%.3f squashes shoe (must stay 1.00±0.04)", netSY),
+					})
+				}
 			}
 		}
 	}

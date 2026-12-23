@@ -1,4 +1,4 @@
-# Workbench workflows (v0.4.47)
+# Workbench workflows (v0.4.50)
 
 ## Locate the tool
 
@@ -299,3 +299,23 @@ Workspace `init`, `commit`, and `restore` automatically record painting history 
 Render a single scrub frame with `painting-replay -progress 0.5 [-timeline timeline.json] [-resolution 1080p] -out frame.png PROJECT` (or `-at 4s`; verify `-progress 1.0` matches `export -format png`), and export an H.264 MP4 video (requires FFmpeg on `PATH`) with `painting-replay [-mode composed | -timeline timeline.json] [-explode 8s -explode-style isometric] [-duration 15s] [-fps 30] [-resolution native|720p|1080p|4k|WxH] [-scale 2] [-matte '#fffcf3'] -out replay.mp4 PROJECT`.
 
 In MCP, use `workbench_replay_timeline` (supports `mode="composed"|"revision"|"history"`, `raw_history=True` for raw history logs, `phase_durations`, `phase_merges`, `auto_compress`, `max_concurrency`, and `include_cues`), `workbench_replay_frame`, `workbench_replay_export` (supports optional `music`, `music_gain`, and an appended Inochi2D motion preview via `motion`, `motion_take`, `motion_duration`, `motion_loop`, `motion_canvas`, `motion_physics`, `motion_blend`), and `workbench_soundtrack` (`action="synth"` or `"mux"`). All replay tools accept optional `cursor`, `cursor_style`, `cursor_scale`, `cursor_trail`, `include_variants`, `explode`, `explode_style`, `explode_max_layers`, `explode_reassemble`, and `explode_frames`.
+
+## 2D 骨骼与闭链 IK 工作流（v0.4.47–v0.4.50）
+
+涉及手部握持、单/双手道具、蹲下屈膝与跳跃动画时，优先调用纯 Go 骨骼与闭链 IK 烘焙工具，而非手凑纯 Live2D 网格形变或 FK：
+
+```powershell
+# 1. 修复手部三明治卡槽（base opacity=1.0、停用指尖 2D 压扁、抬升 Wrist zSort）
+dezirobroso grip-kit -inp model.inp -side both -fix-opacity=true -lift-zsort=true -fix-squash=true -out-inp model-grip.inp
+
+# 2. 双手道具闭链 2-Bone IK（道具为主控节点，左右握把锚点相对于道具静止位置）
+dezirobroso prop-ik -inp model-grip.inp -prop prop_gamepad_back_body -mode dual_arm -preset gamepad_play -grip-l -98,14 -grip-r 98,14 -amp 0.85 -out-inp model-propik.inp
+
+# 3. 单手挂载道具正向 + 2-Bone IK（挂于 HandSocket_L/R 下，自动识别左右臂且不重复写道具位移）
+dezirobroso prop-ik -inp model-propik.inp -prop prop_sword_only -mode one_hand -preset sword_flourish -param SwordIK -out-inp model-swordik.inp
+
+# 4. 解耦双脚钉地 2.5D 下蹲（BodyCrouch）与四阶段抛物线跳跃（BodyJump），联动地面阴影
+dezirobroso leg-ik -inp model-swordik.inp -mode both -drop 120 -jump-height 160 -max-bow 0.06 -shadow-node ground_shadow -out-inp model-final.inp
+```
+
+MCP 统一入口为 `workbench_compile_rig_part(part_type="grip_kit"|"prop_ik"|"leg_ik", ...)`（保留旧别名 `workbench_build_grip_kit`、`workbench_solve_prop_ik`、`workbench_solve_leg_ik`）。

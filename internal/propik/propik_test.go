@@ -394,3 +394,92 @@ func TestBakePropIKIntoINPBytesRoundtrip(t *testing.T) {
 		t.Fatalf("expected upsert to keep 2 params, got %d", got)
 	}
 }
+
+func TestBakePropIKOneHandSocketChildLeftArm(t *testing.T) {
+	doc := map[string]any{
+		"meta": map[string]any{"name": "propik-socket-L"},
+		"nodes": map[string]any{
+			"uuid": 1, "name": "Root",
+			"children": []any{
+				map[string]any{
+					"uuid": 10, "name": "ArmRoot_L", "transform": map[string]any{"trans": []float64{-120, -200, 0}},
+					"children": []any{
+						map[string]any{
+							"uuid": 11, "name": "Elbow_L", "transform": map[string]any{"trans": []float64{-30, 140, 0}},
+							"children": []any{
+								map[string]any{
+									"uuid": 12, "name": "Wrist_L", "transform": map[string]any{"trans": []float64{-20, 130, 0}},
+									"children": []any{
+										map[string]any{
+											"uuid": 13, "name": "HandSocket_L", "transform": map[string]any{"trans": []float64{0, 0, 0}},
+											"children": []any{
+												map[string]any{"uuid": 14, "name": "prop_sword_only", "transform": map[string]any{"trans": []float64{0, 0, 0}}},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				map[string]any{
+					"uuid": 20, "name": "ArmRoot_R", "transform": map[string]any{"trans": []float64{120, -200, 0}},
+					"children": []any{
+						map[string]any{
+							"uuid": 21, "name": "Elbow_R", "transform": map[string]any{"trans": []float64{30, 140, 0}},
+							"children": []any{
+								map[string]any{"uuid": 22, "name": "Wrist_R", "transform": map[string]any{"trans": []float64{20, 130, 0}}},
+							},
+						},
+					},
+				},
+			},
+		},
+		"param": []any{},
+	}
+	jb, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	buf.WriteString("TRNSRTS\x00")
+	var lb [4]byte
+	binary.BigEndian.PutUint32(lb[:], uint32(len(jb)))
+	buf.Write(lb[:])
+	buf.Write(jb)
+	buf.WriteString("TEX_SECT")
+	buf.Write([]byte{0, 0, 0, 0})
+
+	kfs, mode, err := PresetTrajectory("sword_flourish", 0.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baked, _, err := BakePropIKIntoINPBytes(buf.Bytes(), SolveRequest{
+		Mode:      mode,
+		ParamName: "SwordIK",
+		Prop:      PropSpec{PropNode: "prop_sword_only"},
+		Keyframes: kfs,
+	})
+	if err != nil {
+		t.Fatalf("BakePropIKIntoINPBytes: %v", err)
+	}
+	j2, _, err := splitINP(baked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, err := decodeJSONUseNumber(j2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := d2["param"].([]any)[0].(map[string]any)
+	bindings := pm["bindings"].([]any)
+	if len(bindings) != 3 {
+		t.Fatalf("expected 3 bindings (Left arm only, no duplicate prop transform), got %d", len(bindings))
+	}
+	for _, bRaw := range bindings {
+		nid, _ := toUint32(bRaw.(map[string]any)["node"])
+		if nid != 10 && nid != 11 && nid != 12 {
+			t.Fatalf("expected only LeftArm UUIDs (10,11,12), got node %d", nid)
+		}
+	}
+}

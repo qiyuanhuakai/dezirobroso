@@ -28,9 +28,11 @@ type Part struct {
 		Source uint32 `json:"source"`
 		Mode   string `json:"mode"`
 	} `json:"masks"`
+	Textures []int `json:"textures"`
 	Children []*Part
 	Mesh     struct {
 		Verts   []float64
+		UVs     []float64 `json:"uvs"`
 		Indices []int
 	}
 }

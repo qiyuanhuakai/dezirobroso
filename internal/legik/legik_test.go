@@ -180,6 +180,27 @@ func TestSolveJumpArc_FourPhases(t *testing.T) {
 	}
 }
 
+func TestSolveJumpArc_SymmetricOutwardNoShoeOverlap(t *testing.T) {
+	opts := DefaultJumpOptions()
+	leftFrames, err := SolveJumpArc(sampleLeftLeg(), opts)
+	if err != nil {
+		t.Fatalf("SolveJumpArc(L): %v", err)
+	}
+	rightFrames, err := SolveJumpArc(sampleRightLeg(), opts)
+	if err != nil {
+		t.Fatalf("SolveJumpArc(R): %v", err)
+	}
+	if leftFrames[2].HipRZ <= 0 || rightFrames[2].HipRZ >= 0 {
+		t.Fatalf("expected outward HipRZ signs L>0 R<0, got L=%.4f R=%.4f", leftFrames[2].HipRZ, rightFrames[2].HipRZ)
+	}
+	if math.Abs(leftFrames[2].HipRZ+rightFrames[2].HipRZ) > 1e-9 {
+		t.Fatalf("expected symmetric HipRZ, got L=%.6f R=%.6f", leftFrames[2].HipRZ, rightFrames[2].HipRZ)
+	}
+	if math.Abs(leftFrames[2].AnkleRZ+rightFrames[2].AnkleRZ) > 1e-9 {
+		t.Fatalf("expected symmetric AnkleRZ, got L=%.6f R=%.6f", leftFrames[2].AnkleRZ, rightFrames[2].AnkleRZ)
+	}
+}
+
 func TestExtractAndBakeINP_RoundtripPreservesTailAndLinear(t *testing.T) {
 	tail := []byte("TEX_SECT\x00\x00\x00\x00EXT_SECT\x00\x00\x00\x01\x00\x00\x00\x04test")
 	src := buildTestINP(t, tail)
@@ -250,5 +271,75 @@ func TestExtractAndBakeINP_RoundtripPreservesTailAndLinear(t *testing.T) {
 	}
 	if !foundNames["BodyCrouch"] || !foundNames["BodyJump"] {
 		t.Fatalf("missing BodyCrouch/BodyJump in baked params: %v", foundNames)
+	}
+}
+
+func TestBakeLegIKHierarchicalTorsoRootNoDoubleDrop(t *testing.T) {
+	doc := map[string]any{
+		"meta": map[string]any{"name": "legik-hier-test"},
+		"nodes": map[string]any{
+			"uuid": 1, "name": "Root",
+			"children": []any{
+				map[string]any{
+					"uuid": 2, "name": "TorsoRoot", "transform": map[string]any{"trans": []float64{0, 0, 0}},
+					"children": []any{
+						map[string]any{"uuid": 4, "name": "ArmRoot_L", "transform": map[string]any{"trans": []float64{-90, -200, 0}}},
+						map[string]any{"uuid": 5, "name": "ArmRoot_R", "transform": map[string]any{"trans": []float64{90, -200, 0}}},
+						map[string]any{
+							"uuid": 10, "name": "Hip_L", "transform": map[string]any{"trans": []float64{-65, 220, 0}},
+							"children": []any{
+								map[string]any{
+									"uuid": 11, "name": "Knee_L", "transform": map[string]any{"trans": []float64{-4, 190, 0}},
+									"children": []any{
+										map[string]any{"uuid": 12, "name": "Ankle_L", "transform": map[string]any{"trans": []float64{2, 185, 0}}},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		"param": []any{},
+	}
+	jb, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	buf.WriteString(trnsrtsMagic)
+	var lb [4]byte
+	binary.BigEndian.PutUint32(lb[:], uint32(len(jb)))
+	buf.Write(lb[:])
+	buf.Write(jb)
+	buf.WriteString(texSectMagic)
+	buf.Write([]byte{0, 0, 0, 0})
+
+	baked, report, err := BakeLegIKIntoINPBytes(buf.Bytes(), "crouch", DefaultCrouchOptions(), DefaultJumpOptions())
+	if err != nil {
+		t.Fatalf("BakeLegIKIntoINPBytes: %v", err)
+	}
+	if !report.FootPinnedVerified {
+		t.Fatalf("expected FootPinnedVerified=true, got %+v", report)
+	}
+	c, err := parseINPContainer(baked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := c.doc["param"].([]any)[0].(map[string]any)
+	for _, bRaw := range pm["bindings"].([]any) {
+		bm := bRaw.(map[string]any)
+		nid, _ := toUint32(bm["node"])
+		pname, _ := bm["param_name"].(string)
+		if (nid == 4 || nid == 5) && pname == "transform.t.y" {
+			t.Fatalf("ArmRoot under TorsoRoot must NOT receive duplicate transform.t.y binding")
+		}
+		if nid == 10 && pname == "transform.t.y" {
+			vals := bm["values"].([]any)
+			last, _ := toFloat64(vals[len(vals)-1].([]any)[0])
+			if math.Abs(last) > 1e-6 {
+				t.Fatalf("Hip_L under TorsoRoot must have relative t.y=0 (got %.6f)", last)
+			}
+		}
 	}
 }

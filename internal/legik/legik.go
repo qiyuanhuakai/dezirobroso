@@ -371,21 +371,23 @@ func SolveJumpArc(leg LegChain, opts JumpOptions) ([]LegFrame, error) {
 		}
 	}
 
-	// 0.50 apex_airborne (pelvis lifted -JumpHeightPx, gentle tuck, slight toe point)
+	// 0.50 apex_airborne (pelvis lifted -JumpHeightPx, gentle tuck, symmetric outward separation)
 	{
 		hipSY := opts.AirTuckScale
 		kneeSY := opts.AirTuckScale
 		ankleSY := 1.0 / (hipSY * kneeSY)
+		hipRZ := legBowSign(leg.Side) * 0.032
+		ankleRZ := legBowSign(leg.Side) * math.Min(opts.AirToePointRad, 0.045)
 		frames[2] = LegFrame{
 			Phase:         "apex_airborne",
 			ParamValue:    0.50,
 			PelvisTY:      -opts.JumpHeightPx,
 			HipTY:         -opts.JumpHeightPx,
-			HipRZ:         0,
+			HipRZ:         hipRZ,
 			HipSY:         hipSY,
 			KneeRZ:        0,
 			KneeSY:        kneeSY,
-			AnkleRZ:       opts.AirToePointRad,
+			AnkleRZ:       ankleRZ,
 			AnkleSY:       ankleSY,
 			CreaseOpacity: 0.15,
 			AnkleDriftPx:  0,
@@ -492,6 +494,7 @@ type nodeInfo struct {
 	name     string
 	localPos [2]float64
 	worldPos [2]float64
+	parent   *nodeInfo
 	children []*nodeInfo
 }
 
@@ -588,7 +591,9 @@ func buildNodeTree(m map[string]any, parentWorld [2]float64, byName map[string]*
 	if chRaw, ok := m["children"].([]any); ok {
 		for _, item := range chRaw {
 			if cm, ok := item.(map[string]any); ok {
-				n.children = append(n.children, buildNodeTree(cm, n.worldPos, byName, allNodes))
+				ch := buildNodeTree(cm, n.worldPos, byName, allNodes)
+				ch.parent = n
+				n.children = append(n.children, ch)
 			}
 		}
 	}
@@ -691,7 +696,7 @@ func upsertParam(doc map[string]any, name string, axisPoints []float64, bindings
 		params = existing
 	}
 
-	var maxUUID uint32
+	used := make(map[uint32]bool, len(params))
 	existingIdx := -1
 	var existingUUID uint32
 	for i, pRaw := range params {
@@ -699,22 +704,23 @@ func upsertParam(doc map[string]any, name string, axisPoints []float64, bindings
 		if !ok {
 			continue
 		}
-		if id, okID := toUint32(pm["uuid"]); okID && id > maxUUID {
-			maxUUID = id
-		}
-		if pName, okN := pm["name"].(string); okN && pName == name {
-			existingIdx = i
-			if id, okID := toUint32(pm["uuid"]); okID {
+		if id, okID := toUint32(pm["uuid"]); okID {
+			used[id] = true
+			if pName, okN := pm["name"].(string); okN && pName == name {
+				existingIdx = i
 				existingUUID = id
 			}
+		} else if pName, okN := pm["name"].(string); okN && pName == name {
+			existingIdx = i
 		}
 	}
 
-	if existingIdx < 0 {
-		existingUUID = maxUUID + 1
-		if existingUUID == 0 {
-			existingUUID = 1
+	if existingIdx < 0 || existingUUID == 0 || existingUUID == math.MaxUint32 {
+		cand := uint32(100001)
+		for used[cand] || cand == math.MaxUint32 {
+			cand++
 		}
+		existingUUID = cand
 	}
 
 	bAny := make([]any, len(bindings))
@@ -763,9 +769,22 @@ func buildParamBindingsForFrames(
 	}
 
 	upperBodyNames := []string{"TorsoRoot", "Chest", "ArmRoot_L", "ArmRoot_R"}
+	drivenUpper := make(map[uint32]bool)
+	hasDrivenAncestor := func(n *nodeInfo) bool {
+		for p := n.parent; p != nil; p = p.parent {
+			if drivenUpper[p.uuid] {
+				return true
+			}
+		}
+		return false
+	}
 	for _, ubName := range upperBodyNames {
 		if n, ok := byName[ubName]; ok {
+			if hasDrivenAncestor(n) {
+				continue
+			}
 			bindings = append(bindings, makeScalarBinding(n.uuid, "transform.t.y", pelvisTYVals))
+			drivenUpper[n.uuid] = true
 		}
 	}
 
@@ -801,7 +820,15 @@ func buildParamBindingsForFrames(
 		}
 
 		if hipNode, ok := byName[leg.HipNode]; ok {
-			bindings = append(bindings, makeScalarBinding(hipNode.uuid, "transform.t.y", hipTY))
+			if hasDrivenAncestor(hipNode) {
+				adjHipTY := make([]float64, n)
+				for i := range adjHipTY {
+					adjHipTY[i] = hipTY[i] - pelvisTYVals[i]
+				}
+				bindings = append(bindings, makeScalarBinding(hipNode.uuid, "transform.t.y", adjHipTY))
+			} else {
+				bindings = append(bindings, makeScalarBinding(hipNode.uuid, "transform.t.y", hipTY))
+			}
 			bindings = append(bindings, makeScalarBinding(hipNode.uuid, "transform.r.z", hipRZ))
 			bindings = append(bindings, makeScalarBinding(hipNode.uuid, "transform.s.y", hipSY))
 		}

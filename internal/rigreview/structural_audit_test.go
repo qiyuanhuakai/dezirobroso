@@ -49,22 +49,27 @@ func TestInspectStructuralRules(t *testing.T) {
 				},
 				{ID: 30, Name: "summer_thigh_L", Type: "Part", Mesh: struct {
 					Verts   []float64
+					UVs     []float64 `json:"uvs"`
 					Indices []int
 				}{Verts: []float64{-120, 200, -40, 200, -80, 600}, Indices: []int{0, 1, 2}}},
 				{ID: 31, Name: "summer-skirt-undershadow", Type: "Part", Mesh: struct {
 					Verts   []float64
+					UVs     []float64 `json:"uvs"`
 					Indices []int
 				}{Verts: []float64{-200, 200, 100, 200, 0, 350}, Indices: []int{0, 1, 2}}},
 				{ID: 32, Name: "summer_skirt_pleat_CL", Type: "Part", Mesh: struct {
 					Verts   []float64
+					UVs     []float64 `json:"uvs"`
 					Indices []int
 				}{Verts: []float64{-100, 0, 0, 0, -50, 280}, Indices: []int{0, 1, 2}}},
 				{ID: 33, Name: "summer-shoulder-frill-left", Type: "Part", Mesh: struct {
 					Verts   []float64
+					UVs     []float64 `json:"uvs"`
 					Indices []int
 				}{Verts: []float64{-200, -800, -100, -800, -150, -500}, Indices: []int{0, 1, 2}}},
 				{ID: 34, Name: "hair_sidelock_left_1", Type: "Part", Mesh: struct {
 					Verts   []float64
+					UVs     []float64 `json:"uvs"`
 					Indices []int
 				}{Verts: []float64{-200, -1100, -120, -1100, -160, -900}, Indices: []int{0, 1, 2}}},
 				{ID: 35, Name: "zero_op_part", Type: "Part", Opacity: fptr(0.0)},
@@ -313,6 +318,7 @@ func TestInspectStructuralEnglishAliasesAndHairBand(t *testing.T) {
 				// Hair mesh centered near y=0..200 (not below -1020) tests dynamic top 25% root band.
 				{ID: 34, Name: "hair_bang_center", Type: "Part", Mesh: struct {
 					Verts   []float64
+					UVs     []float64 `json:"uvs"`
 					Indices []int
 				}{Verts: []float64{0, 0, 50, 0, 25, 200}, Indices: []int{0, 1, 2}}},
 			},

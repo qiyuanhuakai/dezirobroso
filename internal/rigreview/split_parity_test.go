@@ -26,10 +26,12 @@ func encodeINP(t *testing.T, m *model) []byte {
 
 func testTriMesh() struct {
 	Verts   []float64
+	UVs     []float64 `json:"uvs"`
 	Indices []int
 } {
 	return struct {
 		Verts   []float64
+		UVs     []float64 `json:"uvs"`
 		Indices []int
 	}{
 		Verts:   []float64{0, 0, 100, 0, 0, 100},

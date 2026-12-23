@@ -501,6 +501,14 @@ func runWorkspace(args []string) error {
 			GripKit                       bool                 `json:"grip_kit"`
 			PropIK                        bool                 `json:"prop_ik"`
 			LegIK                         bool                 `json:"leg_ik"`
+			ContactSeamAudit              bool                 `json:"contact_seam_audit"`
+			AnatomicalROMGuard            bool                 `json:"anatomical_rom_guard"`
+			GraspTaxonomy                 bool                 `json:"grasp_taxonomy"`
+			BallisticJump                 bool                 `json:"ballistic_jump"`
+			HandChiralitySolver           bool                 `json:"hand_chirality_solver"`
+			PropPenetrationAudit          bool                 `json:"prop_penetration_audit"`
+			PropRigBlueprint              bool                 `json:"prop_rig_blueprint"`
+			HandScaleParityAudit          bool                 `json:"hand_scale_parity_audit"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -683,6 +691,14 @@ func runWorkspace(args []string) error {
 			GripKit:                       true,
 			PropIK:                        true,
 			LegIK:                         true,
+			ContactSeamAudit:              true,
+			AnatomicalROMGuard:            true,
+			GraspTaxonomy:                 true,
+			BallisticJump:                 true,
+			HandChiralitySolver:           true,
+			PropPenetrationAudit:          true,
+			PropRigBlueprint:              true,
+			HandScaleParityAudit:          true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

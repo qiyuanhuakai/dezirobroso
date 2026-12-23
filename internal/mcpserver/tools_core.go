@@ -98,6 +98,14 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"grip_kit":                    true,
 		"prop_ik":                     true,
 		"leg_ik":                      true,
+		"contact_seam_audit":          true,
+		"anatomical_rom_guard":        true,
+		"grasp_taxonomy":              true,
+		"ballistic_jump":              true,
+		"hand_chirality_solver":       true,
+		"prop_penetration_audit":      true,
+		"prop_rig_blueprint":          true,
+		"hand_scale_parity_audit":     true,
 	}, nil
 }
 

@@ -84,8 +84,8 @@ try {
         protocolVersion = '2025-06-18'; capabilities = @{}
         clientInfo = @{ name = 'dezirobroso-installer-test'; version = '1.0' }
     }
-    if ($init.serverInfo.version -ne '0.4.47') {
-        throw "Expected MCP ServerVersion 0.4.47, got '$($init.serverInfo.version)'"
+    if ($init.serverInfo.version -ne '0.4.50') {
+        throw "Expected MCP ServerVersion 0.4.50, got '$($init.serverInfo.version)'"
     }
     Send-Message @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
     $pythonModules = $server.Modules | Where-Object ModuleName -Match '^python\d*\.dll$'
@@ -144,10 +144,12 @@ try {
     foreach ($flag in @(
         'split_parity', 'combo_stress', 'rig_mirror', 'corner_synth',
         'part_inpaint', 'structural_audit', 'outfit_merge_inp', 'mcp_profiles',
-        'grip_kit', 'prop_ik', 'leg_ik'
+        'grip_kit', 'prop_ik', 'leg_ik',
+        'contact_seam_audit', 'anatomical_rom_guard', 'grasp_taxonomy', 'ballistic_jump',
+        'hand_chirality_solver', 'prop_penetration_audit', 'prop_rig_blueprint', 'hand_scale_parity_audit'
     )) {
         if (!$capabilities[$flag] -or !$capabilities.engine[$flag]) {
-            throw "MCP did not report v0.4.47 capability '$flag'"
+            throw "MCP did not report v0.4.50 capability '$flag'"
         }
     }
     $drawing = Invoke-Tool 'workbench_init_reference_ink' @{

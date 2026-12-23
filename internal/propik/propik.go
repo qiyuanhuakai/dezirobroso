@@ -477,12 +477,13 @@ func toUint32(v any) (uint32, bool) {
 }
 
 type nodeInfo struct {
-	name     string
-	uuid     uint32
-	worldPos [2]float64
+	name       string
+	uuid       uint32
+	parentName string
+	worldPos   [2]float64
 }
 
-func collectNodes(node any, parentWorld [2]float64, byName map[string]nodeInfo, maxUUID *uint32) {
+func collectNodes(node any, parentName string, parentWorld [2]float64, byName map[string]nodeInfo, maxUUID *uint32) {
 	m, ok := node.(map[string]any)
 	if !ok {
 		return
@@ -507,14 +508,34 @@ func collectNodes(node any, parentWorld [2]float64, byName map[string]nodeInfo, 
 			*maxUUID = id
 		}
 	}
+	curName := ""
 	if name, ok := m["name"].(string); ok && name != "" {
-		byName[name] = nodeInfo{name: name, uuid: id, worldPos: world}
+		curName = name
+		byName[name] = nodeInfo{name: name, uuid: id, parentName: parentName, worldPos: world}
 	}
 	if children, ok := m["children"].([]any); ok {
 		for _, ch := range children {
-			collectNodes(ch, world, byName, maxUUID)
+			collectNodes(ch, curName, world, byName, maxUUID)
 		}
 	}
+}
+
+func isDescendantOfName(byName map[string]nodeInfo, nodeName, ancName string) bool {
+	cur, ok := byName[nodeName]
+	if !ok {
+		return false
+	}
+	for steps := 0; steps < 64 && cur.parentName != ""; steps++ {
+		if cur.parentName == ancName {
+			return true
+		}
+		next, okN := byName[cur.parentName]
+		if !okN {
+			break
+		}
+		cur = next
+	}
+	return false
 }
 
 func buildArmFromNodes(side, shoulder, elbow, wrist string, byName map[string]nodeInfo) *ArmChain {
@@ -526,9 +547,10 @@ func buildArmFromNodes(side, shoulder, elbow, wrist string, byName map[string]no
 	}
 	eo := [2]float64{ne.worldPos[0] - ns.worldPos[0], ne.worldPos[1] - ns.worldPos[1]}
 	wo := [2]float64{nw.worldPos[0] - ne.worldPos[0], nw.worldPos[1] - ne.worldPos[1]}
-	cross := eo[0]*wo[1] - eo[1]*wo[0]
+	// In Inochi2D screen-down (+Y) coordinates atan2 increases clockwise,
+	// so anatomical outward elbows require L=-1.0 (down-left) and R=+1.0 (down-right).
 	bendSign := 1.0
-	if cross < 0 {
+	if side == "L" {
 		bendSign = -1.0
 	}
 	return &ArmChain{
@@ -549,7 +571,7 @@ func buildArmFromNodes(side, shoulder, elbow, wrist string, byName map[string]no
 func extractFromDoc(doc map[string]any, propNode string) (leftArm, rightArm *ArmChain, prop *PropSpec, byName map[string]nodeInfo, maxUUID uint32, err error) {
 	byName = make(map[string]nodeInfo)
 	if nodes, ok := doc["nodes"]; ok {
-		collectNodes(nodes, [2]float64{}, byName, &maxUUID)
+		collectNodes(nodes, "", [2]float64{}, byName, &maxUUID)
 	}
 	leftArm = buildArmFromNodes("L", "ArmRoot_L", "Elbow_L", "Wrist_L", byName)
 	rightArm = buildArmFromNodes("R", "ArmRoot_R", "Elbow_R", "Wrist_R", byName)
@@ -621,7 +643,7 @@ func BakePropIKIntoINPBytes(data []byte, req SolveRequest) ([]byte, *SolveReport
 		return nil, nil, err
 	}
 
-	autoL, autoR, autoProp, byName, maxUUID, err := extractFromDoc(doc, req.Prop.PropNode)
+	autoL, autoR, autoProp, byName, _, err := extractFromDoc(doc, req.Prop.PropNode)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -640,6 +662,16 @@ func BakePropIKIntoINPBytes(data []byte, req SolveRequest) ([]byte, *SolveReport
 		}
 		if req.Prop.GripAnchorR == ([2]float64{}) {
 			req.Prop.GripAnchorR = autoProp.GripAnchorR
+		}
+	}
+
+	isSocketChildL := req.Prop.PropNode != "" && isDescendantOfName(byName, req.Prop.PropNode, "Wrist_L")
+	isSocketChildR := req.Prop.PropNode != "" && isDescendantOfName(byName, req.Prop.PropNode, "Wrist_R")
+	if req.Mode == ModeOneHand {
+		if isSocketChildL {
+			req.RightArm = nil
+		} else if isSocketChildR {
+			req.LeftArm = nil
 		}
 	}
 
@@ -710,7 +742,8 @@ func BakePropIKIntoINPBytes(data []byte, req SolveRequest) ([]byte, *SolveReport
 	}
 
 	bindings := make([]any, 0, 9)
-	if req.Prop.PropNode != "" {
+	skipPropTransform := req.Mode == ModeOneHand && (isSocketChildL || isSocketChildR)
+	if req.Prop.PropNode != "" && !skipPropTransform {
 		np, ok := byName[req.Prop.PropNode]
 		if !ok {
 			return nil, nil, fmt.Errorf("propik: prop node %q not found in INP", req.Prop.PropNode)
@@ -756,6 +789,7 @@ func BakePropIKIntoINPBytes(data []byte, req SolveRequest) ([]byte, *SolveReport
 		params = existing
 	}
 
+	used := make(map[uint32]bool, len(params))
 	replaceIdx := -1
 	var paramUUID uint32
 	for i, rawP := range params {
@@ -763,18 +797,22 @@ func BakePropIKIntoINPBytes(data []byte, req SolveRequest) ([]byte, *SolveReport
 		if !ok {
 			continue
 		}
-		if u, ok := toUint32(pm["uuid"]); ok && u > maxUUID {
-			maxUUID = u
-		}
-		if name, ok := pm["name"].(string); ok && name == req.ParamName {
-			replaceIdx = i
-			if u, ok := toUint32(pm["uuid"]); ok {
+		if u, ok := toUint32(pm["uuid"]); ok {
+			used[u] = true
+			if name, ok := pm["name"].(string); ok && name == req.ParamName {
+				replaceIdx = i
 				paramUUID = u
 			}
+		} else if name, ok := pm["name"].(string); ok && name == req.ParamName {
+			replaceIdx = i
 		}
 	}
-	if paramUUID == 0 {
-		paramUUID = maxUUID + 1
+	if paramUUID == 0 || paramUUID == math.MaxUint32 {
+		cand := uint32(100101)
+		for used[cand] || cand == math.MaxUint32 {
+			cand++
+		}
+		paramUUID = cand
 	}
 
 	paramObj := map[string]any{

@@ -86,8 +86,8 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 	wsDir, _, srv := makeTestServer(t)
 
 	// 1. Version & profile counts
-	if ServerVersion != "0.4.47" {
-		t.Fatalf("ServerVersion = %q, want 0.4.47", ServerVersion)
+	if ServerVersion != "0.4.50" {
+		t.Fatalf("ServerVersion = %q, want 0.4.50", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 40 {
 		t.Fatalf("default profile tool count = %d, want 40", got)
@@ -118,6 +118,8 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 		"split_parity", "combo_stress", "rig_mirror", "corner_synth",
 		"part_inpaint", "structural_audit", "outfit_merge_inp", "mcp_profiles",
 		"grip_kit", "prop_ik", "leg_ik",
+		"contact_seam_audit", "anatomical_rom_guard", "grasp_taxonomy", "ballistic_jump",
+		"hand_chirality_solver", "prop_penetration_audit", "prop_rig_blueprint", "hand_scale_parity_audit",
 	} {
 		if caps[flag] != true {
 			t.Fatalf("capability %q missing or false on top-level", flag)
@@ -379,4 +381,81 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 		"inp":  "v0446_leg_in.inp",
 		"mode": "crouch",
 	})
+
+	// 8. Wave 2 biomechanics MCP tests
+	biomechAudit := mustCall(t, srv, "workbench_audit_rig", map[string]any{
+		"checks":        []any{"contact", "rom"},
+		"artifact":      "v0446.inp",
+		"contact_strip": "mcp_contact_strip.png",
+	})
+	if biomechAudit["contact_audit"] == nil || biomechAudit["rom_audit"] == nil {
+		t.Fatalf("missing contact_audit or rom_audit in workbench_audit_rig response: %#v", biomechAudit)
+	}
+	if fi, err := os.Stat(filepath.Join(wsDir, "mcp_contact_strip.png")); err != nil || fi.Size() == 0 {
+		t.Fatalf("mcp_contact_strip.png missing or empty: %v", err)
+	}
+
+	graspsRes := mustCall(t, srv, "workbench_compile_rig_part", map[string]any{
+		"part_type":   "grip_kit",
+		"list_grasps": true,
+	})
+	graspsRaw, err := json.Marshal(graspsRes["grasps"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var graspsList []map[string]any
+	if err := json.Unmarshal(graspsRaw, &graspsList); err != nil || len(graspsList) != 6 {
+		t.Fatalf("expected 6 grasps from MCP list_grasps, got %d (err=%v)", len(graspsList), err)
+	}
+
+	gripGraspRes := mustCall(t, srv, "workbench_compile_rig_part", map[string]any{
+		"part_type": "grip_kit",
+		"inp":       "v0446.inp",
+		"side":      "left",
+		"prop":      "prop_gamepad_back_body",
+		"grasp":     "auto",
+	})
+	if gripGraspRes["grasp_spec"] == nil {
+		t.Fatalf("missing grasp_spec in grip_kit auto response")
+	}
+
+	ballisticRes := mustCall(t, srv, "workbench_compile_rig_part", map[string]any{
+		"part_type":    "leg_ik",
+		"inp":          "v0446_leg_in.inp",
+		"jump_style":   "cheerful_jump",
+		"jump_fps":     30,
+		"out_timeline": "mcp_jump.json",
+	})
+	if ballisticRes["ballistic_audit"] == nil {
+		t.Fatalf("missing ballistic_audit in leg_ik jump_style response")
+	}
+	if fi, err := os.Stat(filepath.Join(wsDir, "mcp_jump.json")); err != nil || fi.Size() == 0 {
+		t.Fatalf("mcp_jump.json missing or empty: %v", err)
+	}
+
+	// 9. Chirality topology, PropRig blueprint, prop-penetration, and hand-scale parity MCP tests
+	topoRes := mustCall(t, srv, "workbench_compile_rig_part", map[string]any{
+		"part_type":          "grip_kit",
+		"prop":               "prop_gamepad_back_body",
+		"grasp":              "two_hand_rim",
+		"prop_facing":        "screen_facing_user",
+		"topology":           true,
+		"prop_rig_blueprint": true,
+	})
+	if topoRes["topology"] == nil || topoRes["prop_rig_blueprint"] == nil {
+		t.Fatalf("missing topology or prop_rig_blueprint in MCP response: %#v", topoRes)
+	}
+	penAudit := mustCall(t, srv, "workbench_audit_rig", map[string]any{
+		"checks":          []any{"prop_penetration", "hand_scale"},
+		"artifact":        "v0446.inp",
+		"prop_node":       "Gamepad",
+		"prop_facing":     "screen_facing_user",
+		"penetration_map": "mcp_pen.png",
+	})
+	if penAudit["prop_penetration_audit"] == nil || penAudit["hand_scale_audit"] == nil {
+		t.Fatalf("missing prop_penetration_audit or hand_scale_audit: %#v", penAudit)
+	}
+	if fi, err := os.Stat(filepath.Join(wsDir, "mcp_pen.png")); err != nil || fi.Size() == 0 {
+		t.Fatalf("mcp_pen.png missing or empty: %v", err)
+	}
 }

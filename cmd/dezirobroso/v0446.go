@@ -38,14 +38,21 @@ func parseXYPair(raw string) ([2]float64, error) {
 func runGripKit(args []string) error {
 	fs := flag.NewFlagSet("grip-kit", flag.ContinueOnError)
 	def := gripkit.DefaultOptions()
-	var inpPath, outINPPath, sideStr, paramName, propNode, outJSONPath string
-	var fixOpacity, liftZSort, fixSquash bool
+	var inpPath, outINPPath, sideStr, paramName, propNode, graspStr, palmFacingStr, propFacingStr, outJSONPath string
+	var fixOpacity, liftZSort, fixSquash, listGrasps, showTopology, showBlueprint, injectPropRig bool
 
 	fs.StringVar(&inpPath, "inp", "", "input .inp model file")
 	fs.StringVar(&outINPPath, "out-inp", "", "optional output .inp model file")
 	fs.StringVar(&sideStr, "side", string(def.Side), "hand side to audit/fix: left, right or both")
 	fs.StringVar(&paramName, "param", def.ParamName, "grip parameter name")
 	fs.StringVar(&propNode, "prop", def.PropNode, "optional prop node name")
+	fs.StringVar(&graspStr, "grasp", "", "optional grasp archetype (auto or one of the 6 taxonomy kinds)")
+	fs.StringVar(&palmFacingStr, "palm-facing", "", "optional palm facing: toward_self|toward_camera|inward_medial|downward")
+	fs.StringVar(&propFacingStr, "prop-facing", "", "optional prop facing: default|screen_facing_user|display_to_camera")
+	fs.BoolVar(&listGrasps, "list-grasps", false, "list all 6 grasp archetypes as JSON and exit")
+	fs.BoolVar(&showTopology, "topology", false, "output deterministic 3-channel hand chirality topology JSON")
+	fs.BoolVar(&showBlueprint, "prop-rig-blueprint", false, "output Prop-Owned Hand Kit (PropRig) blueprint JSON")
+	fs.BoolVar(&injectPropRig, "inject-prop-rig", false, "inject PropRig scaffolding and DodgeMask nodes into -out-inp")
 	fs.BoolVar(&fixOpacity, "fix-opacity", def.AutoFixZeroOpacity, "auto-fix zero-opacity trap nodes")
 	fs.BoolVar(&liftZSort, "lift-zsort", def.AutoLiftWristZSort, "auto-lift wrist zsort in front of torso")
 	fs.BoolVar(&fixSquash, "fix-squash", def.DisableFingerSquash, "disable 2D finger squash bindings")
@@ -57,12 +64,101 @@ func runGripKit(args []string) error {
 		}
 		return err
 	}
+	if listGrasps {
+		grasps := gripkit.ListGraspArchetypes()
+		if strings.TrimSpace(outJSONPath) != "" {
+			if err := writeJSONFileCLI(outJSONPath, grasps); err != nil {
+				return err
+			}
+		}
+		return printJSON(grasps)
+	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: grip-kit -inp IN.inp [-out-inp OUT.inp] [-side left|right|both] [-param NAME] [-prop NAME] [-fix-opacity=true] [-lift-zsort=true] [-fix-squash=true] [-out-json FILE.json]")
+		return errors.New("usage: grip-kit [-inp IN.inp] [-out-inp OUT.inp] [-side left|right|both] [-param NAME] [-prop NAME] [-grasp auto|KIND] [-palm-facing F] [-prop-facing F] [-topology] [-prop-rig-blueprint] [-inject-prop-rig] [-list-grasps] [-fix-opacity=true] [-lift-zsort=true] [-fix-squash=true] [-out-json FILE.json]")
 	}
+
+	palmFacing, ok := gripkit.NormalizePalmFacing(palmFacingStr)
+	if !ok {
+		return fmt.Errorf("E_SCHEMA: invalid -palm-facing %q (expected toward_self|toward_camera|inward_medial|downward)", palmFacingStr)
+	}
+	propFacing, ok := gripkit.NormalizePropFacing(propFacingStr)
+	if !ok {
+		return fmt.Errorf("E_SCHEMA: invalid -prop-facing %q (expected default|screen_facing_user|display_to_camera)", propFacingStr)
+	}
+
+	var graspSpec *gripkit.GraspSpec
+	if g := strings.ToLower(strings.TrimSpace(graspStr)); g != "" {
+		if g == "auto" {
+			s := gripkit.ResolvePropAffordance(propNode)
+			graspSpec = &s
+		} else {
+			s, ok := gripkit.GetGraspSpec(gripkit.GraspKind(g))
+			if !ok {
+				return fmt.Errorf("E_SCHEMA: invalid -grasp %q (use -list-grasps to see valid archetypes)", graspStr)
+			}
+			graspSpec = &s
+		}
+	} else if (showTopology || showBlueprint || injectPropRig) && strings.TrimSpace(propNode) != "" {
+		s := gripkit.ResolvePropAffordance(propNode)
+		graspSpec = &s
+	}
+
+	var topoDoc *gripkit.BilateralGripTopology
+	if showTopology {
+		graspKind := gripkit.GraspOpenPresent
+		if graspSpec != nil {
+			graspKind = graspSpec.Kind
+		}
+		bi, err := gripkit.ResolveBilateralGripTopology(graspKind, palmFacing, propFacing)
+		if err != nil {
+			return fmt.Errorf("E_SCHEMA: %w", err)
+		}
+		topoDoc = &bi
+	}
+
+	var blueprint *gripkit.PropRigBlueprint
+	if showBlueprint {
+		graspKind := gripkit.GraspKind("")
+		if graspSpec != nil {
+			graspKind = graspSpec.Kind
+		}
+		bp, err := gripkit.BuildPropRigBlueprint(gripkit.PropRigOptions{
+			PropNode:        propNode,
+			Grasp:           graspKind,
+			PalmFacing:      palmFacing,
+			PropFacing:      propFacing,
+			BindParam:       paramName,
+			EnableDodgeMask: true,
+		})
+		if err != nil {
+			return fmt.Errorf("E_SCHEMA: %w", err)
+		}
+		blueprint = bp
+	}
+
+	// Standalone topology / blueprint mode without -inp.
 	if strings.TrimSpace(inpPath) == "" {
-		return errors.New("E_SCHEMA: grip-kit requires -inp")
+		if !showTopology && !showBlueprint {
+			return errors.New("E_SCHEMA: grip-kit requires -inp (or -list-grasps / -topology / -prop-rig-blueprint)")
+		}
+		out := map[string]any{"status": "ok"}
+		if graspSpec != nil {
+			out["grasp_spec"] = graspSpec
+		}
+		if topoDoc != nil {
+			out["topology"] = topoDoc
+		}
+		if blueprint != nil {
+			out["prop_rig_blueprint"] = blueprint
+		}
+		if strings.TrimSpace(outJSONPath) != "" {
+			if err := writeJSONFileCLI(outJSONPath, out); err != nil {
+				return err
+			}
+		}
+		return printJSON(out)
 	}
+
 	side := gripkit.Side(strings.ToLower(strings.TrimSpace(sideStr)))
 	if side != gripkit.SideLeft && side != gripkit.SideRight && side != gripkit.SideBoth {
 		return fmt.Errorf("E_SCHEMA: invalid -side %q (expected left|right|both)", sideStr)
@@ -80,12 +176,65 @@ func runGripKit(args []string) error {
 	if err != nil {
 		return err
 	}
+	var propRigReport *gripkit.PropRigReport
+	if injectPropRig {
+		srcPath := inpPath
+		if strings.TrimSpace(outINPPath) != "" {
+			srcPath = outINPPath
+		}
+		srcBytes, err := os.ReadFile(srcPath)
+		if err != nil {
+			return err
+		}
+		graspKind := gripkit.GraspKind("")
+		if graspSpec != nil {
+			graspKind = graspSpec.Kind
+		}
+		outBytes, pr, err := gripkit.InjectPropRigIntoINPBytes(srcBytes, gripkit.PropRigOptions{
+			PropNode:        propNode,
+			Grasp:           graspKind,
+			PalmFacing:      palmFacing,
+			PropFacing:      propFacing,
+			BindParam:       paramName,
+			EnableDodgeMask: true,
+		})
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(outINPPath) != "" {
+			if err := os.WriteFile(outINPPath, outBytes, 0o644); err != nil {
+				return err
+			}
+		}
+		propRigReport = pr
+	}
+
+	var out any = report
+	if graspSpec != nil || topoDoc != nil || blueprint != nil || propRigReport != nil {
+		m, err := marshalReportToMap(report)
+		if err != nil {
+			return err
+		}
+		if graspSpec != nil {
+			m["grasp_spec"] = graspSpec
+		}
+		if topoDoc != nil {
+			m["topology"] = topoDoc
+		}
+		if blueprint != nil {
+			m["prop_rig_blueprint"] = blueprint
+		}
+		if propRigReport != nil {
+			m["prop_rig_report"] = propRigReport
+		}
+		out = m
+	}
 	if strings.TrimSpace(outJSONPath) != "" {
-		if err := writeJSONFileCLI(outJSONPath, report); err != nil {
+		if err := writeJSONFileCLI(outJSONPath, out); err != nil {
 			return err
 		}
 	}
-	return printJSON(report)
+	return printJSON(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -204,7 +353,9 @@ func runLegIK(args []string) error {
 	cDef := legik.DefaultCrouchOptions()
 	jDef := legik.DefaultJumpOptions()
 	var inpPath, mode, crouchParam, jumpParam, shadowNode, outINPPath, outJSONPath string
-	var dropPx, jumpHeightPx, maxBowRad float64
+	var jumpStyle, outTimelinePath string
+	var jumpFPS int
+	var dropPx, jumpHeightPx, maxBowRad, jumpDuration float64
 
 	fs.StringVar(&inpPath, "inp", "", "input .inp model file")
 	fs.StringVar(&mode, "mode", "both", "solver mode: crouch, jump or both")
@@ -214,6 +365,10 @@ func runLegIK(args []string) error {
 	fs.StringVar(&crouchParam, "crouch-param", cDef.ParamName, "crouch parameter name")
 	fs.StringVar(&jumpParam, "jump-param", jDef.ParamName, "jump parameter name")
 	fs.StringVar(&shadowNode, "shadow-node", jDef.GroundShadowNode, "optional ground shadow node name")
+	fs.StringVar(&jumpStyle, "jump-style", "", "ballistic jump style: excited_hop, cheerful_jump, ballet_leap or heavy_land")
+	fs.IntVar(&jumpFPS, "jump-fps", 0, "FPS for ballistic jump timeline (default from style)")
+	fs.Float64Var(&jumpDuration, "jump-duration", 0, "duration in seconds for ballistic jump timeline (default from style)")
+	fs.StringVar(&outTimelinePath, "out-timeline", "", "optional output JSON path for generated ballistic jump timeline")
 	fs.StringVar(&outINPPath, "out-inp", "", "optional output .inp model file")
 	fs.StringVar(&outJSONPath, "out-json", "", "optional output JSON report path")
 
@@ -224,11 +379,89 @@ func runLegIK(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: leg-ik -inp IN.inp [-mode crouch|jump|both] [-drop F] [-jump-height F] [-max-bow F] [-crouch-param NAME] [-jump-param NAME] [-shadow-node NAME] [-out-inp OUT.inp] [-out-json FILE.json]")
+		return errors.New("usage: leg-ik -inp IN.inp [-mode crouch|jump|both] [-drop F] [-jump-height F] [-max-bow F] [-crouch-param NAME] [-jump-param NAME] [-shadow-node NAME] [-jump-style excited_hop|cheerful_jump|ballet_leap|heavy_land] [-jump-fps N] [-jump-duration F] [-out-timeline FILE.json] [-out-inp OUT.inp] [-out-json FILE.json]")
 	}
+	hasJumpHeightFlag := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "jump-height" {
+			hasJumpHeightFlag = true
+		}
+	})
+
+	var ballisticTL *legik.BallisticTimeline
+	if js := strings.ToLower(strings.TrimSpace(jumpStyle)); js != "" {
+		validStyle := false
+		for _, s := range legik.ListJumpStyles() {
+			if string(s) == js {
+				validStyle = true
+				break
+			}
+		}
+		if !validStyle {
+			return fmt.Errorf("E_SCHEMA: invalid -jump-style %q (expected excited_hop|cheerful_jump|ballet_leap|heavy_land)", jumpStyle)
+		}
+		bOpts := legik.GetJumpStyleDefaults(legik.JumpStyle(js))
+		if jumpFPS > 0 {
+			bOpts.FPS = jumpFPS
+		}
+		if jumpDuration > 0 {
+			bOpts.DurationSec = jumpDuration
+		}
+		if hasJumpHeightFlag && jumpHeightPx > 0 {
+			bOpts.HeightPx = jumpHeightPx
+		}
+		if strings.TrimSpace(jumpParam) != "" {
+			bOpts.JumpParam = jumpParam
+		}
+		if strings.TrimSpace(crouchParam) != "" {
+			bOpts.CrouchParam = crouchParam
+		}
+		if strings.TrimSpace(shadowNode) != "" {
+			bOpts.GroundShadowNode = shadowNode
+		}
+		var err error
+		ballisticTL, err = legik.GenerateBallisticJump(bOpts)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(outTimelinePath) != "" {
+			if err := writeJSONFileCLI(outTimelinePath, ballisticTL); err != nil {
+				return err
+			}
+		}
+	}
+
 	if strings.TrimSpace(inpPath) == "" {
-		return errors.New("E_SCHEMA: leg-ik requires -inp")
+		if ballisticTL == nil {
+			return errors.New("E_SCHEMA: leg-ik requires -inp")
+		}
 	}
+
+	// If only generating a ballistic timeline (without rewriting -out-inp), return cleanly
+	// without running the legacy crouch/jump rig baker.
+	if ballisticTL != nil && strings.TrimSpace(outINPPath) == "" {
+		out := map[string]any{
+			"style":           ballisticTL.Style,
+			"fps":             ballisticTL.FPS,
+			"duration_sec":    ballisticTL.DurationSec,
+			"height_px":       ballisticTL.HeightPx,
+			"frame_count":     len(ballisticTL.Frames),
+			"ballistic_audit": ballisticTL.Audit,
+		}
+		if strings.TrimSpace(inpPath) != "" {
+			out["inp"] = inpPath
+		}
+		if strings.TrimSpace(outTimelinePath) != "" {
+			out["out_timeline"] = outTimelinePath
+		}
+		if strings.TrimSpace(outJSONPath) != "" {
+			if err := writeJSONFileCLI(outJSONPath, out); err != nil {
+				return err
+			}
+		}
+		return printJSON(out)
+	}
+
 	normMode := strings.ToLower(strings.TrimSpace(mode))
 	if normMode != "crouch" && normMode != "jump" && normMode != "both" {
 		return fmt.Errorf("E_SCHEMA: invalid -mode %q (expected crouch|jump|both)", mode)
@@ -248,10 +481,29 @@ func runLegIK(args []string) error {
 	if err != nil {
 		return err
 	}
+	var out any = report
+	if ballisticTL != nil {
+		m, err := marshalReportToMap(report)
+		if err != nil {
+			return err
+		}
+		m["ballistic_audit"] = ballisticTL.Audit
+		m["ballistic_summary"] = map[string]any{
+			"style":        ballisticTL.Style,
+			"fps":          ballisticTL.FPS,
+			"duration_sec": ballisticTL.DurationSec,
+			"height_px":    ballisticTL.HeightPx,
+			"frame_count":  len(ballisticTL.Frames),
+		}
+		if strings.TrimSpace(outTimelinePath) != "" {
+			m["out_timeline"] = outTimelinePath
+		}
+		out = m
+	}
 	if strings.TrimSpace(outJSONPath) != "" {
-		if err := writeJSONFileCLI(outJSONPath, report); err != nil {
+		if err := writeJSONFileCLI(outJSONPath, out); err != nil {
 			return err
 		}
 	}
-	return printJSON(report)
+	return printJSON(out)
 }

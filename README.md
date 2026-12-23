@@ -44,11 +44,11 @@ Dezirobroso 是一个面向分层绘画、参考临摹和像素动画的工作�
 
 Windows 安装器提供简体中文和英文。在「设置」的「软件更新」中可以查看版本、检查更新或打开 Release 页面。自动更新检查直接通过 GitHub Releases 重定向与 `SHA256SUMS.txt` 获取正式版及校验和（避免匿名 GitHub API 403 限流）。开启「自动下载安装」后，工作台在启动时自动检查、下载并通过 SHA-256 校验安装包，在正常关闭且没有进行中的编辑或导出时安装；也可点击「安装并重新打开」立即安装。
 
-工作台与命令行均支持直接从 GitHub Releases 下载并更新：在「软件更新」中输入框留空（获取最新正式版）或填写版本号 / 官方 Release 链接（如 `v0.4.47`），点击「从 Release 下载」即可下载并校验；命令行支持 `dezirobroso update [-check] [-release vX.Y.Z|URL] [-apply] [-restart]`，例如：
+工作台与命令行均支持直接从 GitHub Releases 下载并更新：在「软件更新」中输入框留空（获取最新正式版）或填写版本号 / 官方 Release 链接（如 `v0.4.50`），点击「从 Release 下载」即可下载并校验；命令行支持 `dezirobroso update [-check] [-release vX.Y.Z|URL] [-apply] [-restart]`，例如：
 
 ```powershell
 dezirobroso update -check
-dezirobroso update -release v0.4.47 -apply -restart
+dezirobroso update -release v0.4.50 -apply -restart
 ```
 
 ## 快速开始
@@ -275,7 +275,7 @@ dezirobroso painting-replay -timeline timeline.json -fps 30 -resolution 1080p -s
 | [`$dezirobroso-promo`](skills/dezirobroso-promo) | 宣传片制作：精灵动作、应用界面演示、MyGo 渲染、配乐音效与成片验收 |
 | [`$dezirobroso-pet`](skills/dezirobroso-pet) | 桌宠制作与动作调校、自主行为、演示视频录制和验收 |
 
-八个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（**40 个整合工具**，支持 `--profile all` = 40 / `--profile live2d` = 37 / `--profile pixel` = 10，并通过 `legacyHandlers` 静默兼容全部 **73 个历史工具名**；详见[v0.4.45 工具整合与一致性审计文档](docs/v0445-consolidation-and-parity.md)）。v0.4.45 在原有能力标志基础上新增 `split_parity`/`combo_stress`/`rig_mirror`/`corner_synth`/`part_inpaint`/`structural_audit`/`outfit_merge_inp`/`mcp_profiles`，并保留全部 v0.4.20–v0.4.40 能力标志（`nijilive_renderer_available`、`auto_normal_map`/`rig_transfer`/`pixel_compile`/`mesh_opt`/`stroke_vfx`、`motion_fx`/`head_turn_25d`/`cast_shadows`/`prosody_choreograph`/`motion_retarget`/`collision_2d`/`multi_rig_presets`、`turnaround_compile`/`side_guide`/`correspondent_mesh`/`dzi6_postfx`/`adaptive_remesh`/`rig_doctor`、`ribbon_mesh`/`physics_preset`/`wind_tunnel`/`fold_shading`、v0.4.37 的 13 项高阶绘画标志 `perspective_grid`/`path_fillet_smooth`/`ribbon_brush`/`color_balance_selective_lut`/`uv_brush_texture`/`anime_atmosphere_fx`/`halftone_ramp`/`art_brush`/`path_blend`/`speech_bubble`/`rich_text_spans`/`resize_canvas`/`palette_audit`，以及 v0.4.40 的 `hand_rig`/`vbridger_mouth`/`jelly_eye`/`joint_cap`/`outfit_packer`/`tier_audit`）。v0.4.47 安装包（`dezirobroso-0.4.47-windows-x64-setup.exe`）在 skills 目录提供这八个技能（在 v0.4.45 整合面基础上新增 `grip-kit`、`prop-ik`、`leg-ik` 道具握持三明治、双臂闭链 IK 与 2.5D 锁脚蹲跳工具）。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，程序化拟音与纯音乐混合配乐使用 dezirobroso-soundtrack，结合 MyGo Render 与 GoCut 的横竖屏导演剪辑使用 dezirobroso-edit，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
+八个入口可以独立使用，共用同一套 CLI 和可选 MCP 服务（**40 个整合工具**，支持 `--profile all` = 40 / `--profile live2d` = 37 / `--profile pixel` = 10，并通过 `legacyHandlers` 静默兼容全部 **73 个历史工具名**；详见[v0.4.45 工具整合与一致性审计文档](docs/v0445-consolidation-and-parity.md)）。v0.4.45 在原有能力标志基础上新增 `split_parity`/`combo_stress`/`rig_mirror`/`corner_synth`/`part_inpaint`/`structural_audit`/`outfit_merge_inp`/`mcp_profiles`，并保留全部 v0.4.20–v0.4.40 能力标志（`nijilive_renderer_available`、`auto_normal_map`/`rig_transfer`/`pixel_compile`/`mesh_opt`/`stroke_vfx`、`motion_fx`/`head_turn_25d`/`cast_shadows`/`prosody_choreograph`/`motion_retarget`/`collision_2d`/`multi_rig_presets`、`turnaround_compile`/`side_guide`/`correspondent_mesh`/`dzi6_postfx`/`adaptive_remesh`/`rig_doctor`、`ribbon_mesh`/`physics_preset`/`wind_tunnel`/`fold_shading`、v0.4.37 的 13 项高阶绘画标志 `perspective_grid`/`path_fillet_smooth`/`ribbon_brush`/`color_balance_selective_lut`/`uv_brush_texture`/`anime_atmosphere_fx`/`halftone_ramp`/`art_brush`/`path_blend`/`speech_bubble`/`rich_text_spans`/`resize_canvas`/`palette_audit`，以及 v0.4.40 的 `hand_rig`/`vbridger_mouth`/`jelly_eye`/`joint_cap`/`outfit_packer`/`tier_audit`）。v0.4.50 安装包（`dezirobroso-0.4.50-windows-x64-setup.exe`）在 skills 目录提供这八个技能（在 v0.4.47 `grip-kit`/`prop-ik`/`leg-ik` 基础上新增生物力学三重守卫、手性朝向 3 通道真值表、`PropRig` 道具反挂专用手型包、手-道具穿模审计与真 Alpha 像素手部尺度守恒审计，新增 8 项能力标志 `contact_seam_audit`/`anatomical_rom_guard`/`grasp_taxonomy`/`ballistic_jump`/`hand_chirality_solver`/`prop_penetration_audit`/`prop_rig_blueprint`/`hand_scale_parity_audit`）。绘画回放与 2.5D 拆层视频制作使用 dezirobroso-replay，程序化拟音与纯音乐混合配乐使用 dezirobroso-soundtrack，结合 MyGo Render 与 GoCut 的横竖屏导演剪辑使用 dezirobroso-edit，直播模型制作与验收使用 dezirobroso-inochi，桌宠动作、自主行为和演示视频使用 dezirobroso-pet。
 
 安装版自带纯 Go 原生 MCP 服务（`dezirobroso-mcp\dezirobroso-mcp.exe`，单文件原生可执行程序，无需 Python 运行时）和 Inochi2D 验证组件。把安装目录下 `dezirobroso-mcp\dezirobroso-mcp.exe` 的完整路径设为 MCP 客户端的 stdio 命令，并传入 `--workspace` 和已存在的画稿目录。客户端配置示例中请替换两个路径。
 
@@ -323,7 +323,7 @@ go -C desktop/mygo test -count=1 ./...
 ```powershell
 go test ./...
 go -C desktop/mygo test ./...
-./packaging/build-windows.ps1 -Version 0.4.47
+./packaging/build-windows.ps1 -Version 0.4.50
 ```
 
-安装程序（`dezirobroso-0.4.47-windows-x64-setup.exe`）和 SHA-256 校验文件写入 `out/releases/v0.4.47`（默认同时构建并打包 `dezirobroso-inochi.exe` 与 `dezirobroso-nijilive.exe`，传入 `-SkipNijilive` 可跳过 sidecar 构建）。`dezirobroso-mcp\dezirobroso-mcp.exe` 直接编译为单文件纯 Go 原生可执行程序，不包含 Python 运行时。安装目录的 `licenses` 包含随应用分发的第三方组件许可。
+安装程序（`dezirobroso-0.4.50-windows-x64-setup.exe`）和 SHA-256 校验文件写入 `out/releases/v0.4.50`（默认同时构建并打包 `dezirobroso-inochi.exe` 与 `dezirobroso-nijilive.exe`，传入 `-SkipNijilive` 可跳过 sidecar 构建）。`dezirobroso-mcp\dezirobroso-mcp.exe` 直接编译为单文件纯 Go 原生可执行程序，不包含 Python 运行时。安装目录的 `licenses` 包含随应用分发的第三方组件许可。

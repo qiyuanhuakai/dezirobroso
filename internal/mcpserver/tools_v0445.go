@@ -274,9 +274,123 @@ func (s *Server) handleCompileRigPart(args map[string]any) (map[string]any, erro
 }
 
 func (s *Server) handleBuildGripKit(args map[string]any) (map[string]any, error) {
-	inpArg, err := reqString(args, "inp")
+	if listGrasps, _, err := optBool(args, "list_grasps", false); err != nil {
+		return nil, err
+	} else if listGrasps {
+		return map[string]any{
+			"status": "ok",
+			"grasps": gripkit.ListGraspArchetypes(),
+		}, nil
+	}
+	opts := gripkit.DefaultOptions()
+	if p, _, err := optString(args, "param_name", ""); err == nil && strings.TrimSpace(p) != "" {
+		opts.ParamName = p
+	} else if p, _, err := optString(args, "param", ""); err == nil && strings.TrimSpace(p) != "" {
+		opts.ParamName = p
+	}
+	if p, _, err := optString(args, "prop_node", ""); err == nil && strings.TrimSpace(p) != "" {
+		opts.PropNode = p
+	} else if p, _, err := optString(args, "prop", ""); err == nil && strings.TrimSpace(p) != "" {
+		opts.PropNode = p
+	}
+	palmStr, _, err := optString(args, "palm_facing", "")
 	if err != nil {
 		return nil, err
+	}
+	palmFacing, ok := gripkit.NormalizePalmFacing(palmStr)
+	if !ok {
+		return nil, fmt.Errorf("unsupported palm_facing %q", palmStr)
+	}
+	propFaceStr, _, err := optString(args, "prop_facing", "")
+	if err != nil {
+		return nil, err
+	}
+	propFacing, ok := gripkit.NormalizePropFacing(propFaceStr)
+	if !ok {
+		return nil, fmt.Errorf("unsupported prop_facing %q", propFaceStr)
+	}
+	showTopo, _, err := optBool(args, "topology", false)
+	if err != nil {
+		return nil, err
+	}
+	showBP, _, err := optBool(args, "prop_rig_blueprint", false)
+	if err != nil {
+		return nil, err
+	}
+	injectPropRig, _, err := optBool(args, "inject_prop_rig", false)
+	if err != nil {
+		return nil, err
+	}
+	var graspSpec *gripkit.GraspSpec
+	if graspStr, _, err := optString(args, "grasp", ""); err != nil {
+		return nil, err
+	} else if g := strings.ToLower(strings.TrimSpace(graspStr)); g != "" {
+		if g == "auto" {
+			gs := gripkit.ResolvePropAffordance(opts.PropNode)
+			graspSpec = &gs
+		} else {
+			gs, ok := gripkit.GetGraspSpec(gripkit.GraspKind(g))
+			if !ok {
+				return nil, fmt.Errorf("unsupported grasp archetype %q", graspStr)
+			}
+			graspSpec = &gs
+		}
+	} else if (showTopo || showBP || injectPropRig) && strings.TrimSpace(opts.PropNode) != "" {
+		gs := gripkit.ResolvePropAffordance(opts.PropNode)
+		graspSpec = &gs
+	}
+
+	var topoDoc *gripkit.BilateralGripTopology
+	if showTopo {
+		kind := gripkit.GraspOpenPresent
+		if graspSpec != nil {
+			kind = graspSpec.Kind
+		}
+		bi, err := gripkit.ResolveBilateralGripTopology(kind, palmFacing, propFacing)
+		if err != nil {
+			return nil, err
+		}
+		topoDoc = &bi
+	}
+	var blueprint *gripkit.PropRigBlueprint
+	if showBP {
+		kind := gripkit.GraspKind("")
+		if graspSpec != nil {
+			kind = graspSpec.Kind
+		}
+		bp, err := gripkit.BuildPropRigBlueprint(gripkit.PropRigOptions{
+			PropNode:        opts.PropNode,
+			Grasp:           kind,
+			PalmFacing:      palmFacing,
+			PropFacing:      propFacing,
+			BindParam:       opts.ParamName,
+			EnableDodgeMask: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		blueprint = bp
+	}
+
+	inpArg, _, err := optString(args, "inp", "")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(inpArg) == "" {
+		if !showTopo && !showBP {
+			return nil, errors.New("grip_kit requires inp (or list_grasps/topology/prop_rig_blueprint)")
+		}
+		resp := map[string]any{"status": "ok"}
+		if graspSpec != nil {
+			resp["grasp_spec"] = graspSpec
+		}
+		if topoDoc != nil {
+			resp["topology"] = topoDoc
+		}
+		if blueprint != nil {
+			resp["prop_rig_blueprint"] = blueprint
+		}
+		return resp, nil
 	}
 	inPath, err := s.Workspace.Path(inpArg)
 	if err != nil {
@@ -291,21 +405,10 @@ func (s *Server) handleBuildGripKit(args map[string]any) (map[string]any, error)
 			return nil, err
 		}
 	}
-	opts := gripkit.DefaultOptions()
 	if sideStr, _, err := optString(args, "side", string(opts.Side)); err != nil {
 		return nil, err
 	} else {
 		opts.Side = gripkit.Side(strings.ToLower(strings.TrimSpace(sideStr)))
-	}
-	if p, _, err := optString(args, "param_name", ""); err == nil && strings.TrimSpace(p) != "" {
-		opts.ParamName = p
-	} else if p, _, err := optString(args, "param", ""); err == nil && strings.TrimSpace(p) != "" {
-		opts.ParamName = p
-	}
-	if p, _, err := optString(args, "prop_node", ""); err == nil && strings.TrimSpace(p) != "" {
-		opts.PropNode = p
-	} else if p, _, err := optString(args, "prop", ""); err == nil && strings.TrimSpace(p) != "" {
-		opts.PropNode = p
 	}
 	if v, _, err := optBool(args, "fix_opacity", opts.AutoFixZeroOpacity); err != nil {
 		return nil, err
@@ -326,11 +429,56 @@ func (s *Server) handleBuildGripKit(args map[string]any) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
+	var propRigReport *gripkit.PropRigReport
+	if injectPropRig {
+		srcPath := inPath
+		if strings.TrimSpace(outINP) != "" {
+			srcPath = outINP
+		}
+		srcBytes, err := os.ReadFile(srcPath)
+		if err != nil {
+			return nil, err
+		}
+		kind := gripkit.GraspKind("")
+		if graspSpec != nil {
+			kind = graspSpec.Kind
+		}
+		outBytes, pr, err := gripkit.InjectPropRigIntoINPBytes(srcBytes, gripkit.PropRigOptions{
+			PropNode:        opts.PropNode,
+			Grasp:           kind,
+			PalmFacing:      palmFacing,
+			PropFacing:      propFacing,
+			BindParam:       opts.ParamName,
+			EnableDodgeMask: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(outINP) != "" {
+			if err := os.WriteFile(outINP, outBytes, 0o644); err != nil {
+				return nil, err
+			}
+		}
+		propRigReport = pr
+	}
+	resp := map[string]any{
 		"status":  "ok",
 		"out_inp": outINP,
 		"report":  report,
-	}, nil
+	}
+	if graspSpec != nil {
+		resp["grasp_spec"] = graspSpec
+	}
+	if topoDoc != nil {
+		resp["topology"] = topoDoc
+	}
+	if blueprint != nil {
+		resp["prop_rig_blueprint"] = blueprint
+	}
+	if propRigReport != nil {
+		resp["prop_rig_report"] = propRigReport
+	}
+	return resp, nil
 }
 
 func (s *Server) handleSolvePropIK(args map[string]any) (map[string]any, error) {
@@ -440,11 +588,11 @@ func (s *Server) handleSolvePropIK(args map[string]any) (map[string]any, error) 
 }
 
 func (s *Server) handleSolveLegIK(args map[string]any) (map[string]any, error) {
-	inpArg, err := reqString(args, "inp")
+	jumpStyle, _, err := optString(args, "jump_style", "")
 	if err != nil {
 		return nil, err
 	}
-	inPath, err := s.Workspace.Path(inpArg)
+	outTimelineArg, _, err := optString(args, "out_timeline", "")
 	if err != nil {
 		return nil, err
 	}
@@ -457,12 +605,9 @@ func (s *Server) handleSolveLegIK(args map[string]any) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	mode, _, err := optString(args, "mode", "both")
-	if err != nil {
-		return nil, err
-	}
 	cOpts := legik.DefaultCrouchOptions()
 	jOpts := legik.DefaultJumpOptions()
+	hasJumpHeight := false
 	if v, has, err := optFloat(args, "drop", cOpts.MaxDropPx); err == nil && has {
 		cOpts.MaxDropPx = v
 	}
@@ -480,9 +625,11 @@ func (s *Server) handleSolveLegIK(args map[string]any) (map[string]any, error) {
 	}
 	if v, has, err := optFloat(args, "jump_height", jOpts.JumpHeightPx); err == nil && has {
 		jOpts.JumpHeightPx = v
+		hasJumpHeight = true
 	}
 	if v, has, err := optFloat(args, "jump_height_px", jOpts.JumpHeightPx); err == nil && has {
 		jOpts.JumpHeightPx = v
+		hasJumpHeight = true
 	}
 	if v, _, err := optString(args, "jump_param", jOpts.ParamName); err == nil && strings.TrimSpace(v) != "" {
 		jOpts.ParamName = v
@@ -493,15 +640,107 @@ func (s *Server) handleSolveLegIK(args map[string]any) (map[string]any, error) {
 	if v, _, err := optString(args, "ground_shadow_node", ""); err == nil && strings.TrimSpace(v) != "" {
 		jOpts.GroundShadowNode = v
 	}
+
+	var ballisticTL *legik.BallisticTimeline
+	outTimelinePath := ""
+	if js := strings.ToLower(strings.TrimSpace(jumpStyle)); js != "" {
+		validStyle := false
+		for _, st := range legik.ListJumpStyles() {
+			if string(st) == js {
+				validStyle = true
+				break
+			}
+		}
+		if !validStyle {
+			return nil, fmt.Errorf("unsupported jump_style %q (expected excited_hop|cheerful_jump|ballet_leap|heavy_land)", jumpStyle)
+		}
+		bOpts := legik.GetJumpStyleDefaults(legik.JumpStyle(js))
+		if fps, has, err := optInt(args, "jump_fps", bOpts.FPS); err != nil {
+			return nil, err
+		} else if has && fps > 0 {
+			bOpts.FPS = fps
+		}
+		if dur, has, err := optFloat(args, "jump_duration", bOpts.DurationSec); err != nil {
+			return nil, err
+		} else if has && dur > 0 {
+			bOpts.DurationSec = dur
+		}
+		if hasJumpHeight && jOpts.JumpHeightPx > 0 {
+			bOpts.HeightPx = jOpts.JumpHeightPx
+		}
+		if strings.TrimSpace(jOpts.ParamName) != "" {
+			bOpts.JumpParam = jOpts.ParamName
+		}
+		if strings.TrimSpace(cOpts.ParamName) != "" {
+			bOpts.CrouchParam = cOpts.ParamName
+		}
+		if strings.TrimSpace(jOpts.GroundShadowNode) != "" {
+			bOpts.GroundShadowNode = jOpts.GroundShadowNode
+		}
+		ballisticTL, err = legik.GenerateBallisticJump(bOpts)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(outTimelineArg) != "" {
+			outTimelinePath, err = s.Workspace.Path(outTimelineArg)
+			if err != nil {
+				return nil, err
+			}
+			if err := writeJSONFile(outTimelinePath, ballisticTL); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	inpArg, _, err := optString(args, "inp", "")
+	if err != nil {
+		return nil, err
+	}
+	if ballisticTL != nil && outINP == "" {
+		resp := map[string]any{
+			"status":          "ok",
+			"style":           ballisticTL.Style,
+			"fps":             ballisticTL.FPS,
+			"duration_sec":    ballisticTL.DurationSec,
+			"height_px":       ballisticTL.HeightPx,
+			"frame_count":     len(ballisticTL.Frames),
+			"ballistic_audit": ballisticTL.Audit,
+			"out_timeline":    outTimelinePath,
+		}
+		return resp, nil
+	}
+	if strings.TrimSpace(inpArg) == "" {
+		return nil, errors.New("missing required parameter \"inp\"")
+	}
+	inPath, err := s.Workspace.Path(inpArg)
+	if err != nil {
+		return nil, err
+	}
+	mode, _, err := optString(args, "mode", "both")
+	if err != nil {
+		return nil, err
+	}
 	report, err := pilot.BakeLegIKINP(inPath, outINP, strings.ToLower(strings.TrimSpace(mode)), cOpts, jOpts)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
+	resp := map[string]any{
 		"status":  "ok",
 		"out_inp": outINP,
 		"report":  report,
-	}, nil
+	}
+	if ballisticTL != nil {
+		resp["ballistic_audit"] = ballisticTL.Audit
+		resp["ballistic_summary"] = map[string]any{
+			"style":        ballisticTL.Style,
+			"fps":          ballisticTL.FPS,
+			"duration_sec": ballisticTL.DurationSec,
+			"height_px":    ballisticTL.HeightPx,
+			"frame_count":  len(ballisticTL.Frames),
+		}
+		resp["out_timeline"] = outTimelinePath
+	}
+	return resp, nil
 }
 
 func (s *Server) handlePackOutfitsConsolidated(args map[string]any) (map[string]any, error) {
@@ -1009,15 +1248,160 @@ func (s *Server) handleAuditRig(args map[string]any) (map[string]any, error) {
 			} else {
 				results["combo_stress"] = rep
 			}
+		case "contact":
+			artArg, _, err := optString(args, "artifact", "")
+			if err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(artArg) == "" {
+				artArg, err = reqString(args, "inp")
+				if err != nil {
+					return nil, err
+				}
+			}
+			artPath, err := s.Workspace.Path(artArg)
+			if err != nil {
+				return nil, err
+			}
+			cOpts := rigreview.DefaultContactOptions()
+			rep, err := rigreview.AuditContactSeams(artPath, cOpts)
+			if err != nil {
+				return nil, err
+			}
+			if m, err := structToMap(rep); err == nil {
+				results["contact_audit"] = m
+			} else {
+				results["contact_audit"] = rep
+			}
+			if stripArg, _, err := optString(args, "contact_strip", ""); err != nil {
+				return nil, err
+			} else if strings.TrimSpace(stripArg) != "" {
+				stripPath, err := s.Workspace.Path(stripArg)
+				if err != nil {
+					return nil, err
+				}
+				if err := rigreview.RenderContactZoomStrip(artPath, &rep, stripPath, cOpts); err != nil {
+					return nil, err
+				}
+				results["contact_strip"] = stripPath
+			}
+		case "rom":
+			artArg, _, err := optString(args, "artifact", "")
+			if err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(artArg) == "" {
+				artArg, err = reqString(args, "inp")
+				if err != nil {
+					return nil, err
+				}
+			}
+			artPath, err := s.Workspace.Path(artArg)
+			if err != nil {
+				return nil, err
+			}
+			rep, err := rigreview.AuditAnatomicalROM(artPath, rigreview.DefaultROMOptions())
+			if err != nil {
+				return nil, err
+			}
+			if m, err := structToMap(rep); err == nil {
+				results["rom_audit"] = m
+			} else {
+				results["rom_audit"] = rep
+			}
+		case "prop_penetration":
+			artArg, _, err := optString(args, "artifact", "")
+			if err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(artArg) == "" {
+				artArg, err = reqString(args, "inp")
+				if err != nil {
+					return nil, err
+				}
+			}
+			artPath, err := s.Workspace.Path(artArg)
+			if err != nil {
+				return nil, err
+			}
+			pOpts := rigreview.DefaultPropPenetrationOptions()
+			if pn, _, err := optString(args, "prop_node", ""); err == nil && strings.TrimSpace(pn) != "" {
+				pOpts.PropNode = pn
+			}
+			if pfStr, _, err := optString(args, "prop_facing", ""); err != nil {
+				return nil, err
+			} else if pf, ok := gripkit.NormalizePropFacing(pfStr); !ok {
+				return nil, fmt.Errorf("unsupported prop_facing %q", pfStr)
+			} else {
+				pOpts.PropFacing = pf
+			}
+			if pmStr, _, err := optString(args, "palm_facing", ""); err != nil {
+				return nil, err
+			} else if pm, ok := gripkit.NormalizePalmFacing(pmStr); !ok {
+				return nil, fmt.Errorf("unsupported palm_facing %q", pmStr)
+			} else {
+				pOpts.PalmFacing = pm
+			}
+			rep, err := rigreview.AuditHandPropPenetration(artPath, pOpts)
+			if err != nil {
+				return nil, err
+			}
+			if m, err := structToMap(rep); err == nil {
+				results["prop_penetration_audit"] = m
+			} else {
+				results["prop_penetration_audit"] = rep
+			}
+			if mapArg, _, err := optString(args, "penetration_map", ""); err != nil {
+				return nil, err
+			} else if strings.TrimSpace(mapArg) != "" {
+				mapPath, err := s.Workspace.Path(mapArg)
+				if err != nil {
+					return nil, err
+				}
+				if err := rigreview.RenderPropPenetrationMap(artPath, rep, mapPath, pOpts); err != nil {
+					return nil, err
+				}
+				results["penetration_map"] = mapPath
+			}
+		case "hand_scale":
+			artArg, _, err := optString(args, "artifact", "")
+			if err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(artArg) == "" {
+				artArg, err = reqString(args, "inp")
+				if err != nil {
+					return nil, err
+				}
+			}
+			artPath, err := s.Workspace.Path(artArg)
+			if err != nil {
+				return nil, err
+			}
+			rep, err := rigreview.AuditHandScaleParity(artPath, rigreview.DefaultHandScaleOptions())
+			if err != nil {
+				return nil, err
+			}
+			if m, err := structToMap(rep); err == nil {
+				results["hand_scale_audit"] = m
+			} else {
+				results["hand_scale_audit"] = rep
+			}
 		default:
 			return nil, fmt.Errorf("unsupported workbench_audit_rig check %q", check)
 		}
 	}
-	return map[string]any{
+	resp := map[string]any{
 		"status":  "ok",
 		"checks":  checks,
 		"results": results,
-	}, nil
+	}
+	for _, k := range []string{"contact_audit", "rom_audit", "contact_strip", "prop_penetration_audit", "penetration_map", "hand_scale_audit"} {
+		if v, ok := results[k]; ok {
+			resp[k] = v
+		}
+	}
+	return resp, nil
 }
 
 func (s *Server) handleTestMotion(args map[string]any) (map[string]any, error) {

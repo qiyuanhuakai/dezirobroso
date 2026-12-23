@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"dezirobroso/internal/gripkit"
 	"dezirobroso/internal/inochi"
 	"dezirobroso/internal/petpack"
 	"dezirobroso/internal/pilot"
@@ -29,7 +30,7 @@ const usage = `dezirobroso
   inochi-edit [-node ID | -recipe REQUEST -out NEW.inp] MODEL.inp
   inochi-render [-zoom N] [-fit] [-half] [-width N] [-height N] [-no-physics] [-pose JSON | -timeline FILE | -pet-demo NEW.json | -pet-idle NEW.json] [-compare FILE] -out NEW_DIR MODEL.inp|PET.dzpet
   inochi-render -strip FRAME [-crop "[x,y,width,height]"] -timeline FILE -out NEW.png MODEL.inp|PET.dzpet
-  rig-audit [-sdk] [-timeline FILE] [-parity-before FILE.inp] [-combo-stress] MODEL.inp|MODEL.inx|PET.dzpet
+  rig-audit [-sdk] [-timeline FILE] [-parity-before FILE.inp] [-combo-stress] [-contact-audit] [-contact-strip FILE.png] [-rom-audit] MODEL.inp|MODEL.inx|PET.dzpet
   transition-audit (-timeline FILE MODEL.inp | -frames DIR) [-crop x,y,w,h] [-out DIR]
   capture-check MODEL.inp|PET.dzpet RECEIPT.json [TIMELINE.json]
   observe [-rev ID] [-from ID] -scope layer:ID|shape:ID|mark:ID [-context PX] -out DIRECTORY PROJECT
@@ -221,11 +222,20 @@ func run(args []string) error {
 		take := flags.String("timeline", "", "check combined mesh offsets at each recorded frame")
 		parityBefore := flags.String("parity-before", "", "optional baseline .inp file to compute split_parity against")
 		comboStress := flags.Bool("combo-stress", false, "run multi-axis extreme corner combination stress audit")
+		contactAudit := flags.Bool("contact-audit", false, "run joint contact seam audit")
+		contactStrip := flags.String("contact-strip", "", "write 4x zoom contact seam strip PNG (implies -contact-audit)")
+		romAudit := flags.Bool("rom-audit", false, "run anatomical range-of-motion audit")
+		propPenetration := flags.Bool("prop-penetration", false, "run hand-prop chirality, occlusion and penetration audit")
+		propNode := flags.String("prop-node", "", "target prop node for -prop-penetration")
+		propFacing := flags.String("prop-facing", "", "prop facing for -prop-penetration: default|screen_facing_user|display_to_camera")
+		palmFacing := flags.String("palm-facing", "", "palm facing for -prop-penetration: toward_self|toward_camera|inward_medial|downward")
+		penetrationMap := flags.String("penetration-map", "", "write 512x512 hand-prop penetration diagnostic PNG (implies -prop-penetration)")
+		handScale := flags.Bool("hand-scale", false, "run true alpha-pixel hand scale parity audit")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if flags.NArg() != 1 || *sdk && *take == "" {
-			return errors.New("usage: rig-audit [-sdk -timeline FILE] [-parity-before FILE.inp] [-combo-stress] MODEL.inp|MODEL.inx|PET.dzpet")
+			return errors.New("usage: rig-audit [-sdk -timeline FILE] [-parity-before FILE.inp] [-combo-stress] [-contact-audit] [-contact-strip FILE.png] [-rom-audit] [-prop-penetration] [-prop-node NODE] [-prop-facing F] [-palm-facing F] [-penetration-map FILE.png] [-hand-scale] MODEL.inp|MODEL.inx|PET.dzpet")
 		}
 		var baseReport any
 		if *take != "" {
@@ -257,7 +267,9 @@ func run(args []string) error {
 			}
 			baseReport = report
 		}
-		if strings.TrimSpace(*parityBefore) == "" && !*comboStress {
+		wantContact := *contactAudit || strings.TrimSpace(*contactStrip) != ""
+		wantPropPen := *propPenetration || strings.TrimSpace(*penetrationMap) != ""
+		if strings.TrimSpace(*parityBefore) == "" && !*comboStress && !wantContact && !*romAudit && !wantPropPen && !*handScale {
 			return printJSON(baseReport)
 		}
 		outMap, err := marshalReportToMap(baseReport)
@@ -277,6 +289,58 @@ func run(args []string) error {
 				return err
 			}
 			outMap["combo_stress"] = cs
+		}
+		if wantContact {
+			ca, err := rigreview.AuditContactSeams(flags.Arg(0), rigreview.DefaultContactOptions())
+			if err != nil {
+				return err
+			}
+			outMap["contact_audit"] = ca
+			if strings.TrimSpace(*contactStrip) != "" {
+				if err := rigreview.RenderContactZoomStrip(flags.Arg(0), &ca, *contactStrip, rigreview.DefaultContactOptions()); err != nil {
+					return err
+				}
+				outMap["contact_strip"] = *contactStrip
+			}
+		}
+		if *romAudit {
+			ra, err := rigreview.AuditAnatomicalROM(flags.Arg(0), rigreview.DefaultROMOptions())
+			if err != nil {
+				return err
+			}
+			outMap["rom_audit"] = ra
+		}
+		if wantPropPen {
+			pOpts := rigreview.DefaultPropPenetrationOptions()
+			pOpts.PropNode = *propNode
+			if pf, ok := gripkit.NormalizePropFacing(*propFacing); !ok {
+				return fmt.Errorf("E_SCHEMA: invalid -prop-facing %q", *propFacing)
+			} else {
+				pOpts.PropFacing = pf
+			}
+			if pm, ok := gripkit.NormalizePalmFacing(*palmFacing); !ok {
+				return fmt.Errorf("E_SCHEMA: invalid -palm-facing %q", *palmFacing)
+			} else {
+				pOpts.PalmFacing = pm
+			}
+			pp, err := rigreview.AuditHandPropPenetration(flags.Arg(0), pOpts)
+			if err != nil {
+				return err
+			}
+			outMap["prop_penetration_audit"] = pp
+			if strings.TrimSpace(*penetrationMap) != "" {
+				if err := rigreview.RenderPropPenetrationMap(flags.Arg(0), pp, *penetrationMap, pOpts); err != nil {
+					return err
+				}
+				outMap["penetration_map"] = *penetrationMap
+			}
+		}
+		if *handScale {
+			hs, err := rigreview.AuditHandScaleParity(flags.Arg(0), rigreview.DefaultHandScaleOptions())
+			if err != nil {
+				return err
+			}
+			outMap["hand_scale_audit"] = hs
 		}
 		return printJSON(outMap)
 	case "ref-audit":

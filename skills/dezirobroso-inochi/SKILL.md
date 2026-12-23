@@ -1,11 +1,27 @@
 ---
 name: dezirobroso-inochi
-description: 用 Dezirobroso（v0.4.47）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）、自动色线（lineart_tint）、画布安全缩放（resize_canvas）与 OKLab 配色和谐度审计（inspect -scope palette）原画前置、双底色剪影边缘体检、多套装绑定预设（rig_presets / -rig-preset）、v0.4.45 拆分一致性/组合极值压测/双边镜像/四角合成/遮挡补画与 12 项结构规则审计（split-parity、combo-stress、rig-mirror、corner-synth、part-inpaint、rig-audit -parity-before/-combo-stress、outfit-packer -merge-inps/-compact-atlas、auto-rig -tier standard|s|s_plus）、商业 S+ 升级工具（hand-rig、vbridger-mouth、jelly-eye、joint-cap、outfit-packer、tier-audit）、头发/布料带状网格（ribbon-mesh）、语义物理预设（physics-preset）、虚拟风洞脉冲验证（wind-tunnel）、褶皱曲率动态光影（fold-shading）、多视角转身绑定（turnaround-compile）、侧面解剖投影参考（side-guide）、同构对应网格（correspondent-mesh）、应变热点自适应重构（adaptive-remesh）、全自动扫查自愈（rig-doctor）、DZI6 动态 zSort 与零冲突后效（render-postfx）、PSD/工程自动绑定、2.5D 伪三维转头网格综合、二次元动态投影编译、二阶弹簧次级运动、声学韵律直出表演、跨角色动作重定向、2D 碰撞防穿模钳制、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
+description: 用 Dezirobroso（v0.4.50）制作或修复 Inochi2D 虚拟主播（L2D）直播模型，支持对称拆分（split_symmetry）、自动色线（lineart_tint）、画布安全缩放（resize_canvas）与 OKLab 配色和谐度审计（inspect -scope palette）原画前置、双底色剪影边缘体检、多套装绑定预设（rig_presets / -rig-preset）、v0.4.45 拆分一致性/组合极值压测/双边镜像/四角合成/遮挡补画与 12 项结构规则审计（split-parity、combo-stress、rig-mirror、corner-synth、part-inpaint、rig-audit -parity-before/-combo-stress、outfit-packer -merge-inps/-compact-atlas、auto-rig -tier standard|s|s_plus）、商业 S+ 升级工具（hand-rig、vbridger-mouth、jelly-eye、joint-cap、outfit-packer、tier-audit）、头发/布料带状网格（ribbon-mesh）、语义物理预设（physics-preset）、虚拟风洞脉冲验证（wind-tunnel）、褶皱曲率动态光影（fold-shading）、多视角转身绑定（turnaround-compile）、侧面解剖投影参考（side-guide）、同构对应网格（correspondent-mesh）、应变热点自适应重构（adaptive-remesh）、全自动扫查自愈（rig-doctor）、DZI6 动态 zSort 与零冲突后效（render-postfx）、PSD/工程自动绑定、2.5D 伪三维转头网格综合、二次元动态投影编译、二阶弹簧次级运动、声学韵律直出表演、跨角色动作重定向、2D 碰撞防穿模钳制、2.5D 自动法线贴图、MVC+RBF 换稿无损热迁移、ARAP 网格自愈与关节自动补肉、手绘沸腾线烘焙、统一 2D 骨骼引擎、商业级三层眼神与瞳孔追踪、Spine/Godot 多目标导出、双后端路由、.dzpet 桌宠、手势切换和连帧图，以及 INP 网格、参数与物理绑定、面捕回放、转头和肢体接缝验收。
 ---
 
-# Inochi2D 虚拟主播（v0.4.47）
+# Inochi2D 虚拟主播（v0.4.50）
 
 从已认可的分层原稿或 8-bit 分层 PSD 制作原生网格、参数绑定、2D 骨骼与物理节点，默认交付 100% 兼容官方 v0.8.7（`stock-inochi-0.8`）的内含贴图 `.inp`，也可从同一工程多目标导出 `.dzpet`、Spine 4.x / MIT Bone-2D 或 Godot 4 `Skeleton2D`。用 Inochi Creator 调整绑定，用 Inochi Session 验证直播回放。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 确认可用操作、**40 项整合 MCP 工具**（`--profile all`: 40 / `--profile live2d`: 37 / `--profile pixel`: 10；全部 73 项旧版工具名仍可通过 `legacyHandlers` 调用，新整合入口含 `workbench_audit_rig`、`workbench_test_motion`、`workbench_compile_rig_part`、`workbench_mesh_tool`、`workbench_compile_shading`、`workbench_rig_mirror`、`workbench_corner_synth`、`workbench_part_inpaint`、`workbench_ora`、`workbench_painting_replay`、`workbench_pixel_studio`、`workbench_pet_package`，对应能力标志 `motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`、`turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`、`ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading`、`hand_rig`、`vbridger_mouth`、`jelly_eye`、`joint_cap`、`outfit_packer`、`tier_audit` 以及 **v0.4.45 8 项能力标志** `split_parity`、`combo_stress`、`rig_mirror`、`corner_synth`、`part_inpaint`、`structural_audit`、`outfit_merge_inp`、`mcp_profiles` 等）及渲染宿主可用性（含 `nijilive_renderer_available`）。已有模型可直接从检查环节开始。
+
+## 核心架构铁律：优先使用 2D 骨骼与闭链 IK，不要只靠纯 Live2D 网格/FK 硬凑
+
+Dezirobroso 内置完整的纯 Go **2D 骨骼引擎（`internal/skeleton`：FK、2-Bone / FABRIK IK、LBS / 保体积 `SkinDQS`、`PathDeformer`、RBF 桥）** 与 **闭链 IK 烘焙器（`grip-kit`、`prop-ik`、`leg-ik`、`retarget`）**，求解后自动烘焙为 100% 兼容官方 Inochi2D v0.8.7 的原生 `.inp` 参数绑定与动画轨。**严禁只用纯 Live2D 平面形变或手凑 FK 去硬模拟复杂肢体与道具交互。**
+
+- **严禁的反模式**：
+  - 将道具与整条前臂焊死在一张贴图上（如 `prop_sword_forearm`、`spring-right-forearm-mic`），或重绘橡皮管式弯曲假前臂；
+  - 用 2D 平面旋转 `r.z` + 指尖压扁 `s.y` 硬凑立体握拳（导致手指变成火柴棍或被压扁的纸条）；
+  - 用纯 FK 手动对表拉左右臂去追逐悬空双手道具（如手柄，一做动画立刻滑动脱手）；
+  - 用上百条扁平 `deform` 硬拉全身网格做下蹲，或把“双脚钉地下蹲”和“离地腾空跳跃”耦合在同一根 1D 滑杆里；
+  - 把需要显隐切换的手/道具/挂点基础 `opacity` 设为 `0.0`（在 Multiplicative 模式下锁死不可见）。
+- **必须采用的骨骼 + IK 标准流程**：
+  1. **单手道具 → `grip-kit` 三明治卡槽 + `prop-ik -mode one_hand`**：使用 `Wrist` 下统一的 `grip_palm_back` (`z=-71.0`) < `HandSocket` (`z=-72.5`, 挂载纯道具图) < `grip_fingers_front` (`z=-73.5`) < `grip_thumb_front` (`z=-74.0`)；全部节点基础 `opacity=1.0`，由参数曲线显隐；道具随手腕正向联动，`prop-ik` 自动解算 `ArmRoot/Elbow/Wrist` 角度。
+  2. **双手共持道具 → `prop-ik -mode dual_arm` 闭链 2-Bone IK**：道具为主控节点，左右握把锚点（`-grip-l` / `-grip-r`）随道具刚体变换，由 2-Bone IK 自动反解左右双臂骨骼并烘焙为 `Linear` 参数轨，验收 **`zero_slip_verified = true`**（`max_grip_error_px < 0.5px`、`clamped_frames = 0`）。
+  3. **下蹲 / 屈膝 / 跳跃 → `leg-ik -mode both` 解耦求解**：彻底拆开 `BodyCrouch`（`PelvisTY` 主控、双脚钉地 2.5D `+Z` 压缩、精确反压扁补偿 `Ankle.s.y = 1/(Hip.s.y * Knee.s.y)`）与四阶段抛物线 `BodyJump`（蓄力蹲→腾空→缓冲落地→回正），联动 `ground_shadow` 缩放淡出，验收 **`foot_pinned_verified = true`**。
+  4. **层级安全提醒**：`ArmRoot` / `Hip` 若位于 `TorsoRoot` 下，只应由最顶层父节点承担 `PelvisTY`，子关节保持相对偏移（防止双倍下沉）。
 
 ## Tier 1：官方 Inochi2D v0.8.7 原生能力全量解锁
 
@@ -102,6 +118,14 @@ S+ 商业升级推荐清单：`tier-audit` → `joint-cap` → `hand-rig` → `v
   - `prop-ik`：`dezirobroso prop-ik -inp IN.inp -prop NODE [-mode dual_arm|one_hand] [-preset gamepad_play|sword_flourish|mic_sway|cup_sip|two_hand_slash] [-traj FILE.json] [-grip-l X,Y] [-grip-r X,Y] [-amp F] [-param NAME] [-out-inp OUT.inp] [-out-json FILE.json]`（单手正向 / 双手闭链 2-Bone IK 求解并烘焙至原生 `.inp` 参数）。
   - `leg-ik`：`dezirobroso leg-ik -inp IN.inp [-mode crouch|jump|both] [-crouch-param NAME] [-jump-param NAME] [-drop F] [-jump-height F] [-max-bow F] [-shadow-node NODE] [-out-inp OUT.inp] [-out-json FILE.json]`（解耦 `BodyCrouch` 与四阶段抛物线 `BodyJump`，执行双脚钉地、鞋底反压扁补偿与膝部防外翻限制）。
   - MCP：`workbench_compile_rig_part(part_type="grip_kit"|"prop_ik"|"leg_ik", ...)`（保留旧别名 `workbench_build_grip_kit`、`workbench_solve_prop_ik`、`workbench_solve_leg_ik`）。
+- **生物力学三重守卫（能力标志 `contact_seam_audit`、`anatomical_rom_guard`、`grasp_taxonomy`、`ballistic_jump`）**：
+  - **接缝与 ROM 审计**：`dezirobroso rig-audit -contact-audit -rom-audit -contact-strip strip.png MODEL.inp`（MCP `workbench_audit_rig(checks=["contact","rom"], contact_strip="strip.png")`），检测接缝分离/过薄/漂移与肘/腕/指/膝/头解剖超限并输出 4× 放大条带图。
+  - **6 类握持原型分类**：`dezirobroso grip-kit -list-grasps` 枚举全部 6 类原型；`grip-kit -inp IN.inp -prop NODE -grasp auto` 自动匹配道具握持姿势与三明治层序提示（MCP `workbench_compile_rig_part(part_type="grip_kit", list_grasps=true | grasp="auto")`）。
+  - **5 阶段抛物线弹道跳跃**：`dezirobroso leg-ik -inp IN.inp -jump-style excited_hop|cheerful_jump|ballet_leap|heavy_land [-jump-fps N] [-jump-duration F] -out-timeline jump.json`（MCP `workbench_compile_rig_part(part_type="leg_ik", jump_style=..., out_timeline=...)`），可只生成时间线而不改写 `.inp`，内置 `ballistic_audit` 校验速度比、滞空比、发丝滞后与接地漂移。
+- **手性朝向、双轨 `PropRig` 道具专用手与真像素手部尺度守卫（能力标志 `hand_chirality_solver`、`prop_penetration_audit`、`prop_rig_blueprint`、`hand_scale_parity_audit`）**：
+  - **手性真值表与反挂蓝图**：`dezirobroso grip-kit -prop prop_gamepad_back_body -grasp two_hand_rim -prop-facing screen_facing_user|display_to_camera -topology -prop-rig-blueprint`（无需 `-inp` 即可查看 3 通道 `thumb`/`index`/`ulnar_fingers` 前后层序、左右手镜像包裹方向、`DodgeMask` 与 `PropRig_<PropID>` 蓝图；加 `-inp IN.inp -out-inp OUT.inp -inject-prop-rig` 可注入脚手架节点）。
+  - **手-道具穿模/错层审计**：`dezirobroso rig-audit -prop-penetration -prop-node NODE -prop-facing screen_facing_user -penetration-map pen.png MODEL.inp`（MCP `workbench_audit_rig(checks=["prop_penetration"], ...)`），检测 `wrong_z_occlusion`、`hand_prop_penetration`（道具真 Alpha 边界核心禁区侵入）与 `wrong_wrap_direction`。
+  - **真 Alpha 像素手部尺度守恒审计**：`dezirobroso rig-audit -hand-scale MODEL.inp`（MCP `workbench_audit_rig(checks=["hand_scale"])`），直接解析 `TEX_SECT` PNG 非透明像素包围盒对比自然手 `common_L/R_hand_palm_back`，防止透明留白画布隐藏缩水替换手（`hand_swap_shrunk` / `hand_transparent_padding_trap` / `hand_empty_alpha_part`）并给出 `recommended_scale_factor`。
 
 ## Tier 3：双后端路由与 `DZI6` 动态 `zSort` / 实时顶点覆盖
 
