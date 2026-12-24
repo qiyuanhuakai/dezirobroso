@@ -36,6 +36,9 @@ type Mixer struct {
 	held, asleep, walking, walkFloat bool
 	walkDir                          int
 	holdT, holdW, walkT, walkW       float64
+	climbing                         bool
+	climbDir                         int
+	climbPhase, climbT, climbW       float64
 	walkPhase                        float64
 	dropT, strokeT, wakeT, blinkT    float64
 	rubAt                            image.Point
@@ -137,8 +140,29 @@ func (m *Mixer) WalkPeriod(direction int, floating bool) float64 {
 	return m.model.Actions.WalkDuration(direction, floating)
 }
 
-// Halt ends the walking loop.
-func (m *Mixer) Halt() { m.walking = false }
+// Halt ends the walking and climbing loops.
+func (m *Mixer) Halt() { m.walking, m.climbing = false, false }
+
+// CanClimb reports whether the model authors a climbing loop.
+func (m *Mixer) CanClimb() bool { return m.model.Actions.HasClimb() }
+
+// ClimbPhase keeps the climbing loop running towards the edge the pet is on,
+// held at a phase in [0,1) chosen by the host so the reaches stay locked to
+// the distance it covers. Models without a climbing loop fall back to the
+// walking loop.
+func (m *Mixer) ClimbPhase(side int, phase float64) {
+	if !m.model.Actions.HasClimb() {
+		m.WalkPhase(side, phase, false)
+		return
+	}
+	if !m.climbing {
+		m.climbT = 0
+	}
+	m.climbing, m.climbDir, m.climbPhase = true, side, phase
+}
+
+// ClimbPeriod returns the length of the climbing loop for a side.
+func (m *Mixer) ClimbPeriod(side int) float64 { return m.model.Actions.ClimbDuration(side) }
 
 // Walking reports whether the walking loop is running.
 func (m *Mixer) Walking() bool { return m.walking }
@@ -147,7 +171,7 @@ func (m *Mixer) hang() {
 	m.held, m.holdT, m.dropT, m.strokeT, m.hit = true, 0, -1, -1, ""
 	m.blinkT = -1
 	// A pet that is picked up or falls stops walking.
-	m.walking = false
+	m.walking, m.climbing = false, false
 }
 
 func (m *Mixer) land() {
@@ -225,6 +249,16 @@ func (m *Mixer) Drive(t, dt float64, d Drive) inochi.Pose {
 	} else {
 		m.walkW = max(0, m.walkW-step/.25)
 	}
+	if m.climbing {
+		if m.climbPhase >= 0 {
+			m.climbT = m.climbPhase * m.model.Actions.ClimbDuration(m.climbDir)
+		} else {
+			m.climbT += step
+		}
+		m.climbW = min(1, m.climbW+step/.2)
+	} else {
+		m.climbW = max(0, m.climbW-step/.25)
+	}
 	m.dropT, m.strokeT, m.wakeT, m.blinkT = tick(m.dropT, step), tick(m.strokeT, step), tick(m.wakeT, step), tick(m.blinkT, step)
 	// Hair, hem and charms trail the pointer and settle with a little overshoot.
 	// Positive channels swing towards the left of the picture, so a body
@@ -266,15 +300,20 @@ func (m *Mixer) Drive(t, dt float64, d Drive) inochi.Pose {
 	petmotion.ApplyState(m.model.Actions, pose, petmotion.State{
 		Clock: t, Rest: r, Hold: m.holdW, Held: m.holdT, Walk: m.walkW, Walking: m.walkT,
 		WalkDirection: m.walkDir, WalkFloat: m.walkFloat,
+		Climb: m.climbW, Climbing: m.climbT, ClimbDirection: m.climbDir,
 		Tap: d.Tap, Drop: m.dropT, Stroke: m.strokeT, Wake: m.wakeT, Blink: m.blinkT,
 		Hit: m.hit, StrokeHit: m.strokeHit,
 	})
-	// A turnaround model can face the way the pet walks; the front view comes
-	// back as soon as it stops.
+	// A turnaround model can face the way the pet walks or climbs; the front
+	// view comes back as soon as it stops.
 	if p, ok := m.model.Lookup("Turnaround::Yaw"); ok {
 		target := 0.
-		if m.walking && !m.held {
-			target = float64(m.walkDir) * 90
+		if (m.walking || m.climbing) && !m.held {
+			dir := m.walkDir
+			if m.climbing {
+				dir = m.climbDir
+			}
+			target = float64(dir) * 90
 		}
 		m.yaw = follow(m.yaw, target, 7)
 		v := p.Defaults

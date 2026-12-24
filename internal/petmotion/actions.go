@@ -17,6 +17,7 @@ const (
 	Rest   = "rest"
 	Hold   = "hold"
 	Walk   = "walk"
+	Climb  = "climb"
 	Tap    = "tap"
 	Drop   = "drop"
 	Stroke = "stroke"
@@ -31,8 +32,8 @@ type Action struct {
 	Priority int      `json:"priority"`
 	Duration float64  `json:"duration"`
 	Fade     float64  `json:"fade,omitempty"`
-	// Direction limits a walk action to one way of travel: 1 for the right
-	// of the screen, -1 for the left, 0 for both.
+	// Direction limits a walk or climb action to one way of travel: 1 for the
+	// right of the screen, -1 for the left, 0 for both.
 	Direction int `json:"direction,omitempty"`
 	// Float marks a walk action for a pet that hovers instead of standing
 	// on the floor.
@@ -80,8 +81,8 @@ func New(actions Program, params map[string]Range) (*Player, error) {
 			}
 			parts[id] = true
 		}
-		if a.Direction != 0 && (a.Trigger != Walk || a.Direction != 1 && a.Direction != -1) {
-			return nil, fmt.Errorf("action %s: direction %d only applies to walk as 1 or -1", a.ID, a.Direction)
+		if a.Direction != 0 && (a.Trigger != Walk && a.Trigger != Climb || a.Direction != 1 && a.Direction != -1) {
+			return nil, fmt.Errorf("action %s: direction %d only applies to walk and climb as 1 or -1", a.ID, a.Direction)
 		}
 		if a.Float && a.Trigger != Walk {
 			return nil, fmt.Errorf("action %s: float only applies to walk", a.ID)
@@ -106,7 +107,7 @@ func New(actions Program, params map[string]Range) (*Player, error) {
 		}
 		loop := false
 		switch a.Trigger {
-		case Idle, Rest, Hold, Walk:
+		case Idle, Rest, Hold, Walk, Climb:
 			loop = true
 		case Tap, Drop, Stroke, Wake, Blink:
 		default:
@@ -168,6 +169,8 @@ type State struct {
 	Walk, Walking                  float64
 	WalkDirection                  int
 	WalkFloat                      bool
+	Climb, Climbing                float64
+	ClimbDirection                 int
 	Tap, Drop, Stroke, Wake, Blink float64
 	Hit, StrokeHit                 string
 }
@@ -220,6 +223,33 @@ func (p *Player) HasWalk() bool {
 	return false
 }
 
+// HasClimb reports whether the model authors a climbing loop.
+func (p *Player) HasClimb() bool {
+	if p == nil {
+		return false
+	}
+	for _, a := range p.program {
+		if a.Trigger == Climb {
+			return true
+		}
+	}
+	return false
+}
+
+// ClimbDuration returns the length of the climbing loop for one direction in
+// seconds, so hosts can lock the reaches to the distance they cover.
+func (p *Player) ClimbDuration(direction int) float64 {
+	longest := 0.
+	if p != nil {
+		for _, a := range p.program {
+			if a.Trigger == Climb && (a.Direction == 0 || a.Direction == direction) && a.Duration > longest {
+				longest = a.Duration
+			}
+		}
+	}
+	return longest
+}
+
 // ApplyHit selects a part-specific response in place of the general tap.
 func ApplyHit[V ~[2]float32](p *Player, pose map[string]V, clock, tap, rest float64, hit string) {
 	ApplyState(p, pose, State{Clock: clock, Tap: tap, Rest: rest, Hit: hit, Drop: -1, Stroke: -1, Wake: -1, Blink: -1})
@@ -268,6 +298,11 @@ func ApplyState[V ~[2]float32](p *Player, pose map[string]V, s State) {
 				continue
 			}
 			t, w = math.Mod(s.Walking, a.Duration), s.Walk
+		case Climb:
+			if a.Direction != 0 && a.Direction != s.ClimbDirection {
+				continue
+			}
+			t, w = math.Mod(s.Climbing, a.Duration), s.Climb
 		case Tap, Drop, Stroke, Wake, Blink:
 			clock, hit := s.Tap, s.Hit
 			switch a.Trigger {

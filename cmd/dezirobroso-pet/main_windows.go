@@ -260,6 +260,9 @@ func (h *host) roamStep(dt float64) error {
 	}
 	w := &h.wander
 	w.Period = h.mixer.WalkPeriod(w.Direction, w.Float)
+	if w.Mode == pet.Climbing && h.mixer.CanClimb() {
+		w.Period = h.mixer.ClimbPeriod(w.ClimbSide)
+	}
 	w.Stride, w.Travel = h.mixer.WalkMotion(w.Direction, w.Float)
 	landed, blinked := w.Step(dt, false, h.walk && h.mixer.CanWalk())
 	if blinked {
@@ -277,9 +280,9 @@ func (h *host) roamStep(dt float64) error {
 	case w.Mode == pet.Walking:
 		h.mixer.WalkPhase(w.Direction, w.Phase, w.Float)
 	case w.Mode == pet.Climbing:
-		// The legs keep cycling while the body goes along the edge, and the
-		// pet faces the edge it is on.
-		h.mixer.WalkPhase(w.ClimbSide, w.Phase, false)
+		// The pet faces the edge it is on and reaches up it; models without a
+		// climbing loop keep cycling their legs.
+		h.mixer.ClimbPhase(w.ClimbSide, w.Phase)
 	default:
 		h.mixer.Halt()
 	}

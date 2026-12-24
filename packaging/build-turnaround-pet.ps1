@@ -131,6 +131,34 @@ authored = {q['name']: [q.get('default') or 0, q.get('default_y') or 0]
 for p in meta['param']:
     if p['name'] in authored:
         p['defaults'] = authored[p['name']]
+# Climbing: the near arm reaches up the edge. The side view has no arm
+# skeleton, so the whole arm is translated as one piece.
+ARM = ['画面左 · 肩部与上臂', '画面左 · 肩部与上臂 · 外轮廓', '画面左 · 前臂与袖口',
+       '画面左 · 前臂与袖口 · 外轮廓', '画面左 · 垂手手背', '画面左 · 指路食指',
+       '画面左 · 掌心', '画面左 · 无名指', '画面左 · 中指', '画面左 · 食指', '画面左 · 拇指']
+node_by_name, used_ids = {}, set()
+def visit(o):
+    if isinstance(o, dict):
+        if 'uuid' in o and 'name' in o:
+            node_by_name[o['name']] = o['uuid']
+            used_ids.add(o['uuid'])
+        for v in o.values():
+            visit(v)
+    elif isinstance(o, list):
+        for v in o:
+            visit(v)
+visit(meta)
+arm_nodes = [node_by_name[n + s] for n in ARM for s in (' (SideR)', ' (SideL)') if n + s in node_by_name]
+if arm_nodes:
+    meta['param'].append({
+        'uuid': max(used_ids) + 1, 'name': 'ClimbReach', 'is_vec2': False,
+        'min': [-1, 0], 'max': [1, 1], 'defaults': [0, 0],
+        'axis_points': [[0, 0.5, 1], [0]],
+        'bindings': [{'node': nid, 'param_name': 'transform.t.y',
+                      'isSet': [[True], [True], [True]], 'values': [[-40], [0], [40]]}
+                     for nid in arm_nodes],
+    })
+    model_params.add('ClimbReach')
 blob = json.dumps(meta, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
 inp = data[:8] + struct.pack('>I', len(blob)) + blob + data[12+n:]
 src = zipfile.ZipFile(bare_path)
@@ -162,6 +190,33 @@ for a in m['actions']:
     if a['id'] in ('stroll-right', 'stroll-left'):
         a['tracks'].extend(side_tracks(1 if a['id'] == 'stroll-right' else -1, a.get('duration', 0.7)))
     a['tracks'] = [t for t in a['tracks'] if t['parameter'] in model_params]
+# Climbing has its own loop: the near arm reaches up while the legs push.
+def climb_tracks(sign, dur):
+    out = [{'parameter': 'ClimbReach', 'axis': 0, 'mode': 'replace', 'linear': True,
+            'keys': [[0, 1.0], [dur*0.5, -1.0], [dur, 1.0]]}]
+    near_t = [[0, 26*sign], [dur*0.5, -26*sign], [dur, 26*sign]]
+    near_s = [[0, 0], [dur*0.25, 40], [dur*0.5, 0], [dur, 0]]
+    far_t = [[0, -26*sign], [dur*0.5, 26*sign], [dur, -26*sign]]
+    far_s = [[0, 0], [dur*0.75, 40], [dur, 0]]
+    for pid in NEAR:
+        out.append({'parameter': f'Skel::Joint2D::{pid}', 'axis': 0, 'mode': 'replace', 'linear': True, 'keys': near_t})
+        out.append({'parameter': f'Skel::Joint2D::{pid}', 'axis': 1, 'mode': 'replace', 'linear': True, 'keys': near_s})
+    for pid in FAR:
+        out.append({'parameter': f'Skel::Joint2D::{pid}', 'axis': 0, 'mode': 'replace', 'linear': True, 'keys': far_t})
+        out.append({'parameter': f'Skel::Joint2D::{pid}', 'axis': 1, 'mode': 'replace', 'linear': True, 'keys': far_s})
+    return out
+walk_action = next((a for a in m['actions'] if a.get('trigger') == 'walk'), None)
+if walk_action and arm_nodes:
+    m['parameters']['ClimbReach'] = 'ClimbReach'
+    for new_id, sign in (('climb-right', 1), ('climb-left', -1)):
+        a = json.loads(json.dumps(walk_action))
+        a['id'], a['trigger'], a['direction'] = new_id, 'climb', sign
+        for key in ('stride', 'travel', 'float', 'hit_parts'):
+            a.pop(key, None)
+        tracks = [t for t in climb_tracks(sign, a.get('duration', 0.7)) if t['parameter'] in model_params]
+        if tracks:
+            a['tracks'] = tracks
+            m['actions'].append(a)
 m['model_sha256'] = hashlib.sha256(inp).hexdigest()
 zo = zipfile.ZipFile(out_path, 'w', zipfile.ZIP_DEFLATED)
 zo.writestr('manifest.json', json.dumps(m, ensure_ascii=False))

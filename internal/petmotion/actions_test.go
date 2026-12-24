@@ -153,3 +153,35 @@ func TestWalkMotion(t *testing.T) {
 		}
 	}
 }
+
+func TestClimbLoop(t *testing.T) {
+	params := map[string]Range{"reach": {Name: "reach", Min: [2]float64{-1}, Max: [2]float64{1}}}
+	program := Program{
+		{ID: "climb-right", Trigger: Climb, Direction: 1, Duration: 2, Tracks: []Track{{Parameter: "reach", Mode: "replace", Keys: [][2]float64{{0, 1}, {1, -1}, {2, 1}}}}},
+		{ID: "climb-left", Trigger: Climb, Direction: -1, Duration: 2, Tracks: []Track{{Parameter: "reach", Mode: "replace", Keys: [][2]float64{{0, -1}, {1, 1}, {2, -1}}}}},
+	}
+	p, err := New(program, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.HasClimb() || p.ClimbDuration(1) != 2 {
+		t.Fatal("climb loop not reported")
+	}
+	for _, tt := range []struct {
+		side int
+		want float32
+	}{{1, -1}, {-1, 1}} {
+		pose := map[string][2]float32{}
+		ApplyState(p, pose, State{Climb: 1, Climbing: 1, ClimbDirection: tt.side, Tap: -1, Drop: -1, Stroke: -1, Wake: -1, Blink: -1})
+		if pose["reach"][0] != tt.want {
+			t.Fatal("climb", tt.side, pose)
+		}
+	}
+	open := Action{ID: "open", Trigger: Climb, Duration: 1, Tracks: []Track{{Parameter: "reach", Mode: "replace", Keys: [][2]float64{{0, 0}, {1, 1}}}}}
+	if _, err := New(Program{open}, params); err == nil {
+		t.Fatal("accepted a climb loop that does not close")
+	}
+	if _, err := New(Program{{ID: "x", Trigger: Climb, Direction: 2, Duration: 1, Tracks: program[0].Tracks}}, params); err == nil {
+		t.Fatal("accepted a climb direction other than 1 or -1")
+	}
+}
