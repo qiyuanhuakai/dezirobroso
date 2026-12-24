@@ -108,6 +108,11 @@ LAYERS = {
         ("M 120 330 C 110 380 120 430 150 460 C 175 480 215 484 250 474 "
          "C 215 470 180 450 165 410 C 150 370 150 340 120 330 Z", HAIR_SHADE, None),
     ],
+    # far side lock, mostly hidden
+    "side_23b8e414_9faa_5208_b2d5_98935bec331f": [
+        ("M 430 220 C 446 250 452 300 446 346 C 442 372 434 392 424 404 "
+         "C 430 376 432 340 428 306 C 424 272 422 244 430 220 Z", HAIR_SHADE, None),
+    ],
     # face: skull, brow, nose bump, lips, chin, jaw
     "side_a7b43070_86a1_58e2_9e4b_4eefff53317b": [
         ("M 292 300 C 292 216 336 168 384 168 C 428 168 458 202 462 250 "
@@ -117,6 +122,7 @@ LAYERS = {
          "C 340 434 292 384 292 300 Z", SKIN, None),
         ("M 292 300 C 292 384 340 434 396 444 C 420 448 448 444 456 432 "
          "C 428 438 392 430 364 414 C 324 390 300 348 292 300 Z", SKIN_SHADE, None),
+        {"path": blob(428, 372, 18, 10), "color": "#ee8f8f", "rim": False},
     ],
     # cheek blush
     "side_910fa5d2_3994_51a5_b916_ca52a4c40a23": [
@@ -134,11 +140,6 @@ LAYERS = {
     "side_fe298a57_cd64_5262_921b_45d75dc63630": [
         ("M 330 220 C 346 250 352 300 344 350 C 338 384 324 410 306 428 "
          "C 312 396 316 356 312 320 C 308 280 314 244 330 220 Z", HAIR, None),
-    ],
-    # far side lock, mostly hidden
-    "side_23b8e414_9faa_5208_b2d5_98935bec331f": [
-        ("M 430 220 C 446 250 452 300 446 346 C 442 372 434 392 424 404 "
-         "C 430 376 432 340 428 306 C 424 272 422 244 430 220 Z", HAIR_SHADE, None),
     ],
     # far arm holding the shell, hidden behind the body
     "side_004ed88b_26ef_50f2_8704_c633ff6e64b1": [
@@ -304,6 +305,10 @@ LAYERS = {
     "side_8666221d_4de6_56a6_9112_a0413bdc4654": [
         ("M 414 306 C 426 298 440 302 444 316 C 448 332 442 348 432 352 "
          "C 420 354 410 342 410 328 C 410 318 412 310 414 306 Z", "#8a4b4b", None),
+        {"path": blob(431, 341, 9, 8), "color": "#c97b77", "rim": False},
+        {"path": blob(433, 327, 6, 10), "color": "#572f3a", "rim": False},
+        {"path": blob(424, 313, 4, 5), "color": "#fffdf9", "rim": False},
+        {"path": blob(419, 325, 2, 2.5), "color": "#fffdf9", "rim": False},
     ],
     # lashes
     "side_0a1a77e8_ebd9_5c30_afa8_bdb96da6347e": [
@@ -430,8 +435,16 @@ def main():
     for lid, marks in LAYERS.items():
         entries = []
         n = 0
-        for path, color, stroke in marks:
-            if color != OUTLINE and stroke is None:
+        for mark in marks:
+            # A mark may be a (path, colour, stroke) tuple or a dict, which can
+            # turn the dark rim off for soft details such as blush and glints.
+            if isinstance(mark, dict):
+                path, color, stroke = mark["path"], mark["color"], mark.get("stroke")
+                rim = mark.get("rim", True)
+            else:
+                path, color, stroke = mark
+                rim = True
+            if rim and color != OUTLINE and stroke is None:
                 n += 1
                 mid = f"{lid}-{n:02d}-rim"
                 entries.append({"id": mid, "path": outline(path), "color": OUTLINE, "stage": "base"})
