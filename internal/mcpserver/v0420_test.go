@@ -68,7 +68,7 @@ func TestV0420_MCP_AllFiveToolsAndCapabilities(t *testing.T) {
 	root, _, srv := makeTestServer(t)
 
 	// Verify 40 consolidated tools registered and ServerVersion == 0.4.50.
-	if ServerVersion != "0.4.51" {
+	if ServerVersion != "0.4.52" {
 		t.Fatalf("ServerVersion = %q, want 0.4.50", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 40 {
