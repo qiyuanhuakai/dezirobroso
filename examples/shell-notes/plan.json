@@ -338,6 +338,9 @@
     },
     "happy-r-arc": {
       "path": "M 427 341 Q 456 310 486 341 Q 456 326 427 341 Z"
+    },
+    "sweat-01": {
+      "path": "M 140 282 C 151 300 156 312 156 321 C 156 330 149 337 140 337 C 131 337 124 330 124 321 C 124 312 129 300 140 282 Z"
     }
   },
   "layers": [
@@ -3872,6 +3875,19 @@
         }
       ],
       "alternate": true
+    },
+    {
+      "id": "sweat",
+      "name": "汗滴",
+      "marks": [
+        {
+          "id": "sweat-01",
+          "path": "M 140 282 C 151 300 156 312 156 321 C 156 330 149 337 140 337 C 131 337 124 330 124 321 C 124 312 129 300 140 282 Z",
+          "color": "#a8d8f0",
+          "stage": "base"
+        }
+      ],
+      "alternate": true
     }
   ],
   "motion_parts": [
@@ -4834,6 +4850,14 @@
       "mark_ids": [
         "happy-r-patch",
         "happy-r-arc"
+      ]
+    },
+    {
+      "id": "9836d19b-d1fb-5982-9ed5-a3ce7de0c512",
+      "name": "汗滴",
+      "export_enabled": true,
+      "mark_ids": [
+        "sweat-01"
       ]
     }
   ],
@@ -35827,6 +35851,25 @@
             ]
           }
         ]
+      },
+      {
+        "id": "Sweat",
+        "name": "Sweat",
+        "keys": [
+          0,
+          1
+        ],
+        "default": 0,
+        "channels": [
+          {
+            "part_id": "9836d19b-d1fb-5982-9ed5-a3ce7de0c512",
+            "property": "opacity",
+            "values": [
+              0,
+              1
+            ]
+          }
+        ]
       }
     ],
     "groups": [
@@ -52777,6 +52820,29 @@
                 0.7
               ]
             ]
+          },
+          {
+            "parameter": "Sweat",
+            "mode": "replace",
+            "linear": true,
+            "keys": [
+              [
+                0.0,
+                0
+              ],
+              [
+                0.36,
+                1
+              ],
+              [
+                2.16,
+                1
+              ],
+              [
+                2.4,
+                0
+              ]
+            ]
           }
         ]
       },
@@ -54278,6 +54344,33 @@
               [
                 0.51,
                 0.3
+              ],
+              [
+                1.7,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "Sweat",
+            "mode": "replace",
+            "linear": true,
+            "keys": [
+              [
+                0.0,
+                0
+              ],
+              [
+                0.34,
+                0
+              ],
+              [
+                0.595,
+                1
+              ],
+              [
+                1.36,
+                1
               ],
               [
                 1.7,
