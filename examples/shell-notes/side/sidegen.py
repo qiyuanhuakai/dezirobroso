@@ -288,13 +288,11 @@ LAYERS = {
          "C 380 851 300 851 240 838 C 238 818 240 798 244 780 Z", SKIRT, None),
         ("M 240 838 C 300 851 380 851 426 838 C 425 828 424 818 422 808 "
          "C 380 821 300 821 243 808 C 241 818 240 828 240 838 Z", SKIRT_SHADE, None),
-    ],
-    # skirt plaid
-    "side_de3b61d6_e5f6_5a5e_ad7d-3bba07550d2d": [
-        ("M 244 800 C 300 812 360 812 416 800 L 417 806 C 360 818 300 818 243 806 Z", SKIRT_SHADE, None),
-        ("M 300 792 L 306 792 L 305 836 L 299 836 Z", SKIRT_SHADE, None),
-        ("M 348 792 L 354 792 L 354 838 L 348 838 Z", SKIRT_SHADE, None),
-        ("M 392 788 L 398 788 L 400 836 L 394 836 Z", SKIRT_SHADE, None),
+        {"path": "M 244 800 C 300 812 360 812 416 800 L 417 806 C 360 818 300 818 243 806 Z",
+         "color": SKIRT_SHADE, "rim": False},
+        {"path": "M 300 792 L 306 792 L 305 836 L 299 836 Z", "color": SKIRT_SHADE, "rim": False},
+        {"path": "M 348 792 L 354 792 L 354 838 L 348 838 Z", "color": SKIRT_SHADE, "rim": False},
+        {"path": "M 392 788 L 398 788 L 400 836 L 394 836 Z", "color": SKIRT_SHADE, "rim": False},
     ],
     # near eye: the profile eye is a narrow ellipse
     "side_81e03d6a_a745_5f35_a2d9_a0191f428543": [
