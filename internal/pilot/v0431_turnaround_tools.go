@@ -177,6 +177,20 @@ type turnaroundBuildState struct {
 	leftGroupName string
 }
 
+// gridFitsSkin reports whether a mesh grid can be used for a part that is
+// already skinned: the export only bakes a joint when both agree on the
+// vertex count.
+func gridFitsSkin(rig *InochiRig, partID string, grid InochiGrid) bool {
+	if rig.Skeleton == nil || grid.Topology != nil {
+		return true
+	}
+	skin, ok := rig.Skeleton.Skin[partID]
+	if !ok {
+		return true
+	}
+	return grid.Columns*grid.Rows == len(skin.Vertices)
+}
+
 func compileTurnaroundInternal(
 	ctx context.Context,
 	frontRev, sideRev *Revision,
@@ -362,7 +376,7 @@ func compileTurnaroundInternal(
 		frontIDs = append(frontIDs, a.origID)
 		frontAssetByID[a.origID] = a
 		partRoles[a.origID] = a.role
-		if _, hasMesh := combined.Meshes[a.origID]; !hasMesh {
+		if _, hasMesh := combined.Meshes[a.origID]; !hasMesh && gridFitsSkin(combined, a.origID, a.grid) {
 			combined.Meshes[a.origID] = a.grid
 		}
 		layout.drawings = append(layout.drawings, a.drawing)
@@ -797,11 +811,16 @@ func compileTurnaroundInternal(
 			alive[prm.ID] = true
 			keptParams = append(keptParams, prm)
 		}
+		// Skeleton joints and bones are baked into parameters at export, so
+		// they are absent from the rig and must not look like dead references.
+		for _, key := range []string{"Skel::", "Bone::"} {
+			alive[key] = true
+		}
 		combined.Parameters = keptParams
 		for ai := range combined.Actions {
 			tracks := make([]petmotion.Track, 0, len(combined.Actions[ai].Tracks))
 			for _, tr := range combined.Actions[ai].Tracks {
-				if alive[tr.Parameter] {
+				if alive[tr.Parameter] || strings.HasPrefix(tr.Parameter, "Skel::") || strings.HasPrefix(tr.Parameter, "Bone::") {
 					tracks = append(tracks, tr)
 				}
 			}
