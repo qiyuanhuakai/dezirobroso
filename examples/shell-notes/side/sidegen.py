@@ -252,6 +252,11 @@ LAYERS = {
          "C 240 780 232 700 230 620 C 228 560 230 500 240 460 Z", COAT, None),
         ("M 250 822 C 300 836 360 836 410 822 C 414 800 416 780 418 760 "
          "C 360 776 300 776 244 760 C 246 780 248 800 250 822 Z", COAT_SHADE, None),
+        # the back of the coat falls into shade, as it does in the front view
+        {"path": "M 240 460 C 252 455 264 452 274 451 C 266 520 262 620 266 720 "
+                 "C 268 760 272 790 276 816 C 266 819 257 821 250 822 "
+                 "C 240 780 232 700 230 620 C 228 560 230 500 240 460 Z",
+         "color": COAT_SHADE, "rim": False},
     ],
     # collar
     "side_1dd07a76_01fb_5803_b8b5_3a7c3da62810": [
