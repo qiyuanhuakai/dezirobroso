@@ -309,7 +309,101 @@ LAYERS = {
 }
 
 
+# The turnaround compiler drops parts that are hidden in the resting pose, so
+# the alternate layers need a side version too. Their art is reused and moved
+# to where that feature sits in profile.
+ALTERNATES = {
+    "closed-l": (420, 325), "closed-r": (424, 320), "mouth": (452, 408),
+    "wave-ring": (305, 725), "wave-middle": (305, 725), "wave-index": (305, 725),
+    "wave-thumb": (305, 725), "wave-palm": (305, 725),
+    "point-hand": (305, 725), "relaxed-hand": (305, 725),
+    "bliss": None, "twinkle": None, "happy-l": None, "happy-r": None, "sweat": None,
+}
+
+
+def translate(path, dx, dy):
+    out = []
+    toks = re.findall(r"[MLCQZ]|-?\d+(?:\.\d+)?", path)
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        if t in "MLCQZ":
+            out.append(t)
+            i += 1
+            continue
+        out.append(f"{float(toks[i])+dx:.1f} {float(toks[i+1])+dy:.1f}")
+        i += 2
+    return " ".join(out)
+
+
+def bbox_center(paths):
+    xs, ys = [], []
+    for d in paths:
+        nums = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", d)]
+        xs += nums[0::2]
+        ys += nums[1::2]
+    return (min(xs)+max(xs))/2, (min(ys)+max(ys))/2
+
+
+def alternate_layers():
+    """Side versions of the front layers that are hidden at rest."""
+    front = json.load(open("../../examples/shell-notes/plan.json", encoding="utf-8"))
+    by_mark = {}
+    for layer in front["layers"]:
+        for m in layer["marks"]:
+            if isinstance(m, dict) and m.get("id"):
+                by_mark[m["id"]] = m
+    for mid, shape in front.get("shapes", {}).items():
+        if isinstance(shape, dict) and shape.get("path") and mid not in by_mark:
+            by_mark[mid] = {"id": mid, "path": shape["path"], "color": "#000000", "stage": "base"}
+    part_layer = {}
+    for mp in front["motion_parts"]:
+        marks = mp.get("mark_ids", [])
+        if marks:
+            part_layer[mp["id"]] = marks
+    name_by_part = {}
+    for mp in front["motion_parts"]:
+        marks = mp.get("mark_ids", [])
+        if marks:
+            name_by_part[marks[0].rsplit("-", 1)[0]] = mp["id"]
+    out = {}
+    for layer_name, target in ALTERNATES.items():
+        pid = name_by_part.get(layer_name)
+        if not pid:
+            continue
+        marks = [by_mark[m] for m in part_layer.get(pid, [])
+                 if m in by_mark and isinstance(by_mark[m], dict) and by_mark[m].get("path")]
+        if not marks:
+            continue
+        paths = [m["path"] for m in marks]
+        cx, cy = bbox_center(paths)
+        if target is None:
+            dx, dy = 318.5 - 393.5, 0.0
+        else:
+            dx, dy = target[0] - cx, target[1] - cy
+        entries = []
+        for i, m in enumerate(marks):
+            entry = {"id": f"side-{pid[:8]}-{i+1:02d}", "path": translate(m["path"], dx, dy),
+                     "color": m.get("color", "#000000"), "stage": m.get("stage", "base")}
+            if m.get("stroke"):
+                entry["stroke"] = m["stroke"]
+            entries.append(entry)
+        out[layer_name] = (pid, entries)
+        out[f"side_{pid.replace('-', '_')}"] = (pid, entries)
+    return out
+
+
 def main():
+    alternates = alternate_layers()
+    alt_pid_by_lid = {}
+    for layer_name, (pid, entries) in list(alternates.items()):
+        lid = f"side_{pid.replace('-', '_')}"
+        if lid in LAYERS:
+            continue
+        LAYERS[lid] = [(e["path"], e["color"], e.get("stroke")) for e in entries]
+        alt_pid_by_lid[lid] = pid
+        alternates[lid] = (layer_name, entries)
+
     layers, shapes, parts = [], {}, []
     for lid, marks in LAYERS.items():
         entries = []
@@ -326,8 +420,11 @@ def main():
             if stroke:
                 entry["stroke"] = stroke
             entries.append(entry)
-            shapes[mid] = {"path": path}
-        layers.append({"id": lid, "name": lid, "marks": entries})
+            # stroke-only marks stay out of the shapes index, which wants closed contours
+            if stroke is None:
+                shapes[mid] = {"path": path}
+        display = alternates.get(lid, (None, None))[0] if lid in alternates else None
+        layers.append({"id": lid, "name": display or lid, "marks": entries})
         parts.append({"id": str(uuid.uuid5(NS, f"dezirobroso/side/{lid}")),
                       "name": lid, "export_enabled": True,
                       "mark_ids": [e["id"] for e in entries]})
@@ -362,8 +459,13 @@ def main():
         front = json.load(open("../../examples/shell-notes/plan.json", encoding="utf-8"))
         front_name = {mp["id"]: mp.get("name", "") for mp in front["motion_parts"]}
         source_by_side = {q["suggested_id"]: q["source_id"] for q in guide["projected_parts"]}
+        alt_source = {lid: pid for lid, (layer_name, _entries) in
+                      [(k, v) for k, v in alternates.items() if isinstance(v, tuple) and len(v) == 2]
+                      for pid in [None] if False}
         for i, mp in enumerate(parts):
             src = source_by_side.get(mp["name"])
+            if not src:
+                src = alt_pid_by_lid.get(mp["name"])
             if src and front_name.get(src):
                 mp["name"] = front_name[src]
                 layers[i]["name"] = front_name[src]

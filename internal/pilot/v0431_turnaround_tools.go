@@ -748,6 +748,12 @@ func compileTurnaroundInternal(
 		for _, d := range layout.drawings {
 			inLayout[d.part.ID] = true
 		}
+		// Channels can also target groups or the root node, which are not
+		// layout drawings.
+		for _, g := range combined.Groups {
+			inLayout[g.ID] = true
+		}
+		inLayout["root"] = true
 		for id := range combined.Meshes {
 			if !inLayout[id] {
 				delete(combined.Meshes, id)
