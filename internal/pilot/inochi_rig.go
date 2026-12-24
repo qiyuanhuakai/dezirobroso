@@ -688,11 +688,35 @@ func (rig InochiRig) compile(targets map[string]inochiTarget, groupNames map[str
 			r.Default[k] = float64(p.Defaults[k])
 		}
 		params[source.ID] = r
+		// Skeleton-baked joint parameters carry a generated ID, and the
+		// actions drive them by the name the bake prints.
+		if source.Name != "" && source.Name != source.ID {
+			params[source.Name] = r
+		}
 	}
 	for _, a := range rig.Actions {
 		for _, id := range a.HitParts {
 			if t, ok := targets[id]; !ok || t.Group {
 				return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: action %q needs an enabled hit part %q", a.ID, id)
+			}
+		}
+	}
+	// Joint parameters are lowered from rig.Skeleton at write time, so an
+	// action may already drive one by name while the plan still has no such
+	// parameter. Accept the baked names here with the range the skeleton
+	// bake uses; the write path validates the action against the compiled
+	// rig, where a misspelled name still fails.
+	if rig.Skeleton != nil {
+		for _, a := range rig.Actions {
+			for _, t := range a.Tracks {
+				if _, ok := params[t.Parameter]; ok || !strings.HasPrefix(t.Parameter, "Skel::") {
+					continue
+				}
+				r := petmotion.Range{Name: t.Parameter, Dual: strings.Contains(t.Parameter, "Joint2D")}
+				for k := range 2 {
+					r.Min[k], r.Max[k], r.Default[k] = -60, 60, 0
+				}
+				params[t.Parameter] = r
 			}
 		}
 	}

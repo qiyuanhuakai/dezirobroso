@@ -172,7 +172,7 @@ func findDZI6BinaryForMCPTest(t *testing.T) string {
 func TestV0431_MCP_AllSixToolsAndCapabilities(t *testing.T) {
 	root, _, srv := makeTestServer(t)
 
-	if ServerVersion != "0.4.50" {
+	if ServerVersion != "0.4.51" {
 		t.Fatalf("ServerVersion = %q, want 0.4.50", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 40 {

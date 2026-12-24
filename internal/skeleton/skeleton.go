@@ -327,6 +327,10 @@ type Skeleton struct {
 	Welds      []WeldConstraint    `json:"welds,omitempty"`
 	RBFBridges []RBFBridgeSpec     `json:"rbf_bridges,omitempty"`
 	Clips      []Clip              `json:"clips,omitempty"`
+	// JointStepDeg is the spacing of the baked joint-angle grid in degrees.
+	// Baked joints interpolate linearly between grid keys, so a coarse grid
+	// turns a rotation into a chord. Zero selects the default of 15 degrees.
+	JointStepDeg float64 `json:"joint_step_deg,omitempty"`
 }
 
 // BoneByName looks up a bone by name.

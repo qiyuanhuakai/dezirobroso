@@ -50,13 +50,21 @@
           0.48,
           0
         ],
-        "HeelL": [
-          0,
-          0
+        "Skel::Joint2D::826ad67d-ed97-597e-beb3-158ac75b4576": [
+          -0.0,
+          0.0
         ],
-        "HeelR": [
-          0.79,
-          0
+        "Skel::Joint2D::1115ca83-be91-56e8-ad2f-2d6f599e668b": [
+          -0.0,
+          0.0
+        ],
+        "Skel::Joint2D::5bf6cca1-0254-51ea-bd83-efa3e426b820": [
+          -13.114,
+          26.781
+        ],
+        "Skel::Joint2D::72cbaaef-31c1-5825-a1cd-0deefcfe7fce": [
+          -13.114,
+          26.781
         ]
       }
     },
@@ -94,13 +102,21 @@
           -0.49,
           0
         ],
-        "HeelL": [
-          0.92,
-          0
+        "Skel::Joint2D::826ad67d-ed97-597e-beb3-158ac75b4576": [
+          -15.272,
+          31.188
         ],
-        "HeelR": [
-          0,
-          0
+        "Skel::Joint2D::1115ca83-be91-56e8-ad2f-2d6f599e668b": [
+          -15.272,
+          31.188
+        ],
+        "Skel::Joint2D::5bf6cca1-0254-51ea-bd83-efa3e426b820": [
+          -0.0,
+          0.0
+        ],
+        "Skel::Joint2D::72cbaaef-31c1-5825-a1cd-0deefcfe7fce": [
+          -0.0,
+          0.0
         ]
       }
     },
@@ -138,13 +154,21 @@
           0.59,
           0
         ],
-        "HeelL": [
-          0,
-          0
+        "Skel::Joint2D::826ad67d-ed97-597e-beb3-158ac75b4576": [
+          -0.0,
+          0.0
         ],
-        "HeelR": [
-          0,
-          0
+        "Skel::Joint2D::1115ca83-be91-56e8-ad2f-2d6f599e668b": [
+          -0.0,
+          0.0
+        ],
+        "Skel::Joint2D::5bf6cca1-0254-51ea-bd83-efa3e426b820": [
+          -0.0,
+          0.0
+        ],
+        "Skel::Joint2D::72cbaaef-31c1-5825-a1cd-0deefcfe7fce": [
+          -0.0,
+          0.0
         ]
       }
     },

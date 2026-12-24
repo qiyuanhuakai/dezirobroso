@@ -169,6 +169,23 @@ func Configure(m *inochi.Model, roles map[string]string, c Controls) error {
 			r.Default[k] = float64(p.Defaults[k])
 		}
 		params[id] = r
+		// Skeleton-baked joint parameters carry a generated id, and the
+		// actions drive them by the name the bake prints.
+		if name != id {
+			params[name] = r
+		}
+	}
+	// Joint parameters lowered from a skeleton are not in the plan's control
+	// list, but the model carries them and actions may drive them by name.
+	for _, p := range m.Parameters {
+		if !strings.HasPrefix(p.Name, "Skel::") {
+			continue
+		}
+		r := petmotion.Range{Name: p.Name, Dual: p.Dual}
+		for k := range 2 {
+			r.Min[k], r.Max[k], r.Default[k] = float64(p.Min[k]), float64(p.Max[k]), float64(p.Defaults[k])
+		}
+		params[p.Name] = r
 	}
 	player, err := petmotion.New(c.Actions, params)
 	if err != nil {

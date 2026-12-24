@@ -389,12 +389,16 @@ func compileSkeletonIntoRig(
 	}
 
 	// 2. Bake soft-skinned 2-3 bone joints via BakeJoint1D / BakeJoint2D (SkinDQS).
-	angles1D := []float64{-60, 0, 60}
-	keys1D := []float32{-60, 0, 60}
+	// The runtime interpolates linearly between baked keys, so a coarse grid
+	// turns a rotation into a chord: on {-60,0,60} a 15 degree pose is dragged a
+	// quarter of the way toward the 60 degree pose and lifted well off its arc.
+	angles1D, keys1D := jointAngleGrid(s.JointStepDeg)
 	for _, sp := range softParts {
 		rest := partRestByID[sp.partID]
 		label := partNames[sp.partID]
-		if label == "" {
+		if label == "" || !asciiLabel(label) {
+			// A display name that is not plain ASCII does not survive the
+			// parameter name encoding, and actions could never match it.
 			label = sp.skinKey
 		}
 
@@ -868,8 +872,46 @@ func zeroOffsets(n int) [][]float32 {
 	return out
 }
 
-func clampSkel(v, lo, hi float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
+// asciiLabel reports whether a parameter label survives the model name
+// encoding unchanged.
+func asciiLabel(label string) bool {
+	for _, r := range label {
+		if r > 0x7e || r < 0x20 {
+			return false
+		}
+	}
+	return true
+}
+
+// jointAngleGrid returns the baked joint-angle keys spanning ±60 degrees.
+// Baked joints interpolate linearly between keys, so the spacing decides how
+// closely a driven angle follows a true rotation. A 2D joint squares the key
+// count, so the grid is capped to keep a fine step from exploding the model.
+func jointAngleGrid(stepDeg float64) ([]float64, []float32) {
+	const limit = 60.0
+	const maxSteps = 12
+	if stepDeg <= 0 || stepDeg > limit {
+		stepDeg = 15
+	}
+	n := int(math.Round(limit / stepDeg))
+	if n < 1 {
+		n = 1
+	}
+	if n > maxSteps {
+		n = maxSteps
+	}
+	step := limit / float64(n)
+	angles := make([]float64, 0, 2*n+1)
+	keys := make([]float32, 0, 2*n+1)
+	for i := -n; i <= n; i++ {
+		a := float64(i) * step
+		angles = append(angles, a)
+		keys = append(keys, float32(a))
+	}
+	return angles, keys
+}
+
+func clampSkel(v, lo, hi float64) float64 {	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0
 	}
 	if v < lo {

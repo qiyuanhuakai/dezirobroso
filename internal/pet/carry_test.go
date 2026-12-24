@@ -2,6 +2,7 @@ package pet
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -112,6 +113,14 @@ func TestCarriedPet(t *testing.T) {
 	}
 }
 
+// The legs are two-bone joints baked from the skeleton, so a walk is read from
+// the joint angles: axis 0 is the thigh, axis 1 the shin, and a folded shin is
+// the foot leaving the ground.
+const (
+	rightLeg = "Skel::Joint2D::5bf6cca1-0254-51ea-bd83-efa3e426b820"
+	leftLeg  = "Skel::Joint2D::826ad67d-ed97-597e-beb3-158ac75b4576"
+)
+
 // Hosts call Walk every frame; the loop must keep advancing.
 func TestWalkPerFrame(t *testing.T) {
 	model, m := shellNotes(t)
@@ -122,7 +131,7 @@ func TestWalkPerFrame(t *testing.T) {
 		if err := model.Validate(pose); err != nil {
 			t.Fatal(err)
 		}
-		if abs(pose["SwingR"][0]) > .5 || abs(pose["SwingL"][0]) > .5 {
+		if pose[rightLeg][1] > 15 || pose[leftLeg][1] > 15 {
 			stepped = true
 		}
 		if i == 39 && pose["HeadYaw"][0] < .2 {
@@ -155,35 +164,35 @@ func TestWalkPhase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Stepping out to the right: the right foot reaches out while the left
-	// one stays planted behind, and only the leading foot is in the air.
+	// Stepping out to the right: at the hand-over the right foot has landed
+	// out in front, the left one trails behind, and both are planted.
 	settle(1, .5, false)
-	if pose["SwingR"][0] < .6 || pose["SwingL"][0] > -.2 || pose["KneeR"][0] > .1 {
-		t.Fatal("phase 0.5 to the right", pose["SwingR"], pose["SwingL"], pose["LiftR"])
+	if r, l := pose[rightLeg], pose[leftLeg]; r[0] > -8 || l[0] < 8 || r[1] > 5 || l[1] > 5 {
+		t.Fatal("phase 0.5 to the right", r, l)
 	}
 	settle(1, .25, false)
-	if pose["KneeR"][0] < .8 || pose["KneeL"][0] > .1 {
-		t.Fatal("phase 0.25 must lift the leading foot", pose["LiftR"], pose["LiftL"])
+	if r, l := pose[rightLeg], pose[leftLeg]; r[1] < 25 || l[1] > 5 {
+		t.Fatal("phase 0.25 must lift the leading foot", r, l)
 	}
 	// Closing up: the trailing foot is the one in the air.
 	settle(1, .75, false)
-	if pose["KneeL"][0] < .6 || pose["KneeR"][0] > .1 {
-		t.Fatal("phase 0.75 to the right", pose["LiftL"], pose["LiftR"])
+	if r, l := pose[rightLeg], pose[leftLeg]; l[1] < 25 || r[1] > 5 {
+		t.Fatal("phase 0.75 to the right", l, r)
 	}
 	// Walking left the roles swap, and the body leans and looks left.
 	settle(-1, .5, false)
-	if pose["SwingL"][0] > -.6 || pose["SwingR"][0] < .2 || pose["Lean"][0] <= 0 || pose["HeadYaw"][0] >= 0 {
-		t.Fatal("phase 0.5 to the left", pose["SwingL"], pose["SwingR"], pose["Lean"], pose["HeadYaw"])
+	if r, l := pose[rightLeg], pose[leftLeg]; l[0] > -8 || r[0] < 8 || pose["Lean"][0] <= 0 || pose["HeadYaw"][0] >= 0 {
+		t.Fatal("phase 0.5 to the left", l, r, pose["Lean"], pose["HeadYaw"])
 	}
 	// A floating pet bobs instead of stepping.
 	settle(1, .5, true)
-	if pose["Hop"][0] < .2 || pose["Hop"][0] > .8 || abs(pose["SwingR"][0]) > .2 || pose["KneeR"][0] != 0 {
-		t.Fatal("a floating pet only bobs", pose["Hop"], pose["SwingR"], pose["LiftR"])
+	if pose["Hop"][0] < .2 || pose["Hop"][0] > .8 || abs(pose[rightLeg][1]) > 12 {
+		t.Fatal("a floating pet only bobs", pose["Hop"], pose[rightLeg])
 	}
-	if stride, travel := m.WalkMotion(1, false); stride != .089 || len(travel) != 3 {
+	if stride, travel := m.WalkMotion(1, false); math.Abs(stride-.1624) > 1e-3 || len(travel) != 3 {
 		t.Fatal("declared motion", stride, travel)
 	}
-	if m.WalkPeriod(1, false) != .6 || m.WalkPeriod(1, true) != 1.6 {
+	if m.WalkPeriod(1, false) != .7 || m.WalkPeriod(1, true) != 1.6 {
 		t.Fatal("walking loop length", m.WalkPeriod(1, false), m.WalkPeriod(1, true))
 	}
 }

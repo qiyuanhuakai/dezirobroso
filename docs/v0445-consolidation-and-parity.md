@@ -107,7 +107,7 @@
   `dezirobroso leg-ik -inp IN.inp [-mode crouch|jump|both] [-crouch-param NAME] [-jump-param NAME] [-drop F] [-jump-height F] [-max-bow F] [-shadow-node NODE] [-jump-style excited_hop|cheerful_jump|ballet_leap|heavy_land] [-jump-fps N] [-jump-duration F] [-out-timeline FILE.json] [-out-inp OUT.inp] [-out-json FILE.json]`
   MCP：`workbench_compile_rig_part(part_type="leg_ik", ...)`（旧别名：`workbench_solve_leg_ik`）
 
-### 2.5 生物力学三重守卫（能力标志 `contact_seam_audit`、`anatomical_rom_guard`、`grasp_taxonomy`、`ballistic_jump`，MCP 维持 40 工具 / `0.4.50`）
+### 2.5 生物力学三重守卫（能力标志 `contact_seam_audit`、`anatomical_rom_guard`、`grasp_taxonomy`、`ballistic_jump`，MCP 维持 40 工具 / `0.4.51`）
 
 - **关节接触缝与解剖 ROM 审计（`rig-audit`）**：
   `dezirobroso rig-audit [-contact-audit] [-contact-strip FILE.png] [-rom-audit] MODEL.inp`
@@ -121,7 +121,7 @@
 - **5 阶段抛物线弹道跳跃（`leg-ik`）**：
   - `-jump-style excited_hop|cheerful_jump|ballet_leap|heavy_land`（可选 `-jump-fps`、`-jump-duration`、`-out-timeline FILE.json`）：调用 `legik.GenerateBallisticJump` 生成 `Linear` 插值的 5 阶段弹道时间线与 `ballistic_audit`（支持仅传 `-inp` 不覆写 `-out-inp`）。
   - MCP：`workbench_compile_rig_part(part_type="leg_ik", jump_style="cheerful_jump", jump_fps=30, out_timeline="jump.json")`。
-- **手性朝向 3 通道拓扑、道具反挂 `PropRig` 与真像素尺度/穿模守卫**（能力标志 `hand_chirality_solver`、`prop_penetration_audit`、`prop_rig_blueprint`、`hand_scale_parity_audit`，保持 40 工具 / `0.4.50`）：
+- **手性朝向 3 通道拓扑、道具反挂 `PropRig` 与真像素尺度/穿模守卫**（能力标志 `hand_chirality_solver`、`prop_penetration_audit`、`prop_rig_blueprint`、`hand_scale_parity_audit`，保持 40 工具 / `0.4.51`）：
   - **手性真值表与 `PropRig` 蓝图/注入（`grip-kit`）**：`-palm-facing toward_self|toward_camera|inward_medial|downward`、`-prop-facing default|screen_facing_user|display_to_camera`、`-topology`、`-prop-rig-blueprint`（支持无 `-inp` 独立输出）、`-inject-prop-rig`（向 `-out-inp` 注入 `PropRig_<PropID>`、`DodgeMask` 与 `Nearest` 显隐绑定）。
   - **手-道具穿模与错层审计（`rig-audit`）**：`-prop-penetration [-prop-node NODE] [-prop-facing F] [-palm-facing F] [-penetration-map FILE.png]`（输出 512×512 红蓝品红穿模诊断图）。
   - **真 Alpha 像素手部尺度守恒审计（`rig-audit`）**：`-hand-scale`（直接解码 `TEX_SECT` PNG Alpha 包围盒，识破透明留白画布导致的缩水手与空 Alpha 死层）。

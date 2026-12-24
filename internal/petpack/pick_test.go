@@ -25,18 +25,19 @@ func TestExamplePicking(t *testing.T) {
 		x, y        int
 		part        string
 		channel     string
+		axis        int
 		minimum     float32
 	}{
-		{"shell-notes", "hat", 210, 44, "b2c157bc-f4f5-5d70-b9ec-b1c106395ce8", "BlinkLeft", .95},
-		{"shell-notes", "bow", 146, 94, "086de937-b6e6-5b17-a826-588556eeda9e", "BlinkRight", .95},
-		{"shell-notes", "shell", 306, 209, "004ed88b-26ef-50f2-8704-c633ff6e64b1", "HeadRoll", .68},
-		{"shell-notes", "step", 223, 333, "f6b34cae-487c-5a54-aca4-0bdc3738bf5d", "HeelL", .65},
-		{"shell-notes", "charm", 258, 298, "de3b61d6-e5f6-5a5e-ad7d-3bba07550d2d", "BlinkLeft", .95},
-		{"shell-notes", "cheek", 189, 184, "a7b43070-86a1-58e2-9e4b-4eefff53317b", "HeartGlow", .9},
-		{"shell-notes", "kick", 180, 432, "1115ca83-be91-56e8-ad2f-2d6f599e668b", "KickL", .24},
-		{"shell-notes", "hop", 241, 436, "72cbaaef-31c1-5825-a1cd-0deefcfe7fce", "Hop", .32},
-		{"shell-notes", "point", 138, 226, "fe8a451c-4310-52de-b583-84d8e957b0d3", "Point", .52},
-		{"tide-light", "star", 233, 70, "ad694078-82e7-5189-89d0-21674fc77af6", "Wave", .25},
+		{"shell-notes", "hat", 210, 44, "b2c157bc-f4f5-5d70-b9ec-b1c106395ce8", "BlinkLeft", 0, .95},
+		{"shell-notes", "bow", 146, 94, "086de937-b6e6-5b17-a826-588556eeda9e", "BlinkRight", 0, .95},
+		{"shell-notes", "shell", 306, 209, "004ed88b-26ef-50f2-8704-c633ff6e64b1", "HeadRoll", 0, .68},
+		{"shell-notes", "step", 223, 333, "f6b34cae-487c-5a54-aca4-0bdc3738bf5d", "Skel::Joint2D::826ad67d-ed97-597e-beb3-158ac75b4576", 1, 20},
+		{"shell-notes", "charm", 258, 298, "de3b61d6-e5f6-5a5e-ad7d-3bba07550d2d", "BlinkLeft", 0, .95},
+		{"shell-notes", "cheek", 189, 184, "a7b43070-86a1-58e2-9e4b-4eefff53317b", "HeartGlow", 0, .9},
+		{"shell-notes", "kick", 180, 432, "1115ca83-be91-56e8-ad2f-2d6f599e668b", "KickL", 0, .24},
+		{"shell-notes", "hop", 241, 436, "72cbaaef-31c1-5825-a1cd-0deefcfe7fce", "Hop", 0, .32},
+		{"shell-notes", "point", 138, 226, "fe8a451c-4310-52de-b583-84d8e957b0d3", "Point", 0, .52},
+		{"tide-light", "star", 233, 70, "ad694078-82e7-5189-89d0-21674fc77af6", "Wave", 0, .25},
 	}
 	for _, c := range cases {
 		t.Run(c.label, func(t *testing.T) {
@@ -99,12 +100,16 @@ func TestExamplePicking(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if j == 12 && (f.Pose[c.channel][0] < c.minimum || c.label == "star" && f.Pose[c.channel][0] > .26) {
+				if j == 12 && (f.Pose[c.channel][c.axis] < c.minimum || c.label == "star" && f.Pose[c.channel][0] > .26) {
 					t.Fatalf("unexpected %s %v", c.channel, f.Pose[c.channel])
 				}
 				if c.label == "step" {
-					l, r := f.Pose["HeelL"][0], f.Pose["HeelR"][0]
-					if l*r != 0 || (j == 42 && r < .9) || (j == 76 && (l != 0 || r != 0)) {
+					// The legs are two-bone joints now: the planted foot keeps its
+					// knee near rest while the stepping foot folds well past the
+					// crouch the body dip needs, and both settle at the end.
+					l := f.Pose["Skel::Joint2D::826ad67d-ed97-597e-beb3-158ac75b4576"][1]
+					r := f.Pose["Skel::Joint2D::5bf6cca1-0254-51ea-bd83-efa3e426b820"][1]
+					if (j == 12 && !(l > 20 && r < 5)) || (j == 42 && !(r > 20 && l < 5)) || (j == 76 && (l > 5 || r > 5)) {
 						t.Fatalf("unstable foot contact at frame %d: %v %v", j, l, r)
 					}
 					if j == 23 && f.Pose["HemSwing"][0] < .9 {

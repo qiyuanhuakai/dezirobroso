@@ -75,14 +75,18 @@ func TestCarriedExamples(t *testing.T) {
 				m.Halt()
 			}
 		}, func(t *testing.T, i int, pose inochi.Pose) {
-			if i == 10 && (pose["KneeR"][0] < .6 || pose["SwingR"][0] < .2 || pose["HeadYaw"][0] < .2) {
-				t.Fatal("stepping out", pose["LiftR"], pose["SwingR"], pose["HeadYaw"])
+			// The legs are two-bone joints now: the swinging foot folds its knee
+			// while the supporting one stays straight.
+			l := pose["Skel::Joint2D::826ad67d-ed97-597e-beb3-158ac75b4576"]
+			r := pose["Skel::Joint2D::5bf6cca1-0254-51ea-bd83-efa3e426b820"]
+			if i == 10 && (r[1] < 20 || l[1] > 5 || pose["HeadYaw"][0] < .2) {
+				t.Fatal("stepping out", r, l, pose["HeadYaw"])
 			}
-			if i == 14 && (pose["SwingR"][0] < .6 || pose["KneeR"][0] > .1 || pose["SwingL"][0] > -.2) {
-				t.Fatal("leading foot planted wide", pose["SwingR"], pose["LiftR"], pose["SwingL"])
+			if i == 14 && (r[0] > -5 || l[0] < 5 || r[1] > 15) {
+				t.Fatal("leading foot planted wide", r, l)
 			}
-			if i == 59 && (pose["Smile"][0] > .3 || pose["SwingR"][0] > .1 || pose["KneeL"][0] > .1) {
-				t.Fatal("pet did not stop walking", pose["Smile"], pose["SwingR"], pose["LiftL"])
+			if i == 59 && (pose["Smile"][0] > .3 || r[1] > 15 || l[1] > 15) {
+				t.Fatal("pet did not stop walking", pose["Smile"], r, l)
 			}
 		}},
 		{"shell-notes", "blink", 210, 44, 45, func(m *pet.Mixer, i int) {
