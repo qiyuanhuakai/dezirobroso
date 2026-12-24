@@ -1,0 +1,1073 @@
+{
+  "canvas_width": 768,
+  "canvas_height": 1024,
+  "facing": "right",
+  "center_x": 318.5,
+  "levels": [
+    {
+      "name": "crown",
+      "y": 138,
+      "source_role": "hair_front"
+    },
+    {
+      "name": "brow",
+      "y": 258,
+      "source_role": "brow_L"
+    },
+    {
+      "name": "eye",
+      "y": 323.5,
+      "source_role": "eye_L"
+    },
+    {
+      "name": "nose",
+      "y": 777.95,
+      "source_role": "estimated:face"
+    },
+    {
+      "name": "mouth",
+      "y": 478.2,
+      "source_role": "mouth"
+    },
+    {
+      "name": "chin",
+      "y": 996,
+      "source_role": "face"
+    },
+    {
+      "name": "shoulder",
+      "y": 417,
+      "source_role": "torso"
+    },
+    {
+      "name": "waist",
+      "y": 822,
+      "source_role": "torso"
+    },
+    {
+      "name": "hem",
+      "y": 952.5,
+      "source_role": "estimated:ground"
+    },
+    {
+      "name": "ground",
+      "y": 996,
+      "source_role": "estimated:overall"
+    }
+  ],
+  "projected_parts": [
+    {
+      "source_id": "e615c48b-f52f-508e-a790-c4e9af0fc3c1",
+      "suggested_id": "side_e615c48b_f52f_508e_a790_c4e9af0fc3c1",
+      "suggested_name": "Side Hair Back (R)",
+      "role": "hair_back",
+      "front_bounds": [
+        187,
+        179,
+        613,
+        469
+      ],
+      "side_bounds": [
+        49.879999999999995,
+        179,
+        424.76,
+        469
+      ],
+      "depth_scale": 0.88,
+      "visible_in_side": true,
+      "token_color": "#ca7678",
+      "recommended_z_order": 0
+    },
+    {
+      "source_id": "004ed88b-26ef-50f2-8704-c633ff6e64b1",
+      "suggested_id": "side_004ed88b_26ef_50f2_8704_c633ff6e64b1",
+      "suggested_name": "Side Arm L (R)",
+      "role": "arm_L",
+      "front_bounds": [
+        570,
+        389,
+        707,
+        484
+      ],
+      "side_bounds": [
+        307.185,
+        389,
+        396.235,
+        484
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#efa46f",
+      "recommended_z_order": 1
+    },
+    {
+      "source_id": "121a0d63-30bd-52e8-8e99-10da0260dda8",
+      "suggested_id": "side_121a0d63_30bd_52e8_8e99_10da0260dda8",
+      "suggested_name": "Side Arm R (R)",
+      "role": "arm_R",
+      "front_bounds": [
+        446,
+        427,
+        586,
+        570
+      ],
+      "side_bounds": [
+        306.21,
+        427,
+        397.21000000000004,
+        570
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#30171a",
+      "recommended_z_order": 2
+    },
+    {
+      "source_id": "9583f07c-bc62-5065-8040-19f7ac854662",
+      "suggested_id": "side_9583f07c_bc62_5065_8040_19f7ac854662",
+      "suggested_name": "Side Arm R (R)",
+      "role": "arm_R",
+      "front_bounds": [
+        449,
+        429,
+        583,
+        567
+      ],
+      "side_bounds": [
+        308.15999999999997,
+        429,
+        395.26,
+        567
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#f9eee3",
+      "recommended_z_order": 3
+    },
+    {
+      "source_id": "9705313a-bb3b-532e-b153-a4967bd975a3",
+      "suggested_id": "side_9705313a_bb3b_532e_b153_a4967bd975a3",
+      "suggested_name": "Side Arm R (R)",
+      "role": "arm_R",
+      "front_bounds": [
+        596,
+        453,
+        688,
+        525
+      ],
+      "side_bounds": [
+        321.81,
+        453,
+        381.61,
+        525
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#ffe8da",
+      "recommended_z_order": 4
+    },
+    {
+      "source_id": "23b8e414-9faa-5208-b2d5-98935bec331f",
+      "suggested_id": "side_23b8e414_9faa_5208_b2d5_98935bec331f",
+      "suggested_name": "Side Hair Side R (R)",
+      "role": "hair_side_R",
+      "front_bounds": [
+        481,
+        208,
+        560,
+        360
+      ],
+      "side_bounds": [
+        343.9952,
+        208,
+        396.3248,
+        360
+      ],
+      "depth_scale": 0.6624,
+      "visible_in_side": true,
+      "token_color": "#f5a085",
+      "recommended_z_order": 5
+    },
+    {
+      "source_id": "1a99f304-ac64-5ab1-afd6-bd8d12ee21b9",
+      "suggested_id": "side_1a99f304_ac64_5ab1_afd6_bd8d12ee21b9",
+      "suggested_name": "Side Neck (R)",
+      "role": "neck",
+      "front_bounds": [
+        323,
+        383,
+        491,
+        613
+      ],
+      "side_bounds": [
+        220.10000000000002,
+        383,
+        357.86,
+        613
+      ],
+      "depth_scale": 0.82,
+      "visible_in_side": true,
+      "token_color": "#ffe8da",
+      "recommended_z_order": 6
+    },
+    {
+      "source_id": "1dd07a76-01fb-5803-b8b5-3a7c3da62810",
+      "suggested_id": "side_1dd07a76_01fb_5803_b8b5_3a7c3da62810",
+      "suggested_name": "Side Torso (R)",
+      "role": "torso",
+      "front_bounds": [
+        373,
+        449,
+        453,
+        596
+      ],
+      "side_bounds": [
+        279.74,
+        449,
+        327.74,
+        596
+      ],
+      "depth_scale": 0.6,
+      "visible_in_side": true,
+      "token_color": "#ef9aad",
+      "recommended_z_order": 7
+    },
+    {
+      "source_id": "5212c17a-7278-5ec0-8c80-36d73697f964",
+      "suggested_id": "side_5212c17a_7278_5ec0_8c80_36d73697f964",
+      "suggested_name": "Side Torso (R)",
+      "role": "torso",
+      "front_bounds": [
+        176,
+        417,
+        614,
+        822
+      ],
+      "side_bounds": [
+        172.34,
+        417,
+        435.14,
+        822
+      ],
+      "depth_scale": 0.6,
+      "visible_in_side": true,
+      "token_color": "#f9eee3",
+      "recommended_z_order": 8
+    },
+    {
+      "source_id": "e825da18-7dcc-53bb-bcef-cebe498869e6",
+      "suggested_id": "side_e825da18_7dcc_53bb_bcef_cebe498869e6",
+      "suggested_name": "Side Torso (R)",
+      "role": "torso",
+      "front_bounds": [
+        182,
+        451,
+        607,
+        781
+      ],
+      "side_bounds": [
+        176.24,
+        451,
+        431.24,
+        781
+      ],
+      "depth_scale": 0.6,
+      "visible_in_side": true,
+      "token_color": "#d98096",
+      "recommended_z_order": 9
+    },
+    {
+      "source_id": "086de937-b6e6-5b17-a826-588556eeda9e",
+      "suggested_id": "side_086de937_b6e6_5b17_a826_588556eeda9e",
+      "suggested_name": "Side Accessory (R)",
+      "role": "accessory",
+      "front_bounds": [
+        172,
+        139,
+        297,
+        266
+      ],
+      "side_bounds": [
+        223.275,
+        139,
+        304.525,
+        266
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#ee91a1",
+      "recommended_z_order": 10
+    },
+    {
+      "source_id": "169d82b9-f6d5-55d4-9f0c-0270f2f3830d",
+      "suggested_id": "side_169d82b9_f6d5_55d4_9f0c_0270f2f3830d",
+      "suggested_name": "Side 169d82b9 F6d5 55d4 9f0c 0270f2f3830d (R)",
+      "role": "169d82b9-f6d5-55d4-9f0c-0270f2f3830d",
+      "front_bounds": [
+        194,
+        431,
+        316,
+        636
+      ],
+      "side_bounds": [
+        237.575,
+        431,
+        316.875,
+        636
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#bd967f",
+      "recommended_z_order": 11
+    },
+    {
+      "source_id": "5832eb5a-f5d3-5a2c-8f75-3a9516f92b43",
+      "suggested_id": "side_5832eb5a_f5d3_5a2c_8f75_3a9516f92b43",
+      "suggested_name": "Side Accessory (R)",
+      "role": "accessory",
+      "front_bounds": [
+        500,
+        357,
+        527,
+        424
+      ],
+      "side_bounds": [
+        436.475,
+        357,
+        454.025,
+        424
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#30171a",
+      "recommended_z_order": 12
+    },
+    {
+      "source_id": "67fcc881-c7a9-511b-ae1f-2d279b6f0aa0",
+      "suggested_id": "side_67fcc881_c7a9_511b_ae1f_2d279b6f0aa0",
+      "suggested_name": "Side 67fcc881 C7a9 511b Ae1f 2d279b6f0aa0 (R)",
+      "role": "67fcc881-c7a9-511b-ae1f-2d279b6f0aa0",
+      "front_bounds": [
+        161,
+        504,
+        310,
+        610
+      ],
+      "side_bounds": [
+        216.125,
+        504,
+        312.975,
+        610
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#e98297",
+      "recommended_z_order": 13
+    },
+    {
+      "source_id": "910fa5d2-3994-51a5-b916-ca52a4c40a23",
+      "suggested_id": "side_910fa5d2_3994_51a5_b916_ca52a4c40a23",
+      "suggested_name": "Side Accessory (R)",
+      "role": "accessory",
+      "front_bounds": [
+        236,
+        304,
+        546,
+        382
+      ],
+      "side_bounds": [
+        264.875,
+        304,
+        466.375,
+        382
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#ffe8da",
+      "recommended_z_order": 14
+    },
+    {
+      "source_id": "b2c157bc-f4f5-5d70-b9ec-b1c106395ce8",
+      "suggested_id": "side_b2c157bc_f4f5_5d70_b9ec_b1c106395ce8",
+      "suggested_name": "Side Accessory (R)",
+      "role": "accessory",
+      "front_bounds": [
+        183,
+        36,
+        579,
+        222
+      ],
+      "side_bounds": [
+        230.42499999999998,
+        36,
+        487.82500000000005,
+        222
+      ],
+      "depth_scale": 0.6500000000000001,
+      "visible_in_side": true,
+      "token_color": "#f8ede1",
+      "recommended_z_order": 15
+    },
+    {
+      "source_id": "c2a78fee-85d0-5a23-8958-4ef9567d4b1d",
+      "suggested_id": "side_c2a78fee_85d0_5a23_8958_4ef9567d4b1d",
+      "suggested_name": "Side C2a78fee 85d0 5a23 8958 4ef9567d4b1d (R)",
+      "role": "c2a78fee-85d0-5a23-8958-4ef9567d4b1d",
+      "front_bounds": [
+        151,
+        422,
+        328,
+        748
+      ],
+      "side_bounds": [
+        209.625,
+        422,
+        324.675,
+        748
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#bc967f",
+      "recommended_z_order": 16
+    },
+    {
+      "source_id": "cc856795-97ee-5034-9647-245f1bca9a40",
+      "suggested_id": "side_cc856795_97ee_5034_9647_245f1bca9a40",
+      "suggested_name": "Side Accessory (R)",
+      "role": "accessory",
+      "front_bounds": [
+        262,
+        373,
+        290,
+        422
+      ],
+      "side_bounds": [
+        281.775,
+        373,
+        299.975,
+        422
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#30171a",
+      "recommended_z_order": 17
+    },
+    {
+      "source_id": "de3b61d6-e5f6-5a5e-ad7d-3bba07550d2d",
+      "suggested_id": "side_de3b61d6_e5f6_5a5e_ad7d_3bba07550d2d",
+      "suggested_name": "Side De3b61d6 E5f6 5a5e Ad7d 3bba07550d2d (R)",
+      "role": "de3b61d6-e5f6-5a5e-ad7d-3bba07550d2d",
+      "front_bounds": [
+        455,
+        582,
+        549,
+        712
+      ],
+      "side_bounds": [
+        407.225,
+        582,
+        468.32500000000005,
+        712
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#94898c",
+      "recommended_z_order": 18
+    },
+    {
+      "source_id": "f6b34cae-487c-5a54-aca4-0bdc3738bf5d",
+      "suggested_id": "side_f6b34cae_487c_5a54_aca4_0bdc3738bf5d",
+      "suggested_name": "Side F6b34cae 487c 5a54 Aca4 0bdc3738bf5d (R)",
+      "role": "f6b34cae-487c-5a54-aca4-0bdc3738bf5d",
+      "front_bounds": [
+        291,
+        583,
+        529,
+        807
+      ],
+      "side_bounds": [
+        300.625,
+        583,
+        455.32500000000005,
+        807
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#d1af94",
+      "recommended_z_order": 19
+    },
+    {
+      "source_id": "1115ca83-be91-56e8-ad2f-2d6f599e668b",
+      "suggested_id": "side_1115ca83_be91_56e8_ad2f_2d6f599e668b",
+      "suggested_name": "Side Face (R)",
+      "role": "face",
+      "front_bounds": [
+        257,
+        861,
+        361,
+        992
+      ],
+      "side_bounds": [
+        257.98,
+        861,
+        349.5,
+        992
+      ],
+      "depth_scale": 0.88,
+      "visible_in_side": true,
+      "token_color": "#f9eee3",
+      "recommended_z_order": 20
+    },
+    {
+      "source_id": "47762ee2-4449-5b6e-b672-f683feb7527a",
+      "suggested_id": "side_47762ee2_4449_5b6e_b672_f683feb7527a",
+      "suggested_name": "Side Face (R)",
+      "role": "face",
+      "front_bounds": [
+        134,
+        373,
+        178,
+        409
+      ],
+      "side_bounds": [
+        284.38,
+        373,
+        323.1,
+        409
+      ],
+      "depth_scale": 0.88,
+      "visible_in_side": true,
+      "token_color": "#ffe8da",
+      "recommended_z_order": 21
+    },
+    {
+      "source_id": "5bf6cca1-0254-51ea-bd83-efa3e426b820",
+      "suggested_id": "side_5bf6cca1_0254_51ea_bd83_efa3e426b820",
+      "suggested_name": "Side Face (R)",
+      "role": "face",
+      "front_bounds": [
+        409,
+        735,
+        503,
+        939
+      ],
+      "side_bounds": [
+        262.38,
+        735,
+        345.1,
+        939
+      ],
+      "depth_scale": 0.88,
+      "visible_in_side": true,
+      "token_color": "#ffe8da",
+      "recommended_z_order": 22
+    },
+    {
+      "source_id": "72cbaaef-31c1-5825-a1cd-0deefcfe7fce",
+      "suggested_id": "side_72cbaaef_31c1_5825_a1cd_0deefcfe7fce",
+      "suggested_name": "Side Face (R)",
+      "role": "face",
+      "front_bounds": [
+        387,
+        897,
+        493,
+        996
+      ],
+      "side_bounds": [
+        257.1,
+        897,
+        350.38,
+        996
+      ],
+      "depth_scale": 0.88,
+      "visible_in_side": true,
+      "token_color": "#f9eee3",
+      "recommended_z_order": 23
+    },
+    {
+      "source_id": "826ad67d-ed97-597e-beb3-158ac75b4576",
+      "suggested_id": "side_826ad67d_ed97_597e_beb3_158ac75b4576",
+      "suggested_name": "Side Face (R)",
+      "role": "face",
+      "front_bounds": [
+        280,
+        733,
+        401,
+        927
+      ],
+      "side_bounds": [
+        250.5,
+        733,
+        356.98,
+        927
+      ],
+      "depth_scale": 0.88,
+      "visible_in_side": true,
+      "token_color": "#ffe8da",
+      "recommended_z_order": 24
+    },
+    {
+      "source_id": "18747f0b-2729-5604-a1fe-2927f0057c31",
+      "suggested_id": "side_18747f0b_2729_5604_a1fe_2927f0057c31",
+      "suggested_name": "Side Mouth (R)",
+      "role": "mouth",
+      "front_bounds": [
+        523,
+        479,
+        639,
+        567
+      ],
+      "side_bounds": [
+        398.82,
+        479,
+        466.1,
+        567
+      ],
+      "depth_scale": 0.58,
+      "visible_in_side": true,
+      "token_color": "#f9eee3",
+      "recommended_z_order": 25
+    },
+    {
+      "source_id": "6bb8e700-5650-5dbb-ad65-c9703ec2f4c4",
+      "suggested_id": "side_6bb8e700_5650_5dbb_ad65_c9703ec2f4c4",
+      "suggested_name": "Side Mouth (R)",
+      "role": "mouth",
+      "front_bounds": [
+        366,
+        355,
+        422,
+        402
+      ],
+      "side_bounds": [
+        421.82,
+        355,
+        466.1,
+        402
+      ],
+      "depth_scale": 0.7907142857142857,
+      "visible_in_side": true,
+      "token_color": "#a34b54",
+      "recommended_z_order": 26
+    },
+    {
+      "source_id": "73cfed33-85f9-5380-8d70-abdd4192a62e",
+      "suggested_id": "side_73cfed33_85f9_5380_8d70_abdd4192a62e",
+      "suggested_name": "Side Mouth (R)",
+      "role": "mouth",
+      "front_bounds": [
+        520,
+        484,
+        620,
+        570
+      ],
+      "side_bounds": [
+        408.1,
+        484,
+        466.1,
+        570
+      ],
+      "depth_scale": 0.58,
+      "visible_in_side": true,
+      "token_color": "#30171a",
+      "recommended_z_order": 27
+    },
+    {
+      "source_id": "db0bb249-cf1e-5663-888c-dd76f034ac11",
+      "suggested_id": "side_db0bb249_cf1e_5663_888c_dd76f034ac11",
+      "suggested_name": "Side Mouth (R)",
+      "role": "mouth",
+      "front_bounds": [
+        180,
+        436,
+        277,
+        545
+      ],
+      "side_bounds": [
+        409.84000000000003,
+        436,
+        466.1,
+        545
+      ],
+      "depth_scale": 0.58,
+      "visible_in_side": true,
+      "token_color": "#30171a",
+      "recommended_z_order": 28
+    },
+    {
+      "source_id": "fe8a451c-4310-52de-b583-84d8e957b0d3",
+      "suggested_id": "side_fe8a451c_4310_52de_b583_84d8e957b0d3",
+      "suggested_name": "Side Mouth (R)",
+      "role": "mouth",
+      "front_bounds": [
+        160,
+        402,
+        274,
+        542
+      ],
+      "side_bounds": [
+        399.98,
+        402,
+        466.1,
+        542
+      ],
+      "depth_scale": 0.58,
+      "visible_in_side": true,
+      "token_color": "#f9eee3",
+      "recommended_z_order": 29
+    },
+    {
+      "source_id": "0a1a77e8-ebd9-5c30-afa8-bdb96da6347e",
+      "suggested_id": "side_0a1a77e8_ebd9_5c30_afa8_bdb96da6347e",
+      "suggested_name": "Side Lash L (R)",
+      "role": "lash_L",
+      "front_bounds": [
+        277,
+        290,
+        356,
+        346
+      ],
+      "side_bounds": [
+        394.45000000000005,
+        290,
+        440.27,
+        346
+      ],
+      "depth_scale": 0.58,
+      "visible_in_side": true,
+      "token_color": "#412024",
+      "recommended_z_order": 30
+    },
+    {
+      "source_id": "fe298a57-cd64-5262-921b-45d75dc63630",
+      "suggested_id": "side_fe298a57_cd64_5262_921b_45d75dc63630",
+      "suggested_name": "Side Hair Side L (R)",
+      "role": "hair_side_L",
+      "front_bounds": [
+        217,
+        211,
+        305,
+        373
+      ],
+      "side_bounds": [
+        279.44,
+        211,
+        342.8,
+        373
+      ],
+      "depth_scale": 0.72,
+      "visible_in_side": true,
+      "token_color": "#f5a085",
+      "recommended_z_order": 31
+    },
+    {
+      "source_id": "a4aee944-d3bf-58a0-8d84-8cc9c820edaf",
+      "suggested_id": "side_a4aee944_d3bf_58a0_8d84_8cc9c820edaf",
+      "suggested_name": "Side Hair Front (R)",
+      "role": "hair_front",
+      "front_bounds": [
+        158,
+        138,
+        615,
+        379
+      ],
+      "side_bounds": [
+        153.79500000000002,
+        138,
+        542.245,
+        379
+      ],
+      "depth_scale": 0.85,
+      "visible_in_side": true,
+      "token_color": "#f5a085",
+      "recommended_z_order": 32
+    },
+    {
+      "source_id": "68eebcf3-5cd7-57aa-9ce8-182d7c57d523",
+      "suggested_id": "side_68eebcf3_5cd7_57aa_9ce8_182d7c57d523",
+      "suggested_name": "Side Arm L (R)",
+      "role": "arm_L",
+      "front_bounds": [
+        215,
+        425,
+        348,
+        545
+      ],
+      "side_bounds": [
+        260.515,
+        425,
+        346.96500000000003,
+        545
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#30171a",
+      "recommended_z_order": 33
+    },
+    {
+      "source_id": "7aeb3992-0571-5d2d-9505-b840d176f72b",
+      "suggested_id": "side_7aeb3992_0571_5d2d_9505_b840d176f72b",
+      "suggested_name": "Side Arm L (R)",
+      "role": "arm_L",
+      "front_bounds": [
+        218,
+        427,
+        346,
+        542
+      ],
+      "side_bounds": [
+        262.14,
+        427,
+        345.34000000000003,
+        542
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#f9eee3",
+      "recommended_z_order": 34
+    },
+    {
+      "source_id": "c365200e-7391-5ab0-b6a5-896845238d9c",
+      "suggested_id": "side_c365200e_7391_5ab0_b6a5_896845238d9c",
+      "suggested_name": "Side Arm L (R)",
+      "role": "arm_L",
+      "front_bounds": [
+        137,
+        387,
+        205,
+        450
+      ],
+      "side_bounds": [
+        281.64,
+        387,
+        325.84,
+        450
+      ],
+      "depth_scale": 0.65,
+      "visible_in_side": true,
+      "token_color": "#ffe8da",
+      "recommended_z_order": 35
+    },
+    {
+      "source_id": "a7b43070-86a1-58e2-9e4b-4eefff53317b",
+      "suggested_id": "side_a7b43070_86a1_58e2_9e4b_4eefff53317b",
+      "suggested_name": "Side Blush (R)",
+      "role": "blush",
+      "front_bounds": [
+        256,
+        174,
+        516,
+        424
+      ],
+      "side_bounds": [
+        299.54,
+        174,
+        455.53999999999996,
+        424
+      ],
+      "depth_scale": 0.6,
+      "visible_in_side": false,
+      "token_color": "#ffe8da",
+      "recommended_z_order": -1
+    },
+    {
+      "source_id": "1607ff9c-e6d7-531f-bd3a-dc1e7a651ccf",
+      "suggested_id": "side_1607ff9c_e6d7_531f_bd3a_dc1e7a651ccf",
+      "suggested_name": "Side Eye R (R)",
+      "role": "eye_R",
+      "front_bounds": [
+        430,
+        297,
+        478,
+        355
+      ],
+      "side_bounds": [
+        412.43,
+        297,
+        440.27,
+        355
+      ],
+      "depth_scale": 0.58,
+      "visible_in_side": false,
+      "token_color": "#78434a",
+      "recommended_z_order": -1
+    },
+    {
+      "source_id": "5ef02f8c-b41a-5751-aeaf-bf82a2ce6e7b",
+      "suggested_id": "side_5ef02f8c_b41a_5751_aeaf_bf82a2ce6e7b",
+      "suggested_name": "Side Eye R (R)",
+      "role": "eye_R",
+      "front_bounds": [
+        426,
+        287,
+        497,
+        350
+      ],
+      "side_bounds": [
+        399.09000000000003,
+        287,
+        440.27,
+        350
+      ],
+      "depth_scale": 0.58,
+      "visible_in_side": false,
+      "token_color": "#fffcf9",
+      "recommended_z_order": -1
+    },
+    {
+      "source_id": "81e03d6a-a745-5f35-a2d9-a0191f428543",
+      "suggested_id": "side_81e03d6a_a745_5f35_a2d9_a0191f428543",
+      "suggested_name": "Side Eye L (R)",
+      "role": "eye_L",
+      "front_bounds": [
+        283,
+        299,
+        354,
+        360
+      ],
+      "side_bounds": [
+        399.09000000000003,
+        299,
+        440.27,
+        360
+      ],
+      "depth_scale": 0.58,
+      "visible_in_side": false,
+      "token_color": "#fffcf9",
+      "recommended_z_order": -1
+    },
+    {
+      "source_id": "8666221d-4de6-56a6-9112-a0413bdc4654",
+      "suggested_id": "side_8666221d_4de6_56a6_9112_a0413bdc4654",
+      "suggested_name": "Side Eye L (R)",
+      "role": "eye_L",
+      "front_bounds": [
+        303,
+        301,
+        351,
+        359
+      ],
+      "side_bounds": [
+        412.43,
+        301,
+        440.27,
+        359
+      ],
+      "depth_scale": 0.58,
+      "visible_in_side": false,
+      "token_color": "#78434a",
+      "recommended_z_order": -1
+    },
+    {
+      "source_id": "96b26c83-d4b6-5106-a493-5cff3dc76e71",
+      "suggested_id": "side_96b26c83_d4b6_5106_a493_5cff3dc76e71",
+      "suggested_name": "Side Eye L (R)",
+      "role": "eye_L",
+      "front_bounds": [
+        298,
+        275,
+        489,
+        363
+      ],
+      "side_bounds": [
+        329.49,
+        275,
+        440.27,
+        363
+      ],
+      "depth_scale": 0.58,
+      "visible_in_side": false,
+      "token_color": "#975b60",
+      "recommended_z_order": -1
+    },
+    {
+      "source_id": "48790d6e-f29d-5020-a3b6-c662ac0312f0",
+      "suggested_id": "side_48790d6e_f29d_5020_a3b6_c662ac0312f0",
+      "suggested_name": "Side Lash R (R)",
+      "role": "lash_R",
+      "front_bounds": [
+        426,
+        280,
+        508,
+        325
+      ],
+      "side_bounds": [
+        392.71000000000004,
+        280,
+        440.27,
+        325
+      ],
+      "depth_scale": 0.58,
+      "visible_in_side": false,
+      "token_color": "#412024",
+      "recommended_z_order": -1
+    },
+    {
+      "source_id": "171e1d1c-6690-5806-99bf-272ef25297b5",
+      "suggested_id": "side_171e1d1c_6690_5806_99bf_272ef25297b5",
+      "suggested_name": "Side Brow L (R)",
+      "role": "brow_L",
+      "front_bounds": [
+        289,
+        241,
+        487,
+        275
+      ],
+      "side_bounds": [
+        324.89,
+        241,
+        447.65,
+        275
+      ],
+      "depth_scale": 0.62,
+      "visible_in_side": false,
+      "token_color": "#b56a62",
+      "recommended_z_order": -1
+    }
+  ],
+  "recommended_layers": [
+    "side_e615c48b_f52f_508e_a790_c4e9af0fc3c1",
+    "side_004ed88b_26ef_50f2_8704_c633ff6e64b1",
+    "side_121a0d63_30bd_52e8_8e99_10da0260dda8",
+    "side_9583f07c_bc62_5065_8040_19f7ac854662",
+    "side_9705313a_bb3b_532e_b153_a4967bd975a3",
+    "side_23b8e414_9faa_5208_b2d5_98935bec331f",
+    "side_1a99f304_ac64_5ab1_afd6_bd8d12ee21b9",
+    "side_1dd07a76_01fb_5803_b8b5_3a7c3da62810",
+    "side_5212c17a_7278_5ec0_8c80_36d73697f964",
+    "side_e825da18_7dcc_53bb_bcef_cebe498869e6",
+    "side_086de937_b6e6_5b17_a826_588556eeda9e",
+    "side_169d82b9_f6d5_55d4_9f0c_0270f2f3830d",
+    "side_5832eb5a_f5d3_5a2c_8f75_3a9516f92b43",
+    "side_67fcc881_c7a9_511b_ae1f_2d279b6f0aa0",
+    "side_910fa5d2_3994_51a5_b916_ca52a4c40a23",
+    "side_b2c157bc_f4f5_5d70_b9ec_b1c106395ce8",
+    "side_c2a78fee_85d0_5a23_8958_4ef9567d4b1d",
+    "side_cc856795_97ee_5034_9647_245f1bca9a40",
+    "side_de3b61d6_e5f6_5a5e_ad7d_3bba07550d2d",
+    "side_f6b34cae_487c_5a54_aca4_0bdc3738bf5d",
+    "side_1115ca83_be91_56e8_ad2f_2d6f599e668b",
+    "side_47762ee2_4449_5b6e_b672_f683feb7527a",
+    "side_5bf6cca1_0254_51ea_bd83_efa3e426b820",
+    "side_72cbaaef_31c1_5825_a1cd_0deefcfe7fce",
+    "side_826ad67d_ed97_597e_beb3_158ac75b4576",
+    "side_18747f0b_2729_5604_a1fe_2927f0057c31",
+    "side_6bb8e700_5650_5dbb_ad65_c9703ec2f4c4",
+    "side_73cfed33_85f9_5380_8d70_abdd4192a62e",
+    "side_db0bb249_cf1e_5663_888c_dd76f034ac11",
+    "side_fe8a451c_4310_52de_b583_84d8e957b0d3",
+    "side_0a1a77e8_ebd9_5c30_afa8_bdb96da6347e",
+    "side_fe298a57_cd64_5262_921b_45d75dc63630",
+    "side_a4aee944_d3bf_58a0_8d84_8cc9c820edaf",
+    "side_68eebcf3_5cd7_57aa_9ce8_182d7c57d523",
+    "side_7aeb3992_0571_5d2d_9505_b840d176f72b",
+    "side_c365200e_7391_5ab0_b6a5_896845238d9c"
+  ],
+  "warnings": [
+    "part \"169d82b9-f6d5-55d4-9f0c-0270f2f3830d\" has no recognized role; using generic projection",
+    "part \"67fcc881-c7a9-511b-ae1f-2d279b6f0aa0\" has no recognized role; using generic projection",
+    "part \"c2a78fee-85d0-5a23-8958-4ef9567d4b1d\" has no recognized role; using generic projection",
+    "part \"de3b61d6-e5f6-5a5e-ad7d-3bba07550d2d\" has no recognized role; using generic projection",
+    "part \"f6b34cae-487c-5a54-aca4-0bdc3738bf5d\" has no recognized role; using generic projection"
+  ]
+}

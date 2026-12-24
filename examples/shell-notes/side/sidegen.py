@@ -162,10 +162,10 @@ LAYERS = {
     ],
     # earrings
     "side_cc856795_97ee_5034_9647_245f1bc93b17": [
-        (blob(424, 404, 9, 20), "#ffd27a", None),
+        (blob(406, 404, 9, 20), "#ffd27a", None),
     ],
     "side_5832eb5a_f5d3_5a2c_8f75_3a9516f92b43": [
-        (blob(440, 404, 8, 18), "#e0b060", None),
+        (blob(422, 404, 8, 18), "#e0b060", None),
     ],
     # far eye parts, hidden behind the face
     "side_1607ff9c_e6d7_531f_bd3a_dc1e7a651ccf": [
@@ -314,10 +314,17 @@ LAYERS = {
 # to where that feature sits in profile.
 ALTERNATES = {
     "closed-l": (420, 325), "closed-r": (424, 320), "mouth": (452, 408),
+    "mouth-closed": (452, 408),
     "wave-ring": (305, 725), "wave-middle": (305, 725), "wave-index": (305, 725),
     "wave-thumb": (305, 725), "wave-palm": (305, 725),
     "point-hand": (305, 725), "relaxed-hand": (305, 725),
     "bliss": None, "twinkle": None, "happy-l": None, "happy-r": None, "sweat": None,
+}
+
+# Alternates whose front shape does not read in profile get side art of their
+# own: the wide resting smile becomes a short line at the lips.
+ALT_ART = {
+    "mouth-closed": [("M 449 407 C 454 411 460 411 465 408", "#7f3c44", 2.6)],
 }
 
 
@@ -400,7 +407,8 @@ def main():
         lid = f"side_{pid.replace('-', '_')}"
         if lid in LAYERS:
             continue
-        LAYERS[lid] = [(e["path"], e["color"], e.get("stroke")) for e in entries]
+        art = ALT_ART.get(layer_name)
+        LAYERS[lid] = art if art is not None else [(e["path"], e["color"], e.get("stroke")) for e in entries]
         alt_pid_by_lid[lid] = pid
         alternates[lid] = (layer_name, entries)
 
@@ -455,22 +463,20 @@ def main():
                         mp["name"] = new_id
     # The turnaround pairs parts by the role their name classifies to, so a side
     # part has to carry the same name as the front part it stands in for.
+    front = json.load(open("../../examples/shell-notes/plan.json", encoding="utf-8"))
+    front_name = {mp["id"]: mp.get("name", "") for mp in front["motion_parts"]}
+    source_by_side = {}
     try:
-        front = json.load(open("../../examples/shell-notes/plan.json", encoding="utf-8"))
-        front_name = {mp["id"]: mp.get("name", "") for mp in front["motion_parts"]}
         source_by_side = {q["suggested_id"]: q["source_id"] for q in guide["projected_parts"]}
-        alt_source = {lid: pid for lid, (layer_name, _entries) in
-                      [(k, v) for k, v in alternates.items() if isinstance(v, tuple) and len(v) == 2]
-                      for pid in [None] if False}
-        for i, mp in enumerate(parts):
-            src = source_by_side.get(mp["name"])
-            if not src:
-                src = alt_pid_by_lid.get(mp["name"])
-            if src and front_name.get(src):
-                mp["name"] = front_name[src]
-                layers[i]["name"] = front_name[src]
     except Exception:
         pass
+    for i, mp in enumerate(parts):
+        src = source_by_side.get(mp["name"]) or alt_pid_by_lid.get(mp["name"])
+        if not src and mp["name"].startswith("side_"):
+            src = mp["name"][len("side_"):].replace("_", "-")
+        if src and front_name.get(src):
+            mp["name"] = front_name[src]
+            layers[i]["name"] = front_name[src]
     plan = {
         "format": "dezirobroso-plan-p0b-v1",
         "canvas": [768, 1024],
