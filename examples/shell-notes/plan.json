@@ -326,6 +326,18 @@
     },
     "twinkle-01": {
       "path": "M 150 242 Q 152 262 168 266 Q 151 270 150 290 Q 146 271 131 266 Q 146 262 150 242 Z"
+    },
+    "happy-l-patch": {
+      "path": "M 277.6 328.8 C 290.4 306.8 307.8 294.0 328.6 295.2 C 347.2 296.4 356.5 311.4 357.6 327.7 C 358.8 347.4 348.4 361.3 331.0 363.6 C 313.6 364.8 295.0 356.7 286.9 345.1 Z"
+    },
+    "happy-l-arc": {
+      "path": "M 289 349 Q 316 318 345 349 Q 316 334 289 349 Z"
+    },
+    "happy-r-patch": {
+      "path": "M 421.6 316.8 C 427.4 294.8 440.1 284.4 458.7 283.2 C 473.8 283.2 491.2 292.5 501.6 309.9 C 498.1 336.6 485.4 354.0 462.2 354.0 C 440.1 355.1 425.0 341.2 421.6 316.8 Z"
+    },
+    "happy-r-arc": {
+      "path": "M 427 341 Q 456 310 486 341 Q 456 326 427 341 Z"
     }
   },
   "layers": [
@@ -3822,6 +3834,44 @@
         }
       ],
       "alternate": true
+    },
+    {
+      "id": "happy-l",
+      "name": "笑眼 · l",
+      "marks": [
+        {
+          "id": "happy-l-patch",
+          "path": "M 277.6 328.8 C 290.4 306.8 307.8 294.0 328.6 295.2 C 347.2 296.4 356.5 311.4 357.6 327.7 C 358.8 347.4 348.4 361.3 331.0 363.6 C 313.6 364.8 295.0 356.7 286.9 345.1 Z",
+          "color": "#ffe8da",
+          "stage": "base"
+        },
+        {
+          "id": "happy-l-arc",
+          "path": "M 289 349 Q 316 318 345 349 Q 316 334 289 349 Z",
+          "color": "#30171a",
+          "stage": "base"
+        }
+      ],
+      "alternate": true
+    },
+    {
+      "id": "happy-r",
+      "name": "笑眼 · r",
+      "marks": [
+        {
+          "id": "happy-r-patch",
+          "path": "M 421.6 316.8 C 427.4 294.8 440.1 284.4 458.7 283.2 C 473.8 283.2 491.2 292.5 501.6 309.9 C 498.1 336.6 485.4 354.0 462.2 354.0 C 440.1 355.1 425.0 341.2 421.6 316.8 Z",
+          "color": "#ffe8da",
+          "stage": "base"
+        },
+        {
+          "id": "happy-r-arc",
+          "path": "M 427 341 Q 456 310 486 341 Q 456 326 427 341 Z",
+          "color": "#30171a",
+          "stage": "base"
+        }
+      ],
+      "alternate": true
     }
   ],
   "motion_parts": [
@@ -4766,6 +4816,24 @@
         "twinkle-02",
         "twinkle-03",
         "twinkle-04"
+      ]
+    },
+    {
+      "id": "af31be9d-e051-56ff-882a-6437933e0d3b",
+      "name": "笑眼 · l",
+      "export_enabled": true,
+      "mark_ids": [
+        "happy-l-patch",
+        "happy-l-arc"
+      ]
+    },
+    {
+      "id": "6475853a-70bc-5044-b8c9-a693b337d9e6",
+      "name": "笑眼 · r",
+      "export_enabled": true,
+      "mark_ids": [
+        "happy-r-patch",
+        "happy-r-arc"
       ]
     }
   ],
@@ -35732,6 +35800,33 @@
             ]
           }
         ]
+      },
+      {
+        "id": "Happy",
+        "name": "Happy",
+        "keys": [
+          0,
+          1
+        ],
+        "default": 0,
+        "channels": [
+          {
+            "part_id": "af31be9d-e051-56ff-882a-6437933e0d3b",
+            "property": "opacity",
+            "values": [
+              0,
+              1
+            ]
+          },
+          {
+            "part_id": "6475853a-70bc-5044-b8c9-a693b337d9e6",
+            "property": "opacity",
+            "values": [
+              0,
+              1
+            ]
+          }
+        ]
       }
     ],
     "groups": [
@@ -39747,6 +39842,33 @@
               [
                 1.785,
                 -0.6
+              ],
+              [
+                2.55,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "Happy",
+            "mode": "replace",
+            "linear": true,
+            "keys": [
+              [
+                0.0,
+                0
+              ],
+              [
+                0.255,
+                1
+              ],
+              [
+                1.53,
+                1
+              ],
+              [
+                1.9125,
+                0
               ],
               [
                 2.55,
@@ -47023,6 +47145,29 @@
               [
                 1.819,
                 0.5
+              ],
+              [
+                2.14,
+                0
+              ]
+            ]
+          },
+          {
+            "parameter": "Happy",
+            "mode": "replace",
+            "linear": true,
+            "keys": [
+              [
+                0.0,
+                0
+              ],
+              [
+                0.2568,
+                1
+              ],
+              [
+                1.819,
+                1
               ],
               [
                 2.14,
@@ -55741,6 +55886,29 @@
                 0
               ]
             ]
+          },
+          {
+            "parameter": "Happy",
+            "mode": "replace",
+            "linear": true,
+            "keys": [
+              [
+                0.0,
+                0
+              ],
+              [
+                0.33,
+                1
+              ],
+              [
+                1.87,
+                1
+              ],
+              [
+                2.2,
+                0
+              ]
+            ]
           }
         ]
       },
@@ -61268,503 +61436,6 @@
         ]
       }
     ],
-    "rest_v1": {
-      "004ed88b-26ef-50f2-8704-c633ff6e64b1": {
-        "crop_xyxy_px": [
-          570,
-          389,
-          707,
-          484
-        ],
-        "geometry_sha256": "f910247770b1dbbcfbc38b5e5c31c0baeba18662c316045679b95ac0dfbbedcf"
-      },
-      "086de937-b6e6-5b17-a826-588556eeda9e": {
-        "crop_xyxy_px": [
-          172,
-          139,
-          297,
-          266
-        ],
-        "geometry_sha256": "6b08a91961ac84f5597abdcd6bbdcdf165c104f2e38fa83ba9a3517339213db6"
-      },
-      "0a1a77e8-ebd9-5c30-afa8-bdb96da6347e": {
-        "crop_xyxy_px": [
-          277,
-          290,
-          356,
-          346
-        ],
-        "geometry_sha256": "f64bbcef893037fb704fdf7adfdd6870bddb6f6f01dfbd7fa28a0790d0bdcf98"
-      },
-      "1115ca83-be91-56e8-ad2f-2d6f599e668b": {
-        "crop_xyxy_px": [
-          257,
-          861,
-          361,
-          992
-        ],
-        "geometry_sha256": "36cbfa14842c7bd9456b3a927f5cca63ce35b30a2c3f92760571532f532019f7"
-      },
-      "121a0d63-30bd-52e8-8e99-10da0260dda8": {
-        "crop_xyxy_px": [
-          446,
-          427,
-          586,
-          570
-        ],
-        "geometry_sha256": "210351d8306c9c01e9e3c296960ad2d336d89325607c8171cb245652a9cef5a4"
-      },
-      "1467fac9-d7b5-5556-ba9b-89fae0a1d8da": {
-        "crop_xyxy_px": [
-          154,
-          369,
-          191,
-          409
-        ],
-        "geometry_sha256": "c17213d6eb5ac5011f6a8120cf99ffdf68948bd87a406b285d68093c275c62ce"
-      },
-      "1607ff9c-e6d7-531f-bd3a-dc1e7a651ccf": {
-        "crop_xyxy_px": [
-          430,
-          297,
-          478,
-          355
-        ],
-        "geometry_sha256": "4227f923da27be7a941d22b3b3ea14d8b3323f795c5a7b56a1be9b78c6e6e92e"
-      },
-      "169d82b9-f6d5-55d4-9f0c-0270f2f3830d": {
-        "crop_xyxy_px": [
-          194,
-          431,
-          316,
-          636
-        ],
-        "geometry_sha256": "7116d29f4b3d48663b6facfd0115369f9d88699864607df293b65895ce93793a"
-      },
-      "171e1d1c-6690-5806-99bf-272ef25297b5": {
-        "crop_xyxy_px": [
-          289,
-          241,
-          487,
-          275
-        ],
-        "geometry_sha256": "182eb84a25da84f0386618dc61bd9550c194e81c8c7c6787e0edd3894660ea85"
-      },
-      "18747f0b-2729-5604-a1fe-2927f0057c31": {
-        "crop_xyxy_px": [
-          523,
-          479,
-          639,
-          567
-        ],
-        "geometry_sha256": "44bdf2e130a9c74ac5f90a223f5ed384c57234de9e2b9fadde437cb1d2cd3a28"
-      },
-      "1a99f304-ac64-5ab1-afd6-bd8d12ee21b9": {
-        "crop_xyxy_px": [
-          323,
-          383,
-          491,
-          613
-        ],
-        "geometry_sha256": "c566a18652e0f20988af431cbe6a103a9eafb2f2590fa2ad72dce4d53bbff4c4"
-      },
-      "1dd07a76-01fb-5803-b8b5-3a7c3da62810": {
-        "crop_xyxy_px": [
-          373,
-          449,
-          453,
-          596
-        ],
-        "geometry_sha256": "11071aec618e2b2e73ab78cfc68c47f7a61095492d2e7c1d5d017a976c21114e"
-      },
-      "23b8e414-9faa-5208-b2d5-98935bec331f": {
-        "crop_xyxy_px": [
-          481,
-          208,
-          560,
-          360
-        ],
-        "geometry_sha256": "372b34978ee05b780710d510f6e3a7c21e082658d569b06e39ccc10dc052a013"
-      },
-      "3e147c77-782e-52c2-a201-f5f897cbfb32": {
-        "crop_xyxy_px": [
-          427,
-          324,
-          488,
-          346
-        ],
-        "geometry_sha256": "43ecfc7bb5c952036fa74c7781f2757e889c90609726f4d34185b87b682959fb"
-      },
-      "45a18ddd-e278-5b4e-b48a-ddffc93394df": {
-        "crop_xyxy_px": [
-          374,
-          365,
-          413,
-          377
-        ],
-        "geometry_sha256": "32bcbab3eca2ae094faed1f69a8da0cafec24c57b1a16c5714142d2dbc7cc311"
-      },
-      "47762ee2-4449-5b6e-b672-f683feb7527a": {
-        "crop_xyxy_px": [
-          134,
-          373,
-          178,
-          409
-        ],
-        "geometry_sha256": "97cad0ac27f9413de0b85c83c07216e9a349c3827e53383175488dbf61630175"
-      },
-      "48790d6e-f29d-5020-a3b6-c662ac0312f0": {
-        "crop_xyxy_px": [
-          426,
-          280,
-          508,
-          325
-        ],
-        "geometry_sha256": "155a6bdbccf97839b866a98616b40f05b005efc830cbafa55dbe76d59ff24565"
-      },
-      "5212c17a-7278-5ec0-8c80-36d73697f964": {
-        "crop_xyxy_px": [
-          176,
-          417,
-          614,
-          822
-        ],
-        "geometry_sha256": "48399e955b902ade9d51a63f70d751ed42a0838b047cafd32ecc9d1f0269fd70"
-      },
-      "5832eb5a-f5d3-5a2c-8f75-3a9516f92b43": {
-        "crop_xyxy_px": [
-          500,
-          357,
-          527,
-          424
-        ],
-        "geometry_sha256": "9c615c6a57424640dd7700b6b37a6aa46a1a6e96f64755eb46c0e098982e437f"
-      },
-      "5bf6cca1-0254-51ea-bd83-efa3e426b820": {
-        "crop_xyxy_px": [
-          409,
-          735,
-          503,
-          939
-        ],
-        "geometry_sha256": "0f2c35fde23341293051afe8e5d2cfd1cca443b070c6b9972d77a7aa167ecbaa"
-      },
-      "5ef02f8c-b41a-5751-aeaf-bf82a2ce6e7b": {
-        "crop_xyxy_px": [
-          426,
-          287,
-          497,
-          350
-        ],
-        "geometry_sha256": "76f44483cd73b626ea608e443edff9489200af96e0abec214ba11f07344936a5"
-      },
-      "671007df-19db-5209-b9b1-3e1262c3c088": {
-        "crop_xyxy_px": [
-          143,
-          374,
-          182,
-          415
-        ],
-        "geometry_sha256": "c1ad50510c8a9a07ab3b76a1c3a56b56392d4d73267df0959c1221486a90d923"
-      },
-      "67fcc881-c7a9-511b-ae1f-2d279b6f0aa0": {
-        "crop_xyxy_px": [
-          161,
-          504,
-          310,
-          610
-        ],
-        "geometry_sha256": "90a46ea0d400d3d9add7b64eceb94b9bea13219aeb8b2b5bea0b2204d80211c8"
-      },
-      "68eebcf3-5cd7-57aa-9ce8-182d7c57d523": {
-        "crop_xyxy_px": [
-          215,
-          425,
-          348,
-          545
-        ],
-        "geometry_sha256": "56fc40890467f0c2ec9dc00cf116f92db25cda55d14765ef600bd4ab1893f25b"
-      },
-      "6bb8e700-5650-5dbb-ad65-c9703ec2f4c4": {
-        "crop_xyxy_px": [
-          366,
-          355,
-          422,
-          402
-        ],
-        "geometry_sha256": "9b029763eadaf66c389aeeb0fbf87ad1e8aa0ede2659b589cfbe4939f17ec707"
-      },
-      "6fa4191c-2409-5bce-bb5e-dfd4292a0198": {
-        "crop_xyxy_px": [
-          137,
-          400,
-          170,
-          431
-        ],
-        "geometry_sha256": "8ea63ee43d93b83be48582bd785c677bca7b2bf957f2bab3af60e650cce11840"
-      },
-      "72cbaaef-31c1-5825-a1cd-0deefcfe7fce": {
-        "crop_xyxy_px": [
-          387,
-          897,
-          493,
-          996
-        ],
-        "geometry_sha256": "a78152a4ae9bc9a9739267a640e76268816bd5d945de17de99cb249c62c9d37b"
-      },
-      "73cfed33-85f9-5380-8d70-abdd4192a62e": {
-        "crop_xyxy_px": [
-          520,
-          484,
-          620,
-          570
-        ],
-        "geometry_sha256": "374b3adbe61aa2a813b5731fc16261257c32c7522a1727757fa03397ac2b24ee"
-      },
-      "7aeb3992-0571-5d2d-9505-b840d176f72b": {
-        "crop_xyxy_px": [
-          218,
-          427,
-          346,
-          542
-        ],
-        "geometry_sha256": "20868b860e1fa22602f246b1c749cb7c534c25acf5c1654f4a49b76825275c19"
-      },
-      "81e03d6a-a745-5f35-a2d9-a0191f428543": {
-        "crop_xyxy_px": [
-          283,
-          299,
-          354,
-          360
-        ],
-        "geometry_sha256": "00240bb84e88fbd66806bd38421ad608bb61d02e296736b67bf2c03c83fc0c1b"
-      },
-      "826ad67d-ed97-597e-beb3-158ac75b4576": {
-        "crop_xyxy_px": [
-          280,
-          733,
-          401,
-          927
-        ],
-        "geometry_sha256": "f2098dff0b207ce69e7ee96a758f6db6c3fbe874fde77287711cd8a7e6276935"
-      },
-      "82c91646-e732-5d03-837c-be254d570ce4": {
-        "crop_xyxy_px": [
-          287,
-          333,
-          346,
-          353
-        ],
-        "geometry_sha256": "76ccba86c6055a9cb97167bb51855c287128a13a4c87c91f7fca1f08a5cd3999"
-      },
-      "834440ed-1d6e-52c3-bc29-d8158a719e22": {
-        "crop_xyxy_px": [
-          173,
-          381,
-          204,
-          418
-        ],
-        "geometry_sha256": "594ef77340b7e39ed86a9ffdf3b52744544a380ee6312979bffacb4963586265"
-      },
-      "8666221d-4de6-56a6-9112-a0413bdc4654": {
-        "crop_xyxy_px": [
-          303,
-          301,
-          351,
-          359
-        ],
-        "geometry_sha256": "5041cf1ac34a0f1ce973faf4bcbeeb0a6111d8bbca969d7f83e8cf41ba9a6d2c"
-      },
-      "910fa5d2-3994-51a5-b916-ca52a4c40a23": {
-        "crop_xyxy_px": [
-          236,
-          304,
-          546,
-          382
-        ],
-        "geometry_sha256": "6351560c2f5423ef6e82f63d9cce1f2011979efdb8892bd9f339da8961a95004"
-      },
-      "9583f07c-bc62-5065-8040-19f7ac854662": {
-        "crop_xyxy_px": [
-          449,
-          429,
-          583,
-          567
-        ],
-        "geometry_sha256": "cc643f81cc62ce5027d6a7474bfff9d1cb5ede0e86f964f6e802f86dd5c02f9b"
-      },
-      "96b26c83-d4b6-5106-a493-5cff3dc76e71": {
-        "crop_xyxy_px": [
-          298,
-          275,
-          489,
-          363
-        ],
-        "geometry_sha256": "44431eeec0cd10744cf05bf8a9396affe79676d8c8f9126cf000b197c7e9b4c9"
-      },
-      "9705313a-bb3b-532e-b153-a4967bd975a3": {
-        "crop_xyxy_px": [
-          596,
-          453,
-          688,
-          525
-        ],
-        "geometry_sha256": "97ef75983d3434abbc26131bcad6001b411f43492fdff4b644886c5cac0b52e2"
-      },
-      "a1bad2a1-418b-5d78-b889-b24cf1ce4068": {
-        "crop_xyxy_px": [
-          151,
-          392,
-          209,
-          448
-        ],
-        "geometry_sha256": "6d6f2bef384fa24c486ad11db7daf05df0d415b054988328c8422320ee874a58"
-      },
-      "a4aee944-d3bf-58a0-8d84-8cc9c820edaf": {
-        "crop_xyxy_px": [
-          158,
-          138,
-          615,
-          379
-        ],
-        "geometry_sha256": "58410d2bd17c849bed54f5a3d675045a2bcfdeec28dd7a3976acd5d671bee4ee"
-      },
-      "a7b43070-86a1-58e2-9e4b-4eefff53317b": {
-        "crop_xyxy_px": [
-          256,
-          174,
-          516,
-          424
-        ],
-        "geometry_sha256": "7ed624fda4d423e4512c7bf8b8b10c44ce430f14e373ecab4687c2362bef2969"
-      },
-      "b2c157bc-f4f5-5d70-b9ec-b1c106395ce8": {
-        "crop_xyxy_px": [
-          183,
-          36,
-          579,
-          222
-        ],
-        "geometry_sha256": "a6e7805bd4d5287a43b97771d510b8bd2772df6bf6c1b4ad45baf6e977d556ed"
-      },
-      "bdbf76e6-8a80-5e6d-94ec-7ed7cb4bd4de": {
-        "crop_xyxy_px": [
-          138,
-          385,
-          175,
-          422
-        ],
-        "geometry_sha256": "638658fa503fff842059843ea8fc7d5f4fb0167ea381666b5809ad37faacd5ec"
-      },
-      "c2a78fee-85d0-5a23-8958-4ef9567d4b1d": {
-        "crop_xyxy_px": [
-          151,
-          422,
-          328,
-          748
-        ],
-        "geometry_sha256": "8a1891d1a8edcc73b138d237c02f6d3871482f65348f046cdeb9060499b272be"
-      },
-      "c365200e-7391-5ab0-b6a5-896845238d9c": {
-        "crop_xyxy_px": [
-          137,
-          387,
-          205,
-          450
-        ],
-        "geometry_sha256": "f43ab89a065c3c7efcf7c8fe235b38716046444f0c0d4ca23cde0c284f4b5386"
-      },
-      "cc856795-97ee-5034-9647-245f1bca9a40": {
-        "crop_xyxy_px": [
-          262,
-          373,
-          290,
-          422
-        ],
-        "geometry_sha256": "96dbecb75b32c6fee668e55c04307ad6c274591e4302b34c3d29093e4afbcfd5"
-      },
-      "d52e5b83-a09b-55c2-9c15-21004e9e491a": {
-        "crop_xyxy_px": [
-          602,
-          229,
-          662,
-          284
-        ],
-        "geometry_sha256": "2bdf5d8d885e89a4427a7b9e1a97119b5f883ffcca31e5964f14b29423aad168"
-      },
-      "db0bb249-cf1e-5663-888c-dd76f034ac11": {
-        "crop_xyxy_px": [
-          180,
-          436,
-          277,
-          545
-        ],
-        "geometry_sha256": "e7abe486ef085426517a62a5b93f3eefd68c18eb44a5ab7d2caa288521615b70"
-      },
-      "de3b61d6-e5f6-5a5e-ad7d-3bba07550d2d": {
-        "crop_xyxy_px": [
-          455,
-          582,
-          549,
-          712
-        ],
-        "geometry_sha256": "9421592bd2f935217ecc91b1555164173675a37151961b5c1ff447cf89b8cf98"
-      },
-      "e615c48b-f52f-508e-a790-c4e9af0fc3c1": {
-        "crop_xyxy_px": [
-          187,
-          179,
-          613,
-          469
-        ],
-        "geometry_sha256": "9cfb829c31c04f76e05093de8324a9c37a8aed974463ee2c046a9c51d59029b7"
-      },
-      "e825da18-7dcc-53bb-bcef-cebe498869e6": {
-        "crop_xyxy_px": [
-          182,
-          451,
-          607,
-          781
-        ],
-        "geometry_sha256": "d5c389848c4a3f36a7bc011d605a15e8f2bb6f6f8a0189219b29a3c0df2cb187"
-      },
-      "f6b34cae-487c-5a54-aca4-0bdc3738bf5d": {
-        "crop_xyxy_px": [
-          291,
-          583,
-          529,
-          807
-        ],
-        "geometry_sha256": "4c45adc9e2957c5132a6e5c5c09cb5798d90339f51e9b183fbac1dbcaf5ad673"
-      },
-      "fbbe7691-0d43-5346-8f08-ea0581704e9a": {
-        "crop_xyxy_px": [
-          111,
-          204,
-          181,
-          293
-        ],
-        "geometry_sha256": "a61baec56b8e303615cc57a8e92f437fc629df6ccffbd36d6bf3939872133ba8"
-      },
-      "fe298a57-cd64-5262-921b-45d75dc63630": {
-        "crop_xyxy_px": [
-          217,
-          211,
-          305,
-          373
-        ],
-        "geometry_sha256": "c30494969f0d39c630598036519ebc0829b037f82e306e34e86bb70d1c224185"
-      },
-      "fe8a451c-4310-52de-b583-84d8e957b0d3": {
-        "crop_xyxy_px": [
-          160,
-          402,
-          274,
-          542
-        ],
-        "geometry_sha256": "778abff37059756b41828be768e8446e80adef63e4a192d0a3e77f4f3f7045c6"
-      }
-    },
     "skeleton": {
       "name": "legs",
       "bones": [
