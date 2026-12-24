@@ -16,7 +16,9 @@ version (Windows) {
     pragma(lib,"gdi32");
 }
 
-private double now;
+// D initialises doubles to NaN, so the clock has to start at zero or
+// deltaTime() stays NaN forever and no physics driver ever advances.
+private double now = 0;
 private double clockSeconds(){return now;}
 
 version (Windows) {
