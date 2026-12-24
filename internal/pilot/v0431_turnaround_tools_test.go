@@ -190,7 +190,7 @@ func TestV0431_CompileAndWriteTurnaroundINP(t *testing.T) {
 	for _, entry := range doc.Walk() {
 		name, _ := entry.Node["name"].(string)
 		typ, _ := entry.Node["type"].(string)
-		if typ != "Composite" {
+		if typ != "Node" && typ != "Composite" {
 			continue
 		}
 		switch name {

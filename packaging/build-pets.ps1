@@ -33,12 +33,15 @@ try {
         $null = New-Item -ItemType Directory $r
         Copy-Item "examples/$name/plan.json" $r
         & $cli init -plan "$r/plan.json" "$r/project" > "$r/init.json"
-        & $cli export -format dzpet -scale 2 -out "$r/$name.dzpet" "$r/project" > "$r/package.json"
+        # A pet with a side view ships one package: the turnaround model also
+        # contains the front view, so the front-only export is not built.
         if ($name -eq 'shell-notes' -and (Test-Path "examples/$name/side/plan.json")) {
             & pwsh -NoProfile -File "$PSScriptRoot/build-turnaround-pet.ps1" `
                 -FrontPlan "examples/$name/plan.json" -SidePlan "examples/$name/side/plan.json" `
-                -Out "$r/$name-turnaround.dzpet" -Cli $cli
+                -Out "$r/$name.dzpet" -Receipt "$r/package.json" -Cli $cli
             if ($LASTEXITCODE) { throw "Turnaround pet failed for $name" }
+        } else {
+            & $cli export -format dzpet -scale 2 -out "$r/$name.dzpet" "$r/project" > "$r/package.json"
         }
         & $cli export -format inp -allow-controller-loss -scale 2 -out "$r/$name.inp" "$r/project" > "$r/exchange.json"
         & $cli rig-audit "$r/$name.inp" > "$r/audit.json"

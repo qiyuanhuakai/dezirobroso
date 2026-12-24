@@ -12,6 +12,7 @@ param(
     [Parameter(Mandatory)][string]$FrontPlan,
     [Parameter(Mandatory)][string]$SidePlan,
     [Parameter(Mandatory)][string]$Out,
+    [string]$Receipt = '',
     [string]$Cli = 'dezirobroso'
 )
 $ErrorActionPreference = 'Stop'
@@ -115,7 +116,7 @@ print(','.join(restore))
 
     $python = @'
 import json, sys, zipfile, hashlib, struct
-rig_path, bare_path, inp_path, out_path, plan_path, restore_names = sys.argv[1:7]
+rig_path, bare_path, inp_path, out_path, plan_path, restore_names, receipt_path = sys.argv[1:8]
 restore = set(restore_names.split(','))
 rig = json.load(open(rig_path, encoding='utf-8'))
 data = open(inp_path, 'rb').read()
@@ -218,6 +219,23 @@ if walk_action and arm_nodes:
             a['tracks'] = tracks
             m['actions'].append(a)
 m['model_sha256'] = hashlib.sha256(inp).hexdigest()
+if receipt_path:
+    # The packaging self-check compares the SDK audit against the export
+    # receipt, so the compiled model gets one of its own.
+    parts = []
+    def collect(o):
+        if isinstance(o, dict):
+            if o.get('type') == 'Part' and 'uuid' in o and 'name' in o:
+                parts.append({'name': o['name'], 'node_id': o['uuid']})
+            for v in o.values():
+                collect(v)
+        elif isinstance(o, list):
+            for v in o:
+                collect(v)
+    collect(meta)
+    with open(receipt_path, 'w', encoding='utf-8') as fh:
+        json.dump({'status': 'ok', 'format': 'turnaround-compile',
+                   'inochi': {'parts': parts, 'parameter_count': len(meta['param'])}}, fh, ensure_ascii=False)
 zo = zipfile.ZipFile(out_path, 'w', zipfile.ZIP_DEFLATED)
 zo.writestr('manifest.json', json.dumps(m, ensure_ascii=False))
 zo.writestr('model.inp', inp)
@@ -226,7 +244,7 @@ print('wrote', out_path)
 '@
     $py = Join-Path $work 'wrap.py'
     Set-Content -LiteralPath $py -Value $python -Encoding utf8
-    python $py $rig $bare $inp $Out $FrontPlan ($restore -join ',')
+    python $py $rig $bare $inp $Out $FrontPlan ($restore -join ',') $Receipt
     if ($LASTEXITCODE) { throw 'wrapping the turnaround pet failed' }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

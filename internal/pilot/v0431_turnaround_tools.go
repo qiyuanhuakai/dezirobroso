@@ -288,7 +288,7 @@ func compileTurnaroundInternal(
 		frontGroup := InochiGroup{
 			ID:    frontGroupID,
 			Name:  turnaroundFrontGroupName,
-			Kind:  "Composite",
+			Kind:  "Node",
 			Pivot: pivot,
 			Parts: ungrouped,
 		}
@@ -335,6 +335,33 @@ func compileTurnaroundInternal(
 	}
 	if len(sideAssets) == 0 {
 		return nil, nil, nil, nil, motionError("", "turnaround compilation needs enabled side motion parts")
+	}
+	// A skinned side part has to bend as smoothly as the front part it stands
+	// in for, so it takes that part's mesh grid instead of the coarse default.
+	// Without it the transferred skin has too few vertices around the joint
+	// and the mesh folds when the limb bends.
+	if frontRig.Skeleton != nil && len(frontRig.Skeleton.Skin) > 0 {
+		gridByName := make(map[string]InochiGrid, len(frontAssets))
+		for _, a := range frontAssets {
+			if _, skinned := frontRig.Skeleton.Skin[a.origID]; !skinned {
+				continue
+			}
+			if g, ok := frontRig.Meshes[a.origID]; ok {
+				gridByName[a.name] = g
+			}
+		}
+		for i := range sideAssets {
+			a := &sideAssets[i]
+			if _, authored := sideRig.Meshes[a.origID]; authored {
+				continue
+			}
+			g, ok := gridByName[a.name]
+			if !ok {
+				continue
+			}
+			a.grid = cloneInochiGrid(g)
+			a.view.RestVerts, a.view.Tris = extractMeshVertsTris(a.grid, a.bounds)
+		}
 	}
 
 	sideViews := make([]turnaround.PartView, len(sideAssets))
@@ -465,14 +492,14 @@ func compileTurnaroundInternal(
 	newGroups = append(newGroups, InochiGroup{
 		ID:    frontGroupID,
 		Name:  turnaroundFrontGroupName,
-		Kind:  "Composite",
+		Kind:  "Node",
 		Pivot: pivot,
 		Parts: frontUngrouped,
 	})
 	newGroups = append(newGroups, InochiGroup{
 		ID:    rightGroupID,
 		Name:  turnaroundRightGroupName,
-		Kind:  "Composite",
+		Kind:  "Node",
 		Pivot: pivot,
 		Parts: rightIDs,
 	})
@@ -482,7 +509,7 @@ func compileTurnaroundInternal(
 		newGroups = append(newGroups, InochiGroup{
 			ID:    leftGroupID,
 			Name:  turnaroundLeftGroupName,
-			Kind:  "Composite",
+			Kind:  "Node",
 			Pivot: pivot,
 			Parts: leftIDs,
 		})
@@ -782,17 +809,91 @@ func compileTurnaroundInternal(
 		}
 	}
 
-	// Remap side skin weights onto the combined rig skeleton if present.
+	// Remap side skin weights onto the combined rig skeleton if present. The
+	// transferred skin references the front bones, whose pivots sit where the
+	// front limb is, so a side limb would swing about a joint that is not
+	// there. Give the side view its own bones, re-anchored through the front
+	// part that owns the joint, and point the transferred weights at them.
 	if combined.Skeleton != nil && combined.Skeleton.Skin != nil {
+		bind, err := skeleton.EvalBindPose(combined.Skeleton)
+		if err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("turnaround: skeleton bind pose: %w", err)
+		}
+		referenced := map[string]bool{}
 		for _, ap := range plan.AlignedParts {
 			if ap.TransferredSkin == nil {
 				continue
 			}
+			for _, v := range ap.TransferredSkin.Vertices {
+				for _, w := range v.Weights {
+					referenced[w.Bone] = true
+				}
+			}
+		}
+		sidePivot := make(map[string][2]float64, len(referenced))
+		for name := range referenced {
+			world, ok := bind.Bones[name]
+			if !ok {
+				continue
+			}
+			joint := image.Pt(int(world.Origin[0]), int(world.Origin[1]))
+			for _, ap := range plan.AlignedParts {
+				fa, okFront := frontAssetByID[ap.FrontPartID]
+				sa, okSide := sideAssetByOrigID[ap.PartID]
+				if !okFront || !okSide || !joint.In(fa.bounds) {
+					continue
+				}
+				nx := (world.Origin[0] - float64(fa.bounds.Min.X)) / float64(max(1, fa.bounds.Dx()))
+				ny := (world.Origin[1] - float64(fa.bounds.Min.Y)) / float64(max(1, fa.bounds.Dy()))
+				sidePivot[name] = [2]float64{
+					float64(sa.bounds.Min.X) + nx*float64(sa.bounds.Dx()),
+					float64(sa.bounds.Min.Y) + ny*float64(sa.bounds.Dy()),
+				}
+				break
+			}
+		}
+		sideBone := make(map[string]string, len(referenced))
+		for _, name := range bind.Order {
+			pivot, ok := sidePivot[name]
+			if !ok || !referenced[name] {
+				continue
+			}
+			front, ok := combined.Skeleton.BoneByName(name)
+			if !ok {
+				continue
+			}
+			side := front
+			side.Name = name + "~side"
+			parentPivot := [2]float64{}
+			if front.Parent != "" {
+				if cloned, ok := sideBone[front.Parent]; ok {
+					side.Parent = cloned
+					parentPivot = sidePivot[front.Parent]
+				} else if pw, ok := bind.Bones[front.Parent]; ok {
+					parentPivot = pw.Origin
+				}
+			}
+			side.X, side.Y = pivot[0]-parentPivot[0], pivot[1]-parentPivot[1]
+			combined.Skeleton.Bones = append(combined.Skeleton.Bones, side)
+			sideBone[name] = side.Name
+		}
+		for _, ap := range plan.AlignedParts {
+			if ap.TransferredSkin == nil {
+				continue
+			}
+			skin := *ap.TransferredSkin
+			for vi := range skin.Vertices {
+				for wi := range skin.Vertices[vi].Weights {
+					if renamed, ok := sideBone[skin.Vertices[vi].Weights[wi].Bone]; ok {
+						skin.Vertices[vi].Weights[wi].Bone = renamed
+					}
+				}
+			}
 			if rid := rightIDMap[ap.PartID]; rid != "" {
-				combined.Skeleton.Skin[rid] = *ap.TransferredSkin
+				combined.Skeleton.Skin[rid] = skin
 			}
 			if lid := leftIDMap[ap.PartID]; lid != "" {
-				combined.Skeleton.Skin[lid] = *ap.TransferredSkin
+				combined.Skeleton.Skin[lid] = skin
 			}
 		}
 	}
@@ -1128,7 +1229,7 @@ func patchCompositeScaleX(inpBytes []byte, nodeName string, scaleX float64) ([]b
 		}
 		name, _ := node["name"].(string)
 		typ, _ := node["type"].(string)
-		if name == nodeName && typ == "Composite" {
+		if name == nodeName && (typ == "Node" || typ == "Composite") {
 			tr, ok := node["transform"].(map[string]any)
 			if !ok {
 				tr = map[string]any{}
@@ -1147,7 +1248,7 @@ func patchCompositeScaleX(inpBytes []byte, nodeName string, scaleX float64) ([]b
 	}
 	walk(root)
 	if !found {
-		return nil, fmt.Errorf("turnaround: composite node %q not found in INP", nodeName)
+		return nil, fmt.Errorf("turnaround: view group %q not found in INP", nodeName)
 	}
 	patchedJSON, err := json.Marshal(doc)
 	if err != nil {
