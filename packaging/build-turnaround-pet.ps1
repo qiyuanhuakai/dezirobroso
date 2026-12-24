@@ -4,7 +4,10 @@
 #
 # The turnaround compiler only collects what is visible in the resting pose,
 # so the front plan is compiled from a temporary copy with the alternate
-# layers made visible and the corrective drivers removed.
+# layers made visible: the parameters that cross-fade an alternate in are
+# parked at the middle of the fade and the alternate marks are dropped. The
+# wrapping step puts the authored defaults back into the compiled model, so
+# the parked values never reach the pet.
 param(
     [Parameter(Mandatory)][string]$FrontPlan,
     [Parameter(Mandatory)][string]$SidePlan,
@@ -17,17 +20,79 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ("dezirobroso-turnaround-" + [Guid]
 $null = New-Item -ItemType Directory -Force $work
 try {
     # 1. A front plan the compiler can see every part of.
-    $front = Get-Content -LiteralPath $FrontPlan -Raw | ConvertFrom-Json -AsHashtable
-    $front.inochi_rig.correctives = @()
-    $front.inochi_rig.parameters = @($front.inochi_rig.parameters | Where-Object { $_.name -notlike 'Turn*' })
-    foreach ($p in $front.inochi_rig.parameters) {
-        if ($p.name -in @('Relax', 'BlinkLeft', 'BlinkRight', 'MouthOpen', 'Happy', 'Sweat', 'SparkGlow', 'HeartGlow')) {
-            $p.default = 0.5
-        }
-    }
-    foreach ($l in $front.layers) { $l.Remove('alternate') }
     $frontPath = Join-Path $work 'front.json'
-    $front | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $frontPath -Encoding utf8
+    $park = @'
+import json, sys
+
+plan_path, out_path = sys.argv[1:3]
+plan = json.load(open(plan_path, encoding='utf-8'))
+rig = plan['inochi_rig']
+EPS = 1e-4
+
+
+def sample(keys, values, v):
+    if v <= keys[0]:
+        return values[0]
+    for i in range(1, len(keys)):
+        if v <= keys[i]:
+            span = keys[i] - keys[i - 1]
+            return values[i - 1] if span <= 0 else values[i - 1] + (values[i] - values[i - 1]) * (v - keys[i - 1]) / span
+    return values[-1]
+
+
+def worst_opacity(param, v):
+    keys = param.get('keys') or [-1, 0, 1]
+    worst = 1.0
+    for ch in param.get('channels', []):
+        if str(ch.get('property', '')).strip().lower() != 'opacity':
+            continue
+        values = ch.get('values') or []
+        if len(values) == len(keys):
+            worst = min(worst, sample(keys, values, v))
+    return worst
+
+
+# The compiler drops every part whose opacity channel is zero at the resting
+# default, so each parameter that hides an alternate is parked where all of
+# its alternates show at once. The wrapping step puts the authored defaults
+# back, so the parked values never reach the pet.
+restore = []
+for q in rig['parameters']:
+    if q.get('keys_y'):
+        continue
+    keys = q.get('keys') or [-1, 0, 1]
+    authored = q.get('default') or 0
+    if worst_opacity(q, authored) > EPS:
+        continue
+    lo, hi = keys[0], keys[-1]
+    # A key is exact under every interpolation mode, so try those first.
+    candidates = list(keys) + [lo + (hi - lo) * i / 400 for i in range(401)]
+    best = max(candidates, key=lambda v: (worst_opacity(q, v) > EPS, worst_opacity(q, v), -abs(v - authored)))
+    if worst_opacity(q, best) <= EPS:
+        print('warning: %s cannot show every alternate at rest' % q['name'], file=sys.stderr)
+    q['default'] = best
+    restore.append(q['name'])
+
+# A corrective grid has to agree with its drivers while the rig is compiled,
+# so each target follows the defaults its two drivers carry right now.
+by_name = {q['name']: q for q in rig['parameters']}
+for c in rig.get('correctives') or []:
+    target = by_name.get(c['target'])
+    if not target:
+        continue
+    target['default'] = by_name[c['x']].get('default') or 0
+    target['default_y'] = by_name[c['y']].get('default') or 0
+    restore.append(c['target'])
+
+for layer in plan.get('layers', []):
+    layer.pop('alternate', None)
+json.dump(plan, open(out_path, 'w', encoding='utf-8'), ensure_ascii=False)
+print(','.join(restore))
+'@
+    $parkPy = Join-Path $work 'park.py'
+    Set-Content -LiteralPath $parkPy -Value $park -Encoding utf8
+    $restore = (& python $parkPy $FrontPlan $frontPath) -join ','
+    if ($LASTEXITCODE) { throw 'parking the front plan failed' }
 
     & $Cli init -plan $frontPath (Join-Path $work 'front') | Out-Null
     & $Cli init -plan $SidePlan (Join-Path $work 'side') | Out-Null
@@ -50,14 +115,26 @@ try {
 
     $python = @'
 import json, sys, zipfile, hashlib, struct
-rig_path, bare_path, inp_path, out_path = sys.argv[1:5]
+rig_path, bare_path, inp_path, out_path, plan_path, restore_names = sys.argv[1:7]
+restore = set(restore_names.split(','))
 rig = json.load(open(rig_path, encoding='utf-8'))
 data = open(inp_path, 'rb').read()
 n = struct.unpack('>I', data[8:12])[0]
-model_params = {p['name'] for p in json.loads(data[12:12+n].decode('utf-8'))['param']}
+meta = json.loads(data[12:12+n].decode('utf-8'))
+model_params = {p['name'] for p in meta['param']}
+# The compile ran with the alternates parked in the middle of their fade so
+# that it could see every part. Put the authored defaults back, or the pet
+# would rest half-way through a blink.
+plan = json.load(open(plan_path, encoding='utf-8'))
+authored = {q['name']: [q.get('default') or 0, q.get('default_y') or 0]
+            for q in plan['inochi_rig']['parameters'] if q['name'] in restore}
+for p in meta['param']:
+    if p['name'] in authored:
+        p['defaults'] = authored[p['name']]
+blob = json.dumps(meta, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+inp = data[:8] + struct.pack('>I', len(blob)) + blob + data[12+n:]
 src = zipfile.ZipFile(bare_path)
 m = json.loads(src.read('manifest.json'))
-inp = src.read('model.inp')
 m['actions'] = rig.get('actions') or []
 m['correctives'] = rig.get('correctives') or []
 m['parameters'] = {p['name']: p['name'] for p in rig['parameters'] if p.get('name')}
@@ -94,7 +171,7 @@ print('wrote', out_path)
 '@
     $py = Join-Path $work 'wrap.py'
     Set-Content -LiteralPath $py -Value $python -Encoding utf8
-    python $py $rig $bare $inp $Out
+    python $py $rig $bare $inp $Out $FrontPlan ($restore -join ',')
     if ($LASTEXITCODE) { throw 'wrapping the turnaround pet failed' }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

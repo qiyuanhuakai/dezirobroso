@@ -584,6 +584,48 @@ func compileTurnaroundInternal(
 		}
 	}
 
+
+	// A part with no counterpart in the other view never appears in a handoff
+	// entry, so nothing would ever hide it and it would stay visible in every
+	// view. Give it the plain cutover: a front part shows while the pet faces
+	// the camera, a side part only while the pet faces its way.
+	cut := opts.Turnaround.HandoffYawDeg
+	if cut <= 0 {
+		cut = turnaround.DefaultHandoffYawDeg
+	}
+	appendHandoff := func(id string, visible func(yaw float64) bool) {
+		vals := make([]float32, len(yawKeys))
+		for i, y := range yawKeys {
+			if visible(float64(y)) {
+				vals[i] = 1
+			}
+		}
+		yawChannels = append(yawChannels, InochiChannel{
+			PartID:          id,
+			Property:        "opacity",
+			Values:          vals,
+			InterpolateMode: turnaround.InterpStepped,
+		})
+	}
+	for _, id := range frontIDs {
+		if !seenFront[id] {
+			seenFront[id] = true
+			appendHandoff(id, func(y float64) bool { return y >= -cut && y < cut })
+		}
+	}
+	for _, id := range rightIDs {
+		if !seenRight[id] {
+			seenRight[id] = true
+			appendHandoff(id, func(y float64) bool { return y >= cut })
+		}
+	}
+	for _, id := range leftIDs {
+		if !seenLeft[id] {
+			seenLeft[id] = true
+			appendHandoff(id, func(y float64) bool { return y < -cut })
+		}
+	}
+
 	if len(yawChannels) > 0 {
 		yawParam := InochiParameter{
 			ID:              opts.YawParamName,
