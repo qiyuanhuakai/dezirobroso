@@ -69,21 +69,21 @@ func (r InochiRig) checkAttachments(targets map[string]inochiTarget) error {
 				}
 			}
 			if !valid {
-				return bad
+				return fmt.Errorf("%w (vertices %v are not a triangle of the %dx%d grid)", bad, a.Vertices, g.Columns, g.Rows)
 			}
 		}
 		index := slices.IndexFunc(r.Parameters, func(p InochiParameter) bool { return p.ID == a.Parameter })
 		if index < 0 {
-			return bad
+			return fmt.Errorf("%w (anchor parameter is missing)", bad)
 		}
 		p := r.Parameters[index]
 		axis := []float32{-1, 0, 1}
 		if !slices.Equal(p.Keys, axis) || !slices.Equal(p.KeysY, axis) || len(p.Channels) != 2 || len(p.Deformations) > 0 || p.PetRole != "" || p.Default != nil && *p.Default != 0 || p.DefaultY != nil && *p.DefaultY != 0 {
-			return bad
+			return fmt.Errorf("%w (anchor parameter shape: keys %v/%v channels %d deformations %d role %q)", bad, p.Keys, p.KeysY, len(p.Channels), len(p.Deformations), p.PetRole)
 		}
 		dest := p.Channels[0].PartID
 		if targets[dest].ID == 0 || targets[dest].Group || parents[dest] != "" {
-			return bad
+			return fmt.Errorf("%w (destination %q target %d group %v parent %q)", bad, dest, targets[dest].ID, targets[dest].Group, parents[dest])
 		}
 		parents[dest] = a.Source
 		for k, ch := range p.Channels {

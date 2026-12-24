@@ -817,14 +817,53 @@ func compileTurnaroundInternal(
 		combined.Correctives = correctives
 		attachments := make([]Attachment, 0, len(combined.Attachments))
 		usedAnchor := make(map[string]bool, len(combined.Attachments))
+		channelsByParam := make(map[string]int, len(combined.Parameters))
+		for _, prm := range combined.Parameters {
+			channelsByParam[prm.ID] = len(prm.Channels)
+		}
 		for _, a := range combined.Attachments {
-			if !inLayout[a.Source] || usedAnchor[a.Parameter] {
+			// An anchor binds exactly one destination, which a multi-view model
+			// cannot satisfy once every view contributes its own channels.
+			if !inLayout[a.Source] || !alive[a.Parameter] || usedAnchor[a.Parameter] || channelsByParam[a.Parameter] != 2 {
 				continue
 			}
 			usedAnchor[a.Parameter] = true
 			attachments = append(attachments, a)
 		}
 		combined.Attachments = attachments
+		for id := range combined.Pivots {
+			if !inLayout[id] {
+				delete(combined.Pivots, id)
+			}
+		}
+		styles := make([]InochiPartStyle, 0, len(combined.PartStyles))
+		for _, st := range combined.PartStyles {
+			if inLayout[st.PartID] {
+				styles = append(styles, st)
+			}
+		}
+		combined.PartStyles = styles
+		masks := make(map[string][]InochiMaskSource, len(combined.Masks))
+		for id, list := range combined.Masks {
+			if !inLayout[id] {
+				continue
+			}
+			kept := make([]InochiMaskSource, 0, len(list))
+			for _, src := range list {
+				if inLayout[src.Part] {
+					kept = append(kept, src)
+				}
+			}
+			masks[id] = kept
+		}
+		combined.Masks = masks
+		shadows := make([]InochiCastShadowRule, 0, len(combined.CastShadows))
+		for _, rule := range combined.CastShadows {
+			if inLayout[rule.CasterID] && inLayout[rule.ReceiverID] {
+				shadows = append(shadows, rule)
+			}
+		}
+		combined.CastShadows = shadows
 		// Groups cloned from the front rig can reference dropped parts too.
 		// Empty groups stay so the parent chain survives.
 		for i, g := range combined.Groups {
