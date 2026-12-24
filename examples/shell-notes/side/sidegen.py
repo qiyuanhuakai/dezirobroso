@@ -263,11 +263,16 @@ LAYERS = {
         ("M 356 470 C 376 468 394 474 402 486 C 400 520 392 560 380 596 "
          "C 368 560 360 520 356 470 Z", COAT_SHADE, None),
     ],
-    # buttons
+    # bag at the near hip: strap end, clapperboard and the tote
     "side_c2a78fee_85d0_5a23_8958_4ef9567d4b1d": [
-        (blob(372, 622, 7, 7), "#c69886", None),
-        (blob(368, 668, 7, 7), "#c69886", None),
-        (blob(364, 714, 7, 7), "#c69886", None),
+        ("M 366 594 L 380 594 L 382 640 L 364 640 Z", "#bc967f", None),
+        ("M 344 632 C 356 628 378 628 390 632 L 392 660 C 378 656 356 656 342 660 Z", "#3b353a", None),
+        {"path": "M 350 638 L 358 636 L 357 646 L 349 648 Z", "color": "#fffbf6", "rim": False},
+        {"path": "M 366 636 L 374 634 L 373 644 L 365 646 Z", "color": "#fffbf6", "rim": False},
+        ("M 332 664 C 352 658 384 658 404 664 C 410 700 408 736 402 764 "
+         "C 380 772 352 772 330 764 C 326 736 326 700 332 664 Z", SHOE, None),
+        ("M 330 748 C 352 756 384 756 404 748 C 403 756 402 762 400 766 "
+         "C 380 772 352 772 332 766 C 330 762 330 756 330 748 Z", "#dfbaa9", None),
     ],
     # near arm, hanging down in front of the coat
     "side_68eebcf3_5cd7_57aa_9ce8_182d7c57d523": [
