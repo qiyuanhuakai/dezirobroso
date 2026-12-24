@@ -3,6 +3,7 @@ package pilot
 import (
 	"bytes"
 	"context"
+	"dezirobroso/internal/petmotion"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -737,6 +738,103 @@ func compileTurnaroundInternal(
 			if lid := leftIDMap[ap.PartID]; lid != "" {
 				combined.Skeleton.Skin[lid] = *ap.TransferredSkin
 			}
+		}
+	}
+
+	// Parts the resting-visibility filter drops never reach the layout, so the
+	// grids cloned from the front rig would fail validation against it.
+	if len(combined.Meshes) > 0 {
+		inLayout := make(map[string]bool, len(layout.drawings))
+		for _, d := range layout.drawings {
+			inLayout[d.part.ID] = true
+		}
+		for id := range combined.Meshes {
+			if !inLayout[id] {
+				delete(combined.Meshes, id)
+			}
+		}
+		// Bindings cloned from the front rig can target dropped parts, and a
+		// property can end up bound twice once the side view contributes its
+		// own channels; drop the orphans and keep the first binding.
+		for pi := range combined.Parameters {
+			prm := &combined.Parameters[pi]
+			seen := make(map[string]bool, len(prm.Channels))
+			kept := make([]InochiChannel, 0, len(prm.Channels))
+			for _, ch := range prm.Channels {
+				if !inLayout[ch.PartID] {
+					continue
+				}
+				key := ch.PartID + "|" + ch.Property
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				kept = append(kept, ch)
+			}
+			prm.Channels = kept
+			deforms := make([]InochiDeformation, 0, len(prm.Deformations))
+			for _, d := range prm.Deformations {
+				if inLayout[d.PartID] {
+					deforms = append(deforms, d)
+				}
+			}
+			prm.Deformations = deforms
+		}
+		// A parameter left without any binding cannot be compiled.
+		alive := make(map[string]bool, len(combined.Parameters))
+		keptParams := make([]InochiParameter, 0, len(combined.Parameters))
+		for _, prm := range combined.Parameters {
+			if len(prm.Channels) == 0 && len(prm.Deformations) == 0 {
+				continue
+			}
+			alive[prm.Name] = true
+			alive[prm.ID] = true
+			keptParams = append(keptParams, prm)
+		}
+		combined.Parameters = keptParams
+		for ai := range combined.Actions {
+			tracks := make([]petmotion.Track, 0, len(combined.Actions[ai].Tracks))
+			for _, tr := range combined.Actions[ai].Tracks {
+				if alive[tr.Parameter] {
+					tracks = append(tracks, tr)
+				}
+			}
+			combined.Actions[ai].Tracks = tracks
+			hits := make([]string, 0, len(combined.Actions[ai].HitParts))
+			for _, pid := range combined.Actions[ai].HitParts {
+				if inLayout[pid] {
+					hits = append(hits, pid)
+				}
+			}
+			combined.Actions[ai].HitParts = hits
+		}
+		correctives := make([]petmotion.Corrective, 0, len(combined.Correctives))
+		for _, c := range combined.Correctives {
+			if alive[c.Target] && alive[c.X] && alive[c.Y] {
+				correctives = append(correctives, c)
+			}
+		}
+		combined.Correctives = correctives
+		attachments := make([]Attachment, 0, len(combined.Attachments))
+		usedAnchor := make(map[string]bool, len(combined.Attachments))
+		for _, a := range combined.Attachments {
+			if !inLayout[a.Source] || usedAnchor[a.Parameter] {
+				continue
+			}
+			usedAnchor[a.Parameter] = true
+			attachments = append(attachments, a)
+		}
+		combined.Attachments = attachments
+		// Groups cloned from the front rig can reference dropped parts too.
+		// Empty groups stay so the parent chain survives.
+		for i, g := range combined.Groups {
+			parts := make([]string, 0, len(g.Parts))
+			for _, pid := range g.Parts {
+				if inLayout[pid] {
+					parts = append(parts, pid)
+				}
+			}
+			combined.Groups[i].Parts = parts
 		}
 	}
 

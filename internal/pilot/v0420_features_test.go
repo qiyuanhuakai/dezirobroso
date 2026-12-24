@@ -600,11 +600,11 @@ func loadExamplePlanRevision(t *testing.T, relPath string) Revision {
 	return proj.Revisions[len(proj.Revisions)-1]
 }
 
-func TestV0426_ShellNotesRestingVisibilitySkipsAll11Alternates(t *testing.T) {
+func TestV0426_ShellNotesRestingVisibilitySkipsAllAlternates(t *testing.T) {
 	ctx := context.Background()
 	rev := loadExamplePlanRevision(t, filepath.Join("..", "..", "examples", "shell-notes", "plan.json"))
 
-	// Identify the exact MotionPart IDs backed by the 11 alternate layers in shell-notes.
+	// Identify the exact MotionPart IDs backed by the alternate layers in shell-notes.
 	altMarkIDs := make(map[string]bool)
 	altLayerCount := 0
 	for _, layer := range rev.Layers {
@@ -615,8 +615,8 @@ func TestV0426_ShellNotesRestingVisibilitySkipsAll11Alternates(t *testing.T) {
 			}
 		}
 	}
-	if altLayerCount != 11 {
-		t.Fatalf("expected 11 alternate layers in shell-notes, got %d", altLayerCount)
+	if altLayerCount != 14 {
+		t.Fatalf("expected 14 alternate layers in shell-notes, got %d", altLayerCount)
 	}
 	expectedSkipped := make(map[string]bool)
 	for _, part := range rev.MotionParts {
@@ -634,8 +634,8 @@ func TestV0426_ShellNotesRestingVisibilitySkipsAll11Alternates(t *testing.T) {
 			expectedSkipped[part.ID] = true
 		}
 	}
-	if len(expectedSkipped) != 11 {
-		t.Fatalf("expected 11 alternate MotionParts in shell-notes, got %d", len(expectedSkipped))
+	if len(expectedSkipped) != 14 {
+		t.Fatalf("expected 14 alternate MotionParts in shell-notes, got %d", len(expectedSkipped))
 	}
 
 	normRes, err := GenerateRevisionCompositeNormals(ctx, &rev, NormalMapRevisionOptions{})
@@ -674,7 +674,7 @@ func TestV0426_ShellNotesRestingVisibilitySkipsAll11Alternates(t *testing.T) {
 		}
 	}
 
-	// Verify RelightRevisionPreviewWithOptions succeeds cleanly and reports the same 11 skipped parts.
+	// Verify RelightRevisionPreviewWithOptions succeeds cleanly and reports the same skipped parts.
 	relightRes, err := RelightRevisionPreviewWithOptions(ctx, &rev, NormalMapRevisionOptions{
 		Composite: normalmap.DefaultCompositeOptions(),
 		Light:     normalmap.DefaultLightConfig(),
@@ -682,8 +682,8 @@ func TestV0426_ShellNotesRestingVisibilitySkipsAll11Alternates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RelightRevisionPreviewWithOptions(shell-notes): %v", err)
 	}
-	if len(relightRes.SkippedHiddenParts) != 11 {
-		t.Fatalf("relight expected 11 skipped alternate parts, got %d", len(relightRes.SkippedHiddenParts))
+	if len(relightRes.SkippedHiddenParts) != 14 {
+		t.Fatalf("relight expected 14 skipped alternate parts, got %d", len(relightRes.SkippedHiddenParts))
 	}
 	if relightRes.Image.Bounds() != image.Rect(0, 0, rev.Width, rev.Height) {
 		t.Fatalf("unexpected shell-notes relight bounds: %v", relightRes.Image.Bounds())
@@ -697,8 +697,8 @@ func TestV0426_ShellNotesRestingVisibilitySkipsAll11Alternates(t *testing.T) {
 	if len(allRes.SkippedHiddenParts) != 0 {
 		t.Fatalf("expected 0 skipped parts when IncludeHidden=true, got %d", len(allRes.SkippedHiddenParts))
 	}
-	if len(allRes.PerPart) != len(normRes.PerPart)+11 {
-		t.Fatalf("IncludeHidden=true part count=%d, want %d", len(allRes.PerPart), len(normRes.PerPart)+11)
+	if len(allRes.PerPart) != len(normRes.PerPart)+14 {
+		t.Fatalf("IncludeHidden=true part count=%d, want %d", len(allRes.PerPart), len(normRes.PerPart)+14)
 	}
 }
 

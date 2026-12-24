@@ -820,7 +820,7 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 		property, low, high := inochiChannelProperty(channel.Property)
 		key := channelKey{node: target.ID, prop: property}
 		if target.ID == 0 || property == "" || !inochiChannelAllowedForTarget(property, target) || seen[key] || len(channel.Values) != count {
-			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q has an invalid or repeated %q channel for %q", source.Name, channel.Property, channel.PartID)
+			return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q has an invalid or repeated %q channel for %q (target %d, property %q, repeated %v, values %d, keys %d)", source.Name, channel.Property, channel.PartID, target.ID, property, seen[key], len(channel.Values), count)
 		}
 		interp := channel.InterpolateMode
 		if interp == "" {

@@ -21,24 +21,24 @@ func (r InochiRig) checkAttachments(targets map[string]inochiTarget) error {
 	used := map[string]bool{}
 	parents := map[string]string{}
 	for _, a := range r.Attachments {
-		bad := fmt.Errorf("E_INOCHI_RIG: invalid attachment %q", a.Parameter)
+		bad := fmt.Errorf("E_INOCHI_RIG: invalid attachment %q (source %q target %d verts %d)", a.Parameter, a.Source, targets[a.Source].ID, targets[a.Source].MeshVertices)
 		n := targets[a.Source].MeshVertices
 		if n == 0 && targets[a.Source].ID != 0 && !targets[a.Source].Group {
 			n = 4
 		}
 		if n == 0 || a.Parameter == "" || used[a.Parameter] || len(a.Vertices) < 1 || len(a.Vertices) > 3 || len(a.Vertices) != len(a.Weights) {
-			return bad
+			return fmt.Errorf("%w (n=%d param=%q used=%v verts=%v weights=%d)", bad, n, a.Parameter, used[a.Parameter], a.Vertices, len(a.Weights))
 		}
 		used[a.Parameter] = true
 		total := 0.
 		for i, v := range a.Vertices {
 			if v < 0 || v >= n || slices.Contains(a.Vertices[:i], v) || !(a.Weights[i] > 0 && a.Weights[i] <= 1) {
-				return bad
+				return fmt.Errorf("%w (vertex %d out of range 0..%d or bad weight)", bad, v, n)
 			}
 			total += a.Weights[i]
 		}
 		if math.Abs(total-1) > 1e-7 {
-			return bad
+			return fmt.Errorf("%w (weights sum to %v)", bad, total)
 		}
 		g, ok := r.Meshes[a.Source]
 		if !ok {
