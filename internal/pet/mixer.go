@@ -41,6 +41,9 @@ type Mixer struct {
 	rubAt                            image.Point
 	rubTravel, rubCool               float64
 	lag, lagV, lift                  float64
+	// yaw is the turnaround angle in degrees: the pet faces the way it walks
+	// and returns to the front view when it stops.
+	yaw float64
 }
 
 // Drive is one frame of host input. VX and VY are pointer velocities in
@@ -266,6 +269,18 @@ func (m *Mixer) Drive(t, dt float64, d Drive) inochi.Pose {
 		Tap: d.Tap, Drop: m.dropT, Stroke: m.strokeT, Wake: m.wakeT, Blink: m.blinkT,
 		Hit: m.hit, StrokeHit: m.strokeHit,
 	})
+	// A turnaround model can face the way the pet walks; the front view comes
+	// back as soon as it stops.
+	if p, ok := m.model.Lookup("Turnaround::Yaw"); ok {
+		target := 0.
+		if m.walking && !m.held {
+			target = float64(m.walkDir) * 90
+		}
+		m.yaw = follow(m.yaw, target, 7)
+		v := p.Defaults
+		v[0] = float32(max(float64(p.Min[0]), min(float64(p.Max[0]), m.yaw)))
+		pose[m.model.Key(p)] = v
+	}
 	if d.Peek > 0 {
 		if p, ok := m.model.Lookup("Peek"); ok {
 			v := p.Defaults
