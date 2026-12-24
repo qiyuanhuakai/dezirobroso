@@ -12,6 +12,9 @@ const (
 	Still Mode = iota
 	Falling
 	Walking
+	// Climbing is the pet going up or down a screen edge instead of turning
+	// round at it.
+	Climbing
 )
 
 // Platform is a surface the pet can stand on besides the floor: the top edge
@@ -54,15 +57,25 @@ type Wander struct {
 	// the pet to another place at the same height. A blink is a rare treat:
 	// about two minutes of walking apart, never closer than half a minute.
 	BlinkEvery, BlinkGap float64
-	walked, wait         float64
-	blinkWait            float64
-	random               *rand.Rand
+	// Climb lets the pet go up or down a screen edge instead of turning round
+	// at it. Top is the highest the pet may climb to and ClimbSpeed the
+	// climb rate as a fraction of its height per second.
+	Climb      bool
+	Top        float64
+	ClimbSpeed float64
+	// ClimbSide is -1 while it climbs the left edge and 1 the right one, and
+	// ClimbUp 1 while it goes up and -1 while it goes down.
+	ClimbSide, ClimbUp int
+	walked, wait       float64
+	blinkWait          float64
+	climbLeft          float64
+	random             *rand.Rand
 }
 
 // NewWander returns a pet that stands still for a few seconds before it
 // first sets off on its own.
 func NewWander(seed int64) Wander {
-	w := Wander{random: rand.New(rand.NewSource(seed)), Period: .7, Stride: .12, BlinkEvery: 120, BlinkGap: 30}
+	w := Wander{random: rand.New(rand.NewSource(seed)), Period: .7, Stride: .12, BlinkEvery: 120, BlinkGap: 30, ClimbSpeed: .28}
 	w.wait = w.pause(3, 6)
 	return w
 }
@@ -181,10 +194,20 @@ func (w *Wander) Step(dt float64, held, canWalk bool) (landed, blinked bool) {
 			}
 		}
 		if w.X <= w.Left {
-			w.X, w.Direction = w.Left, 1
+			w.X = w.Left
+			if w.Climb {
+				w.startClimb(-1)
+			} else {
+				w.Direction = 1
+			}
 		}
-		if w.X+w.Width >= w.Right {
-			w.X, w.Direction = w.Right-w.Width, -1
+		if w.X+w.Width >= w.Right && w.Mode == Walking {
+			w.X = w.Right - w.Width
+			if w.Climb {
+				w.startClimb(1)
+			} else {
+				w.Direction = -1
+			}
 		}
 		// Walking off the end of a window drops the pet to whatever is
 		// below. A floating pet keeps its height instead.
@@ -199,6 +222,23 @@ func (w *Wander) Step(dt float64, held, canWalk bool) (landed, blinked bool) {
 		if w.walked <= 0 && w.Mode == Walking {
 			w.Mode = Still
 			w.wait = w.pause(2, 6)
+		}
+	case Climbing:
+		// The legs keep cycling while the body moves along the edge.
+		w.Phase = math.Mod(w.Phase+dt/max(.2, w.Period), 1)
+		w.Y -= float64(w.ClimbUp) * w.ClimbSpeed * w.Height * dt
+		if w.Y < w.Top {
+			w.Y, w.ClimbUp = w.Top, -1
+		}
+		if w.Y+w.Height > w.Floor {
+			w.Y, w.ClimbUp = w.Floor-w.Height, 1
+		}
+		w.climbLeft -= dt
+		if w.climbLeft <= 0 {
+			w.Mode = Still
+			w.wait = w.pause(1.2, 3)
+			// Walk away from the edge it just climbed.
+			w.Direction = -w.ClimbSide
 		}
 	case Still:
 		// The window it stood on may have moved or closed.
@@ -225,6 +265,17 @@ func (w *Wander) Step(dt float64, held, canWalk bool) (landed, blinked bool) {
 		w.walked = w.pause(1.5, 4)
 	}
 	return false, blinked
+}
+
+// startClimb begins a climb on the given edge, going up or down at random.
+func (w *Wander) startClimb(side int) {
+	w.Mode = Climbing
+	w.ClimbSide = side
+	w.ClimbUp = 1
+	if w.random.Float64() < .5 {
+		w.ClimbUp = -1
+	}
+	w.climbLeft = w.pause(1.5, 3.5)
 }
 
 // travel returns the share of a stride covered by a phase of the cycle.
@@ -264,10 +315,22 @@ func (w *Wander) teleport() bool {
 
 // pick walks away from a nearby edge and otherwise chooses at random.
 func (w *Wander) pick() int {
-	if w.X-w.Left < w.Width {
+	nearLeft := w.X-w.Left < w.Width
+	nearRight := w.Right-w.Width-w.X < w.Width
+	// A pet that may climb sometimes walks into the edge instead of turning
+	// away from it.
+	if w.Climb {
+		if nearLeft && w.random.Float64() < .25 {
+			return -1
+		}
+		if nearRight && w.random.Float64() < .25 {
+			return 1
+		}
+	}
+	if nearLeft {
 		return 1
 	}
-	if w.Right-w.Width-w.X < w.Width {
+	if nearRight {
 		return -1
 	}
 	if w.random.Intn(2) == 0 {

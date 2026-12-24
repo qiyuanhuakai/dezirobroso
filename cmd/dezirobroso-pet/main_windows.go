@@ -240,6 +240,8 @@ func (h *host) placeWander() bool {
 	w := &h.wander
 	w.Width, w.Height, w.Float = float64(h.size.X), float64(h.size.Y), !h.fall
 	w.SetBounds(float64(area.L), float64(area.R), float64(area.B))
+	// The pet may climb either screen edge up to the top of the work area.
+	w.Climb, w.Top = true, float64(area.T)
 	w.Place(float64(h.pos.X+h.pad.X), float64(h.pos.Y+h.pad.Y))
 	// The list only changes when a window does: the hook marks it dirty and a
 	// slow sweep catches what the hook missed. While windows keep moving the
@@ -274,6 +276,10 @@ func (h *host) roamStep(dt float64) error {
 		}
 	case w.Mode == pet.Walking:
 		h.mixer.WalkPhase(w.Direction, w.Phase, w.Float)
+	case w.Mode == pet.Climbing:
+		// The legs keep cycling while the body goes along the edge, and the
+		// pet faces the edge it is on.
+		h.mixer.WalkPhase(w.ClimbSide, w.Phase, false)
 	default:
 		h.mixer.Halt()
 	}
