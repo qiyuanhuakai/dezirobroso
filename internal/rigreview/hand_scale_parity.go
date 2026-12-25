@@ -22,6 +22,7 @@ type textureAlphaBounds struct {
 	OpaquePixels int
 	Decoded      bool
 	Format       byte
+	Img          image.Image
 }
 
 // parseINPTextureAlphas reads embedded TEX_SECT PNG textures from an .inp byte slice
@@ -68,6 +69,7 @@ func parseINPTextureAlphas(data []byte, threshold uint8) []textureAlphaBounds {
 				entry.Width = b.Dx()
 				entry.Height = b.Dy()
 				entry.Decoded = true
+				entry.Img = img
 				minX, minY := b.Max.X, b.Max.Y
 				maxX, maxY := b.Min.X-1, b.Min.Y-1
 				opaq := 0
@@ -350,6 +352,137 @@ func measurePartWorldAlpha(p *Part, parents map[uint32]*Part, alphas []textureAl
 	return m
 }
 
+// HandSilhouetteMetrics captures morphology indicators used to reject un-foreshortened
+// parallel "sausage / comb" stick fingers drawn as flat 2D bars.
+type HandSilhouetteMetrics struct {
+	OpaquePixels         int     `json:"opaque_pixels"`
+	BBoxWidth            int     `json:"bbox_width"`
+	BBoxHeight           int     `json:"bbox_height"`
+	BBoxSolidity         float64 `json:"bbox_solidity"`
+	MaxStripAspectRatio  float64 `json:"max_strip_aspect_ratio"`
+	HorizontalGapBands   int     `json:"horizontal_gap_bands"`
+	IsSausageFingers     bool    `json:"is_sausage_fingers"`
+	Reason               string  `json:"reason,omitempty"`
+}
+
+// AuditHandSilhouettePNG evaluates a hand/finger alpha silhouette for low solidity
+// or separated elongated horizontal stick-finger strips (hand_sausage_fingers).
+func AuditHandSilhouettePNG(img image.Image, alphaThreshold uint8) HandSilhouetteMetrics {
+	if img == nil {
+		return HandSilhouetteMetrics{}
+	}
+	if alphaThreshold == 0 {
+		alphaThreshold = 16
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return HandSilhouetteMetrics{}
+	}
+	minX, minY, maxX, maxY := w, h, -1, -1
+	opaq := 0
+	rowFill := make([]int, h)
+	rowMin := make([]int, h)
+	rowMax := make([]int, h)
+	for y := 0; y < h; y++ {
+		rowMin[y] = w
+		rowMax[y] = -1
+		for x := 0; x < w; x++ {
+			_, _, _, a16 := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+			if uint8(a16>>8) > alphaThreshold {
+				opaq++
+				rowFill[y]++
+				if x < rowMin[y] {
+					rowMin[y] = x
+				}
+				if x > rowMax[y] {
+					rowMax[y] = x
+				}
+				if x < minX {
+					minX = x
+				}
+				if x > maxX {
+					maxX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if y > maxY {
+					maxY = y
+				}
+			}
+		}
+	}
+	if opaq == 0 || maxX < minX || maxY < minY {
+		return HandSilhouetteMetrics{}
+	}
+	bw := maxX - minX + 1
+	bh := maxY - minY + 1
+	sol := float64(opaq) / float64(bw*bh)
+
+	// Measure horizontal contiguous opaque row bands (fingers separated by empty horizontal gaps).
+	gapBands := 0
+	maxAspect := 0.0
+	inBand := false
+	bandStart := 0
+	bandMaxSpan := 0
+	inGap := false
+	for y := minY; y <= maxY; y++ {
+		filled := rowFill[y] > 0
+		if filled {
+			if inGap {
+				gapBands++
+				inGap = false
+			}
+			if !inBand {
+				inBand = true
+				bandStart = y
+				bandMaxSpan = 0
+			}
+			span := rowMax[y] - rowMin[y] + 1
+			if span > bandMaxSpan {
+				bandMaxSpan = span
+			}
+		} else if inBand {
+			bhBand := y - bandStart
+			if bhBand >= 2 && bandMaxSpan > 0 {
+				ar := float64(bandMaxSpan) / float64(bhBand)
+				if ar > maxAspect {
+					maxAspect = ar
+				}
+			}
+			inBand = false
+			inGap = true
+		}
+	}
+	if inBand {
+		bhBand := (maxY + 1) - bandStart
+		if bhBand >= 2 && bandMaxSpan > 0 {
+			ar := float64(bandMaxSpan) / float64(bhBand)
+			if ar > maxAspect {
+				maxAspect = ar
+			}
+		}
+	}
+
+	m := HandSilhouetteMetrics{
+		OpaquePixels:        opaq,
+		BBoxWidth:           bw,
+		BBoxHeight:          bh,
+		BBoxSolidity:        round2(sol),
+		MaxStripAspectRatio: round2(maxAspect),
+		HorizontalGapBands:  gapBands,
+	}
+	if gapBands >= 2 && maxAspect > 3.2 {
+		m.IsSausageFingers = true
+		m.Reason = fmt.Sprintf("%d separated horizontal finger gaps with max strip aspect ratio %.2f (>3.2)", gapBands, maxAspect)
+	} else if sol < 0.48 && bw >= 24 && bh >= 24 {
+		m.IsSausageFingers = true
+		m.Reason = fmt.Sprintf("low grip silhouette solidity %.2f (<0.48)", sol)
+	}
+	return m
+}
+
 func round2(v float64) float64 {
 	return math.Round(v*100) / 100
 }
@@ -430,6 +563,25 @@ func AuditHandScaleParityBytes(data []byte, opts HandScaleOptions) (*HandScalePa
 				Detail:   fmt.Sprintf("hand/grip part %q has valid mesh (%.0fx%.0f) but 0 opaque texture pixels", p.Name, meas.MeshWidthPx, meas.MeshHeightPx),
 			})
 			continue
+		}
+
+		// Morphology check: reject un-foreshortened parallel "sausage" stick fingers on grip front layers.
+		nl := strings.ToLower(p.Name)
+		if (strings.Contains(nl, "fingers_front") || strings.Contains(nl, "grip_front")) && len(p.Textures) > 0 {
+			tid := p.Textures[0]
+			if tid >= 0 && tid < len(alphas) && alphas[tid].Img != nil {
+				sil := AuditHandSilhouettePNG(alphas[tid].Img, opts.AlphaThreshold)
+				if sil.IsSausageFingers {
+					rep.Findings = append(rep.Findings, HandScaleFinding{
+						Rule:     "hand_sausage_fingers",
+						Severity: "warn",
+						Side:     side,
+						Group:    group,
+						Part:     p.Name,
+						Detail:   fmt.Sprintf("grip layer %q shows flat stick/sausage finger silhouette: %s", p.Name, sil.Reason),
+					})
+				}
+			}
 		}
 
 		if group == "rest_palm" {

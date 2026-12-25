@@ -509,6 +509,8 @@ func runWorkspace(args []string) error {
 			PropPenetrationAudit          bool                 `json:"prop_penetration_audit"`
 			PropRigBlueprint              bool                 `json:"prop_rig_blueprint"`
 			HandScaleParityAudit          bool                 `json:"hand_scale_parity_audit"`
+			HandSynth                     bool                 `json:"hand_synth"`
+			PropKitSlicer                 bool                 `json:"prop_kit_slicer"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -699,6 +701,8 @@ func runWorkspace(args []string) error {
 			PropPenetrationAudit:          true,
 			PropRigBlueprint:              true,
 			HandScaleParityAudit:          true,
+			HandSynth:                     true,
+			PropKitSlicer:                 true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

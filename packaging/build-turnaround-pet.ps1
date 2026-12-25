@@ -160,6 +160,20 @@ if arm_nodes:
                      for nid in arm_nodes],
     })
     model_params.add('ClimbReach')
+# Side art drawn from a reference picture does not share the front part's
+# shape, so a shape deformation transferred from the front tears it. Keep the
+# joint animation and the pendulum sways, drop the rest.
+KEEP_DEFORM = ('Skel::Joint2D::', 'PhysicsPreset::phys_')
+for prm in meta['param']:
+    if prm['name'].startswith(KEEP_DEFORM):
+        continue
+    kept = []
+    for binding in prm.get('bindings', []):
+        name = node_by_name.get(binding.get('node'), '')
+        if binding.get('param_name') == 'deform' and ('(SideR)' in name or '(SideL)' in name):
+            continue
+        kept.append(binding)
+    prm['bindings'] = kept
 blob = json.dumps(meta, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
 inp = data[:8] + struct.pack('>I', len(blob)) + blob + data[12+n:]
 src = zipfile.ZipFile(bare_path)

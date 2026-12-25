@@ -1,4 +1,4 @@
-# Workbench workflows (v0.4.50)
+# Workbench workflows (v0.4.55)
 
 ## Locate the tool
 
@@ -300,11 +300,19 @@ Render a single scrub frame with `painting-replay -progress 0.5 [-timeline timel
 
 In MCP, use `workbench_replay_timeline` (supports `mode="composed"|"revision"|"history"`, `raw_history=True` for raw history logs, `phase_durations`, `phase_merges`, `auto_compress`, `max_concurrency`, and `include_cues`), `workbench_replay_frame`, `workbench_replay_export` (supports optional `music`, `music_gain`, and an appended Inochi2D motion preview via `motion`, `motion_take`, `motion_duration`, `motion_loop`, `motion_canvas`, `motion_physics`, `motion_blend`), and `workbench_soundtrack` (`action="synth"` or `"mux"`). All replay tools accept optional `cursor`, `cursor_style`, `cursor_scale`, `cursor_trail`, `include_variants`, `explode`, `explode_style`, `explode_max_layers`, `explode_reassemble`, and `explode_frames`.
 
-## 2D 骨骼与闭链 IK 工作流（v0.4.47–v0.4.50）
+## 2D 骨骼与闭链 IK 工作流（v0.4.47–v0.4.55）
 
 涉及手部握持、单/双手道具、蹲下屈膝与跳跃动画时，优先调用纯 Go 骨骼与闭链 IK 烘焙工具，而非手凑纯 Live2D 网格形变或 FK：
 
 ```powershell
+# 0a. 握持手 3D 固定骨长 FK + SDF 形态与手性参照（Option A，勿直接充当最终精绘贴图）
+dezirobroso hand-synth -preset gamepad_play -out-dir out-hand3d -out-board board.png
+
+# 0b. 将 1:1 尺度标定后精绘的握持原画自动切分为 PropRig 透明三明治图层（Option B）
+dezirobroso grip-kit -slice-painted gamepad.png -slice-mode gamepad_back -slice-out-dir prop-kits/gamepad -slice-board slice_gamepad_verify.png
+dezirobroso grip-kit -slice-painted mic.png -slice-mode mic_front -slice-out-dir prop-kits/mic -slice-board slice_mic_verify.png
+dezirobroso grip-kit -slice-painted sword.png -slice-mode sword_thumb_front -slice-out-dir prop-kits/sword -slice-board slice_sword_verify.png
+
 # 1. 修复手部三明治卡槽（base opacity=1.0、停用指尖 2D 压扁、抬升 Wrist zSort）
 dezirobroso grip-kit -inp model.inp -side both -fix-opacity=true -lift-zsort=true -fix-squash=true -out-inp model-grip.inp
 
@@ -318,4 +326,4 @@ dezirobroso prop-ik -inp model-propik.inp -prop prop_sword_only -mode one_hand -
 dezirobroso leg-ik -inp model-swordik.inp -mode both -drop 120 -jump-height 160 -max-bow 0.06 -shadow-node ground_shadow -out-inp model-final.inp
 ```
 
-MCP 统一入口为 `workbench_compile_rig_part(part_type="grip_kit"|"prop_ik"|"leg_ik", ...)`（保留旧别名 `workbench_build_grip_kit`、`workbench_solve_prop_ik`、`workbench_solve_leg_ik`）。
+MCP 统一入口为 `workbench_compile_rig_part(part_type="grip_kit"|"prop_ik"|"leg_ik", ...)`（传 `slice_painted` / `slice_mode` / `slice_out_dir` / `slice_board` 可直接调用独立三明治拆层器；保留旧别名 `workbench_build_grip_kit`、`workbench_solve_prop_ik`、`workbench_solve_leg_ik`）。

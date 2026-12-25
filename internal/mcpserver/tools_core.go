@@ -106,6 +106,8 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"prop_penetration_audit":      true,
 		"prop_rig_blueprint":          true,
 		"hand_scale_parity_audit":     true,
+		"hand_synth":                  true,
+		"prop_kit_slicer":             true,
 	}, nil
 }
 

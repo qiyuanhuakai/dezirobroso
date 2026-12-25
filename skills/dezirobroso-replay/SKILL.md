@@ -3,7 +3,7 @@ name: dezirobroso-replay
 description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视频：规划语义部件分层与色线对齐原稿、管理多版本操作历史、生成编排/历史/版本时间线与 Cue 表、抽帧验收像素一致性，以及导出高清 MP4 回放。
 ---
 
-# 可回放绘画与 2.5D 拆层爆炸（v0.4.50）
+# 可回放绘画与 2.5D 拆层爆炸（v0.4.55）
 
 用 Dezirobroso 的渐进笔触渲染与时间线引擎，把同一份分层原稿输出为**从辅助线、焦点优先线稿、底色、阴影、高光完稿到 2.5D 拆层爆炸**的高清绘画过程视频。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对 `painting_timeline`、`painting_timeline_explode`、`stroke_vfx`、`auto_normal_map`、v0.4.25 绘画能力标志、v0.4.30 动态预览配套能力（`motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`）、v0.4.31 多视角与 `DZI6` 能力标志（`turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`）、v0.4.35 头发/布料能力标志（`ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading`）、v0.4.37 高阶绘画能力标志（`perspective_grid`、`path_fillet_smooth`、`ribbon_brush`、`color_balance_selective_lut`、`uv_brush_texture`、`anime_atmosphere_fx`、`halftone_ramp`、`art_brush`、`path_blend`、`speech_bubble`、`rich_text_spans`、`resize_canvas`、`palette_audit`）、v0.4.40 商业 S+ 绑定能力标志（`hand_rig`、`vbridger_mouth`、`jelly_eye`、`joint_cap`、`outfit_packer`、`tier_audit`）以及 **v0.4.45 8 项能力标志**（`split_parity`、`combo_stress`、`rig_mirror`、`corner_synth`、`part_inpaint`、`structural_audit`、`outfit_merge_inp`、`mcp_profiles`；共 **40 项整合 MCP 工具**，`--profile all`: 40 / `--profile live2d`: 37 / `--profile pixel`: 10，全部 73 项旧版工具名仍可通过 `legacyHandlers` 调用）。详细创作与排错清单见[制作与排错指南](references/production-guide.md)。
 

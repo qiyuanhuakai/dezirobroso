@@ -86,8 +86,8 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 	wsDir, _, srv := makeTestServer(t)
 
 	// 1. Version & profile counts
-	if ServerVersion != "0.4.52" {
-		t.Fatalf("ServerVersion = %q, want 0.4.50", ServerVersion)
+	if ServerVersion != "0.4.55" {
+		t.Fatalf("ServerVersion = %q, want 0.4.55", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 40 {
 		t.Fatalf("default profile tool count = %d, want 40", got)
@@ -120,6 +120,7 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 		"grip_kit", "prop_ik", "leg_ik",
 		"contact_seam_audit", "anatomical_rom_guard", "grasp_taxonomy", "ballistic_jump",
 		"hand_chirality_solver", "prop_penetration_audit", "prop_rig_blueprint", "hand_scale_parity_audit",
+		"hand_synth", "prop_kit_slicer",
 	} {
 		if caps[flag] != true {
 			t.Fatalf("capability %q missing or false on top-level", flag)
@@ -457,5 +458,63 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 	}
 	if fi, err := os.Stat(filepath.Join(wsDir, "mcp_pen.png")); err != nil || fi.Size() == 0 {
 		t.Fatalf("mcp_pen.png missing or empty: %v", err)
+	}
+
+	// 10. Standalone PropRig painted slicer via MCP workbench_compile_rig_part(part_type="grip_kit", slice_painted=...)
+	paintedPath := filepath.Join(wsDir, "painted_gp.png")
+	pImg := image.NewNRGBA(image.Rect(0, 0, 120, 100))
+	bg := color.NRGBA{248, 243, 240, 255}
+	propCol := color.NRGBA{246, 208, 219, 255}
+	skinCol := color.NRGBA{254, 225, 213, 255}
+	for y := 0; y < 100; y++ {
+		for x := 0; x < 120; x++ {
+			pImg.SetNRGBA(x, y, bg)
+		}
+	}
+	for y := 25; y < 75; y++ {
+		for x := 25; x < 95; x++ {
+			pImg.SetNRGBA(x, y, propCol)
+		}
+	}
+	for y := 35; y < 65; y++ {
+		for x := 10; x < 35; x++ {
+			pImg.SetNRGBA(x, y, skinCol)
+		}
+		for x := 85; x < 110; x++ {
+			pImg.SetNRGBA(x, y, skinCol)
+		}
+	}
+	pf, err := os.Create(paintedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(pf, pImg); err != nil {
+		_ = pf.Close()
+		t.Fatal(err)
+	}
+	_ = pf.Close()
+	sliceRes := mustCall(t, srv, "workbench_compile_rig_part", map[string]any{
+		"part_type":     "grip_kit",
+		"slice_painted": "painted_gp.png",
+		"slice_mode":    "gamepad_back",
+		"slice_out_dir": "sliced_gp",
+		"slice_board":   "sliced_gp_board.png",
+	})
+	if sliceRes["status"] != "ok" || sliceRes["metrics"] == nil {
+		t.Fatalf("unexpected slice_painted MCP response: %#v", sliceRes)
+	}
+	for _, rel := range []string{
+		"sliced_gp/cutout.png",
+		"sliced_gp/hand_back.png",
+		"sliced_gp/prop_body.png",
+		"sliced_gp/hand_front.png",
+		"sliced_gp/hand_front_L.png",
+		"sliced_gp/hand_front_R.png",
+		"sliced_gp/composite_verify.png",
+		"sliced_gp_board.png",
+	} {
+		if fi, err := os.Stat(filepath.Join(wsDir, filepath.FromSlash(rel))); err != nil || fi.Size() == 0 {
+			t.Fatalf("expected sliced MCP artifact %s missing or empty: %v", rel, err)
+		}
 	}
 }

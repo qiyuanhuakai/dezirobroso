@@ -534,51 +534,43 @@ func compileTurnaroundInternal(
 				seenFront[ap.FrontPartID] = true
 				vals := make([]float32, len(yawKeys))
 				for i, y := range yawKeys {
-					if float64(y) >= -cut && float64(y) < cut {
-						vals[i] = 1
-					} else {
-						vals[i] = 0
-					}
+					vals[i] = handoffRamp(float64(y), cut)
 				}
 				yawChannels = append(yawChannels, InochiChannel{
 					PartID:          ap.FrontPartID,
 					Property:        "opacity",
 					Values:          vals,
-					InterpolateMode: turnaround.InterpStepped,
+					InterpolateMode: turnaround.InterpLinear,
 				})
 			}
 			if rid, ok := rightIDMap[ap.PartID]; ok && !seenRight[rid] {
 				seenRight[rid] = true
 				vals := make([]float32, len(yawKeys))
 				for i, y := range yawKeys {
-					if float64(y) >= cut {
-						vals[i] = 1
-					} else {
-						vals[i] = 0
+					if float64(y) > 0 {
+						vals[i] = sideHandoffRamp(float64(y), cut)
 					}
 				}
 				yawChannels = append(yawChannels, InochiChannel{
 					PartID:          rid,
 					Property:        "opacity",
 					Values:          vals,
-					InterpolateMode: turnaround.InterpStepped,
+					InterpolateMode: turnaround.InterpLinear,
 				})
 			}
 			if lid, ok := leftIDMap[ap.PartID]; ok && !seenLeft[lid] {
 				seenLeft[lid] = true
 				vals := make([]float32, len(yawKeys))
 				for i, y := range yawKeys {
-					if float64(y) < -cut {
-						vals[i] = 1
-					} else {
-						vals[i] = 0
+					if float64(y) < 0 {
+						vals[i] = sideHandoffRamp(float64(y), cut)
 					}
 				}
 				yawChannels = append(yawChannels, InochiChannel{
 					PartID:          lid,
 					Property:        "opacity",
 					Values:          vals,
-					InterpolateMode: turnaround.InterpStepped,
+					InterpolateMode: turnaround.InterpLinear,
 				})
 			}
 		} else {
@@ -620,36 +612,44 @@ func compileTurnaroundInternal(
 	if cut <= 0 {
 		cut = turnaround.DefaultHandoffYawDeg
 	}
-	appendHandoff := func(id string, visible func(yaw float64) bool) {
+	appendHandoff := func(id string, ramp func(yaw float64) float32) {
 		vals := make([]float32, len(yawKeys))
 		for i, y := range yawKeys {
-			if visible(float64(y)) {
-				vals[i] = 1
-			}
+			vals[i] = ramp(float64(y))
 		}
 		yawChannels = append(yawChannels, InochiChannel{
 			PartID:          id,
 			Property:        "opacity",
 			Values:          vals,
-			InterpolateMode: turnaround.InterpStepped,
+			InterpolateMode: turnaround.InterpLinear,
 		})
 	}
 	for _, id := range frontIDs {
 		if !seenFront[id] {
 			seenFront[id] = true
-			appendHandoff(id, func(y float64) bool { return y >= -cut && y < cut })
+			appendHandoff(id, func(y float64) float32 { return handoffRamp(y, cut) })
 		}
 	}
 	for _, id := range rightIDs {
 		if !seenRight[id] {
 			seenRight[id] = true
-			appendHandoff(id, func(y float64) bool { return y >= cut })
+			appendHandoff(id, func(y float64) float32 {
+				if y <= 0 {
+					return 0
+				}
+				return sideHandoffRamp(y, cut)
+			})
 		}
 	}
 	for _, id := range leftIDs {
 		if !seenLeft[id] {
 			seenLeft[id] = true
-			appendHandoff(id, func(y float64) bool { return y < -cut })
+			appendHandoff(id, func(y float64) float32 {
+				if y >= 0 {
+					return 0
+				}
+				return sideHandoffRamp(y, cut)
+			})
 		}
 	}
 
@@ -887,6 +887,15 @@ func compileTurnaroundInternal(
 					if renamed, ok := sideBone[skin.Vertices[vi].Weights[wi].Bone]; ok {
 						skin.Vertices[vi].Weights[wi].Bone = renamed
 					}
+				}
+			}
+			// A side limb keeps its whole shape: the transferred blend bends
+			// the mesh where the front limb's joint was, which cuts across a
+			// side limb drawn from different art and tears it. The side view
+			// swings the limb about its top instead.
+			if root, ok := skinRootBone(combined.Skeleton, skin); ok {
+				for vi := range skin.Vertices {
+					skin.Vertices[vi].Weights = []skeleton.BoneWeight{{Bone: root, Weight: 1}}
 				}
 			}
 			if rid := rightIDMap[ap.PartID]; rid != "" {
@@ -1179,6 +1188,37 @@ func collectTurnaroundAssets(
 	return assets, nil
 }
 
+// turnaroundHandoffFade is how many degrees either side of a part's cutover
+// the two views cross-fade over, so a turn reads as a turn instead of a cut.
+const turnaroundHandoffFade = 18.0
+
+// handoffRamp returns the opacity a view has at a yaw angle when its part
+// fades out (or in) across the window around the cutover.
+func handoffRamp(yaw, cut float64) float32 {
+	v := (cut + turnaroundHandoffFade - math.Abs(yaw)) / (2 * turnaroundHandoffFade)
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return float32(v)
+}
+
+func sideHandoffRamp(yaw, cut float64) float32 {
+	if yaw == 0 {
+		return 0
+	}
+	v := (math.Abs(yaw) - (cut - turnaroundHandoffFade)) / (2 * turnaroundHandoffFade)
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return float32(v)
+}
+
 func collectTurnaroundYawKeys(entries []turnaround.HandoffEntry, mirrorLeft bool) []float32 {
 	keySet := map[float64]bool{0: true, 90: true}
 	if mirrorLeft {
@@ -1187,9 +1227,14 @@ func collectTurnaroundYawKeys(entries []turnaround.HandoffEntry, mirrorLeft bool
 	for _, e := range entries {
 		c := e.CutoverYawDeg
 		if c > 0 && c < 90 {
-			keySet[c] = true
-			if mirrorLeft {
-				keySet[-c] = true
+			for _, k := range []float64{c - turnaroundHandoffFade, c, c + turnaroundHandoffFade} {
+				if k <= 0 || k >= 90 {
+					continue
+				}
+				keySet[k] = true
+				if mirrorLeft {
+					keySet[-k] = true
+				}
 			}
 		}
 	}
@@ -1203,6 +1248,24 @@ func collectTurnaroundYawKeys(entries []turnaround.HandoffEntry, mirrorLeft bool
 		out[i] = float32(v)
 	}
 	return out
+}
+
+// skinRootBone returns the bone a skin hangs from: the one whose parent is
+// not itself driven by the same skin.
+func skinRootBone(sk *skeleton.Skeleton, skin skeleton.PartSkin) (string, bool) {
+	used := map[string]bool{}
+	for _, v := range skin.Vertices {
+		for _, w := range v.Weights {
+			used[w.Bone] = true
+		}
+	}
+	for name := range used {
+		bone, ok := sk.BoneByName(name)
+		if !ok || bone.Parent == "" || !used[bone.Parent] {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 func patchCompositeScaleX(inpBytes []byte, nodeName string, scaleX float64) ([]byte, error) {

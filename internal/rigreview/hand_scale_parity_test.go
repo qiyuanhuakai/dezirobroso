@@ -139,3 +139,32 @@ func TestHandScaleParityOversizedAndEmptyAlpha(t *testing.T) {
 		t.Fatalf("expected hand_swap_oversized & hand_empty_alpha_part, got %+v", rep.Findings)
 	}
 }
+
+func TestAuditHandSilhouetteSausageFingers(t *testing.T) {
+	// 4 parallel horizontal thin bars separated by empty gaps -> un-foreshortened "sausage/comb" hand.
+	sausage := image.NewNRGBA(image.Rect(0, 0, 120, 120))
+	c := color.NRGBA{250, 210, 195, 255}
+	for _, y0 := range []int{10, 36, 62, 88} {
+		for y := y0; y < y0+12; y++ {
+			for x := 10; x < 110; x++ {
+				sausage.SetNRGBA(x, y, c)
+			}
+		}
+	}
+	sm := AuditHandSilhouettePNG(sausage, 16)
+	if !sm.IsSausageFingers || sm.HorizontalGapBands < 3 || sm.MaxStripAspectRatio <= 3.2 {
+		t.Fatalf("expected sausage fingers detection, got %+v", sm)
+	}
+
+	// Compact solid curled fist -> passes cleanly.
+	fist := image.NewNRGBA(image.Rect(0, 0, 120, 120))
+	for y := 20; y < 100; y++ {
+		for x := 25; x < 95; x++ {
+			fist.SetNRGBA(x, y, c)
+		}
+	}
+	fm := AuditHandSilhouettePNG(fist, 16)
+	if fm.IsSausageFingers {
+		t.Fatalf("expected compact fist to pass silhouette check, got %+v", fm)
+	}
+}

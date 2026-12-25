@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	_ "image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -274,6 +275,86 @@ func (s *Server) handleCompileRigPart(args map[string]any) (map[string]any, erro
 }
 
 func (s *Server) handleBuildGripKit(args map[string]any) (map[string]any, error) {
+	if slicePaintedArg, _, err := optString(args, "slice_painted", ""); err != nil {
+		return nil, err
+	} else if strings.TrimSpace(slicePaintedArg) != "" {
+		inPath, err := s.Workspace.Path(slicePaintedArg)
+		if err != nil {
+			return nil, err
+		}
+		sliceModeStr, _, err := optString(args, "slice_mode", string(gripkit.SliceGamepadBack))
+		if err != nil {
+			return nil, err
+		}
+		sliceOutArg, _, err := optString(args, "slice_out_dir", "")
+		if err != nil {
+			return nil, err
+		}
+		sliceBoardArg, _, err := optString(args, "slice_board", "")
+		if err != nil {
+			return nil, err
+		}
+		f, err := os.Open(inPath)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		img, _, err := image.Decode(f)
+		if err != nil {
+			return nil, fmt.Errorf("decode %q: %w", inPath, err)
+		}
+		kit, err := gripkit.SlicePropHandKit(img, gripkit.SliceOptions{
+			Mode: gripkit.SliceMode(strings.ToLower(strings.TrimSpace(sliceModeStr))),
+		})
+		if err != nil {
+			return nil, err
+		}
+		files := map[string]string{}
+		if strings.TrimSpace(sliceOutArg) != "" {
+			outDir, err := s.Workspace.Path(sliceOutArg)
+			if err != nil {
+				return nil, err
+			}
+			pairs := []struct {
+				k, n string
+				im   *image.NRGBA
+			}{
+				{"cutout", "cutout.png", kit.Cutout},
+				{"hand_back", "hand_back.png", kit.HandBack},
+				{"prop_body", "prop_body.png", kit.PropBody},
+				{"hand_front", "hand_front.png", kit.HandFront},
+				{"hand_front_l", "hand_front_L.png", kit.HandFrontL},
+				{"hand_front_r", "hand_front_R.png", kit.HandFrontR},
+				{"composite_verify", "composite_verify.png", kit.CompositeVerify},
+			}
+			for _, pr := range pairs {
+				if pr.im == nil {
+					continue
+				}
+				fp := filepath.Join(outDir, pr.n)
+				if err := savePNGNRGBA(fp, pr.im); err != nil {
+					return nil, err
+				}
+				files[pr.k] = fp
+			}
+		}
+		if strings.TrimSpace(sliceBoardArg) != "" {
+			boardPath, err := s.Workspace.Path(sliceBoardArg)
+			if err != nil {
+				return nil, err
+			}
+			board := gripkit.ComposeSliceVerifyBoard("PROPRIG SLICE: "+sliceModeStr, kit.Cutout, kit.HandBack, kit.PropBody, kit.HandFront, kit.CompositeVerify)
+			if err := savePNGNRGBA(boardPath, board); err != nil {
+				return nil, err
+			}
+			files["slice_board"] = boardPath
+		}
+		return map[string]any{
+			"status":  "ok",
+			"metrics": kit.Metrics,
+			"files":   files,
+		}, nil
+	}
 	if listGrasps, _, err := optBool(args, "list_grasps", false); err != nil {
 		return nil, err
 	} else if listGrasps {

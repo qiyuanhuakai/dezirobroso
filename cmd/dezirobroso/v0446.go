@@ -5,7 +5,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	"image/png"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -39,6 +43,7 @@ func runGripKit(args []string) error {
 	fs := flag.NewFlagSet("grip-kit", flag.ContinueOnError)
 	def := gripkit.DefaultOptions()
 	var inpPath, outINPPath, sideStr, paramName, propNode, graspStr, palmFacingStr, propFacingStr, outJSONPath string
+	var slicePaintedPath, sliceModeStr, sliceOutDir, sliceBoardPath string
 	var fixOpacity, liftZSort, fixSquash, listGrasps, showTopology, showBlueprint, injectPropRig bool
 
 	fs.StringVar(&inpPath, "inp", "", "input .inp model file")
@@ -49,6 +54,10 @@ func runGripKit(args []string) error {
 	fs.StringVar(&graspStr, "grasp", "", "optional grasp archetype (auto or one of the 6 taxonomy kinds)")
 	fs.StringVar(&palmFacingStr, "palm-facing", "", "optional palm facing: toward_self|toward_camera|inward_medial|downward")
 	fs.StringVar(&propFacingStr, "prop-facing", "", "optional prop facing: default|screen_facing_user|display_to_camera")
+	fs.StringVar(&slicePaintedPath, "slice-painted", "", "standalone: slice a painted prop-holding PNG/JPG into PropRig sandwich layers")
+	fs.StringVar(&sliceModeStr, "slice-mode", string(gripkit.SliceGamepadBack), "slicing mode: gamepad_back|mic_front|sword_thumb_front")
+	fs.StringVar(&sliceOutDir, "slice-out-dir", "", "output directory for sliced PNG layers")
+	fs.StringVar(&sliceBoardPath, "slice-board", "", "optional 5-panel verification board PNG path")
 	fs.BoolVar(&listGrasps, "list-grasps", false, "list all 6 grasp archetypes as JSON and exit")
 	fs.BoolVar(&showTopology, "topology", false, "output deterministic 3-channel hand chirality topology JSON")
 	fs.BoolVar(&showBlueprint, "prop-rig-blueprint", false, "output Prop-Owned Hand Kit (PropRig) blueprint JSON")
@@ -63,6 +72,77 @@ func runGripKit(args []string) error {
 			return nil
 		}
 		return err
+	}
+	if strings.TrimSpace(slicePaintedPath) != "" {
+		f, err := os.Open(slicePaintedPath)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		img, _, err := image.Decode(f)
+		if err != nil {
+			return fmt.Errorf("E_IO: decode %q: %w", slicePaintedPath, err)
+		}
+		kit, err := gripkit.SlicePropHandKit(img, gripkit.SliceOptions{
+			Mode: gripkit.SliceMode(strings.ToLower(strings.TrimSpace(sliceModeStr))),
+		})
+		if err != nil {
+			return fmt.Errorf("E_SCHEMA: %w", err)
+		}
+		files := map[string]string{}
+		savePNG := func(p string, im image.Image) error {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				return err
+			}
+			wf, err := os.Create(p)
+			if err != nil {
+				return err
+			}
+			defer wf.Close()
+			return png.Encode(wf, im)
+		}
+		if strings.TrimSpace(sliceOutDir) != "" {
+			pairs := []struct {
+				k, n string
+				im   *image.NRGBA
+			}{
+				{"cutout", "cutout.png", kit.Cutout},
+				{"hand_back", "hand_back.png", kit.HandBack},
+				{"prop_body", "prop_body.png", kit.PropBody},
+				{"hand_front", "hand_front.png", kit.HandFront},
+				{"hand_front_l", "hand_front_L.png", kit.HandFrontL},
+				{"hand_front_r", "hand_front_R.png", kit.HandFrontR},
+				{"composite_verify", "composite_verify.png", kit.CompositeVerify},
+			}
+			for _, pr := range pairs {
+				if pr.im == nil {
+					continue
+				}
+				fp := filepath.Join(sliceOutDir, pr.n)
+				if err := savePNG(fp, pr.im); err != nil {
+					return err
+				}
+				files[pr.k] = fp
+			}
+		}
+		if strings.TrimSpace(sliceBoardPath) != "" {
+			board := gripkit.ComposeSliceVerifyBoard("PROPRIG SLICE: "+sliceModeStr, kit.Cutout, kit.HandBack, kit.PropBody, kit.HandFront, kit.CompositeVerify)
+			if err := savePNG(sliceBoardPath, board); err != nil {
+				return err
+			}
+			files["slice_board"] = sliceBoardPath
+		}
+		out := map[string]any{
+			"status":  "ok",
+			"metrics": kit.Metrics,
+			"files":   files,
+		}
+		if strings.TrimSpace(outJSONPath) != "" {
+			if err := writeJSONFileCLI(outJSONPath, out); err != nil {
+				return err
+			}
+		}
+		return printJSON(out)
 	}
 	if listGrasps {
 		grasps := gripkit.ListGraspArchetypes()

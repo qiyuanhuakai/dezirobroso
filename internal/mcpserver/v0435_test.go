@@ -49,8 +49,8 @@ func makeV0435MCPProject(t *testing.T, dir string) string {
 func TestV0435_MCP_AllFourToolsAndCapabilities(t *testing.T) {
 	root, _, srv := makeTestServer(t)
 
-	if ServerVersion != "0.4.52" {
-		t.Fatalf("ServerVersion = %q, want 0.4.50", ServerVersion)
+	if ServerVersion != "0.4.55" {
+		t.Fatalf("ServerVersion = %q, want 0.4.55", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 40 {
 		t.Fatalf("registered tool count = %d, want 40", got)

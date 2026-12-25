@@ -1,4 +1,4 @@
-# Inochi2D 三层增强与混合骨骼架构说明（v0.4.10–v0.4.52）
+# Inochi2D 三层增强与混合骨骼架构说明（v0.4.10–v0.4.55）
 
 本文档记录 `dezirobroso` 对 Inochi2D 工作流的三层（Tier 1 / Tier 2 / Tier 3）纯 Go 增强架构（v0.4.10 起，v0.4.20 扩充 2.5D 自动法线、无损绑定迁移、ARAP 自愈/补肉与步进沸腾线烘焙，v0.4.30 新增二阶动力学/重叠/拖影、2.5D 耦合转头网格、暖色 Multiply+Mask 动态投影、WAV 声学韵律编排、跨体型动作重定向、2D 发袖防穿模碰撞与多外观绑定预设 `rig_presets`，v0.4.31 升级 **`DZI6`** 双后端协议并新增多视角转身绑定、侧面解剖投影辅助图、同构对应网格、应变热点自适应重划分与统一体检修复编排器，v0.4.35 新增流线型中轴带状网格、7 套语义动漫材质物理预设、纯 Go 虚拟风洞与刚体不变折痕动态明暗/天使环高光滑动，v0.4.40 新增五指 FK 手部绑定、VBridger 口型编译、果冻眼、关节胶囊体拆件补肉、多套装换装打包去重与商业级交付分级审计，v0.4.45 整合为 40 个 MCP 工具并新增 `split-parity`/`combo-stress`/`rig-mirror`/`corner-synth`/`part-inpaint`、12 条结构审计规则及四大编译器深化）、关键代码路径、导出兼容策略以及双后端运行机制。详解另见[v0.4.20 跨领域纯 Go 增强文档](v0420-cross-domain-upgrades.md)、[v0.4.30 纯 Go 动作与 Live2D 创新文档](v0430-motion-innovations.md)、[v0.4.31 多视角转身绑定与 DZI6 协同文档](v0431-turnaround-and-dzi6.md)、[v0.4.35 发丝与布料动态文档](v0435-hair-cloth-motion.md)、[v0.4.40 商业级超级绑定文档](v0440-commercial-super-rig.md)与[v0.4.45 工具整合与一致性审计文档](v0445-consolidation-and-parity.md)。
 
@@ -171,8 +171,8 @@ Tier 1 完整激活官方 Inochi2D v0.8.7 已内置但旧版管线未暴露的�
 - **双后端渲染进程（均支持 `DZI6`）**：
   - 默认后端：`dezirobroso-inochi.exe`（官方 Inochi2D v0.8.7，对应 `stock-inochi-0.8`）。
   - 扩展后端：`dezirobroso-nijilive.exe`（独立 sidecar，对应 `nijilive-ext`，按需路由，未安装时显式返回 `ErrNijiliveNotInstalled`）。
-- **MCP 工具（`internal/mcpserver/`，`ServerVersion = "0.4.52"`，共 40 个整合工具：`--profile all` = 40 / `live2d` = 37 / `pixel` = 10，并通过 `legacyHandlers` 静默兼容全部 73 个历史工具名）**：
-  - `workbench_capabilities` 环境状态包含 `inochi_renderer_available`、`nijilive_renderer_available`，v0.4.20–v0.4.40 全部能力标志，v0.4.45 标志 `split_parity`/`combo_stress`/`rig_mirror`/`corner_synth`/`part_inpaint`/`structural_audit`/`outfit_merge_inp`/`mcp_profiles`，v0.4.47 标志 `grip_kit`/`prop_ik`/`leg_ik`，以及 v0.4.50 新增标志 `contact_seam_audit`/`anatomical_rom_guard`/`grasp_taxonomy`/`ballistic_jump`/`hand_chirality_solver`/`prop_penetration_audit`/`prop_rig_blueprint`/`hand_scale_parity_audit`。
+- **MCP 工具（`internal/mcpserver/`，`ServerVersion = "0.4.55"`，共 40 个整合工具：`--profile all` = 40 / `live2d` = 37 / `pixel` = 10，并通过 `legacyHandlers` 静默兼容全部 73 个历史工具名）**：
+  - `workbench_capabilities` 环境状态包含 `inochi_renderer_available`、`nijilive_renderer_available`，v0.4.20–v0.4.40 全部能力标志，v0.4.45 标志 `split_parity`/`combo_stress`/`rig_mirror`/`corner_synth`/`part_inpaint`/`structural_audit`/`outfit_merge_inp`/`mcp_profiles`，v0.4.47 标志 `grip_kit`/`prop_ik`/`leg_ik`，v0.4.50 标志 `contact_seam_audit`/`anatomical_rom_guard`/`grasp_taxonomy`/`ballistic_jump`/`hand_chirality_solver`/`prop_penetration_audit`/`prop_rig_blueprint`/`hand_scale_parity_audit`，以及 v0.4.55 新增标志 `hand_synth`/`prop_kit_slicer`。
   - `workbench_export_inochi` 支持可选 `format`（`inp` / `zip` / `dzpet` / `spine` / `godot`）、`profile`（`stock-inochi-0.8` / `inochi2d-0.8` / `nijilive-ext`）、`rig_preset` 以及 `auto_normal_map` / `normal_profile`（含 `flat`/`face_sdf`）/ `normal_mode`（`composite`/`per_layer`）/ `normal_face_mode`（`flat`/`sdf_shadow`/`rim_only`/`dome`）/ `normal_strength`。
   - `workbench_measure_layers`：量测 PSD（`psd_path`）或当前工程 `MotionPart`（`project`/`revision`）图层的包围盒、质心、角色与体检告警（支持 `role_overrides`、`alpha_threshold`）。
   - `workbench_auto_rig_inochi`：对指定 `psd_path` 一步生成 `.inp`，或对当前工程生成并事务性写入 `InochiRig`（支持 `tier`、`enable_arkit52`、`enable_vbridger`、`enable_skeleton`、`disable_physics`、`mesh_mode`、`role_overrides`、`commit`）。

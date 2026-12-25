@@ -21,6 +21,7 @@
 | 刘海/头部缺少动态跟随投影或边缘显硬 | 用 `dezirobroso cast-shadow -project PROJECT -preview shadow.png` 预览不同 `Light::X`/`Light::Y` 偏移 | 启用 `AutoCastShadows`（`dezirobroso cast-shadow -project PROJECT -auto=true -apply` / MCP `workbench_compile_cast_shadows`）生成 100% 官方 v0.8.7 兼容的暖桃色 `Multiply` + `Mask` 动态投影部件 |
 | 参数动画节奏死板缺乏预备与回弹，或对口型表情单调 | 复播 `.inp` 动画轨道并对比 WAV 语调重音 | 用 `dezirobroso motion-fx -project PROJECT -preset anticipated|bouncy|hair_soft -apply`（MCP `workbench_apply_motion_fx`）叠加二阶弹簧预备/回弹与层级延迟；带配音 WAV 时用 `dezirobroso prosody -wav voice.wav -project PROJECT -apply`（MCP `workbench_choreograph_prosody`）生成 13 通道口型/挑眉/点头/视线/呼吸表演 |
 | 手势换图突兀、出现双指重影或手型怪异 | 先跑 `variant audit`，再用 `transition-audit` 扫 24 帧线性过渡 | 先在原稿层修平 `solidity`（消除团块拳）与 `interior_detail`；绑定改用双极参数 `[-1..0..+1]` + 内置 `internal/skeleton` RBF 桥（`RBFBridges` / `CompileRBF`，腕/指尖地标双向对应，或用 `BakeJoint1D`/`BakeJoint2D` 烘焙 DQS 柔性关节）+ 宽幅不透明叠化，复查 `transition-strip.png` |
+| AI/代码画出的握持手呈香肠指/梳子指、尺寸缩水、掌心缺块或前臂描边游离 | 跑 `rig-audit -hand-scale`（查 `hand_sausage_fingers` / `hand_swap_shrunk` / `hand_transparent_padding_trap`）并目视检查 `PropRig` 拆层五联板 | 严禁纯代码硬画 2D 动漫握持手：先用 `hand-synth` 核对 3D 固定骨长 FK 与前后遮挡，再提取自然手与道具 1:1 尺度标定图精绘完整握持原画，最后用 `grip-kit -slice-painted`（`gamepad_back` / `mic_front` / `sword_thumb_front`）自动完成暖白高光保护、无棕边扩散、手柄掌心凸包补全与倾斜剑柄中轴拟合拆层 |
 | 握持手压扁变形、道具焊死整臂或手腕被袖/衣领吞没 | 跑 `dezirobroso grip-kit -inp model.inp` 检查诊断项 | 改用统一三明治卡槽（`grip_palm_back < HandSocket < grip_fingers_front < grip_thumb_front`）挂载纯道具图（去焊死前臂）；全部基础 `opacity` 保持 `1.0`；由 `grip-kit` 停用指尖 2D 压扁并生成 `Wrist` 联动 `zSort` 抬升通道 |
 | 双手持手柄/双持道具滑动脱手，或前臂画成弯曲橡皮管 | 跑 `dezirobroso prop-ik -inp model.inp -prop NODE -mode dual_arm` 检查 `max_grip_error_px` 与 `clamped_frames` | 禁用纯 FK 手动对表和弯曲假前臂；将道具设为主控节点并指定左右握把锚点（`-grip-l`/`-grip-r`），由 2-Bone IK 自动反解左右大臂/肘/腕并烘焙为 `Linear` 参数轨，验收 `zero_slip_verified=true` |
 | 下蹲浮脚、鞋底压扁或下蹲与跳跃混在一根滑杆 | 跑 `dezirobroso leg-ik -inp model.inp -mode both -shadow-node ground_shadow` 与 `rig-audit` | 解耦 `BodyCrouch`（双脚钉地 2.5D `+Z` 压缩 + `Ankle.s.y = 1/(Hip.s.y*Knee.s.y)` 反压扁）与四阶段抛物线 `BodyJump`（蓄力蹲→腾空→缓冲→回正），联动 `ground_shadow` 并验收 `foot_pinned_verified=true` |
@@ -71,7 +72,7 @@
   - `FAIL_EYE_SUBPART_BLINK_LEAK`：眨眼或 `笑眼` 将同侧 `iris-*` `opacity` 降至 `0` 时，独立悬浮瞳孔/高光（`eye-pupil-*`/`eye-hi-*`）仍保持 `opacity > 0.05` 导致闭眼残瞳。
   - `FAIL_PROP_OCCLUDED_BY_HAIR` / `FAIL_LIMB_OCCLUDED_BY_HAIR`：按 Inochi2D 有效累加 `zsort` 检测手持道具或同侧承载臂/袖是否被前发（`long-lock`/`temple`/`fringe`）遮挡。
   - `FAIL_EAR_YAW_NO_FORESHORTEN`：`头部左右` 下的耳朵缺少近大远小横向透视压缩（远侧横向跨度 `< 18%` 宽）。
-- **16 项 `rigreview` 结构规则（v0.4.45–v0.4.50，`structural_audit`）**：
+- **16 项 `rigreview` 结构规则（v0.4.45–v0.4.55，`structural_audit`）**：
   - `runtime_compat_stepped`、`runtime_compat_transform_name`、`runtime_compat_zero_opacity`
   - `mouth_double_layer`、`prop_swap_incomplete`、`prop_swap_base_hand_visible`
   - `crouch_foot_lift`、`crouch_shoe_squash`、`leg_bow_rotation`
