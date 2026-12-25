@@ -815,6 +815,27 @@ func compileTurnaroundInternal(
 	// there. Give the side view its own bones, re-anchored through the front
 	// part that owns the joint, and point the transferred weights at them.
 	if combined.Skeleton != nil && combined.Skeleton.Skin != nil {
+		// A side rig may carry its own skeleton: its joints are where the side
+		// art has them, so its bones and skin replace the transferred ones.
+		sideBoneName := map[string]string{}
+		if sideRig.Skeleton != nil {
+			root, hasRoot := combined.Skeleton.BoneByName("root")
+			for _, b := range sideRig.Skeleton.Bones {
+				nb := b
+				nb.Name = b.Name + "~side"
+				sideBoneName[b.Name] = nb.Name
+				if b.Parent != "" {
+					nb.Parent = b.Parent + "~side"
+				} else if hasRoot {
+					// Keep one root: hang it off the existing one without
+					// moving it.
+					nb.Parent = root.Name
+					nb.X -= root.X
+					nb.Y -= root.Y
+				}
+				combined.Skeleton.Bones = append(combined.Skeleton.Bones, nb)
+			}
+		}
 		bind, err := skeleton.EvalBindPose(combined.Skeleton)
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("turnaround: skeleton bind pose: %w", err)
@@ -878,6 +899,25 @@ func compileTurnaroundInternal(
 			sideBone[name] = side.Name
 		}
 		for _, ap := range plan.AlignedParts {
+			if sideRig.Skeleton != nil {
+				if authored, ok := sideRig.Skeleton.Skin[ap.PartID]; ok {
+					skin := authored
+					for vi := range skin.Vertices {
+						for wi := range skin.Vertices[vi].Weights {
+							if renamed, ok := sideBoneName[skin.Vertices[vi].Weights[wi].Bone]; ok {
+								skin.Vertices[vi].Weights[wi].Bone = renamed
+							}
+						}
+					}
+					if rid := rightIDMap[ap.PartID]; rid != "" {
+						combined.Skeleton.Skin[rid] = skin
+					}
+					if lid := leftIDMap[ap.PartID]; lid != "" {
+						combined.Skeleton.Skin[lid] = skin
+					}
+					continue
+				}
+			}
 			if ap.TransferredSkin == nil {
 				continue
 			}

@@ -7,8 +7,11 @@ directly: every part gets a box and a few seed pixels, and a pixel goes to
 the part whose colours match it best among the parts whose box contains it.
 Overlapping boxes (the face under the bangs, the eye inside the face) are
 separated by colour instead of by hand-traced outlines, and every part
-becomes one raster mark. Parts the reference does not show (the closed eye,
-the open mouth, the stickers) keep vector art moved over from the front plan.
+becomes one raster mark. The legs are the exception: they swing, so they are
+flood-filled from seeds on the thigh, the sock and the shoe, and keep only
+the leg's own pixels plus a strip of thigh painted up under the skirt.
+Parts the reference does not show (the closed eye, the open mouth, the
+stickers) keep vector art moved over from the front plan.
 
 The figure is fitted inside the front view's bounds, because the renderer
 frames the whole model and a side view that pokes outside would shift the
@@ -32,6 +35,39 @@ CANVAS = (768, 1024)
 BINS = 24
 # The front view's bounds on the canvas; the side view is fitted inside them.
 FRONT_BOX = (111, 36, 707, 996)
+
+# The two legs and their shoes, and the mesh each one is skinned on.
+LEG_GROUPS = {
+    "near": ("side_826ad67d_ed97_597e_beb3_158ac75b4576", "side_1115ca83_be91_56e8_ad2f_2d6f599e668b"),
+    "far": ("side_5bf6cca1_0254_51ea_bd83_efa3e426b820", "side_72cbaaef_31c1_5825_a1cd_0deefcfe7fce"),
+}
+LEG_GRID = {"columns": 7, "rows": 16}
+MERGED_AWAY = {"side_1115ca83_be91_56e8_ad2f_2d6f599e668b", "side_72cbaaef_31c1_5825_a1cd_0deefcfe7fce"}
+# The legs swing, so their art has to be the leg alone: the skirt hem and the
+# coat inside their boxes would swing with them and leave a hole where the
+# skirt should be. Seeds sit on the thigh, the sock and the shoe of each leg,
+# and a flood fill stopped by the outlines takes the rest of the leg.
+LEG_SEEDS = {
+    "near": [(390, 839), (392, 860), (388, 897), (419, 921), (434, 957), (470, 965)],
+    "far": [(347, 850), (331, 882), (310, 928), (331, 957), (292, 936)],
+}
+# Hip and knee of each leg, in the reference's own coordinates. The hip sits
+# above the hem, under the skirt, so a swing never opens a gap at the top.
+LEG_JOINTS = {
+    "near": {"hip": (390, 778), "knee": (391, 854)},
+    "far": {"hip": (333, 780), "knee": (331, 840)},
+}
+# Detail the outlines wall off completely, so no seed can reach it: the lace
+# bow sits on the near shoe. Boxes are in the reference's own coordinates.
+LEG_DETAILS = {
+    "near": [(407, 908, 450, 960)],
+}
+# How far the knee blends between the two bones, as a share of the leg's height.
+KNEE_BAND = 0.12
+# How far the thigh is painted up under the skirt, in canvas pixels.
+LEG_EXTEND = 34
+# How far a leg's art is carried behind whatever covers it, in canvas pixels.
+LEG_MARGIN = 16
 
 
 def box(x0, y0, x1, y1):
@@ -179,6 +215,110 @@ def cut_reference(path):
     return figure.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
 
 
+def extend_up(art, mine, height, slack=14):
+    """Carry the top of a limb upward, so a swing never opens a gap.
+
+    Only the columns that reach the hem are carried: the ones that start at
+    the shoe would otherwise grow a curtain above it.
+    """
+    h, w = mine.shape
+    tops = np.where(mine.any(axis=0), mine.argmax(axis=0), h)
+    hem = int(tops[tops < h].min()) if (tops < h).any() else h
+    fill = np.zeros((h, w, 3), np.uint8)
+    mask = np.zeros((h, w), bool)
+    for x in range(w):
+        top = int(tops[x])
+        if top >= h or top > hem + slack:
+            continue
+        fill[max(0, top - height):top, x] = art[min(h - 1, top + 3), x, :3]
+        mask[max(0, top - height):top, x] = True
+    return fill, mask
+
+
+def fill_holes(mask):
+    """Add the pixels the mask surrounds but the fill could not reach."""
+    free = (~mask).astype(np.uint8)
+    count, labels = cv2.connectedComponents(free, connectivity=4)
+    border = np.unique(np.concatenate([labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]]))
+    outside = np.isin(labels, border)
+    return mask | (~mask & ~outside)
+
+
+def nearest_fill(rgb, own, hidden):
+    """Colour every hidden pixel with the nearest pixel the part owns."""
+    h, w = own.shape
+    col = np.where(own[:, :, None], rgb, 0).astype(np.uint8)
+    have = own.copy()
+    for _ in range(800):
+        if not (hidden & ~have).any():
+            break
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            src = (slice(max(0, dy), h + min(0, dy)), slice(max(0, dx), w + min(0, dx)))
+            dst = (slice(max(0, -dy), h - max(0, dy)), slice(max(0, -dx), w - max(0, dx)))
+            shifted = np.zeros_like(have)
+            shifted[dst] = have[src]
+            take = shifted & ~have
+            if not take.any():
+                continue
+            moved = np.zeros_like(col)
+            moved[dst] = col[src]
+            col[take] = moved[take]
+            have |= take
+    return col
+
+
+def dilate(mask, steps):
+    out = mask.copy()
+    for _ in range(steps):
+        padded = out.copy()
+        padded[1:, :] |= out[:-1, :]
+        padded[:-1, :] |= out[1:, :]
+        padded[:, 1:] |= out[:, :-1]
+        padded[:, :-1] |= out[:, 1:]
+        out = padded
+    return out
+
+
+def flood_region(barrier, seeds):
+    """Every pixel reachable from a seed without crossing the barrier."""
+    from collections import deque
+
+    h, w = barrier.shape
+    out = np.zeros((h, w), bool)
+    for sx, sy in seeds:
+        sx, sy = int(round(sx)), int(round(sy))
+        # A seed that lands on an outline is nudged to the nearest free pixel:
+        # the boxes were authored on a picture, not on the fitted canvas.
+        if not (0 <= sx < w and 0 <= sy < h):
+            continue
+        if barrier[sy, sx]:
+            best = None
+            for r in range(1, 7):
+                for dy in range(-r, r + 1):
+                    for dx in range(-r, r + 1):
+                        ny, nx = sy + dy, sx + dx
+                        if 0 <= ny < h and 0 <= nx < w and not barrier[ny, nx]:
+                            if best is None or dy * dy + dx * dx < best[0]:
+                                best = (dy * dy + dx * dx, ny, nx)
+                if best:
+                    break
+            if best is None:
+                continue
+            sy, sx = best[1], best[2]
+        if out[sy, sx]:
+            continue
+        queue = deque([(sy, sx)])
+        out[sy, sx] = True
+        while queue:
+            y, x = queue.popleft()
+            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                ny, nx = y + dy, x + dx
+                if 0 <= ny < h and 0 <= nx < w and not out[ny, nx] and not barrier[ny, nx]:
+                    out[ny, nx] = True
+                    queue.append((ny, nx))
+    return out
+
+
 def main():
     # The plan on disk carries the part UUIDs and the names.
     src = json.load(open(os.path.join(ROOT, "plan.json"), encoding="utf-8"))
@@ -259,6 +399,82 @@ def main():
     pick = np.where(outline, top, pick)
     owner = np.where(alpha & inside.any(axis=0), pick, -1)
 
+    # The legs own the leg alone: an outline-bounded flood fill from their
+    # seeds replaces the colour guess inside their boxes, and whatever the
+    # fill did not reach goes back to the part whose colours match it.
+    leg_z, leg_all = {}, set()
+    for group, (leg_id, shoe_id) in LEG_GROUPS.items():
+        for pid in (leg_id, shoe_id):
+            z = next(z for z, (p, _, _) in enumerate(PARTS) if p == pid)
+            leg_all.add(z)
+            if pid == leg_id:
+                leg_z[group] = z
+    luma = art[:, :, :3].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
+    barrier = ~alpha | (luma < 135)
+    for _ in range(2):
+        padded = barrier.copy()
+        padded[1:, :] |= barrier[:-1, :]
+        padded[:-1, :] |= barrier[1:, :]
+        padded[:, 1:] |= barrier[:, :-1]
+        padded[:, :-1] |= barrier[:, 1:]
+        barrier = padded
+    was_leg = np.isin(owner, sorted(leg_all)) & alpha
+    keep = np.zeros(CANVAS[::-1], bool)
+    flood_debug = {}
+    loose_barrier = ~alpha | (luma < 100)
+    for group, seeds in LEG_SEEDS.items():
+        if os.environ.get("SIDEGEN_DEBUG"):
+            for sx, sy in remap(seeds):
+                ix, iy = int(round(sx)), int(round(sy))
+                print(f"  {group} seed ({ix},{iy}) barrier={bool(barrier[iy, ix])} "
+                      f"rgb={tuple(int(v) for v in art[iy, ix, :3])}")
+        strict = flood_region(barrier, remap(seeds)) & alpha
+        # The barrier is the outline grown by two pixels, so a thin line inside
+        # the limb leaves a strip no seed can reach. A second fill that only
+        # stops at the outline itself takes that strip back, as long as it is
+        # close to the limb.
+        loose = flood_region(loose_barrier, remap(seeds)) & alpha
+        filled = strict | (loose & dilate(strict, 6))
+        filled = fill_holes(filled) & alpha
+        for bx in LEG_DETAILS.get(group, []):
+            x0, y0, x1, y1 = (int(round(v)) for v in
+                              (bx[0] * scale + shift_x, bx[1] * scale + shift_y,
+                               bx[2] * scale + shift_x, bx[3] * scale + shift_y))
+            filled[y0:y1, x0:x1] |= alpha[y0:y1, x0:x1]
+        # The flood stops short of the outlines, and an outline left behind
+        # stays on screen as a ghost when the leg swings. Take the leg's own
+        # outline with it, but not the hem above it: that belongs to the skirt.
+        tops = np.where(filled.any(axis=0), filled.argmax(axis=0), CANVAS[1])
+        edge = dilate(filled, 5) & alpha & ~filled & (luma < 170)
+        edge &= np.arange(CANVAS[1])[:, None] > tops[None, :]
+        filled = filled | edge
+        if os.environ.get("SIDEGEN_DEBUG"):
+            print(f"  {group} flood {int(filled.sum())} px")
+        flood_debug[group] = filled
+        if group == "far":
+            filled &= ~keep
+        owner[filled] = leg_z[group]
+        keep |= filled
+    lost = was_leg & ~keep
+    if lost.any():
+        rest = dist.copy()
+        for z in leg_all:
+            rest[z] = 1e9
+        rest_best = rest.min(axis=0)
+        rest_close = (rest <= (rest_best + TOL)[None, :, :]) & inside
+        rest_size = np.where(rest_close, area[:, None, None], 1e12).astype(np.float32)
+        repick = np.full(CANVAS[::-1], -1, dtype=np.int32)
+        repick_size = np.full(CANVAS[::-1], 1e12, dtype=np.float32)
+        for z in range(len(PARTS)):
+            take = rest_close[z] & (rest_size[z] <= repick_size + 1e-3)
+            repick = np.where(take, z, repick)
+            repick_size = np.where(take, rest_size[z], repick_size)
+        owner = np.where(lost, repick, owner)
+    # A leg that owns pixels outside its box still needs the box to cover them,
+    # or the parts behind it never get filled in where it sat.
+    for z in leg_all:
+        inside[z] |= owner == z
+
     # Pixels no box covers go to the nearest part.
     if (alpha & (owner < 0)).any():
         grown = inside.copy()
@@ -267,6 +483,8 @@ def main():
             if not missing.any():
                 break
             for z in range(len(PARTS) - 1, -1, -1):
+                if z in leg_all:
+                    continue
                 g = grown[z]
                 padded = np.zeros_like(g)
                 padded[1:, :] |= g[:-1, :]
@@ -282,8 +500,24 @@ def main():
     behind = {}
     for z, (pid, _, _) in enumerate(PARTS):
         hidden = inside[z] & alpha & (owner > z)
+        if z in leg_all:
+            # A leg only needs art where the other leg covers it; the skirt
+            # above it is drawn on top, and a filled-in block there would
+            # show as a slab as soon as the leg swings.
+            hidden &= np.isin(owner, sorted(leg_all))
         own = (owner == z) & alpha
         if not hidden.any() or not own.any():
+            continue
+        if z in leg_all:
+            # A leg is a limb, not a backdrop: the colours behind it should be
+            # the limb's own, so the nearest pixel it owns wins, and only a
+            # margin around the limb is filled in at all. Filling the whole
+            # area the other leg covers would give it a slab for a body.
+            hidden &= dilate(own, LEG_MARGIN)
+            # Outlines are the leg's own art but a poor colour to spread: the
+            # fill would smear brown over the limb.
+            source = own & (luma >= 150)
+            behind[z] = (nearest_fill(art[:, :, :3], source, hidden), hidden)
             continue
         # Fill with the local average of the part's own colours: an inpaint
         # drags outlines into the gap, a nearest fill picks whatever edge is
@@ -312,12 +546,18 @@ def main():
                 break
 
     layers, parts = [], []
+    part_bounds, part_masks, part_ids = {}, {}, {}
     for z, (pid, bx, _) in enumerate(PARTS):
         mine = (owner == z) & alpha
         extra = None
         if z in behind:
             filled, extra = behind[z]
             mine = mine | extra
+        thigh_fill = thigh_mask = None
+        if z in leg_all:
+            thigh_fill, thigh_mask = extend_up(art, mine, LEG_EXTEND)
+            thigh_mask &= ~mine
+            mine = mine | thigh_mask
         collar = None
         if pid in STATIC:
             grown = mine.copy()
@@ -344,9 +584,19 @@ def main():
             subfill, subextra = filled[y0:y1, x0:x1], extra[y0:y1, x0:x1]
             crop[subextra, :3] = subfill[subextra]
             crop[subextra, 3] = 255
+        if thigh_mask is not None:
+            subthigh = thigh_mask[y0:y1, x0:x1]
+            crop[subthigh, :3] = thigh_fill[y0:y1, x0:x1][subthigh]
+            crop[subthigh, 3] = 255
         buf = io.BytesIO()
         Image.fromarray(crop, "RGBA").save(buf, "PNG")
         mark_id = f"{pid}-01"
+        part_bounds[pid] = (x0, y0, x1, y1)
+        part_masks[pid] = mine
+        if pid in MERGED_AWAY:
+            continue
+        mp = part_by_layer.get(pid)
+        part_ids[pid] = mp["id"] if mp else str(uuid.uuid5(uuid.NAMESPACE_URL, "dezirobroso/side/" + pid))
         layers.append({
             "id": pid, "name": name_by_id.get(pid, pid),
             "marks": [{"id": mark_id, "stage": "base", "color": "#000000",
@@ -423,6 +673,73 @@ def main():
             parts.append({"id": part_id, "name": name_by_id.get(twin, twin),
                           "export_enabled": True, "mark_ids": [mark["id"]]})
 
+    # Each shoe joins its leg: they move together, and a seam between two
+    # moving parts shows the art behind it as soon as they rotate.
+    for group, (leg_layer, shoe_layer) in LEG_GROUPS.items():
+        if leg_layer not in part_masks or shoe_layer not in part_masks:
+            continue
+        z_leg = next(i for i, (pid, _, _) in enumerate(PARTS) if pid == leg_layer)
+        z_shoe = next(i for i, (pid, _, _) in enumerate(PARTS) if pid == shoe_layer)
+        merged = part_masks[leg_layer] | part_masks[shoe_layer]
+        part_masks[leg_layer] = merged
+        owner[(owner == z_shoe) & merged] = z_leg
+        part_masks.pop(shoe_layer, None)
+
+    # The side legs get their own skeleton, with the joints where this art has
+    # them, so the knee bends the leg instead of cutting across it.
+    bones = [{"name": "side_root", "x": 0.0, "y": 0.0}]
+    meshes, skin = {}, {}
+    for group, (leg_layer, _shoe_layer) in LEG_GROUPS.items():
+        if leg_layer not in part_bounds:
+            continue
+        part_id = part_ids[leg_layer]
+        bx0, by0, bx1, by1 = part_bounds[leg_layer]
+        height = by1 - by0
+        hip, knee = remap([LEG_JOINTS[group]["hip"]])[0], remap([LEG_JOINTS[group]["knee"]])[0]
+        thigh, shin = f"side_thigh_{group}", f"side_shin_{group}"
+        bones.append({"name": thigh, "parent": "side_root", "x": hip[0], "y": hip[1]})
+        bones.append({"name": shin, "parent": thigh, "x": knee[0] - hip[0], "y": knee[1] - hip[1]})
+        meshes[part_id] = LEG_GRID
+        verts = []
+        band = max(6.0, height * KNEE_BAND)
+        for row in range(LEG_GRID["rows"]):
+            for col in range(LEG_GRID["columns"]):
+                y = by0 + (by1 - by0) * row / (LEG_GRID["rows"] - 1)
+                t = min(1.0, max(0.0, (y - (knee[1] - band)) / (2 * band)))
+                w = t * t * (3 - 2 * t)
+                verts.append({"weights": [{"bone": thigh, "weight": round(1 - w, 4)},
+                                          {"bone": shin, "weight": round(w, 4)}]})
+        skin[part_id] = {"vertices": verts}
+
+    debug = os.environ.get("SIDEGEN_DEBUG")
+    if debug:
+        os.makedirs(debug, exist_ok=True)
+        tint = np.zeros(CANVAS[::-1] + (3,), np.uint8)
+        for group, (leg_layer, _) in LEG_GROUPS.items():
+            m = part_masks.get(leg_layer)
+            if m is None:
+                continue
+            tint[m] = (255, 60, 60) if group == "near" else (60, 120, 255)
+        view = art[:, :, :3].astype(np.float32)
+        view = np.where(tint.any(axis=2, keepdims=True), view * 0.55 + tint * 0.45, view * 0.35)
+        Image.fromarray(view.astype(np.uint8), "RGB").crop((250, 740, 500, 1010)).resize(
+            (1000, 1080), Image.NEAREST).save(os.path.join(debug, "legs-owner.png"))
+        Image.fromarray(art[:, :, :3], "RGB").save(os.path.join(debug, "art.png"))
+        raw = art[:, :, :3].astype(np.float32).copy()
+        for group, m in flood_debug.items():
+            raw[m] = raw[m] * 0.4 + np.array((255, 60, 60) if group == "near" else (60, 120, 255)) * 0.6
+        Image.fromarray(raw.astype(np.uint8), "RGB").crop((250, 740, 500, 1010)).resize(
+            (1000, 1080), Image.NEAREST).save(os.path.join(debug, "legs-flood.png"))
+        for group, (leg_layer, _) in LEG_GROUPS.items():
+            Image.fromarray(flood_debug[group].astype(np.uint8) * 255, "L").save(
+                os.path.join(debug, f"flood-{group}.png"))
+            dropped = flood_debug[group] & ~part_masks.get(leg_layer, flood_debug[group])
+            print(f"  {group} flood pixels dropped later: {int(dropped.sum())}")
+            view = art[:, :, :3].astype(np.uint8).copy()
+            view[dropped] = (255, 0, 255)
+            Image.fromarray(view, "RGB").crop((250, 740, 500, 1010)).resize(
+                (1000, 1080), Image.NEAREST).save(os.path.join(debug, f"dropped-{group}.png"))
+
     plan = {
         "format": "dezirobroso-plan-p0b-v1",
         "canvas": list(CANVAS),
@@ -430,6 +747,11 @@ def main():
         "shapes": {},
         "layers": layers,
         "motion_parts": parts,
+        "inochi_rig": {
+            "meshes": meshes,
+            "skeleton": {"name": "side-legs", "bones": bones, "skin": skin},
+            "parameters": [],
+        },
     }
     out = os.path.join(ROOT, "plan.json")
     with open(out, "w", encoding="utf-8", newline="\n") as fh:
