@@ -26,6 +26,7 @@ func mapped(p inochi.Parameter, k int, v float64) float32 {
 type Mixer struct {
 	hit, strokeHit                   string
 	Live, Camera                     *Receiver
+	EnvIK                            *EnvIKDriver
 	idle                             attention
 	frames                           []inochi.Pose
 	fps                              float64
@@ -59,6 +60,8 @@ type Drive struct {
 	// Peek hides everything below the head, for a pet that burrows under a
 	// window and only shows its face.
 	Peek float64
+	// Env supplies optional desktop environment signals for runtime IK adaptation.
+	Env *EnvContext
 }
 
 // inertia lists the authored channels that trail pointer motion, with the
@@ -374,6 +377,9 @@ func (m *Mixer) Drive(t, dt float64, d Drive) inochi.Pose {
 		}
 	}
 	petmotion.Correct(m.model.Actions, pose)
+	if m.EnvIK != nil && d.Env != nil {
+		m.EnvIK.Step(m.model, step, *d.Env, pose)
+	}
 	m.model.Anchors.Apply(pose)
 	for _, piece := range m.cloth {
 		piece.Apply(pose, dt)

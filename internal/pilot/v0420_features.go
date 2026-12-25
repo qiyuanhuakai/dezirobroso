@@ -1217,20 +1217,22 @@ type PixelCompileOptions struct {
 	FrameDurationMS int
 	WriteAseprite   bool
 	UseBriefPalette bool
+	V2              *pixelcompile.V2Options
 }
 
 // PixelCompileResult summarizes the generated pixel scene and optional Aseprite export.
 type PixelCompileResult struct {
-	SceneJSONPath     string                          `json:"scene_json_path"`
-	AsepritePath      string                          `json:"aseprite_path,omitempty"`
-	Width             int                             `json:"width"`
-	Height            int                             `json:"height"`
-	FrameCount        int                             `json:"frame_count"`
-	LayerNames        []string                        `json:"layer_names"`
-	UniqueCelCount    int                             `json:"unique_cel_count"`
-	PaletteSize       int                             `json:"palette_size"`
-	ContactViolations []pixelcompile.ContactViolation `json:"contact_violations,omitempty"`
-	Sequence          *pixelcompile.CompiledSequence  `json:"-"`
+	SceneJSONPath     string                                `json:"scene_json_path"`
+	AsepritePath      string                                `json:"aseprite_path,omitempty"`
+	Width             int                                   `json:"width"`
+	Height            int                                   `json:"height"`
+	FrameCount        int                                   `json:"frame_count"`
+	LayerNames        []string                              `json:"layer_names"`
+	UniqueCelCount    int                                   `json:"unique_cel_count"`
+	PaletteSize       int                                   `json:"palette_size"`
+	ContactViolations []pixelcompile.ContactViolation       `json:"contact_violations,omitempty"`
+	Stability         *pixelcompile.TemporalStabilityReport `json:"stability,omitempty"`
+	Sequence          *pixelcompile.CompiledSequence        `json:"-"`
 }
 
 // CompileRevisionToPixelScene rasterizes semantic MotionParts (or visible
@@ -1403,7 +1405,14 @@ func CompileRevisionToPixelScene(
 		})
 	}
 
-	seq, err := pixelcompile.CompileSequence(seqFrames, pcOpts)
+	var seq *pixelcompile.CompiledSequence
+	var stability *pixelcompile.TemporalStabilityReport
+	var err error
+	if opts.V2 != nil {
+		seq, stability, err = pixelcompile.CompileSequenceV2(seqFrames, pcOpts, *opts.V2)
+	} else {
+		seq, err = pixelcompile.CompileSequence(seqFrames, pcOpts)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1423,6 +1432,7 @@ func CompileRevisionToPixelScene(
 		LayerNames:     slices.Clone(seq.LayerNames),
 		UniqueCelCount: len(seq.UniqueCels),
 		PaletteSize:    len(seq.Palette),
+		Stability:      stability,
 		Sequence:       seq,
 	}
 	for _, fr := range seq.Frames {

@@ -26,10 +26,13 @@ type Bone struct {
 	Y               float64 `json:"y,omitempty"`
 	RotationDeg     float64 `json:"rotation_deg,omitempty"`
 	ScaleX          float64 `json:"scale_x,omitempty"`
-	ScaleY          float64 `json:"scale_y,omitempty"`
-	Length          float64 `json:"length,omitempty"`
-	InheritRotation *bool   `json:"inherit_rotation,omitempty"`
-	InheritScale    *bool   `json:"inherit_scale,omitempty"`
+	ScaleY          float64  `json:"scale_y,omitempty"`
+	Length          float64  `json:"length,omitempty"`
+	InheritRotation *bool    `json:"inherit_rotation,omitempty"`
+	InheritScale    *bool    `json:"inherit_scale,omitempty"`
+	MinRotDeg       *float64 `json:"min_rot_deg,omitempty"`
+	MaxRotDeg       *float64 `json:"max_rot_deg,omitempty"`
+	IsPin           bool     `json:"is_pin,omitempty"`
 }
 
 // EffectiveScaleX returns ScaleX, defaulting to 1.0 when zero.
@@ -144,6 +147,7 @@ func (ps *PartSkin) NormalizeWeights() {
 type IKSolverKind string
 
 const (
+	IKSolverOneBone IKSolverKind = "one_bone"
 	IKSolverTwoBone IKSolverKind = "two_bone"
 	IKSolverFABRIK  IKSolverKind = "fabrik"
 )
@@ -161,18 +165,57 @@ type IKConstraint struct {
 	Solver        IKSolverKind `json:"solver,omitempty"`
 	MaxIterations int          `json:"max_iterations,omitempty"`
 	Tolerance     float64      `json:"tolerance,omitempty"`
+	Priority      int          `json:"priority,omitempty"`
+	Softness      float64      `json:"softness,omitempty"`
+	Stretch       bool         `json:"stretch,omitempty"`
+	MaxStretch    float64      `json:"max_stretch,omitempty"`
+	Compress      bool         `json:"compress,omitempty"`
+	MinCompress   float64      `json:"min_compress,omitempty"`
+	AimOffsetDeg  float64      `json:"aim_offset_deg,omitempty"`
+	BakeParam2D   bool         `json:"bake_param_2d,omitempty"`
+	BakeMin       [2]float64   `json:"bake_min,omitempty"`
+	BakeMax       [2]float64   `json:"bake_max,omitempty"`
+	BakeGrid      [2]int       `json:"bake_grid,omitempty"`
+	BakeMaxErrPx  float64      `json:"bake_max_err_px,omitempty"`
 }
 
-// EffectiveSolver returns the resolved solver kind, defaulting to "two_bone"
-// for 2-bone chains and "fabrik" for longer chains.
+// EffectiveSolver returns the resolved solver kind, defaulting to "one_bone"
+// for 1-bone chains, "two_bone" for 2-bone chains, and "fabrik" for longer chains.
 func (ik IKConstraint) EffectiveSolver() IKSolverKind {
 	if ik.Solver != "" {
 		return ik.Solver
+	}
+	if len(ik.Bones) == 1 {
+		return IKSolverOneBone
 	}
 	if len(ik.Bones) == 2 {
 		return IKSolverTwoBone
 	}
 	return IKSolverFABRIK
+}
+
+// BoneSwitchOption activates a specific subset of bones/IK constraints when a
+// driving parameter falls within [MinVal, MaxVal].
+type BoneSwitchOption struct {
+	MinVal      float64  `json:"min_val"`
+	MaxVal      float64  `json:"max_val"`
+	ActiveBones []string `json:"active_bones,omitempty"`
+	ActiveIK    []string `json:"active_ik,omitempty"`
+}
+
+// BoneSwitchSpec defines a parameter-driven switch between alternate bone chains
+// (e.g. front-view vs side-view arm rigging).
+type BoneSwitchSpec struct {
+	Name    string             `json:"name"`
+	Param   string             `json:"param"`
+	Options []BoneSwitchOption `json:"options"`
+}
+
+// BoneSwitchState records the disabled bones and IK constraints produced by
+// evaluating all BoneSwitches for a parameter snapshot.
+type BoneSwitchState struct {
+	DisabledBones map[string]bool `json:"disabled_bones,omitempty"`
+	DisabledIK    map[string]bool `json:"disabled_ik,omitempty"`
 }
 
 // PathCurveKind selects the spline interpolation type for PathDeformerSpec.
@@ -325,8 +368,9 @@ type Skeleton struct {
 	IK         []IKConstraint      `json:"ik,omitempty"`
 	Paths      []PathDeformerSpec  `json:"paths,omitempty"`
 	Welds      []WeldConstraint    `json:"welds,omitempty"`
-	RBFBridges []RBFBridgeSpec     `json:"rbf_bridges,omitempty"`
-	Clips      []Clip              `json:"clips,omitempty"`
+	RBFBridges   []RBFBridgeSpec  `json:"rbf_bridges,omitempty"`
+	BoneSwitches []BoneSwitchSpec `json:"bone_switches,omitempty"`
+	Clips        []Clip           `json:"clips,omitempty"`
 	// JointStepDeg is the spacing of the baked joint-angle grid in degrees.
 	// Baked joints interpolate linearly between grid keys, so a coarse grid
 	// turns a rotation into a chord. Zero selects the default of 15 degrees.
@@ -455,6 +499,15 @@ func (s *Skeleton) Validate() error {
 		if b.Length < 0 {
 			return fmt.Errorf("bone %q has negative length %g", b.Name, b.Length)
 		}
+		if b.MinRotDeg != nil && !isFinite(*b.MinRotDeg) {
+			return fmt.Errorf("bone %q min_rot_deg is non-finite", b.Name)
+		}
+		if b.MaxRotDeg != nil && !isFinite(*b.MaxRotDeg) {
+			return fmt.Errorf("bone %q max_rot_deg is non-finite", b.Name)
+		}
+		if b.MinRotDeg != nil && b.MaxRotDeg != nil && *b.MinRotDeg > *b.MaxRotDeg {
+			return fmt.Errorf("bone %q min_rot_deg %g > max_rot_deg %g", b.Name, *b.MinRotDeg, *b.MaxRotDeg)
+		}
 		boneByName[b.Name] = b
 	}
 
@@ -497,9 +550,24 @@ func (s *Skeleton) Validate() error {
 		if ik.Mix < 0 || ik.Mix > 1 {
 			return fmt.Errorf("ik constraint %q mix %g outside [0, 1]", ik.Name, ik.Mix)
 		}
+		if !isFinite(ik.Softness) || ik.Softness < 0 {
+			return fmt.Errorf("ik constraint %q softness %g must be finite and >= 0", ik.Name, ik.Softness)
+		}
+		if !isFinite(ik.AimOffsetDeg) || !isFinite(ik.MaxStretch) || !isFinite(ik.MinCompress) {
+			return fmt.Errorf("ik constraint %q contains non-finite stretch/compress/aim value", ik.Name)
+		}
+		if ik.MaxStretch < 0 || (ik.MaxStretch > 0 && ik.MaxStretch < 1.0) {
+			return fmt.Errorf("ik constraint %q max_stretch %g must be 0 or >= 1.0", ik.Name, ik.MaxStretch)
+		}
+		if ik.MinCompress < 0 || ik.MinCompress > 1.0 {
+			return fmt.Errorf("ik constraint %q min_compress %g must be in [0, 1.0]", ik.Name, ik.MinCompress)
+		}
 		solver := ik.EffectiveSolver()
-		if solver != IKSolverTwoBone && solver != IKSolverFABRIK {
+		if solver != IKSolverOneBone && solver != IKSolverTwoBone && solver != IKSolverFABRIK {
 			return fmt.Errorf("ik constraint %q has unknown solver %q", ik.Name, ik.Solver)
+		}
+		if solver == IKSolverOneBone && len(ik.Bones) != 1 {
+			return fmt.Errorf("ik constraint %q (one_bone) requires exactly 1 bone, got %d", ik.Name, len(ik.Bones))
 		}
 		if solver == IKSolverTwoBone && len(ik.Bones) != 2 {
 			return fmt.Errorf("ik constraint %q (two_bone) requires exactly 2 bones, got %d", ik.Name, len(ik.Bones))
@@ -628,6 +696,36 @@ func (s *Skeleton) Validate() error {
 			for _, c := range pose.Coords {
 				if !isFinite(c) {
 					return fmt.Errorf("rbf bridge %q pose %d has non-finite coord", r.Name, pi)
+				}
+			}
+		}
+	}
+
+	// Validate BoneSwitches.
+	switchNames := make(map[string]struct{}, len(s.BoneSwitches))
+	for i, sw := range s.BoneSwitches {
+		if sw.Name == "" {
+			return fmt.Errorf("bone switch at index %d has empty name", i)
+		}
+		if _, dup := switchNames[sw.Name]; dup {
+			return fmt.Errorf("duplicate bone switch name %q", sw.Name)
+		}
+		switchNames[sw.Name] = struct{}{}
+		if sw.Param == "" {
+			return fmt.Errorf("bone switch %q has empty param", sw.Name)
+		}
+		for oi, opt := range sw.Options {
+			if !isFinite(opt.MinVal) || !isFinite(opt.MaxVal) || opt.MinVal > opt.MaxVal {
+				return fmt.Errorf("bone switch %q option %d has invalid range [%g, %g]", sw.Name, oi, opt.MinVal, opt.MaxVal)
+			}
+			for _, bn := range opt.ActiveBones {
+				if _, ok := boneByName[bn]; !ok {
+					return fmt.Errorf("bone switch %q option %d references unknown bone %q", sw.Name, oi, bn)
+				}
+			}
+			for _, ikn := range opt.ActiveIK {
+				if _, ok := ikNames[ikn]; !ok {
+					return fmt.Errorf("bone switch %q option %d references unknown ik constraint %q", sw.Name, oi, ikn)
 				}
 			}
 		}

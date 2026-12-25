@@ -114,6 +114,7 @@ type host struct {
 	held, drag, asleep, pinned, follow   bool
 	walk, fall, dropped, dbl             bool
 	usePlatforms                         bool
+	dualMode                             *pet.DualModeController
 	peekWin, peekPinned                 uintptr
 	peekEdge                             int
 	blank                                int
@@ -483,11 +484,40 @@ func (h *host) tick() error {
 	if h.peekWin != 0 && h.peekEdge == 1 {
 		peek = 1
 	}
-	pose := h.mixer.Drive(t, dt, pet.Drive{Tap: elapsed, X: x, Y: y, Sleep: h.asleep, VX: vx, VY: vy, Peek: peek})
-	f := inochi.Frame{Width: int(h.size.X), Height: int(h.size.Y), Zoom: .94, Delta: float32(min(.08, dt)), Pose: pose, Reset: dt > .25}
-	img, err := h.renderer.Render(f)
-	if err != nil {
-		return err
+	pose := h.mixer.Drive(t, dt, pet.Drive{
+		Tap: elapsed, X: x, Y: y, Sleep: h.asleep, VX: vx, VY: vy, Peek: peek,
+		Env: &pet.EnvContext{
+			CursorNorm:           [2]float64{x, y},
+			WindowEdgeHeightNorm: peek,
+			Climbing:             h.peekWin != 0 && h.peekEdge != 1,
+		},
+	})
+	var img *image.RGBA
+	var err error
+	if h.dualMode != nil && h.dualMode.Mode == pet.ModePixelSprite && h.dualMode.HasPixelScene() {
+		stateName := "idle"
+		dir := 1
+		switch {
+		case h.held:
+			stateName = "hold"
+		case h.asleep:
+			stateName = "sleep"
+		case h.mixer.Walking():
+			stateName = "walk"
+		case elapsed >= 0 && elapsed < 1.2:
+			stateName = "tap"
+		}
+		if x < -0.15 {
+			dir = -1
+		}
+		img = h.dualMode.RenderPixelFrame(stateName, t, dir, int(h.size.X), int(h.size.Y))
+	}
+	if img == nil {
+		f := inochi.Frame{Width: int(h.size.X), Height: int(h.size.Y), Zoom: .94, Delta: float32(min(.08, dt)), Pose: pose, Reset: dt > .25}
+		img, err = h.renderer.Render(f)
+		if err != nil {
+			return err
+		}
 	}
 	s := h.surfaceSize()
 	if h.frame == nil || h.frame.Rect.Dx() != int(s.X) || h.frame.Rect.Dy() != int(s.Y) {
@@ -517,6 +547,13 @@ func (h *host) menu() {
 		{1, "打招呼", false}, {2, "休息", h.asleep}, {3, "视线跟随", h.follow}, {4, "保持置顶", h.pinned},
 		{5, "退出桌宠", false}, {6, "放大", false}, {7, "缩小", false}, {8, "自主走动", h.walk}, {9, "松手下落", h.fall},
 		{11, "重置大小", false},
+	}
+	if h.dualMode != nil && h.dualMode.HasPixelScene() {
+		items = append(items, struct {
+			id      uintptr
+			label   string
+			checked bool
+		}{12, "切换像素省电模式", h.dualMode.Mode == pet.ModePixelSprite})
 	}
 	if h.hasTray {
 		items = append(items, struct {
@@ -562,6 +599,10 @@ func (h *host) command(id uintptr) {
 		h.zoom(h.size.Y + step)
 	case 11:
 		h.zoom(h.home)
+	case 12:
+		if h.dualMode != nil {
+			h.dualMode.ToggleMode()
+		}
 	case 8:
 		h.walk = !h.walk
 		if !h.walk {
@@ -955,7 +996,7 @@ func selfTest(h *host) error {
 	fmt.Println("PASS simulated DPI display-change suspend resume")
 	return nil
 }
-func run(path string, height int, verify func(*host) error, demo, input string, port, cameraPort int, windows bool) error {
+func run(path string, height int, verify func(*host) error, demo, input string, port, cameraPort int, windows bool, pixelScene string, pixelMode bool) error {
 	test := verify != nil
 	if path == "" {
 		if test || demo != "" {
@@ -983,6 +1024,16 @@ func run(path string, height int, verify func(*host) error, demo, input string, 
 	mix, err := pet.NewMixer(model, roles)
 	if err != nil {
 		return err
+	}
+	mix.EnvIK = pet.NewEnvIKDriver(nil)
+	dm := pet.NewDualModeController()
+	if pixelScene != "" {
+		if err := dm.LoadPixelScene(pixelScene); err != nil {
+			return fmt.Errorf("load pixel scene: %w", err)
+		}
+		if pixelMode {
+			dm.SetMode(pet.ModePixelSprite)
+		}
 	}
 	if input != "" {
 		take, err := inochi.ReadTimeline(input)
@@ -1017,7 +1068,7 @@ func run(path string, height int, verify func(*host) error, demo, input string, 
 		return fmt.Errorf("SystemParametersInfoW: %w", e)
 	}
 	height = min(max(180, height), 900, int(area.B-area.T))
-	h := &host{mixer: mix, renderer: r, size: pt{int32(height * 9 / 10), int32(height)}, pinned: true, follow: true, walk: !test, fall: !test, usePlatforms: windows && !test, wander: pet.NewWander(time.Now().UnixNano())}
+	h := &host{mixer: mix, renderer: r, size: pt{int32(height * 9 / 10), int32(height)}, pinned: true, follow: true, walk: !test, fall: !test, usePlatforms: windows && !test, dualMode: dm, wander: pet.NewWander(time.Now().UnixNano())}
 	h.pos = pt{area.R - h.size.X - 16, area.B - h.size.Y - 8}
 	h.home = h.size.Y
 	if !test {
@@ -1116,12 +1167,14 @@ func main() {
 	osf := flag.Int("osf", 0, "optional loopback OpenSeeFace UDP port (face ID 0)")
 	windows := flag.Bool("windows", false, "let the pet stand on and hide behind other windows (off: it only uses the floor)")
 	port := flag.Int("osc", 0, "optional loopback UDP port for VMC head, blendshapes and OSC lip input")
+	pixelScene := flag.String("pixel-scene", "", "optional pixelcompile scene directory for dual-mode low-overhead sprite rendering")
+	pixelMode := flag.Bool("pixel-mode", false, "start desktop pet in low-overhead pixel sprite mode (requires -pixel-scene)")
 	flag.Parse()
 	var verify func(*host) error
 	if *test {
 		verify = selfTest
 	}
-	if err := run(flag.Arg(0), *size, verify, *demo, *input, *port, *osf, *windows); err != nil {
+	if err := run(flag.Arg(0), *size, verify, *demo, *input, *port, *osf, *windows, *pixelScene, *pixelMode); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		if !*test && *demo == "" {
 			body, title := utf(err.Error()), utf("Dezirobroso 桌宠")

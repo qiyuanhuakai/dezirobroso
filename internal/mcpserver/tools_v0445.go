@@ -22,6 +22,7 @@ import (
 	"dezirobroso/internal/propik"
 	"dezirobroso/internal/rigmirror"
 	"dezirobroso/internal/rigreview"
+	"dezirobroso/internal/skeleton"
 )
 
 func loadPNGNRGBA(path string) (*image.NRGBA, error) {
@@ -206,8 +207,10 @@ func (s *Server) handleMeshTool(args map[string]any) (map[string]any, error) {
 		return s.handleOptimizeMesh(args)
 	case "correspondent":
 		return s.handleBuildCorrespondentMesh(args)
+	case "auto_weights":
+		return s.handleAutoWeightsMesh(args)
 	default:
-		return nil, fmt.Errorf("unsupported workbench_mesh_tool mode %q (expected ribbon|adaptive|arap|bleed|correspondent)", mode)
+		return nil, fmt.Errorf("unsupported workbench_mesh_tool mode %q (expected ribbon|adaptive|arap|bleed|correspondent|auto_weights)", mode)
 	}
 }
 
@@ -269,8 +272,10 @@ func (s *Server) handleCompileRigPart(args map[string]any) (map[string]any, erro
 		return s.handleSolvePropIK(args)
 	case "leg_ik":
 		return s.handleSolveLegIK(args)
+	case "fullbody_ik":
+		return s.handleSolveFullBodyIK(args)
 	default:
-		return nil, fmt.Errorf("unsupported workbench_compile_rig_part part_type %q (expected hand|vbridger_mouth|jelly_eye|joint_capsule|grip_kit|prop_ik|leg_ik)", partType)
+		return nil, fmt.Errorf("unsupported workbench_compile_rig_part part_type %q (expected hand|vbridger_mouth|jelly_eye|joint_capsule|grip_kit|prop_ik|leg_ik|fullbody_ik)", partType)
 	}
 }
 
@@ -1573,4 +1578,192 @@ func copyMap(src map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+func (s *Server) handleAutoWeightsMesh(args map[string]any) (map[string]any, error) {
+	skelArg, err := reqString(args, "skeleton_json")
+	if err != nil {
+		return nil, err
+	}
+	skelPath, err := s.Workspace.Path(skelArg)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(skelPath)
+	if err != nil {
+		return nil, err
+	}
+	var skel skeleton.Skeleton
+	if err := json.Unmarshal(raw, &skel); err != nil {
+		return nil, fmt.Errorf("parse skeleton_json: %w", err)
+	}
+	if len(skel.Bones) == 0 {
+		return nil, errors.New("skeleton has no bones")
+	}
+	maxInf, _, err := optInt(args, "max_influences", 4)
+	if err != nil {
+		return nil, err
+	}
+	smoothIters, _, err := optInt(args, "smooth_iters", 3)
+	if err != nil {
+		return nil, err
+	}
+	boneName, _, err := optString(args, "bone", "")
+	if err != nil {
+		return nil, err
+	}
+	heatmapArg, _, err := optString(args, "heatmap_out", "")
+	if err != nil {
+		return nil, err
+	}
+	outJSONArg, _, err := optString(args, "out_json", "")
+	if err != nil {
+		return nil, err
+	}
+
+	bp, err := skeleton.EvalBindPose(&skel)
+	if err != nil {
+		return nil, err
+	}
+	var minX, minY, maxX, maxY float64
+	first := true
+	for _, bw := range bp.Bones {
+		for _, pt := range [][2]float64{bw.Origin, bw.Tip} {
+			if first {
+				minX, maxX, minY, maxY = pt[0], pt[0], pt[1], pt[1]
+				first = false
+			} else {
+				minX, maxX = min(minX, pt[0]), max(maxX, pt[0])
+				minY, maxY = min(minY, pt[1]), max(maxY, pt[1])
+			}
+		}
+	}
+	pad := 24.0
+	minX -= pad
+	minY -= pad
+	maxX += pad
+	maxY += pad
+	const cols, rows = 8, 8
+	var verts [][2]float64
+	var tris []int
+	for r := 0; r < rows; r++ {
+		v := float64(r) / float64(rows-1)
+		for c := 0; c < cols; c++ {
+			u := float64(c) / float64(cols-1)
+			verts = append(verts, [2]float64{minX + u*(maxX-minX), minY + v*(maxY-minY)})
+		}
+	}
+	for r := 0; r < rows-1; r++ {
+		for c := 0; c < cols-1; c++ {
+			a := r*cols + c
+			b := a + 1
+			d := (r+1)*cols + c
+			e := d + 1
+			tris = append(tris, a, b, e, a, e, d)
+		}
+	}
+
+	skin, rep, err := skeleton.ComputeAutoWeights(&skel, verts, tris, skeleton.AutoWeightOptions{
+		MaxInfluences:        maxInf,
+		HeatSmoothIterations: smoothIters,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{
+		"status": "ok",
+		"mode":   "auto_weights",
+		"report": rep,
+		"skin":   skin,
+	}
+	if strings.TrimSpace(heatmapArg) != "" {
+		hp, err := s.Workspace.Path(heatmapArg)
+		if err != nil {
+			return nil, err
+		}
+		bn := boneName
+		if bn == "" {
+			bn = skel.Bones[0].Name
+		}
+		hm := skeleton.RenderWeightHeatmapPNG(verts, tris, skin, bn, 256, 256)
+		if err := savePNGNRGBA(hp, hm); err != nil {
+			return nil, err
+		}
+		out["heatmap_out"] = hp
+	}
+	if strings.TrimSpace(outJSONArg) != "" {
+		jp, err := s.Workspace.Path(outJSONArg)
+		if err != nil {
+			return nil, err
+		}
+		if err := writeJSONFile(jp, out); err != nil {
+			return nil, err
+		}
+		out["out_json"] = jp
+	}
+	return out, nil
+}
+
+func (s *Server) handleSolveFullBodyIK(args map[string]any) (map[string]any, error) {
+	skelArg, err := reqString(args, "skeleton_json")
+	if err != nil {
+		return nil, err
+	}
+	skelPath, err := s.Workspace.Path(skelArg)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(skelPath)
+	if err != nil {
+		return nil, err
+	}
+	var skel skeleton.Skeleton
+	if err := json.Unmarshal(raw, &skel); err != nil {
+		return nil, fmt.Errorf("parse skeleton_json: %w", err)
+	}
+	if err := skel.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid skeleton: %w", err)
+	}
+
+	var req skeleton.FullBodyIKRequest
+	if reqMap, hasReq, err := optMap(args, "request"); err != nil {
+		return nil, err
+	} else if hasReq && len(reqMap) > 0 {
+		rb, err := json.Marshal(reqMap)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(rb, &req); err != nil {
+			return nil, fmt.Errorf("parse request: %w", err)
+		}
+	}
+	outJSONArg, _, err := optString(args, "out_json", "")
+	if err != nil {
+		return nil, err
+	}
+
+	pose, err := skeleton.EvalBindPose(&skel)
+	if err != nil {
+		return nil, err
+	}
+	rep, err := skeleton.SolveFullBodyIK(&skel, pose, req)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{
+		"status":    "ok",
+		"part_type": "fullbody_ik",
+		"report":    rep,
+	}
+	if strings.TrimSpace(outJSONArg) != "" {
+		jp, err := s.Workspace.Path(outJSONArg)
+		if err != nil {
+			return nil, err
+		}
+		if err := writeJSONFile(jp, out); err != nil {
+			return nil, err
+		}
+		out["out_json"] = jp
+	}
+	return out, nil
 }

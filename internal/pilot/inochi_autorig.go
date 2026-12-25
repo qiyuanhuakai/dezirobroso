@@ -345,16 +345,16 @@ func rigFromAutoRigPlan(plan *autorig.RigPlan, metricsByID map[string]autorig.La
 
 func skeletonFromAutoRig(plan *autorig.RigPlan) *skeleton.Skeleton {
 	byID := make(map[string]autorig.SkeletonBone, len(plan.Skeleton))
+	childrenByID := make(map[string][]string, len(plan.Skeleton))
 	for _, b := range plan.Skeleton {
 		byID[b.ID] = b
-	}
-	partVerts := make(map[string]int, len(plan.Parts))
-	for _, p := range plan.Parts {
-		if p.Mesh != nil {
-			partVerts[p.ID] = p.Mesh.VertexCount
-		} else {
-			partVerts[p.ID] = 4
+		if b.ParentID != "" {
+			childrenByID[b.ParentID] = append(childrenByID[b.ParentID], b.ID)
 		}
+	}
+	partByID := make(map[string]autorig.PartPlan, len(plan.Parts))
+	for _, p := range plan.Parts {
+		partByID[p.ID] = p
 	}
 	s := &skeleton.Skeleton{
 		Name: "AutoRig",
@@ -377,16 +377,67 @@ func skeletonFromAutoRig(plan *autorig.RigPlan) *skeleton.Skeleton {
 			Y:      ly,
 			Length: math.Max(0, float64(b.Length)),
 		})
-		for _, pid := range b.BoundPartIDs {
-			nv := partVerts[pid]
-			if nv <= 0 {
-				continue
+	}
+	// Second pass: assign multi-bone soft skinning weights (capsule + heat diffusion)
+	// restricted to each part's local bone neighborhood (primary + parent + direct children).
+	for _, b := range plan.Skeleton {
+		allowed := []string{b.Name}
+		if b.ParentID != "" {
+			if pb, ok := byID[b.ParentID]; ok {
+				allowed = append(allowed, pb.Name)
 			}
+		}
+		for _, cid := range childrenByID[b.ID] {
+			if cb, ok := byID[cid]; ok {
+				allowed = append(allowed, cb.Name)
+			}
+		}
+		for _, pid := range b.BoundPartIDs {
 			if _, already := s.Skin[pid]; already {
 				continue
 			}
-			verts := make([]skeleton.VertexInfluence, nv)
-			for vi := range nv {
+			part, hasPart := partByID[pid]
+			var restVerts [][2]float64
+			var tris []int
+			if hasPart && part.Mesh != nil && part.Mesh.VertexCount > 0 && len(part.Mesh.XY) >= part.Mesh.VertexCount*2 {
+				bb := part.TightBBox
+				bw := float64(max(1, bb.Dx()))
+				bh := float64(max(1, bb.Dy()))
+				restVerts = make([][2]float64, part.Mesh.VertexCount)
+				for vi := 0; vi < part.Mesh.VertexCount; vi++ {
+					restVerts[vi] = [2]float64{
+						float64(bb.Min.X) + part.Mesh.XY[2*vi]*bw,
+						float64(bb.Min.Y) + part.Mesh.XY[2*vi+1]*bh,
+					}
+				}
+				tris = part.Mesh.Indices
+			} else if hasPart && !part.TightBBox.Empty() {
+				bb := part.TightBBox
+				restVerts = [][2]float64{
+					{float64(bb.Min.X), float64(bb.Min.Y)},
+					{float64(bb.Max.X), float64(bb.Min.Y)},
+					{float64(bb.Max.X), float64(bb.Max.Y)},
+					{float64(bb.Min.X), float64(bb.Max.Y)},
+				}
+				tris = []int{0, 1, 2, 0, 2, 3}
+			}
+			if len(restVerts) == 0 {
+				continue
+			}
+			if len(allowed) > 1 {
+				skin, _, err := skeleton.ComputeAutoWeights(s, restVerts, tris, skeleton.AutoWeightOptions{
+					MaxInfluences:        4,
+					FalloffPower:         2.5,
+					HeatSmoothIterations: 3,
+					AllowedBones:         allowed,
+				})
+				if err == nil && len(skin.Vertices) == len(restVerts) {
+					s.Skin[pid] = skin
+					continue
+				}
+			}
+			verts := make([]skeleton.VertexInfluence, len(restVerts))
+			for vi := range restVerts {
 				verts[vi] = skeleton.VertexInfluence{
 					Weights: []skeleton.BoneWeight{{Bone: b.Name, Weight: 1.0}},
 				}

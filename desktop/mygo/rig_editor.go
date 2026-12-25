@@ -25,6 +25,7 @@ type rigPanel struct {
 	changes                                    []inochi.Change
 	viewport                                   ui.Rect
 	drag                                       bool
+	skelEd                                     *skeletonEditor
 }
 
 func newRigPanel(m *inochi.Model) (*rigPanel, error) {
@@ -291,7 +292,7 @@ func (s *studio) rigControls(v *stageView, e *rigPanel, disabled bool) {
 		}
 	}
 	n := e.nodes[idx]
-	fields := []string{"网格顶点", "不透明度", "绘制顺序", "挂点位置", "替换遮罩"}
+	fields := []string{"网格顶点", "骨骼与权重", "不透明度", "绘制顺序", "挂点位置", "替换遮罩"}
 	if n.Type == "SimplePhysics" {
 		fields = []string{"角度阻尼", "频率", "重力", "摆长", "挂点位置"}
 	} else if len(n.Mesh.Verts) == 8 && len(e.keys) == 0 {
@@ -326,6 +327,70 @@ func (s *studio) rigControls(v *stageView, e *rigPanel, disabled bool) {
 				mesh := ui.Box().Key("mesh").Style(style.Width(style.Percent(100)), style.Height(178), style.Background(style.Palette.Background)).Draw(e.draw)
 				s.pointer(mesh, e.input)
 				caption(fmt.Sprintf("拖动顶点 %d   ·   %.1f, %.1f", e.vertex, e.point[0], e.point[1]))
+			case "骨骼与权重":
+				if e.skelEd == nil {
+					srcPath := ""
+					if len(v.actors) > 0 {
+						srcPath = v.actors[0].path
+					}
+					e.skelEd = newSkeletonEditor(v.actors[0].model, srcPath)
+				}
+				se := e.skelEd
+				if len(se.boneNames) == 0 {
+					caption("当前模型没有可用骨骼节点。").Style(style.Wrap(true))
+				} else {
+					oldBone := se.selectedBone
+					s.selectControl(&se.selectedBone, se.boneNames, "骨骼", disabled, func() {
+						if oldBone != se.selectedBone {
+							se.weightVal = se.vertexWeight(n.Name, se.activeVert, se.selectedBone)
+						}
+					}).Style(style.Width(style.Percent(100)))
+					box := ui.Box().Key("skel-overlay").Style(style.Width(style.Percent(100)), style.Height(196), style.Background(style.Palette.Background)).Draw(func(p *ui.Painter, r ui.Rect) {
+						se.drawOverlay(p, r, n)
+					})
+					s.pointer(box, func(ev ui.PointerEvent) bool {
+						return se.handlePointer(ev, n)
+					})
+					s.liveCaption(func() string {
+						return fmt.Sprintf("顶点 %d · %s 权重 %.2f", se.activeVert, se.selectedBone, se.weightVal)
+					})
+					prevW := se.weightVal
+					s.slider("skel-weight", &se.weightVal, 0, 1, "顶点权重").Style(style.Width(style.Percent(100)))
+					if math.Abs(se.weightVal-prevW) > 1e-4 {
+						se.setVertexWeight(n.Name, se.activeVert, se.selectedBone, se.weightVal)
+					}
+					ui.Row().Style(style.Gap(4)).Children(func() {
+						s.button("skel-auto-w", "自动生成柔性权重", false).Disabled(disabled).OnClick(func() {
+							defer s.refresh()
+							if _, err := se.runAutoWeights(n.Name, n); err != nil {
+								s.message = err.Error()
+							} else {
+								s.message = se.lastReport
+							}
+						})
+						s.button("skel-reset", "重置骨骼姿态", false).Disabled(disabled).OnClick(func() {
+							defer s.refresh()
+							se.resetPose()
+							s.message = "已重置骨骼姿态"
+						})
+					})
+					ui.Row().Style(style.Gap(4)).Children(func() {
+						s.button("skel-apply", "写入骨骼形变", false).Disabled(disabled).OnClick(func() {
+							defer s.refresh()
+							cs := se.applyPoseToRigChanges(n, e.key())
+							if len(cs) == 0 {
+								s.message = "无显著形变可写入（请先拖动骨骼末端并生成权重）"
+							} else {
+								e.changes = append(e.changes, cs...)
+								s.message = fmt.Sprintf("已加入 %d 条骨骼形变修改", len(cs))
+							}
+						})
+						s.button("skel-export", "导出骨骼 JSON…", false).Disabled(disabled).OnClick(func() {
+							defer s.refresh()
+							s.saveSkeletonFile(se)
+						})
+					})
+				}
 			case "挂点位置":
 				for i, name := range []string{"横向", "纵向"} {
 					s.liveCaption(func() string { return fmt.Sprintf("%s %.2f", name, e.point[i]) })

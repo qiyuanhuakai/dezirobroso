@@ -41,8 +41,8 @@ const usage = `dezirobroso
   auto-rig (-psd FILE.psd (-out FILE.inp | -measure-only) | -project DIR_OR_PLAN [-rev ID] [-measure-only] [-tier standard|s|s_plus] [-out-rig FILE.json] [-apply]) [-arkit52] [-vbridger] [-skeleton] [-no-physics] [-grid] [-roles LAYER=ROLE,...]
   normal-map -project DIR_OR_PLAN [-rev ID] [-profile dome|pillow|bevel|cylinder|flat|face_sdf] [-mode composite|per_layer] [-face-mode flat|sdf_shadow|rim_only|dome] [-light-mode anime|rim_only|physical] [-radius N] [-strength F] [-double-shadow-guard F] [-silhouette-weight F] [-local-relief F] [-rim-strength F] [-variant GROUP=NAME,...] [-rig FILE.json] [-include-hidden] [-relight] [-cel-steps N] -out DIR_OR_PNG
   transfer-rig -old DIR_OR_PLAN [-old-rev ID] -new DIR_OR_PLAN [-new-rev ID] [-rig FILE.json] [-method hybrid|mvc|rbf] [-repair-folds=true] [-out-rig FILE.json] [-apply]
-  pixel-compile -project DIR_OR_PLAN [-rev ID] -width N -height N -out DIR [-max-colors N] [-clean-outline=true] [-remove-orphans=true] [-auto-outline] [-dither F] [-aseprite=true] [-frames N]
-  mesh-opt -mode arap|bleed (-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-max-stretch F] [-out-rig FILE.json] [-apply] | -in PART.png -out BLEED.png [-margin N] [-dir-x F -dir-y F] [-cone F] [-expand=true])
+  mesh-opt -mode arap|bleed|auto-weights (-project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-max-stretch F] [-out-rig FILE.json] [-apply] | -in PART.png -out BLEED.png [-margin N] [-dir-x F -dir-y F] [-cone F] [-expand=true] | -skel SKEL.json [-max-influences N] [-smooth-iters N] [-bone NAME] [-heatmap OUT.png] [-out-json FILE.json])
+  pixel-compile -project DIR_OR_PLAN [-rev ID] -width N -height N -out DIR [-max-colors N] [-clean-outline=true] [-remove-orphans=true] [-auto-outline] [-dither F] [-aseprite=true] [-frames N] [-res-preset auto|32|64|128] [-temporal-stable] [-merge-dups] [-foot-layer NAME] [-apply-patches FILE.json]
   stroke-vfx -mode boil|growth|bake-boil -project DIR_OR_PLAN [-rev ID] [-frame N] [-amplitude F] [-freq F] [-hold N] [-cycle N] [-seed N] [-progress F] [-growth-mode sequential|parallel|cascade] [-ease linear|ease_out|ease_in_out] [-layers ID,...] [-parts ID,...] [-rig FILE.json] [-out FILE.png] [-out-rig FILE.json] [-apply]
   motion-fx -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-preset snappy|bouncy|heavy|anticipated|hair_soft] [-f F] [-zeta F] [-r F] [-delay F] [-gain F] [-fps F] [-anims a,b] [-out-rig FILE.json] [-apply]
   head-turn -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-max-yaw F] [-max-pitch F] [-max-roll F] [-cols N] [-rows N] [-include-roll] [-roles LAYER=ROLE,...] [-out-rig FILE.json] [-apply]
@@ -73,6 +73,7 @@ const usage = `dezirobroso
   part-inpaint (-in BASE.png [-occluder MASK.png] | -project DIR_OR_PLAN [-rev ID] -part ID [-occluder-part ID]) [-expand N] [-no-exclude-dark] -out FILE.png [-out-overlay FILE.png]
   grip-kit [-inp IN.inp] [-out-inp OUT.inp] [-side left|right|both] [-param NAME] [-prop NAME] [-grasp auto|KIND] [-palm-facing F] [-prop-facing F] [-topology] [-prop-rig-blueprint] [-inject-prop-rig] [-list-grasps] [-fix-opacity=true] [-lift-zsort=true] [-fix-squash=true] [-slice-painted FILE [-slice-mode gamepad_back|mic_front|sword_thumb_front] [-slice-out-dir DIR] [-slice-board FILE.png]] [-out-json FILE.json]
   hand-synth -preset gamepad_play|mic_hold|sword_hold [-side left|right|both] [-width N] [-height N] [-prop-png FILE] [-palette-png FILE] [-out-dir DIR] [-out-composite FILE.png] [-before-png FILE.png] [-out-board FILE.png] [-title TEXT]
+  fullbody-ik -skel SKEL.json [-req REQ.json | -crouch-reach X,Y] [-fps 30] [-out-json FILE.json] [-out-clip FILE.json]
   prop-ik -inp IN.inp -prop NODE [-mode dual_arm|one_hand] [-preset gamepad_play|sword_flourish|mic_sway|cup_sip|two_hand_slash | -traj FILE.json] [-param NAME] [-grip-l X,Y] [-grip-r X,Y] [-amp F] [-out-inp OUT.inp] [-out-json FILE.json]
   leg-ik -inp IN.inp [-mode crouch|jump|both] [-drop F] [-jump-height F] [-max-bow F] [-crouch-param NAME] [-jump-param NAME] [-shadow-node NAME] [-out-inp OUT.inp] [-out-json FILE.json]
   plan -request FILE [-timeout DURATION] DIRECTORY
@@ -202,6 +203,8 @@ func run(args []string) error {
 		return runLegIK(args[1:])
 	case "hand-synth":
 		return runHandSynth(args[1:])
+	case "fullbody-ik":
+		return runFullBodyIK(args[1:])
 	case "pet-import":
 		return runPetImport(args[1:])
 	case "inochi-edit":

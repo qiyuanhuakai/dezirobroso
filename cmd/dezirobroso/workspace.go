@@ -511,6 +511,12 @@ func runWorkspace(args []string) error {
 			HandScaleParityAudit          bool                 `json:"hand_scale_parity_audit"`
 			HandSynth                     bool                 `json:"hand_synth"`
 			PropKitSlicer                 bool                 `json:"prop_kit_slicer"`
+			AutoSkinWeights               bool                 `json:"auto_skin_weights"`
+			AdvancedIKSolver              bool                 `json:"advanced_ik_solver"`
+			FullTRSBake                   bool                 `json:"full_trs_bake"`
+			FullBodyIK                    bool                 `json:"fullbody_ik"`
+			PixelCompilerV2               bool                 `json:"pixel_compiler_v2"`
+			PetDualModeIK                 bool                 `json:"pet_dual_mode_ik"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -703,6 +709,12 @@ func runWorkspace(args []string) error {
 			HandScaleParityAudit:          true,
 			HandSynth:                     true,
 			PropKitSlicer:                 true,
+			AutoSkinWeights:               true,
+			AdvancedIKSolver:              true,
+			FullTRSBake:                   true,
+			FullBodyIK:                    true,
+			PixelCompilerV2:               true,
+			PetDualModeIK:                 true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

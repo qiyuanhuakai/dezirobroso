@@ -72,7 +72,7 @@
   - `FAIL_EYE_SUBPART_BLINK_LEAK`：眨眼或 `笑眼` 将同侧 `iris-*` `opacity` 降至 `0` 时，独立悬浮瞳孔/高光（`eye-pupil-*`/`eye-hi-*`）仍保持 `opacity > 0.05` 导致闭眼残瞳。
   - `FAIL_PROP_OCCLUDED_BY_HAIR` / `FAIL_LIMB_OCCLUDED_BY_HAIR`：按 Inochi2D 有效累加 `zsort` 检测手持道具或同侧承载臂/袖是否被前发（`long-lock`/`temple`/`fringe`）遮挡。
   - `FAIL_EAR_YAW_NO_FORESHORTEN`：`头部左右` 下的耳朵缺少近大远小横向透视压缩（远侧横向跨度 `< 18%` 宽）。
-- **16 项 `rigreview` 结构规则（v0.4.45–v0.4.55，`structural_audit`）**：
+- **16 项 `rigreview` 结构规则（v0.4.45–v0.4.60，`structural_audit`）**：
   - `runtime_compat_stepped`、`runtime_compat_transform_name`、`runtime_compat_zero_opacity`
   - `mouth_double_layer`、`prop_swap_incomplete`、`prop_swap_base_hand_visible`
   - `crouch_foot_lift`、`crouch_shoe_squash`、`leg_bow_rotation`

@@ -108,6 +108,12 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"hand_scale_parity_audit":     true,
 		"hand_synth":                  true,
 		"prop_kit_slicer":             true,
+		"auto_skin_weights":           true,
+		"advanced_ik_solver":          true,
+		"full_trs_bake":               true,
+		"fullbody_ik":                 true,
+		"pixel_compiler_v2":           true,
+		"pet_dual_mode_ik":            true,
 	}, nil
 }
 

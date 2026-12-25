@@ -572,6 +572,56 @@ func (s *Server) handleCompilePixel(args map[string]any) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
+	resPreset, _, err := optString(args, "res_preset", "")
+	if err != nil {
+		return nil, err
+	}
+	temporalStable, _, err := optBool(args, "temporal_stable", false)
+	if err != nil {
+		return nil, err
+	}
+	mergeDups, _, err := optBool(args, "merge_dups", false)
+	if err != nil {
+		return nil, err
+	}
+	footLayer, _, err := optString(args, "foot_layer", "")
+	if err != nil {
+		return nil, err
+	}
+	applyPatchesArg, _, err := optString(args, "apply_patches", "")
+	if err != nil {
+		return nil, err
+	}
+
+	var v2Opts *pixelcompile.V2Options
+	if resPreset != "" || temporalStable || mergeDups || footLayer != "" || applyPatchesArg != "" {
+		v2Opts = &pixelcompile.V2Options{
+			Preset: pixelcompile.ResolutionPreset(strings.ToLower(strings.TrimSpace(resPreset))),
+			Temporal: pixelcompile.TemporalOptions{
+				AnchorSnapGrid:    temporalStable,
+				SupportFootLayer:  footLayer,
+				DeduplicateFrames: mergeDups,
+			},
+		}
+		if temporalStable {
+			v2Opts.Temporal.Hysteresis = 12.0
+		}
+		if strings.TrimSpace(applyPatchesArg) != "" {
+			patchPath, err := s.Workspace.Path(applyPatchesArg)
+			if err != nil {
+				return nil, err
+			}
+			raw, err := os.ReadFile(patchPath)
+			if err != nil {
+				return nil, err
+			}
+			var ps pixelcompile.PixelPatchSet
+			if err := json.Unmarshal(raw, &ps); err != nil {
+				return nil, fmt.Errorf("parse patches JSON: %w", err)
+			}
+			v2Opts.ApplyPatches = &ps
+		}
+	}
 
 	projPath, err := s.Workspace.Path(project)
 	if err != nil {
@@ -614,6 +664,7 @@ func (s *Server) handleCompilePixel(args map[string]any) (map[string]any, error)
 		FrameDurationMS: durationMS,
 		WriteAseprite:   writeAseprite,
 		UseBriefPalette: true,
+		V2:              v2Opts,
 	}
 
 	res, err := pilot.CompileRevisionToPixelScene(context.Background(), &rev, rigPtr, outDir, opts)
@@ -621,7 +672,7 @@ func (s *Server) handleCompilePixel(args map[string]any) (map[string]any, error)
 		return nil, err
 	}
 
-	return map[string]any{
+	out := map[string]any{
 		"status":             "ok",
 		"project":            projPath,
 		"revision_id":        rev.ID,
@@ -635,7 +686,11 @@ func (s *Server) handleCompilePixel(args map[string]any) (map[string]any, error)
 		"unique_cel_count":   res.UniqueCelCount,
 		"palette_size":       res.PaletteSize,
 		"contact_violations": res.ContactViolations,
-	}, nil
+	}
+	if res.Stability != nil {
+		out["stability"] = res.Stability
+	}
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------

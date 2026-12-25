@@ -626,8 +626,127 @@ func compileSkeletonIntoRig(
 		out.Parameters = append(out.Parameters, p)
 	}
 
-	// 4. Bake Clips -> native .inp "animations" via BakeClipToFKAngles.
+	// 4. Bake Clips -> native .inp "animations" via BakeClipToFKAngles (full TRS + root motion).
 	const clipFPS = 30.0
+	ensureBoneChannelParam := func(bn, channel, paramSuffix string, minV, maxV float32) (paramRef, bool) {
+		gid := boneGroupID[bn]
+		if gid == "" {
+			gid = skeletonDeterministicUUID("dezirobroso/skeleton/bone-group/" + bn)
+			boneGroupID[bn] = gid
+			parentGID := "root"
+			if p := boneByName[bn].Parent; p != "" && boneGroupID[p] != "" {
+				parentGID = boneGroupID[p]
+			}
+			orig := bindPose.Bones[bn].Origin
+			px := float32(clampSkel(orig[0], 0, canvasW))
+			py := float32(clampSkel(orig[1], 0, canvasH))
+			out.Groups = append(out.Groups, InochiGroup{
+				Parent: parentGID,
+				ID:     gid,
+				Name:   "Bone::" + bn,
+				Pivot:  []float32{px, py},
+			})
+		}
+		pid := allocParamID(fmt.Sprintf("skel:%s:%s", channel, bn))
+		pname := allocParamName(fmt.Sprintf("Skel::%s::%s", paramSuffix, bn))
+		defV := float32(0)
+		if channel == "scale_x" || channel == "scale_y" {
+			defV = 1
+		}
+		out.Parameters = append(out.Parameters, InochiParameter{
+			ID:        pid,
+			Name:      pname,
+			MergeMode: "Additive",
+			Keys:      []float32{minV, defV, maxV},
+			Default:   &defV,
+			Channels: []InochiChannel{{
+				PartID:   gid,
+				Property: channel,
+				Values:   []float32{minV, defV, maxV},
+			}},
+		})
+		return paramRef{id: pid, axis: 0, lo: float64(minV), hi: float64(maxV)}, true
+	}
+
+	// 3b. Bake any IKConstraint with BakeParam2D == true into a stock 2D parameter.
+	for _, ik := range s.IK {
+		if !ik.BakeParam2D {
+			continue
+		}
+		ikBoneSet := make(map[string]bool, len(ik.Bones))
+		for _, bn := range ik.Bones {
+			ikBoneSet[bn] = true
+		}
+		cols, rows := ik.BakeGrid[0], ik.BakeGrid[1]
+		if cols < 2 {
+			cols = 3
+		}
+		if rows < 2 {
+			rows = 3
+		}
+		var deforms []InochiDeformation
+		var keysX, keysY []float32
+		for _, sp := range softParts {
+			touches := false
+			for _, bn := range sp.bones {
+				if ikBoneSet[bn] {
+					touches = true
+					break
+				}
+			}
+			if !touches {
+				continue
+			}
+			rest := restVertsForPart(sp.partID)
+			if !ensurePartGrid(sp.partID, len(rest)) {
+				continue
+			}
+			baked2D, err := skeleton.BakeIKParam2D(rest, sp.skin, s, ik.Name, ik.BakeMin, ik.BakeMax, cols, rows, skeleton.SkinDQS, skeleton.BakeAdaptiveOptions{
+				MaxErrorPx: ik.BakeMaxErrPx,
+			})
+			if err != nil {
+				return InochiRig{}, nil, fmt.Errorf("E_INOCHI_RIG: skeleton ik2d %q: %w", ik.Name, err)
+			}
+			if len(keysX) == 0 {
+				keysX = make([]float32, len(baked2D.KeysX))
+				for i, v := range baked2D.KeysX {
+					keysX[i] = float32(v)
+				}
+				keysY = make([]float32, len(baked2D.KeysY))
+				for i, v := range baked2D.KeysY {
+					keysY[i] = float32(v)
+				}
+			}
+			var frames [][][]float32
+			for ix := range baked2D.Grid {
+				for iy := range baked2D.Grid[ix] {
+					frames = append(frames, deltasToFloat32(baked2D.Grid[ix][iy]))
+				}
+			}
+			deforms = append(deforms, InochiDeformation{
+				PartID:  sp.partID,
+				Offsets: frames,
+			})
+		}
+		if len(deforms) > 0 && len(keysX) >= 2 && len(keysY) >= 2 {
+			out.Parameters = append(out.Parameters, InochiParameter{
+				ID:           allocParamID("skel:ik2d:" + ik.Name),
+				Name:         allocParamName("Skel::IK2D::" + ik.Name),
+				MergeMode:    "Additive",
+				Keys:         keysX,
+				KeysY:        keysY,
+				Default:      float32Ptr(0),
+				DefaultY:     float32Ptr(0),
+				Deformations: deforms,
+			})
+		}
+	}
+
+	boneTXParams := make(map[string]paramRef)
+	boneTYParams := make(map[string]paramRef)
+	boneSXParams := make(map[string]paramRef)
+	boneSYParams := make(map[string]paramRef)
+
 	for _, clip := range s.Clips {
 		if existingAnims[clip.Name] {
 			continue
@@ -643,34 +762,89 @@ func compileSkeletonIntoRig(
 		seenLane := map[laneID]bool{}
 		var lanes []InochiAnimationLane
 		for _, bn := range order {
-			ref, ok := boneParams[bn]
-			if !ok {
-				continue
-			}
 			samples := baked.BoneTracks[bn]
 			if len(samples) == 0 {
 				continue
 			}
-			lid := laneID{param: ref.id, axis: ref.axis}
-			if seenLane[lid] {
-				continue
+			if ref, ok := boneParams[bn]; ok {
+				lid := laneID{param: ref.id, axis: ref.axis}
+				if !seenLane[lid] {
+					seenLane[lid] = true
+					frames := make([]InochiAnimationFrame, 0, len(samples))
+					for _, sm := range samples {
+						val := clampSkel(sm.DeltaRotationDeg, ref.lo, ref.hi)
+						frames = append(frames, InochiAnimationFrame{
+							Frame: sm.Frame,
+							Value: float32(val),
+						})
+					}
+					lanes = append(lanes, InochiAnimationLane{
+						Param:         ref.id,
+						Axis:          ref.axis,
+						Interpolation: "Linear",
+						MergeMode:     "Forced",
+						Frames:        frames,
+					})
+				}
 			}
-			seenLane[lid] = true
-			frames := make([]InochiAnimationFrame, 0, len(samples))
+
+			// Emit full TRS (translate_x, translate_y, scale_x, scale_y) lanes when animated.
+			var maxDX, maxDY, maxDSX, maxDSY float64
 			for _, sm := range samples {
-				val := clampSkel(sm.DeltaRotationDeg, ref.lo, ref.hi)
-				frames = append(frames, InochiAnimationFrame{
-					Frame: sm.Frame,
-					Value: float32(val),
+				if v := math.Abs(sm.DeltaX); v > maxDX {
+					maxDX = v
+				}
+				if v := math.Abs(sm.DeltaY); v > maxDY {
+					maxDY = v
+				}
+				if v := math.Abs(sm.ScaleX - 1.0); v > maxDSX {
+					maxDSX = v
+				}
+				if v := math.Abs(sm.ScaleY - 1.0); v > maxDSY {
+					maxDSY = v
+				}
+			}
+			emitTRSLane := func(channel, suffix string, maxDelta float64, cache map[string]paramRef, isScale bool, getter func(skeleton.BakedBoneSample) float64) {
+				if maxDelta <= 1e-4 {
+					return
+				}
+				ref, ok := cache[bn]
+				if !ok {
+					minV, maxV := float32(-math.Max(1.0, maxDelta*1.25)), float32(math.Max(1.0, maxDelta*1.25))
+					if isScale {
+						minV, maxV = float32(math.Max(0.1, 1.0-maxDelta*1.25)), float32(1.0+maxDelta*1.25)
+					}
+					created, ok2 := ensureBoneChannelParam(bn, channel, suffix, minV, maxV)
+					if !ok2 {
+						return
+					}
+					ref = created
+					cache[bn] = ref
+				}
+				lid := laneID{param: ref.id, axis: ref.axis}
+				if seenLane[lid] {
+					return
+				}
+				seenLane[lid] = true
+				frames := make([]InochiAnimationFrame, 0, len(samples))
+				for _, sm := range samples {
+					frames = append(frames, InochiAnimationFrame{
+						Frame: sm.Frame,
+						Value: float32(clampSkel(getter(sm), ref.lo, ref.hi)),
+					})
+				}
+				lanes = append(lanes, InochiAnimationLane{
+					Param:         ref.id,
+					Axis:          ref.axis,
+					Interpolation: "Linear",
+					MergeMode:     "Forced",
+					Frames:        frames,
 				})
 			}
-			lanes = append(lanes, InochiAnimationLane{
-				Param:         ref.id,
-				Axis:          ref.axis,
-				Interpolation: "Linear",
-				MergeMode:     "Forced",
-				Frames:        frames,
-			})
+			emitTRSLane("translate_x", "TX", maxDX, boneTXParams, false, func(sm skeleton.BakedBoneSample) float64 { return sm.DeltaX })
+			emitTRSLane("translate_y", "TY", maxDY, boneTYParams, false, func(sm skeleton.BakedBoneSample) float64 { return sm.DeltaY })
+			emitTRSLane("scale_x", "SX", maxDSX, boneSXParams, true, func(sm skeleton.BakedBoneSample) float64 { return sm.ScaleX })
+			emitTRSLane("scale_y", "SY", maxDSY, boneSYParams, true, func(sm skeleton.BakedBoneSample) float64 { return sm.ScaleY })
 		}
 		paramTrackNames := make([]string, 0, len(baked.ParamTracks))
 		for pn := range baked.ParamTracks {

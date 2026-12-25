@@ -4,7 +4,43 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 )
+
+// MaxBakedKeysPerPart caps adaptive keyframe expansion to prevent combinatorial blowup.
+const MaxBakedKeysPerPart = 4096
+
+// BakeAdaptiveOptions configures midpoint error verification and adaptive grid
+// refinement for baked 1D/2D skeletal parameter grids.
+type BakeAdaptiveOptions struct {
+	MaxErrorPx      float64 `json:"max_error_px,omitempty"`      // default 2.0 px
+	MaxSubdivRounds int     `json:"max_subdiv_rounds,omitempty"` // default 3
+	KeyBudget       int     `json:"key_budget,omitempty"`        // default MaxBakedKeysPerPart (4096)
+}
+
+// BakeErrorReport summarizes midpoint interpolation accuracy against exact solves.
+type BakeErrorReport struct {
+	PartName          string     `json:"part_name,omitempty"`
+	ParameterName     string     `json:"parameter_name,omitempty"`
+	MaxVertexErrorPx  float64    `json:"max_vertex_error_px"`
+	MeanVertexErrorPx float64    `json:"mean_vertex_error_px"`
+	SampledKeyCount   int        `json:"sampled_key_count"`
+	WorstSampleCoords [2]float64 `json:"worst_sample_coords"`
+	BudgetCapped      bool       `json:"budget_capped,omitempty"`
+	Passed            bool       `json:"passed"`
+}
+
+// BakedIKParam2D stores a stock-Inochi2D-compatible 2D parameter grid generated
+// by sampling an IK constraint target over [minXY, maxXY].
+type BakedIKParam2D struct {
+	IKName      string          `json:"ik_name"`
+	KeysX       []float64       `json:"keys_x"`
+	KeysY       []float64       `json:"keys_y"`
+	TargetsX    []float64       `json:"targets_x"`
+	TargetsY    []float64       `json:"targets_y"`
+	Grid        [][][][2]float64 `json:"grid"`
+	ErrorReport BakeErrorReport `json:"error_report"`
+}
 
 // BakeJoint1D evaluates skeletal skinning across anglesDeg for boneName and
 // returns per-keyframe rest-relative vertex displacements ([key][vert][dx,dy])
@@ -264,4 +300,347 @@ func unwrapAngleDeg(prev, cur float64) float64 {
 	}
 	diff -= 180.0
 	return prev + diff
+}
+
+func lerpDeltaFrames(a, b [][2]float64, t float64) [][2]float64 {
+	out := make([][2]float64, len(a))
+	for i := range a {
+		out[i] = [2]float64{a[i][0] + (b[i][0]-a[i][0])*t, a[i][1] + (b[i][1]-a[i][1])*t}
+	}
+	return out
+}
+
+func maxDeltaErr(approx, exact [][2]float64) (maxErr, sumErr float64) {
+	n := len(approx)
+	if len(exact) < n {
+		n = len(exact)
+	}
+	for i := 0; i < n; i++ {
+		e := math.Hypot(approx[i][0]-exact[i][0], approx[i][1]-exact[i][1])
+		sumErr += e
+		if e > maxErr {
+			maxErr = e
+		}
+	}
+	return maxErr, sumErr
+}
+
+// AuditBakeError1D evaluates midpoint linear-interpolation error of a 1D baked
+// joint parameter against exact skeletal skinning solves.
+func AuditBakeError1D(
+	restVerts [][2]float64,
+	skin PartSkin,
+	s *Skeleton,
+	boneName string,
+	anglesDeg []float64,
+	baked [][][2]float64,
+	mode SkinMode,
+	maxErrPx float64,
+) (BakeErrorReport, error) {
+	if maxErrPx <= 0 {
+		maxErrPx = 2.0
+	}
+	if len(anglesDeg) < 2 || len(baked) != len(anglesDeg) {
+		return BakeErrorReport{SampledKeyCount: len(anglesDeg), Passed: true}, nil
+	}
+	bindPose, err := EvalBindPose(s)
+	if err != nil {
+		return BakeErrorReport{}, err
+	}
+	rep := BakeErrorReport{
+		ParameterName:   boneName,
+		SampledKeyCount: len(anglesDeg),
+	}
+	var totalErr float64
+	var totalVerts int
+	for k := 0; k < len(anglesDeg)-1; k++ {
+		mid := 0.5 * (anglesDeg[k] + anglesDeg[k+1])
+		curPose, err := EvalFK(s, map[string]BoneTransform{boneName: {RotationDeg: mid}})
+		if err != nil {
+			return BakeErrorReport{}, err
+		}
+		deformed := SkinMesh(restVerts, nil, skin, bindPose, curPose, mode)
+		exact := make([][2]float64, len(restVerts))
+		for i := range restVerts {
+			exact[i] = [2]float64{deformed[i][0] - restVerts[i][0], deformed[i][1] - restVerts[i][1]}
+		}
+		approx := lerpDeltaFrames(baked[k], baked[k+1], 0.5)
+		me, se := maxDeltaErr(approx, exact)
+		totalErr += se
+		totalVerts += len(restVerts)
+		if me > rep.MaxVertexErrorPx {
+			rep.MaxVertexErrorPx = me
+			rep.WorstSampleCoords = [2]float64{mid, 0}
+		}
+	}
+	if totalVerts > 0 {
+		rep.MeanVertexErrorPx = math.Round(totalErr/float64(totalVerts)*1000) / 1000
+	}
+	rep.MaxVertexErrorPx = math.Round(rep.MaxVertexErrorPx*1000) / 1000
+	rep.Passed = rep.MaxVertexErrorPx <= maxErrPx
+	return rep, nil
+}
+
+// AuditBakeError2D evaluates cell-center bilinear interpolation error of a 2D
+// baked joint parameter against exact skeletal skinning solves.
+func AuditBakeError2D(
+	restVerts [][2]float64,
+	skin PartSkin,
+	s *Skeleton,
+	boneX string,
+	anglesX []float64,
+	boneY string,
+	anglesY []float64,
+	baked [][][][2]float64,
+	mode SkinMode,
+	maxErrPx float64,
+) (BakeErrorReport, error) {
+	if maxErrPx <= 0 {
+		maxErrPx = 2.0
+	}
+	if len(anglesX) < 2 || len(anglesY) < 2 || len(baked) != len(anglesX) {
+		return BakeErrorReport{SampledKeyCount: len(anglesX) * len(anglesY), Passed: true}, nil
+	}
+	bindPose, err := EvalBindPose(s)
+	if err != nil {
+		return BakeErrorReport{}, err
+	}
+	rep := BakeErrorReport{
+		ParameterName:   boneX + "x" + boneY,
+		SampledKeyCount: len(anglesX) * len(anglesY),
+	}
+	var totalErr float64
+	var totalVerts int
+	for ix := 0; ix < len(anglesX)-1; ix++ {
+		for iy := 0; iy < len(anglesY)-1; iy++ {
+			mx := 0.5 * (anglesX[ix] + anglesX[ix+1])
+			my := 0.5 * (anglesY[iy] + anglesY[iy+1])
+			ov := map[string]BoneTransform{boneX: {RotationDeg: mx}}
+			if boneX == boneY {
+				ov[boneX] = BoneTransform{RotationDeg: mx + my}
+			} else {
+				ov[boneY] = BoneTransform{RotationDeg: my}
+			}
+			curPose, err := EvalFK(s, ov)
+			if err != nil {
+				return BakeErrorReport{}, err
+			}
+			deformed := SkinMesh(restVerts, nil, skin, bindPose, curPose, mode)
+			exact := make([][2]float64, len(restVerts))
+			for i := range restVerts {
+				exact[i] = [2]float64{deformed[i][0] - restVerts[i][0], deformed[i][1] - restVerts[i][1]}
+			}
+			a0 := lerpDeltaFrames(baked[ix][iy], baked[ix][iy+1], 0.5)
+			a1 := lerpDeltaFrames(baked[ix+1][iy], baked[ix+1][iy+1], 0.5)
+			approx := lerpDeltaFrames(a0, a1, 0.5)
+			me, se := maxDeltaErr(approx, exact)
+			totalErr += se
+			totalVerts += len(restVerts)
+			if me > rep.MaxVertexErrorPx {
+				rep.MaxVertexErrorPx = me
+				rep.WorstSampleCoords = [2]float64{mx, my}
+			}
+		}
+	}
+	if totalVerts > 0 {
+		rep.MeanVertexErrorPx = math.Round(totalErr/float64(totalVerts)*1000) / 1000
+	}
+	rep.MaxVertexErrorPx = math.Round(rep.MaxVertexErrorPx*1000) / 1000
+	rep.Passed = rep.MaxVertexErrorPx <= maxErrPx
+	return rep, nil
+}
+
+func linspace(lo, hi float64, n int) []float64 {
+	if n < 2 {
+		return []float64{lo, hi}
+	}
+	out := make([]float64, n)
+	for i := 0; i < n; i++ {
+		out[i] = lo + (hi-lo)*float64(i)/float64(n-1)
+	}
+	return out
+}
+
+func normalizeKeys(vals []float64) []float64 {
+	out := make([]float64, len(vals))
+	if len(vals) == 0 {
+		return out
+	}
+	lo, hi := vals[0], vals[len(vals)-1]
+	span := hi - lo
+	if math.Abs(span) < 1e-12 {
+		return out
+	}
+	for i, v := range vals {
+		out[i] = (v-lo)/span*2.0 - 1.0
+	}
+	return out
+}
+
+func insertMidpointSorted(vals []float64, idx int) []float64 {
+	if idx < 0 || idx >= len(vals)-1 {
+		return vals
+	}
+	mid := 0.5 * (vals[idx] + vals[idx+1])
+	out := make([]float64, len(vals)+1)
+	copy(out, vals[:idx+1])
+	out[idx+1] = mid
+	copy(out[idx+2:], vals[idx+1:])
+	return out
+}
+
+// BakeIKParam2D samples an IK constraint over the 2D target box [minXY, maxXY],
+// adaptively subdividing the highest-error grid row/column until the midpoint
+// bilinear error is <= opts.MaxErrorPx or the key budget (<= MaxBakedKeysPerPart)
+// is reached.
+func BakeIKParam2D(
+	restVerts [][2]float64,
+	skin PartSkin,
+	s *Skeleton,
+	ikName string,
+	minXY, maxXY [2]float64,
+	gridCols, gridRows int,
+	mode SkinMode,
+	opts BakeAdaptiveOptions,
+) (*BakedIKParam2D, error) {
+	if s == nil {
+		return nil, errors.New("skeleton is nil")
+	}
+	found := false
+	for _, ik := range s.IK {
+		if ik.Name == ikName {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("unknown ik constraint %q", ikName)
+	}
+	if gridCols < 2 {
+		gridCols = 3
+	}
+	if gridRows < 2 {
+		gridRows = 3
+	}
+	if opts.MaxErrorPx <= 0 {
+		opts.MaxErrorPx = 2.0
+	}
+	if opts.MaxSubdivRounds <= 0 {
+		opts.MaxSubdivRounds = 3
+	}
+	if opts.KeyBudget <= 0 || opts.KeyBudget > MaxBakedKeysPerPart {
+		opts.KeyBudget = MaxBakedKeysPerPart
+	}
+	bindPose, err := EvalBindPose(s)
+	if err != nil {
+		return nil, err
+	}
+
+	solveAt := func(tx, ty float64) ([][2]float64, error) {
+		pose, err := EvalBindPose(s)
+		if err != nil {
+			return nil, err
+		}
+		if err := SolveIK(s, pose, map[string][2]float64{ikName: {tx, ty}}); err != nil {
+			return nil, err
+		}
+		deformed := SkinMesh(restVerts, nil, skin, bindPose, pose, mode)
+		deltas := make([][2]float64, len(restVerts))
+		for i := range restVerts {
+			deltas[i] = [2]float64{deformed[i][0] - restVerts[i][0], deformed[i][1] - restVerts[i][1]}
+		}
+		return deltas, nil
+	}
+
+	targetsX := linspace(minXY[0], maxXY[0], gridCols)
+	targetsY := linspace(minXY[1], maxXY[1], gridRows)
+	cache := make(map[[2]float64][][2]float64)
+	cachedSolve := func(tx, ty float64) ([][2]float64, error) {
+		k := [2]float64{tx, ty}
+		if v, ok := cache[k]; ok {
+			return v, nil
+		}
+		v, err := solveAt(tx, ty)
+		if err != nil {
+			return nil, err
+		}
+		cache[k] = v
+		return v, nil
+	}
+
+	var grid [][][][2]float64
+	var rep BakeErrorReport
+	budgetCapped := false
+
+	for round := 0; round <= opts.MaxSubdivRounds; round++ {
+		grid = make([][][][2]float64, len(targetsX))
+		for ix, tx := range targetsX {
+			grid[ix] = make([][][2]float64, len(targetsY))
+			for iy, ty := range targetsY {
+				d, err := cachedSolve(tx, ty)
+				if err != nil {
+					return nil, err
+				}
+				grid[ix][iy] = d
+			}
+		}
+
+		// Audit cell-center bilinear interpolation errors.
+		rep = BakeErrorReport{
+			ParameterName:   "Skel::IK2D::" + ikName,
+			SampledKeyCount: len(targetsX) * len(targetsY),
+		}
+		var totalErr float64
+		var totalVerts int
+		worstIX, worstIY := -1, -1
+		for ix := 0; ix < len(targetsX)-1; ix++ {
+			for iy := 0; iy < len(targetsY)-1; iy++ {
+				mx := 0.5 * (targetsX[ix] + targetsX[ix+1])
+				my := 0.5 * (targetsY[iy] + targetsY[iy+1])
+				exact, err := cachedSolve(mx, my)
+				if err != nil {
+					return nil, err
+				}
+				a0 := lerpDeltaFrames(grid[ix][iy], grid[ix][iy+1], 0.5)
+				a1 := lerpDeltaFrames(grid[ix+1][iy], grid[ix+1][iy+1], 0.5)
+				approx := lerpDeltaFrames(a0, a1, 0.5)
+				me, se := maxDeltaErr(approx, exact)
+				totalErr += se
+				totalVerts += len(restVerts)
+				if me > rep.MaxVertexErrorPx {
+					rep.MaxVertexErrorPx = me
+					rep.WorstSampleCoords = [2]float64{mx, my}
+					worstIX, worstIY = ix, iy
+				}
+			}
+		}
+		if totalVerts > 0 {
+			rep.MeanVertexErrorPx = math.Round(totalErr/float64(totalVerts)*1000) / 1000
+		}
+		rep.MaxVertexErrorPx = math.Round(rep.MaxVertexErrorPx*1000) / 1000
+		rep.Passed = rep.MaxVertexErrorPx <= opts.MaxErrorPx
+		if rep.Passed || round == opts.MaxSubdivRounds || worstIX < 0 {
+			break
+		}
+		nextSize := (len(targetsX) + 1) * (len(targetsY) + 1)
+		if nextSize > opts.KeyBudget {
+			budgetCapped = true
+			break
+		}
+		// Subdivide the worst cell along both X and Y axes.
+		targetsX = insertMidpointSorted(targetsX, worstIX)
+		targetsY = insertMidpointSorted(targetsY, worstIY)
+		sort.Float64s(targetsX)
+		sort.Float64s(targetsY)
+	}
+	rep.BudgetCapped = budgetCapped
+	return &BakedIKParam2D{
+		IKName:      ikName,
+		KeysX:       normalizeKeys(targetsX),
+		KeysY:       normalizeKeys(targetsY),
+		TargetsX:    targetsX,
+		TargetsY:    targetsY,
+		Grid:        grid,
+		ErrorReport: rep,
+	}, nil
 }

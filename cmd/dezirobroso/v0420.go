@@ -18,6 +18,7 @@ import (
 	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/pixelcompile"
 	"dezirobroso/internal/rigtransfer"
+	"dezirobroso/internal/skeleton"
 	"dezirobroso/internal/strokevfx"
 	"dezirobroso/internal/workspace"
 )
@@ -529,7 +530,8 @@ func runPixelCompile(args []string) error {
 	fs := flag.NewFlagSet("pixel-compile", flag.ContinueOnError)
 	var projectPath, revID, rigPath, outDir, actionName string
 	var width, height, maxColors, frames, durationMS int
-	var cleanOutline, removeOrphans, autoOutline, writeAseprite bool
+	var cleanOutline, removeOrphans, autoOutline, writeAseprite, temporalStable, mergeDups bool
+	var resPreset, footLayer, applyPatchesPath string
 	var dither float64
 
 	fs.StringVar(&projectPath, "project", "", "project directory or plan JSON")
@@ -547,6 +549,11 @@ func runPixelCompile(args []string) error {
 	fs.IntVar(&frames, "frames", 1, "number of animation frames to compile")
 	fs.StringVar(&actionName, "action", "idle", "action name in scene.json")
 	fs.IntVar(&durationMS, "duration-ms", 100, "per-frame duration in milliseconds")
+	fs.StringVar(&resPreset, "res-preset", "", "V2 semantic adaptive preset: auto|32|64|128")
+	fs.BoolVar(&temporalStable, "temporal-stable", false, "enable V2 temporal hysteresis anti-flicker stabilization")
+	fs.BoolVar(&mergeDups, "merge-dups", false, "enable V2 consecutive identical frame merging")
+	fs.StringVar(&footLayer, "foot-layer", "", "optional V2 support foot layer name to lock vertically")
+	fs.StringVar(&applyPatchesPath, "apply-patches", "", "optional V2 PixelPatchSet JSON to preserve human edits")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -580,6 +587,32 @@ func runPixelCompile(args []string) error {
 		rigPtr = &r
 	}
 
+	var v2Opts *pixelcompile.V2Options
+	if resPreset != "" || temporalStable || mergeDups || footLayer != "" || applyPatchesPath != "" {
+		v2Opts = &pixelcompile.V2Options{
+			Preset: pixelcompile.ResolutionPreset(strings.ToLower(strings.TrimSpace(resPreset))),
+			Temporal: pixelcompile.TemporalOptions{
+				AnchorSnapGrid:    temporalStable,
+				SupportFootLayer:  footLayer,
+				DeduplicateFrames: mergeDups,
+			},
+		}
+		if temporalStable {
+			v2Opts.Temporal.Hysteresis = 12.0
+		}
+		if strings.TrimSpace(applyPatchesPath) != "" {
+			raw, err := os.ReadFile(applyPatchesPath)
+			if err != nil {
+				return err
+			}
+			var ps pixelcompile.PixelPatchSet
+			if err := json.Unmarshal(raw, &ps); err != nil {
+				return fmt.Errorf("E_SCHEMA: parse patches JSON: %w", err)
+			}
+			v2Opts.ApplyPatches = &ps
+		}
+	}
+
 	opts := pilot.PixelCompileOptions{
 		Options: pixelcompile.Options{
 			TargetWidth:    width,
@@ -595,6 +628,7 @@ func runPixelCompile(args []string) error {
 		FrameDurationMS: durationMS,
 		WriteAseprite:   writeAseprite,
 		UseBriefPalette: true,
+		V2:              v2Opts,
 	}
 
 	res, err := pilot.CompileRevisionToPixelScene(ctx, &rev, rigPtr, outDir, opts)
@@ -603,18 +637,19 @@ func runPixelCompile(args []string) error {
 	}
 
 	return printJSON(struct {
-		Status            string                          `json:"status"`
-		Project           string                          `json:"project"`
-		RevisionID        string                          `json:"revision_id"`
-		SceneJSONPath     string                          `json:"scene_json_path"`
-		AsepritePath      string                          `json:"aseprite_path,omitempty"`
-		Width             int                             `json:"width"`
-		Height            int                             `json:"height"`
-		FrameCount        int                             `json:"frame_count"`
-		LayerNames        []string                        `json:"layer_names"`
-		UniqueCelCount    int                             `json:"unique_cel_count"`
-		PaletteSize       int                             `json:"palette_size"`
-		ContactViolations []pixelcompile.ContactViolation `json:"contact_violations,omitempty"`
+		Status            string                              `json:"status"`
+		Project           string                              `json:"project"`
+		RevisionID        string                              `json:"revision_id"`
+		SceneJSONPath     string                              `json:"scene_json_path"`
+		AsepritePath      string                              `json:"aseprite_path,omitempty"`
+		Width             int                                 `json:"width"`
+		Height            int                                 `json:"height"`
+		FrameCount        int                                 `json:"frame_count"`
+		LayerNames        []string                            `json:"layer_names"`
+		UniqueCelCount    int                                 `json:"unique_cel_count"`
+		PaletteSize       int                                 `json:"palette_size"`
+		ContactViolations []pixelcompile.ContactViolation     `json:"contact_violations,omitempty"`
+		Stability         *pixelcompile.TemporalStabilityReport `json:"stability,omitempty"`
 	}{
 		Status:            "ok",
 		Project:           projectPath,
@@ -628,6 +663,7 @@ func runPixelCompile(args []string) error {
 		UniqueCelCount:    res.UniqueCelCount,
 		PaletteSize:       res.PaletteSize,
 		ContactViolations: res.ContactViolations,
+		Stability:         res.Stability,
 	})
 }
 
@@ -637,12 +673,18 @@ func runPixelCompile(args []string) error {
 
 func runMeshOpt(args []string) error {
 	fs := flag.NewFlagSet("mesh-opt", flag.ContinueOnError)
-	var mode, projectPath, revID, rigPath, outRigPath, inPNG, outPNG string
+	var mode, projectPath, revID, rigPath, outRigPath, inPNG, outPNG, skelPath, heatmapOut, weightBone, outJSONPath string
 	var maxStretch, minAreaRatio, dirX, dirY, coneDeg float64
-	var marginPx, featherPx, sampleDepth int
+	var marginPx, featherPx, sampleDepth, maxInfluences, smoothIters int
 	var applyRig, expandCanvas bool
 
-	fs.StringVar(&mode, "mode", "", "optimization mode: arap or bleed")
+	fs.StringVar(&mode, "mode", "", "optimization mode: arap, bleed or auto-weights")
+	fs.StringVar(&skelPath, "skel", "", "input skeleton JSON (-mode auto-weights)")
+	fs.IntVar(&maxInfluences, "max-influences", 4, "max influencing bones per vertex (-mode auto-weights)")
+	fs.IntVar(&smoothIters, "smooth-iters", 3, "heat-diffusion smoothing passes (-mode auto-weights)")
+	fs.StringVar(&weightBone, "bone", "", "target bone name for -heatmap (-mode auto-weights)")
+	fs.StringVar(&heatmapOut, "heatmap", "", "optional weight heatmap PNG output (-mode auto-weights)")
+	fs.StringVar(&outJSONPath, "out-json", "", "optional output JSON report path (-mode auto-weights)")
 	fs.StringVar(&projectPath, "project", "", "project directory or plan JSON (-mode arap)")
 	fs.StringVar(&revID, "rev", "", "revision ID (-mode arap, default current)")
 	fs.StringVar(&rigPath, "rig", "", "optional InochiRig JSON file (-mode arap)")
@@ -771,8 +813,96 @@ func runMeshOpt(args []string) error {
 			SampledInteriorPixels: res.SampledInteriorPixels,
 		})
 
+	case "auto-weights":
+		if strings.TrimSpace(skelPath) == "" {
+			return errors.New("E_SCHEMA: mesh-opt -mode auto-weights requires -skel")
+		}
+		raw, err := os.ReadFile(skelPath)
+		if err != nil {
+			return err
+		}
+		var skel skeleton.Skeleton
+		if err := json.Unmarshal(raw, &skel); err != nil {
+			return fmt.Errorf("E_SCHEMA: parse skeleton JSON: %w", err)
+		}
+		if len(skel.Bones) == 0 {
+			return errors.New("E_SCHEMA: skeleton has no bones")
+		}
+		// Build a bounding strip mesh covering all bones so standalone auto-weights works cleanly.
+		bp, err := skeleton.EvalBindPose(&skel)
+		if err != nil {
+			return err
+		}
+		var minX, minY, maxX, maxY float64
+		first := true
+		for _, bw := range bp.Bones {
+			for _, pt := range [][2]float64{bw.Origin, bw.Tip} {
+				if first {
+					minX, maxX, minY, maxY = pt[0], pt[0], pt[1], pt[1]
+					first = false
+				} else {
+					minX, maxX = min(minX, pt[0]), max(maxX, pt[0])
+					minY, maxY = min(minY, pt[1]), max(maxY, pt[1])
+				}
+			}
+		}
+		pad := 24.0
+		minX -= pad
+		minY -= pad
+		maxX += pad
+		maxY += pad
+		const cols, rows = 8, 8
+		var verts [][2]float64
+		var tris []int
+		for r := 0; r < rows; r++ {
+			v := float64(r) / float64(rows-1)
+			for c := 0; c < cols; c++ {
+				u := float64(c) / float64(cols-1)
+				verts = append(verts, [2]float64{minX + u*(maxX-minX), minY + v*(maxY-minY)})
+			}
+		}
+		for r := 0; r < rows-1; r++ {
+			for c := 0; c < cols-1; c++ {
+				a := r*cols + c
+				b := a + 1
+				d := (r+1)*cols + c
+				e := d + 1
+				tris = append(tris, a, b, e, a, e, d)
+			}
+		}
+		skin, rep, err := skeleton.ComputeAutoWeights(&skel, verts, tris, skeleton.AutoWeightOptions{
+			MaxInfluences:        maxInfluences,
+			HeatSmoothIterations: smoothIters,
+		})
+		if err != nil {
+			return err
+		}
+		out := map[string]any{
+			"status": "ok",
+			"mode":   "auto-weights",
+			"report": rep,
+			"skin":   skin,
+		}
+		if strings.TrimSpace(heatmapOut) != "" {
+			bn := weightBone
+			if bn == "" {
+				bn = skel.Bones[0].Name
+			}
+			hm := skeleton.RenderWeightHeatmapPNG(verts, tris, skin, bn, 256, 256)
+			if err := writePNGImageFile(heatmapOut, hm); err != nil {
+				return err
+			}
+			out["heatmap"] = heatmapOut
+		}
+		if strings.TrimSpace(outJSONPath) != "" {
+			if err := writeJSONFileCLI(outJSONPath, out); err != nil {
+				return err
+			}
+		}
+		return printJSON(out)
+
 	default:
-		return fmt.Errorf("E_SCHEMA: mesh-opt requires -mode arap or bleed (got %q)", mode)
+		return fmt.Errorf("E_SCHEMA: mesh-opt requires -mode arap, bleed or auto-weights (got %q)", mode)
 	}
 }
 

@@ -290,17 +290,167 @@ func (p *Pose) SetLocalTransform(boneName string, local BoneTransform) error {
 	return nil
 }
 
-// SolveIK evaluates all IK constraints defined on s against pose in-place.
-// Optional target overrides in targets (keyed by IKConstraint.Name) override
-// the constraint's Target bone or static TargetX/TargetY coordinates.
+// EvalFKClamped evaluates FK and clamps every bone's local rotation to its
+// optional [MinRotDeg, MaxRotDeg] ROM limits.
+func EvalFKClamped(s *Skeleton, overrides map[string]BoneTransform) (*Pose, error) {
+	pose, err := EvalFK(s, overrides)
+	if err != nil {
+		return nil, err
+	}
+	changed := false
+	for _, name := range pose.Order {
+		b := pose.boneByName[name]
+		loc := pose.locals[name]
+		clamped := clampBoneRotDeg(b, loc.RotationDeg)
+		if clamped != loc.RotationDeg {
+			loc.RotationDeg = clamped
+			pose.locals[name] = loc
+			changed = true
+		}
+	}
+	if changed {
+		pose.recomputeAll()
+	}
+	return pose, nil
+}
+
+func clampBoneRotDeg(b Bone, deg float64) float64 {
+	if b.MinRotDeg != nil && deg < *b.MinRotDeg {
+		deg = *b.MinRotDeg
+	}
+	if b.MaxRotDeg != nil && deg > *b.MaxRotDeg {
+		deg = *b.MaxRotDeg
+	}
+	return deg
+}
+
+func applySoftIKDist(dist, maxReach, softness float64) float64 {
+	if softness <= 0 || maxReach <= 0 {
+		return dist
+	}
+	if softness > maxReach*0.95 {
+		softness = maxReach * 0.95
+	}
+	dSoft := maxReach - softness
+	if dist <= dSoft {
+		return dist
+	}
+	return dSoft + softness*(1.0-math.Exp(-(dist-dSoft)/softness))
+}
+
+func computeIKStretchFactor(ik IKConstraint, dist, maxReach float64) float64 {
+	if maxReach <= 1e-9 || dist <= 1e-9 {
+		return 1.0
+	}
+	scale := 1.0
+	if ik.Stretch && dist > maxReach {
+		maxS := ik.MaxStretch
+		if maxS <= 0 {
+			maxS = 1.35
+		}
+		scale = math.Min(dist/maxReach, maxS)
+	} else if ik.Compress && dist < maxReach {
+		minC := ik.MinCompress
+		if minC <= 0 {
+			minC = 0.70
+		}
+		scale = math.Max(dist/maxReach, minC)
+	}
+	return scale
+}
+
+// EvaluateBoneSwitches evaluates all parameter-driven bone chain switches and
+// returns the sets of bones and IK constraints disabled under params.
+func EvaluateBoneSwitches(s *Skeleton, params map[string]float64) BoneSwitchState {
+	st := BoneSwitchState{
+		DisabledBones: make(map[string]bool),
+		DisabledIK:    make(map[string]bool),
+	}
+	if s == nil || len(s.BoneSwitches) == 0 {
+		return st
+	}
+	for _, sw := range s.BoneSwitches {
+		allBones := make(map[string]bool)
+		allIK := make(map[string]bool)
+		for _, opt := range sw.Options {
+			for _, bn := range opt.ActiveBones {
+				allBones[bn] = true
+			}
+			for _, ikn := range opt.ActiveIK {
+				allIK[ikn] = true
+			}
+		}
+		val := 0.0
+		if params != nil {
+			val = params[sw.Param]
+		}
+		matchedIdx := -1
+		for i, opt := range sw.Options {
+			if val >= opt.MinVal && val <= opt.MaxVal {
+				matchedIdx = i
+				break
+			}
+		}
+		activeBones := make(map[string]bool)
+		activeIK := make(map[string]bool)
+		if matchedIdx >= 0 {
+			for _, bn := range sw.Options[matchedIdx].ActiveBones {
+				activeBones[bn] = true
+			}
+			for _, ikn := range sw.Options[matchedIdx].ActiveIK {
+				activeIK[ikn] = true
+			}
+		}
+		for bn := range allBones {
+			if !activeBones[bn] {
+				st.DisabledBones[bn] = true
+			}
+		}
+		for ikn := range allIK {
+			if !activeIK[ikn] {
+				st.DisabledIK[ikn] = true
+			}
+		}
+	}
+	return st
+}
+
+// SolveIK evaluates all IK constraints defined on s against pose in-place,
+// sorted stably by IKConstraint.Priority. Optional target overrides in targets
+// (keyed by IKConstraint.Name) override the constraint's Target bone or static
+// TargetX/TargetY coordinates.
 func SolveIK(s *Skeleton, pose *Pose, targets map[string][2]float64) error {
+	return SolveIKWithParams(s, pose, targets, nil)
+}
+
+// SolveIKWithParams evaluates all active IK constraints sorted stably by
+// Priority, respecting BoneSwitches derived from params, Soft IK, Stretch/
+// Compress, and per-bone [MinRotDeg, MaxRotDeg] ROM limits.
+func SolveIKWithParams(s *Skeleton, pose *Pose, targets map[string][2]float64, params map[string]float64) error {
 	if s == nil {
 		return errors.New("skeleton is nil")
 	}
 	if pose == nil {
 		return errors.New("pose is nil")
 	}
-	for _, ik := range s.IK {
+	if len(s.IK) == 0 {
+		return nil
+	}
+	swState := EvaluateBoneSwitches(s, params)
+
+	order := make([]int, len(s.IK))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		return s.IK[order[i]].Priority < s.IK[order[j]].Priority
+	})
+
+	for _, idx := range order {
+		ik := s.IK[idx]
+		if swState.DisabledIK[ik.Name] {
+			continue
+		}
 		mix := clamp(ik.Mix, 0, 1)
 		if mix <= 0 {
 			continue
@@ -322,6 +472,10 @@ func SolveIK(s *Skeleton, pose *Pose, targets map[string][2]float64) error {
 
 		solver := ik.EffectiveSolver()
 		switch solver {
+		case IKSolverOneBone:
+			if err := solveOneBoneIK(ik, pose, target, mix); err != nil {
+				return err
+			}
 		case IKSolverTwoBone:
 			if err := solveTwoBoneIK(ik, pose, target, mix); err != nil {
 				return err
@@ -334,6 +488,50 @@ func SolveIK(s *Skeleton, pose *Pose, targets map[string][2]float64) error {
 			return fmt.Errorf("ik constraint %q: unsupported solver %q", ik.Name, solver)
 		}
 	}
+	return nil
+}
+
+// solveOneBoneIK aims a single bone toward target (+ AimOffsetDeg), clamping to
+// ROM limits and optionally stretching/compressing ScaleX along the bone axis.
+func solveOneBoneIK(ik IKConstraint, pose *Pose, target [2]float64, mix float64) error {
+	if len(ik.Bones) != 1 {
+		return fmt.Errorf("ik %q: one_bone solver requires 1 bone, got %d", ik.Name, len(ik.Bones))
+	}
+	bName := ik.Bones[0]
+	bw, ok := pose.Bones[bName]
+	if !ok {
+		return fmt.Errorf("ik %q: bone %q not found in pose", ik.Name, bName)
+	}
+	bone := pose.boneByName[bName]
+	dx := target[0] - bw.Origin[0]
+	dy := target[1] - bw.Origin[1]
+	dist := math.Hypot(dx, dy)
+	if dist < 1e-9 {
+		return nil
+	}
+	aimWorld := math.Atan2(dy, dx) + ik.AimOffsetDeg*degToRad
+	desiredWorldRot := lerpAngleRad(bw.WorldRot, aimWorld, mix)
+	var parentWorldRot float64
+	if bone.Parent != "" && bone.InheritsRotation() {
+		parentWorldRot = pose.Bones[bone.Parent].WorldRot
+	}
+	loc := pose.locals[bName]
+	loc.RotationDeg = clampBoneRotDeg(bone, wrapAngleRad(desiredWorldRot-parentWorldRot)*radToDeg)
+
+	if (ik.Stretch || ik.Compress) && bone.Length > 1e-9 {
+		restLen := bone.Length * bone.EffectiveScaleX()
+		if bone.Parent != "" && bone.InheritsScale() {
+			restLen *= pose.Bones[bone.Parent].WorldScale[0]
+		}
+		if restLen > 1e-9 {
+			effDist := applySoftIKDist(dist, restLen, ik.Softness)
+			factor := computeIKStretchFactor(ik, effDist, restLen)
+			baseSX := bone.EffectiveScaleX()
+			loc.ScaleX = lerp(baseSX, baseSX*factor, mix)
+		}
+	}
+	pose.locals[bName] = loc
+	pose.recomputeAll()
 	return nil
 }
 
@@ -398,18 +596,23 @@ func solveTwoBoneIK(ik IKConstraint, pose *Pose, target [2]float64, mix float64)
 
 	dx := target[0] - p0[0]
 	dy := target[1] - p0[1]
-	dist := math.Hypot(dx, dy)
+	rawDist := math.Hypot(dx, dy)
+	maxReach := l1 + l2
+	dist := applySoftIKDist(rawDist, maxReach, ik.Softness)
+	stretchFactor := computeIKStretchFactor(ik, rawDist, maxReach)
+	l1Eff := l1 * stretchFactor
+	l2Eff := l2 * stretchFactor
 
 	var baseAngle, angleA, beta float64
-	if dist < 1e-9 {
+	if rawDist < 1e-9 {
 		baseAngle = fkSeg1
 		angleA = 0
 		beta = math.Pi
 	} else {
 		baseAngle = math.Atan2(dy, dx)
-		cosA := clamp((l1*l1+dist*dist-l2*l2)/(2*l1*dist), -1, 1)
+		cosA := clamp((l1Eff*l1Eff+dist*dist-l2Eff*l2Eff)/(2*l1Eff*dist), -1, 1)
 		angleA = math.Acos(cosA)
-		cosB := clamp((l1*l1+l2*l2-dist*dist)/(2*l1*l2), -1, 1)
+		cosB := clamp((l1Eff*l1Eff+l2Eff*l2Eff-dist*dist)/(2*l1Eff*l2Eff), -1, 1)
 		interiorB := math.Acos(cosB)
 		beta = math.Pi - interiorB
 	}
@@ -426,20 +629,28 @@ func solveTwoBoneIK(ik IKConstraint, pose *Pose, target [2]float64, mix float64)
 	desiredWorldRot1 := lerpAngleRad(bw1.WorldRot, ikSeg1-off1, mix)
 	desiredWorldRot2 := lerpAngleRad(bw2.WorldRot, ikSeg2-off2, mix)
 
-	// Convert world rotations back to local rotations respecting InheritRotation.
+	// Convert world rotations back to local rotations respecting InheritRotation & ROM.
 	var parent1WorldRot float64
 	if bone1.Parent != "" && bone1.InheritsRotation() {
 		parent1WorldRot = pose.Bones[bone1.Parent].WorldRot
 	}
 	loc1 := pose.locals[b1Name]
-	loc1.RotationDeg = wrapAngleRad(desiredWorldRot1-parent1WorldRot) * radToDeg
+	loc1Deg := clampBoneRotDeg(bone1, wrapAngleRad(desiredWorldRot1-parent1WorldRot)*radToDeg)
+	loc1.RotationDeg = loc1Deg
+	if ik.Stretch || ik.Compress {
+		loc1.ScaleX = lerp(loc1.EffectiveScaleX(), bone1.EffectiveScaleX()*stretchFactor, mix)
+	}
 	pose.locals[b1Name] = loc1
+	effWorldRot1 := parent1WorldRot + loc1Deg*degToRad
 
 	loc2 := pose.locals[b2Name]
 	if bone2.InheritsRotation() {
-		loc2.RotationDeg = wrapAngleRad(desiredWorldRot2-desiredWorldRot1) * radToDeg
+		loc2.RotationDeg = clampBoneRotDeg(bone2, wrapAngleRad(desiredWorldRot2-effWorldRot1)*radToDeg)
 	} else {
-		loc2.RotationDeg = wrapAngleRad(desiredWorldRot2) * radToDeg
+		loc2.RotationDeg = clampBoneRotDeg(bone2, wrapAngleRad(desiredWorldRot2)*radToDeg)
+	}
+	if ik.Stretch || ik.Compress {
+		loc2.ScaleX = lerp(loc2.EffectiveScaleX(), bone2.EffectiveScaleX()*stretchFactor, mix)
 	}
 	pose.locals[b2Name] = loc2
 
@@ -485,13 +696,29 @@ func solveFABRIK(ik IKConstraint, pose *Pose, target [2]float64, mix float64) er
 	}
 
 	rootPos := pts[0]
-	distToTarget := vecDist(rootPos, target)
+	rawDist := vecDist(rootPos, target)
+	effDist := applySoftIKDist(rawDist, totalLen, ik.Softness)
+	stretchFactor := computeIKStretchFactor(ik, rawDist, totalLen)
+	effTarget := target
+	if rawDist > 1e-9 && math.Abs(effDist-rawDist) > 1e-9 {
+		r := effDist / rawDist
+		effTarget = [2]float64{rootPos[0] + (target[0]-rootPos[0])*r, rootPos[1] + (target[1]-rootPos[1])*r}
+	}
+	distToTarget := effDist
+	if math.Abs(stretchFactor-1.0) > 1e-9 {
+		for i := range lengths {
+			lengths[i] *= stretchFactor
+		}
+		totalLen *= stretchFactor
+		effTarget = target
+		distToTarget = rawDist
+	}
 
 	if distToTarget >= totalLen-1e-9 {
 		// Unreachable: stretch chain straight toward target.
 		dir := [2]float64{1, 0}
-		if distToTarget > 1e-9 {
-			dir = [2]float64{(target[0] - rootPos[0]) / distToTarget, (target[1] - rootPos[1]) / distToTarget}
+		if rawDist > 1e-9 {
+			dir = [2]float64{(target[0] - rootPos[0]) / rawDist, (target[1] - rootPos[1]) / rawDist}
 		}
 		for i := 0; i < n; i++ {
 			pts[i+1] = [2]float64{
@@ -501,7 +728,7 @@ func solveFABRIK(ik IKConstraint, pose *Pose, target [2]float64, mix float64) er
 		}
 	} else {
 		// Break exact collinear singularity if all joints and target lie on one line.
-		if isCollinearChain(pts, target) {
+		if isCollinearChain(pts, effTarget) {
 			axis := [2]float64{pts[n][0] - rootPos[0], pts[n][1] - rootPos[1]}
 			alen := math.Hypot(axis[0], axis[1])
 			if alen < 1e-9 {
@@ -532,11 +759,11 @@ func solveFABRIK(ik IKConstraint, pose *Pose, target [2]float64, mix float64) er
 		}
 
 		for iter := 0; iter < maxIter; iter++ {
-			if vecDist(pts[n], target) <= tol {
+			if vecDist(pts[n], effTarget) <= tol {
 				break
 			}
 			// Backward pass: anchor effector at target.
-			pts[n] = target
+			pts[n] = effTarget
 			for i := n - 1; i >= 0; i-- {
 				d := vecDist(pts[i], pts[i+1])
 				if d < 1e-12 {
@@ -583,12 +810,18 @@ func solveFABRIK(ik IKConstraint, pose *Pose, target [2]float64, mix float64) er
 		desiredWorldRot := lerpAngleRad(fkWorldRots[i], ikWorldRot, mix)
 		loc := pose.locals[name]
 		if bone.InheritsRotation() {
-			loc.RotationDeg = wrapAngleRad(desiredWorldRot-prevWorldRot) * radToDeg
+			locDeg := clampBoneRotDeg(bone, wrapAngleRad(desiredWorldRot-prevWorldRot)*radToDeg)
+			loc.RotationDeg = locDeg
+			prevWorldRot = prevWorldRot + locDeg*degToRad
 		} else {
-			loc.RotationDeg = wrapAngleRad(desiredWorldRot) * radToDeg
+			locDeg := clampBoneRotDeg(bone, wrapAngleRad(desiredWorldRot)*radToDeg)
+			loc.RotationDeg = locDeg
+			prevWorldRot = locDeg * degToRad
+		}
+		if ik.Stretch || ik.Compress {
+			loc.ScaleX = lerp(loc.EffectiveScaleX(), bone.EffectiveScaleX()*stretchFactor, mix)
 		}
 		pose.locals[name] = loc
-		prevWorldRot = desiredWorldRot
 	}
 
 	pose.recomputeAll()

@@ -458,9 +458,14 @@ func NewServer(ws *Workspace) *Server {
 
 	s.Register(Tool{
 		Name:        "workbench_mesh_tool",
-		Description: "Unified mesh tool: mode='ribbon' (flow-aligned quad-strip), 'adaptive' (strain-driven remesh), 'arap' (fold/stretch healing), 'bleed' (outline-safe occlusion bleed), or 'correspondent' (isomorphic view-morph mesh).",
+		Description: "Unified mesh tool: mode='ribbon' (flow-aligned quad-strip), 'adaptive' (strain-driven remesh), 'arap' (fold/stretch healing), 'bleed' (outline-safe occlusion bleed), 'correspondent' (isomorphic view-morph mesh), or 'auto_weights' (multi-bone capsule + heat-diffusion skin weights).",
 		InputSchema: objSchema(map[string]any{
-			"mode":               enumProp("arap", "ribbon", "adaptive", "arap", "bleed", "correspondent"),
+			"mode":               enumProp("arap", "ribbon", "adaptive", "arap", "bleed", "correspondent", "auto_weights"),
+			"skeleton_json":      strProp(),
+			"max_influences":     intProp(4),
+			"smooth_iters":       intProp(3),
+			"bone":               strProp(),
+			"heatmap_out":        strProp(),
 			"project":            strProp(),
 			"revision":           strProp(),
 			"rig":                strProp(),
@@ -728,9 +733,12 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_compile_rig_part",
-		Description: "Compile commercial rigging parts: part_type='hand', 'vbridger_mouth', 'jelly_eye', 'joint_capsule', 'grip_kit', 'prop_ik', or 'leg_ik'.",
+		Description: "Compile commercial rigging parts: part_type='hand', 'vbridger_mouth', 'jelly_eye', 'joint_capsule', 'grip_kit', 'prop_ik', 'leg_ik', or 'fullbody_ik'.",
 		InputSchema: objSchema(map[string]any{
-			"part_type":            enumProp("hand", "hand", "vbridger_mouth", "jelly_eye", "joint_capsule", "grip_kit", "prop_ik", "leg_ik"),
+			"part_type":            enumProp("hand", "hand", "vbridger_mouth", "jelly_eye", "joint_capsule", "grip_kit", "prop_ik", "leg_ik", "fullbody_ik"),
+			"skeleton_json":        strProp(),
+			"request":              mapProp(nil),
+			"out_json":             strProp(),
 			"inp":                  strProp(),
 			"out_inp":              strProp(),
 			"mode":                 strProp(),
@@ -1029,6 +1037,11 @@ func NewServer(ws *Workspace) *Server {
 			"frames":           intProp(1),
 			"action_name":      strProp("idle"),
 			"duration_ms":      intProp(100),
+			"res_preset":       enumProp("", "", "auto", "32", "64", "128"),
+			"temporal_stable":  boolProp(false),
+			"merge_dups":       boolProp(false),
+			"foot_layer":       strProp(),
+			"apply_patches":    strProp(),
 		}, "action"),
 		Handler: s.handlePixelStudio,
 	})

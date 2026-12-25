@@ -142,7 +142,7 @@ func TestPetResources(t *testing.T) {
 		rows, err = profileWindow(h)
 		return err
 	}
-	if err := run(path, 360, profile, "", "", 0, 0, false); err != nil {
+	if err := run(path, 360, profile, "", "", 0, 0, false, "", false); err != nil {
 		t.Fatal(err)
 	}
 	data, err := json.MarshalIndent(map[string]any{"model": path, "viewport": []int{324, 360}, "scope": "Go test host + SDK child, private Win32 desktop, visible layered window, no shell or real mouse input", "measurements": rows}, "", "  ")

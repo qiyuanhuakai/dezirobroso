@@ -86,8 +86,8 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 	wsDir, _, srv := makeTestServer(t)
 
 	// 1. Version & profile counts
-	if ServerVersion != "0.4.55" {
-		t.Fatalf("ServerVersion = %q, want 0.4.55", ServerVersion)
+	if ServerVersion != "0.4.60" {
+		t.Fatalf("ServerVersion = %q, want 0.4.60", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 40 {
 		t.Fatalf("default profile tool count = %d, want 40", got)
@@ -121,6 +121,7 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 		"contact_seam_audit", "anatomical_rom_guard", "grasp_taxonomy", "ballistic_jump",
 		"hand_chirality_solver", "prop_penetration_audit", "prop_rig_blueprint", "hand_scale_parity_audit",
 		"hand_synth", "prop_kit_slicer",
+		"auto_skin_weights", "advanced_ik_solver", "full_trs_bake", "fullbody_ik", "pixel_compiler_v2", "pet_dual_mode_ik",
 	} {
 		if caps[flag] != true {
 			t.Fatalf("capability %q missing or false on top-level", flag)
@@ -516,5 +517,55 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 		if fi, err := os.Stat(filepath.Join(wsDir, filepath.FromSlash(rel))); err != nil || fi.Size() == 0 {
 			t.Fatalf("expected sliced MCP artifact %s missing or empty: %v", rel, err)
 		}
+	}
+
+	// 11. v0.4.60 auto_weights & fullbody_ik MCP dispatch
+	skelJSON := filepath.Join(wsDir, "v0460_skel.json")
+	skelDoc := map[string]any{
+		"bones": []any{
+			map[string]any{"name": "pelvis", "x": 0.0, "y": 0.0, "length": 20.0},
+			map[string]any{"name": "torso", "parent": "pelvis", "x": 0.0, "y": -20.0, "length": 60.0},
+			map[string]any{"name": "uarm_r", "parent": "torso", "x": 20.0, "y": -50.0, "length": 40.0},
+			map[string]any{"name": "farm_r", "parent": "uarm_r", "x": 0.0, "y": 40.0, "length": 40.0},
+			map[string]any{"name": "thigh_l", "parent": "pelvis", "x": -12.0, "y": 0.0, "length": 50.0},
+			map[string]any{"name": "shin_l", "parent": "thigh_l", "x": 0.0, "y": 50.0, "length": 50.0},
+		},
+		"ik": []any{
+			map[string]any{"name": "arm_r_ik", "solver": "two_bone", "bones": []string{"uarm_r", "farm_r"}, "target_x": 25.0, "target_y": 20.0, "mix": 1.0, "softness": 4.0},
+			map[string]any{"name": "leg_l_ik", "solver": "two_bone", "bones": []string{"thigh_l", "shin_l"}, "target_x": -12.0, "target_y": 95.0, "mix": 1.0},
+		},
+	}
+	sb, _ := json.Marshal(skelDoc)
+	if err := os.WriteFile(skelJSON, sb, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	awRes := mustCall(t, srv, "workbench_mesh_tool", map[string]any{
+		"mode":           "auto_weights",
+		"skeleton_json":  "v0460_skel.json",
+		"max_influences": 4,
+		"smooth_iters":   2,
+		"bone":           "torso",
+		"heatmap_out":    "v0460_hm.png",
+		"out_json":       "v0460_aw.json",
+	})
+	if awRes["status"] != "ok" || awRes["report"] == nil {
+		t.Fatalf("unexpected auto_weights MCP response: %#v", awRes)
+	}
+	if fi, err := os.Stat(filepath.Join(wsDir, "v0460_hm.png")); err != nil || fi.Size() == 0 {
+		t.Fatalf("v0460_hm.png missing or empty: %v", err)
+	}
+	fbRes := mustCall(t, srv, "workbench_compile_rig_part", map[string]any{
+		"part_type":     "fullbody_ik",
+		"skeleton_json": "v0460_skel.json",
+		"request": map[string]any{
+			"pelvis_bone":  "pelvis",
+			"balance_com":  true,
+			"foot_locks":   []any{map[string]any{"ik_name": "leg_l_ik", "target": []float64{-12, 95}}},
+			"hand_targets": []any{map[string]any{"ik_name": "arm_r_ik", "target": []float64{30, 50}, "weight": 1.0}},
+		},
+		"out_json": "v0460_fb.json",
+	})
+	if fbRes["status"] != "ok" || fbRes["report"] == nil {
+		t.Fatalf("unexpected fullbody_ik MCP response: %#v", fbRes)
 	}
 }

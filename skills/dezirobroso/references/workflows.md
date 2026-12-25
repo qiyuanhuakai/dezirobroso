@@ -1,4 +1,4 @@
-# Workbench workflows (v0.4.55)
+# Workbench workflows (v0.4.60)
 
 ## Locate the tool
 
@@ -300,7 +300,7 @@ Render a single scrub frame with `painting-replay -progress 0.5 [-timeline timel
 
 In MCP, use `workbench_replay_timeline` (supports `mode="composed"|"revision"|"history"`, `raw_history=True` for raw history logs, `phase_durations`, `phase_merges`, `auto_compress`, `max_concurrency`, and `include_cues`), `workbench_replay_frame`, `workbench_replay_export` (supports optional `music`, `music_gain`, and an appended Inochi2D motion preview via `motion`, `motion_take`, `motion_duration`, `motion_loop`, `motion_canvas`, `motion_physics`, `motion_blend`), and `workbench_soundtrack` (`action="synth"` or `"mux"`). All replay tools accept optional `cursor`, `cursor_style`, `cursor_scale`, `cursor_trail`, `include_variants`, `explode`, `explode_style`, `explode_max_layers`, `explode_reassemble`, and `explode_frames`.
 
-## 2D 骨骼与闭链 IK 工作流（v0.4.47–v0.4.55）
+## 2D 骨骼与闭链 IK 工作流（v0.4.47–v0.4.60）
 
 涉及手部握持、单/双手道具、蹲下屈膝与跳跃动画时，优先调用纯 Go 骨骼与闭链 IK 烘焙工具，而非手凑纯 Live2D 网格形变或 FK：
 
@@ -310,6 +310,10 @@ dezirobroso hand-synth -preset gamepad_play -out-dir out-hand3d -out-board board
 
 # 0b. 将 1:1 尺度标定后精绘的握持原画自动切分为 PropRig 透明三明治图层（Option B）
 dezirobroso grip-kit -slice-painted gamepad.png -slice-mode gamepad_back -slice-out-dir prop-kits/gamepad -slice-board slice_gamepad_verify.png
+
+# 0c. v0.4.60 自动多骨骼柔性权重场（含热力图）与全身联合 IK 求解/全骨骼 TRS 烘焙
+dezirobroso mesh-opt -mode auto-weights -skel skel.json -max-influences 4 -smooth-iters 3 -bone torso -heatmap hm.png -out-json aw.json
+dezirobroso fullbody-ik -skel skel.json -crouch-reach 30,50 -fps 30 -out-json fb.json -out-clip fb_clip.json
 dezirobroso grip-kit -slice-painted mic.png -slice-mode mic_front -slice-out-dir prop-kits/mic -slice-board slice_mic_verify.png
 dezirobroso grip-kit -slice-painted sword.png -slice-mode sword_thumb_front -slice-out-dir prop-kits/sword -slice-board slice_sword_verify.png
 

@@ -3,22 +3,24 @@ name: dezirobroso-pixel
 description: 用 Dezirobroso 绘制或分层像素画，编辑 Aseprite、逐帧角色动作与分镜，检查动作连续性，导出精灵图或像素动画视频。
 ---
 
-# 像素画与逐帧动画（v0.4.20）
+# 像素画与逐帧动画（v0.4.60）
 
-用 `dezirobroso capabilities` 或 `workbench_capabilities` 确认格式、帧数限制与 `pixel_compile` 能力。Windows 可从开始菜单打开 Dezirobroso CLI。
+用 `dezirobroso capabilities` 或 `workbench_capabilities` 确认格式、帧数限制与 `pixel_compile` / `pixel_compiler_v2` 能力。Windows 可从开始菜单打开 Dezirobroso CLI。
 
-## 语义矢量/骨骼直出纯净像素场景（v0.4.20）
+## 语义矢量/骨骼直出纯净像素场景（v0.4.20–v0.4.60）
 
 当已有 Dezirobroso 矢量原稿或带 `InochiRig` 的工程需要跨风格输出纯净低分辨率像素动画时，直接运行语义像素编译器，无需手工重描像素：
 
 ```powershell
 dezirobroso pixel-compile -project PROJECT [-rev ID] [-rig rig.json] `
   -width 64 -height 64 -max-colors 16 -clean-outline=true -remove-orphans=true `
+  [-res-preset auto|32|64|128] [-temporal-stable] [-merge-dups] [-foot-layer LAYER] [-apply-patches patches.json] `
   [-auto-outline] [-dither 0] -aseprite=true -frames 4 -out pixel-out
 ```
 
 - 自动优先锁用工程 `brief.palette`（或在 OKLab 色彩空间做中位切分提取），每层分别做盒覆盖下采样、硬二值 Alpha、1px 锯齿清理（`clean-outline`）、孤立噪点剔除（保留 `<=4px` 眼点/高光）与可选 Bayer 抖动，同时按 SHA-256 跨帧去重 Cel，输出 `dezirobroso-pixel-scene-v1`（`scene.json` + `cels/*.png`）及分层 `.aseprite`，并回报 `contact_violations` 接触与遮挡检查结果。
-- MCP 对应工具：`workbench_compile_pixel(project, width, height, revision?, rig?, max_colors?, clean_outline?, remove_orphans?, auto_outline?, dither?, aseprite?, frames?, action_name?, duration_ms?)`。
+- v0.4.60 V2 扩展：支持语义分辨率自适应（`res_preset`: `auto|32|64|128`）、时序滞回防闪烁与支撑脚垂直锁定（`temporal_stable`、`foot_layer`）、连续重复帧合并（`merge_dups`）以及人工修订补丁迁移（`apply_patches`），并返回 `stability` 报告。
+- MCP 对应工具：`workbench_pixel_studio(action="compile", ...)` / 旧别名 `workbench_compile_pixel(...)`。
 
 ## 原稿与动作
 
