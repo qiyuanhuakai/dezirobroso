@@ -14,11 +14,14 @@ import (
 	"strings"
 
 	"dezirobroso/internal/pilot"
+	"dezirobroso/internal/workspace"
 )
 
 type rasterSplitOptions struct {
-	layer                          int
-	rect, mask, polygon, name, out string
+	layer                                  int
+	rect, mask, polygon, name, out         string
+	project, group                         string
+	commit                                 bool
 }
 
 func listRasterLayers(input string) error {
@@ -81,7 +84,32 @@ func splitRasterFile(ctx context.Context, input string, options rasterSplitOptio
 		os.Remove(options.out)
 		return err
 	}
-	return printJSON(map[string]any{"path": options.out, "new_layer_id": id, "layers": document.Layers()})
+	resp := map[string]any{"path": options.out, "new_layer_id": id, "layers": document.Layers()}
+	if options.commit && strings.TrimSpace(options.project) != "" {
+		remImg, remRect, remName, err := document.LayerImage(options.layer)
+		if err != nil {
+			return err
+		}
+		newImg, newRect, newName, err := document.LayerImage(id)
+		if err != nil {
+			return err
+		}
+		commitRep, err := workspace.CommitSplitLayers(ctx, options.project, []workspace.SplitLayerSpec{
+			{ID: remName, Name: remName, Image: remImg, CanvasRect: remRect, Group: options.group},
+			{ID: newName, Name: newName, Image: newImg, CanvasRect: newRect, Group: options.group},
+		}, workspace.CommitSplitOptions{
+			Summary:           fmt.Sprintf("ora-split layer %d -> %s", options.layer, newName),
+			GroupID:           options.group,
+			CreateGroup:       options.group != "",
+			OverwriteExisting: true,
+			UpdateMotionParts: true,
+		})
+		if err != nil {
+			return err
+		}
+		resp["project_commit"] = commitRep
+	}
+	return printJSON(resp)
 }
 
 func readRasterPolygon(path string) ([]image.Point, error) {

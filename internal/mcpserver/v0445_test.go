@@ -86,8 +86,8 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 	wsDir, _, srv := makeTestServer(t)
 
 	// 1. Version & profile counts
-	if ServerVersion != "0.4.61" {
-		t.Fatalf("ServerVersion = %q, want 0.4.61", ServerVersion)
+	if ServerVersion != "0.4.62" {
+		t.Fatalf("ServerVersion = %q, want 0.4.62", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 40 {
 		t.Fatalf("default profile tool count = %d, want 40", got)
@@ -122,6 +122,7 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 		"hand_chirality_solver", "prop_penetration_audit", "prop_rig_blueprint", "hand_scale_parity_audit",
 		"hand_synth", "prop_kit_slicer",
 		"auto_skin_weights", "advanced_ik_solver", "full_trs_bake", "fullbody_ik", "pixel_compiler_v2", "pet_dual_mode_ik", "sleeve_map_solver",
+		"inp_sync_to_project", "auto_split_project_commit",
 	} {
 		if caps[flag] != true {
 			t.Fatalf("capability %q missing or false on top-level", flag)

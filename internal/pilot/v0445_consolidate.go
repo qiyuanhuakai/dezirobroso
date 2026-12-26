@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/draw"
 	"math"
 	"os"
 	"path/filepath"
@@ -464,97 +463,8 @@ type PartInpaintRigOptions struct {
 // InpaintPartOnRevision renders the base part (and optional occluder part)
 // aligned onto a shared union canvas and calls partinpaint.InpaintOccluded.
 func InpaintPartOnRevision(ctx context.Context, rev Revision, opts PartInpaintRigOptions) (*partinpaint.InpaintResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := rev.checkDrawingIndex(); err != nil {
-		return nil, fmt.Errorf("E_STALE: %w", err)
-	}
-	baseTarget := strings.TrimSpace(opts.PartID)
-	if baseTarget == "" {
-		return nil, motionError("", "part inpainting requires part_id")
-	}
-	layout, err := rev.resolveMotion()
-	if err != nil {
-		return nil, err
-	}
-
-	findDrawing := func(target string) *motionDrawing {
-		for i := range layout.drawings {
-			if layout.drawings[i].part.ID == target {
-				return &layout.drawings[i]
-			}
-		}
-		for i := range layout.drawings {
-			if strings.EqualFold(layout.drawings[i].part.Name, target) {
-				return &layout.drawings[i]
-			}
-		}
-		return nil
-	}
-
-	baseDraw := findDrawing(baseTarget)
-	if baseDraw == nil {
-		return nil, motionError(baseTarget, "enabled part not found for inpainting")
-	}
-
-	pass := rasterPass{scale: 1}
-	baseCrop, baseImg, err := renderV0435PartCrop(ctx, rev, *baseDraw, nil, &pass)
-	if err != nil {
-		return nil, err
-	}
-	if baseCrop.Empty() || baseImg == nil {
-		return nil, motionError(baseDraw.part.ID, "cannot inpaint empty base part texture")
-	}
-
-	inOpts := opts.Inpaint
-	if inOpts.ExpandPx == 0 && inOpts.AlphaThreshold == 0 && !inOpts.ExcludeDarkLineart && inOpts.DarkLumaMax == 0 && inOpts.DiffusionIters == 0 && inOpts.FeatherPx == 0 {
-		inOpts = partinpaint.DefaultOptions()
-	}
-
-	var occCrop image.Rectangle
-	var occImg *image.NRGBA
-	occTarget := strings.TrimSpace(opts.OccluderPartID)
-	if occTarget != "" {
-		occDraw := findDrawing(occTarget)
-		if occDraw == nil {
-			return nil, motionError(occTarget, "enabled occluder part not found for inpainting")
-		}
-		occCrop, occImg, err = renderV0435PartCrop(ctx, rev, *occDraw, nil, &pass)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	// Align base (and optional occluder) onto a shared union canvas expanded by ExpandPx.
-	expand := inOpts.ExpandPx
-	if expand <= 0 {
-		expand = partinpaint.DefaultOptions().ExpandPx
-	}
-	union := baseCrop
-	if occImg != nil && !occCrop.Empty() {
-		union = union.Union(occCrop)
-	}
-	union = image.Rect(
-		union.Min.X-expand,
-		union.Min.Y-expand,
-		union.Max.X+expand,
-		union.Max.Y+expand,
-	).Intersect(image.Rect(0, 0, rev.Width, rev.Height))
-	if union.Empty() {
-		union = baseCrop
-	}
-
-	alignedBase := image.NewNRGBA(union)
-	draw.Draw(alignedBase, baseCrop.Intersect(union), baseImg, baseImg.Bounds().Min, draw.Src)
-
-	var alignedOcc *image.NRGBA
-	if occImg != nil && !occCrop.Empty() {
-		alignedOcc = image.NewNRGBA(union)
-		draw.Draw(alignedOcc, occCrop.Intersect(union), occImg, occImg.Bounds().Min, draw.Src)
-	}
-
-	return partinpaint.InpaintOccluded(alignedBase, alignedOcc, inOpts)
+	res, _, _, _, err := InpaintPartOnRevisionWithBounds(ctx, rev, opts)
+	return res, err
 }
 
 // ============================================================================

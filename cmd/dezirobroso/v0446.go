@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"dezirobroso/internal/legik"
 	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/propik"
+	"dezirobroso/internal/workspace"
 )
 
 func parseXYPair(raw string) ([2]float64, error) {
@@ -44,6 +46,8 @@ func runGripKit(args []string) error {
 	def := gripkit.DefaultOptions()
 	var inpPath, outINPPath, sideStr, paramName, propNode, graspStr, palmFacingStr, propFacingStr, outJSONPath string
 	var slicePaintedPath, sliceModeStr, sliceOutDir, sliceBoardPath string
+	var sliceProject, slicePrefix, sliceCanvasRect, sliceAnchorPart, sliceGroup string
+	var sliceCommit, sliceAlternate bool
 	var fixOpacity, liftZSort, fixSquash, listGrasps, showTopology, showBlueprint, injectPropRig bool
 
 	fs.StringVar(&inpPath, "inp", "", "input .inp model file")
@@ -58,6 +62,13 @@ func runGripKit(args []string) error {
 	fs.StringVar(&sliceModeStr, "slice-mode", string(gripkit.SliceGamepadBack), "slicing mode: gamepad_back|mic_front|sword_thumb_front")
 	fs.StringVar(&sliceOutDir, "slice-out-dir", "", "output directory for sliced PNG layers")
 	fs.StringVar(&sliceBoardPath, "slice-board", "", "optional 5-panel verification board PNG path")
+	fs.StringVar(&sliceProject, "project", "", "optional drawing project directory to commit sliced PropRig layers into")
+	fs.BoolVar(&sliceCommit, "commit", false, "commit sliced PropRig layers back into -project")
+	fs.StringVar(&slicePrefix, "prefix", "", "layer ID prefix for committed PropRig layers (default prop_grip_<slice-mode>)")
+	fs.StringVar(&sliceCanvasRect, "canvas-rect", "", "optional X,Y,W,H placement rect in project canvas coordinates")
+	fs.StringVar(&sliceAnchorPart, "anchor-part", "", "optional existing layer/part ID or name whose canvas bbox anchors placement")
+	fs.StringVar(&sliceGroup, "group", "", "optional layer group ID when committing to -project")
+	fs.BoolVar(&sliceAlternate, "alternate", true, "mark committed PropRig sandwich layers as alternate=true")
 	fs.BoolVar(&listGrasps, "list-grasps", false, "list all 6 grasp archetypes as JSON and exit")
 	fs.BoolVar(&showTopology, "topology", false, "output deterministic 3-channel hand chirality topology JSON")
 	fs.BoolVar(&showBlueprint, "prop-rig-blueprint", false, "output Prop-Owned Hand Kit (PropRig) blueprint JSON")
@@ -136,6 +147,71 @@ func runGripKit(args []string) error {
 			"status":  "ok",
 			"metrics": kit.Metrics,
 			"files":   files,
+		}
+		if sliceCommit && strings.TrimSpace(sliceProject) != "" {
+			ctx := context.Background()
+			rev, _, _, isDir, loadErr := loadProjectOrPlanRevision(ctx, sliceProject, "")
+			if loadErr != nil {
+				return loadErr
+			}
+			if !isDir {
+				return errors.New("E_SCHEMA: grip-kit -commit requires a directory workspace project")
+			}
+			canvasRect := image.Rect(0, 0, kit.Cutout.Bounds().Dx(), kit.Cutout.Bounds().Dy())
+			if strings.TrimSpace(sliceCanvasRect) != "" {
+				nums := strings.Split(sliceCanvasRect, ",")
+				if len(nums) != 4 {
+					return errors.New("E_SCHEMA: -canvas-rect must be X,Y,W,H")
+				}
+				var vals [4]int
+				for i, s := range nums {
+					n, perr := strconv.Atoi(strings.TrimSpace(s))
+					if perr != nil || (i >= 2 && n <= 0) {
+						return fmt.Errorf("E_SCHEMA: invalid -canvas-rect %q", sliceCanvasRect)
+					}
+					vals[i] = n
+				}
+				canvasRect = image.Rect(vals[0], vals[1], vals[0]+vals[2], vals[1]+vals[3])
+			} else if strings.TrimSpace(sliceAnchorPart) != "" {
+				r, _, rerr := pilot.ResolveLayerOrPartBounds(ctx, rev, sliceAnchorPart)
+				if rerr != nil {
+					return rerr
+				}
+				canvasRect = r
+			}
+			pfx := strings.TrimSpace(slicePrefix)
+			if pfx == "" {
+				pfx = "prop_grip_" + strings.ToLower(strings.TrimSpace(sliceModeStr))
+			}
+			var specs []workspace.SplitLayerSpec
+			addSpec := func(suffix string, im *image.NRGBA) {
+				if im == nil {
+					return
+				}
+				id := pfx + "_" + suffix
+				specs = append(specs, workspace.SplitLayerSpec{
+					ID: id, Name: id, Image: im, CanvasRect: canvasRect,
+					Alternate: sliceAlternate, Group: sliceGroup, MotionPartID: id,
+				})
+			}
+			addSpec("hand_back", kit.HandBack)
+			addSpec("prop_body", kit.PropBody)
+			if kit.HandFrontL != nil || kit.HandFrontR != nil {
+				addSpec("hand_front_L", kit.HandFrontL)
+				addSpec("hand_front_R", kit.HandFrontR)
+			} else {
+				addSpec("hand_front", kit.HandFront)
+			}
+			commitRep, cerr := workspace.CommitSplitLayers(ctx, sliceProject, specs, workspace.CommitSplitOptions{
+				Summary:           fmt.Sprintf("grip-kit slice-painted (%s)", sliceModeStr),
+				GroupID:           sliceGroup,
+				CreateGroup:       sliceGroup != "",
+				UpdateMotionParts: true,
+			})
+			if cerr != nil {
+				return cerr
+			}
+			out["project_commit"] = commitRep
 		}
 		if strings.TrimSpace(outJSONPath) != "" {
 			if err := writeJSONFileCLI(outJSONPath, out); err != nil {

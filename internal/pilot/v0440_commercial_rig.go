@@ -599,60 +599,8 @@ type JointCapRigOptions struct {
 // motion parts), renders its cropped NRGBA texture, and splits it into
 // overlapping proximal/distal capsule halves via jointcap.SplitJointCapsule.
 func SplitJointCapsuleOnRevision(ctx context.Context, rev Revision, opts JointCapRigOptions) (*jointcap.SplitResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := rev.checkDrawingIndex(); err != nil {
-		return nil, fmt.Errorf("E_STALE: %w", err)
-	}
-	target := strings.TrimSpace(opts.PartID)
-	if target == "" {
-		return nil, motionError("", "joint capsule split requires part_id")
-	}
-	layout, err := rev.resolveMotion()
-	if err != nil {
-		return nil, err
-	}
-
-	var matched *motionDrawing
-	for i := range layout.drawings {
-		d := &layout.drawings[i]
-		if d.part.ID == target {
-			matched = d
-			break
-		}
-	}
-	if matched == nil {
-		for i := range layout.drawings {
-			d := &layout.drawings[i]
-			if strings.EqualFold(d.part.Name, target) {
-				matched = d
-				break
-			}
-		}
-	}
-	if matched == nil {
-		return nil, motionError(target, "enabled part not found for joint capsule split")
-	}
-
-	pass := rasterPass{scale: 1}
-	crop, cropImg, err := renderV0435PartCrop(ctx, rev, *matched, nil, &pass)
-	if err != nil {
-		return nil, err
-	}
-	if crop.Empty() || cropImg == nil {
-		return nil, motionError(matched.part.ID, "cannot split empty part texture")
-	}
-
-	capOpts := opts.Capsule
-	if capOpts.Kind == "" && capOpts.OverlapRatio == 0 && capOpts.FeatherPx == 0 && capOpts.BleedMarginPx == 0 && !capOpts.GenerateCrease && capOpts.CreaseOpacity == 0 {
-		capOpts = jointcap.DefaultOptions()
-	}
-	res, err := jointcap.SplitJointCapsule(cropImg, capOpts)
-	if err != nil {
-		return nil, fmt.Errorf("E_INOCHI_RIG: joint capsule split for %q: %w", matched.part.ID, err)
-	}
-	return res, nil
+	res, _, _, _, err := SplitJointCapsuleOnRevisionWithBounds(ctx, rev, opts)
+	return res, err
 }
 
 // ============================================================================

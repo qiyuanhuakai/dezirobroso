@@ -593,7 +593,132 @@ func (s *Server) handleEditInochi(args map[string]any) (map[string]any, error) {
 	}), nil
 }
 
+func (s *Server) handleSyncINPToProject(args map[string]any) (map[string]any, error) {
+	cp := make(map[string]any, len(args)+1)
+	for k, v := range args {
+		cp[k] = v
+	}
+	cp["direction"] = "to_project"
+	return s.handleSyncInochiTexture(cp)
+}
+
 func (s *Server) handleSyncInochiTexture(args map[string]any) (map[string]any, error) {
+	direction, _, err := optString(args, "direction", "to_inp")
+	if err != nil {
+		return nil, err
+	}
+	if strings.EqualFold(strings.TrimSpace(direction), "to_project") {
+		artifact, err := reqString(args, "artifact")
+		if err != nil {
+			return nil, err
+		}
+		projArg, err := reqString(args, "project")
+		if err != nil {
+			return nil, err
+		}
+		artPath, err := s.Workspace.Path(artifact)
+		if err != nil {
+			return nil, err
+		}
+		projPath, err := s.Workspace.Path(projArg)
+		if err != nil {
+			return nil, err
+		}
+		mode, _, err := optString(args, "mode", "merge")
+		if err != nil {
+			return nil, err
+		}
+		scale, _, err := optInt(args, "scale", 0)
+		if err != nil {
+			return nil, err
+		}
+		stageZoom, _, err := optFloat(args, "stage_zoom", 0)
+		if err != nil {
+			return nil, err
+		}
+		parts, _, err := optStringSlice(args, "parts")
+		if err != nil {
+			return nil, err
+		}
+		exclude, _, err := optStringSlice(args, "exclude")
+		if err != nil {
+			return nil, err
+		}
+		hideReplaced, _, err := optStringSlice(args, "hide_replaced")
+		if err != nil {
+			return nil, err
+		}
+		autoHideParents, _, err := optBool(args, "auto_hide_parents", false)
+		if err != nil {
+			return nil, err
+		}
+		group, _, err := optString(args, "group", "")
+		if err != nil {
+			return nil, err
+		}
+		anchorGroup, _, err := optString(args, "anchor_group", "")
+		if err != nil {
+			return nil, err
+		}
+		createGroup, _, err := optBool(args, "create_group", false)
+		if err != nil {
+			return nil, err
+		}
+		idPrefix, _, err := optString(args, "id_prefix", "")
+		if err != nil {
+			return nil, err
+		}
+		rigPreset, _, err := optString(args, "rig_preset", "")
+		if err != nil {
+			return nil, err
+		}
+		var updateMP *bool
+		if _, ok := args["update_motion_parts"]; ok && args["update_motion_parts"] != nil {
+			v, _, err := optBool(args, "update_motion_parts", false)
+			if err != nil {
+				return nil, err
+			}
+			updateMP = &v
+		}
+		includeEmpty, _, err := optBool(args, "include_empty", false)
+		if err != nil {
+			return nil, err
+		}
+		dryRun, _, err := optBool(args, "dry_run", false)
+		if err != nil {
+			return nil, err
+		}
+		rep, err := workspace.SyncFromINP(context.Background(), projPath, workspace.SyncFromINPOptions{
+			INPPath:           artPath,
+			Scale:             scale,
+			StageZoom:         stageZoom,
+			Mode:              mode,
+			OnlyParts:         parts,
+			ExcludeParts:      exclude,
+			HideReplaced:      hideReplaced,
+			AutoHideParents:   autoHideParents,
+			GroupID:           group,
+			CreateGroup:       createGroup,
+			AnchorGroup:       anchorGroup,
+			IDPrefix:          idPrefix,
+			RigPreset:         rigPreset,
+			UpdateMotionParts: updateMP,
+			IncludeEmpty:      includeEmpty,
+			DryRun:            dryRun,
+		})
+		if err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(rep)
+		if err != nil {
+			return nil, err
+		}
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
 	artifact, err := reqString(args, "artifact")
 	if err != nil {
 		return nil, err

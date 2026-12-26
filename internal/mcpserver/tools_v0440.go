@@ -18,6 +18,7 @@ import (
 	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/tieraudit"
 	"dezirobroso/internal/vbridgermouth"
+	"dezirobroso/internal/workspace"
 )
 
 // =========================================================================
@@ -466,6 +467,22 @@ func (s *Server) handleSplitJointCapsule(args map[string]any) (map[string]any, e
 	capOpts.GenerateCrease = genCrease
 
 	var res *jointcap.SplitResult
+	var canvasRect image.Rectangle
+	var resolvedPartID string
+	var sourceLayerIDs []string
+	var projPath string
+	commit, _, err := optBool(args, "commit", false)
+	if err != nil {
+		return nil, err
+	}
+	keepSourceVisible, _, err := optBool(args, "keep_source_visible", false)
+	if err != nil {
+		return nil, err
+	}
+	groupID, _, err := optString(args, "group", "")
+	if err != nil {
+		return nil, err
+	}
 	if hasIn {
 		inPath, pathErr := s.Workspace.Path(inputPNG)
 		if pathErr != nil {
@@ -483,7 +500,8 @@ func (s *Server) handleSplitJointCapsule(args map[string]any) (map[string]any, e
 		if strings.TrimSpace(partID) == "" {
 			return nil, errors.New("missing required parameter \"part_id\" when \"project\" is provided")
 		}
-		projPath, pathErr := s.Workspace.Path(project)
+		var pathErr error
+		projPath, pathErr = s.Workspace.Path(project)
 		if pathErr != nil {
 			return nil, pathErr
 		}
@@ -491,7 +509,7 @@ func (s *Server) handleSplitJointCapsule(args map[string]any) (map[string]any, e
 		if readErr != nil {
 			return nil, readErr
 		}
-		res, err = pilot.SplitJointCapsuleOnRevision(context.Background(), snap.Revision, pilot.JointCapRigOptions{
+		res, canvasRect, resolvedPartID, sourceLayerIDs, err = pilot.SplitJointCapsuleOnRevisionWithBounds(context.Background(), snap.Revision, pilot.JointCapRigOptions{
 			PartID:  partID,
 			Capsule: capOpts,
 		})
@@ -545,6 +563,40 @@ func (s *Server) handleSplitJointCapsule(args map[string]any) (map[string]any, e
 	}
 	if creasePath != "" {
 		resp["crease_png"] = creasePath
+	}
+	if commit && hasProj && projPath != "" {
+		stem := resolvedPartID
+		if len(sourceLayerIDs) > 0 {
+			stem = sourceLayerIDs[0]
+		}
+		pivot := [2]float32{
+			float32(canvasRect.Min.X) + float32(res.JointCenter[0]),
+			float32(canvasRect.Min.Y) + float32(res.JointCenter[1]),
+		}
+		specs := []workspace.SplitLayerSpec{
+			{ID: stem + "_proximal", Name: stem + "_proximal", Image: res.Proximal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_proximal"},
+			{ID: stem + "_distal", Name: stem + "_distal", Image: res.Distal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_distal", PivotXY: &pivot},
+		}
+		if res.Crease != nil {
+			specs = append(specs, workspace.SplitLayerSpec{
+				ID: stem + "_crease", Name: stem + "_crease", Image: res.Crease, CanvasRect: canvasRect,
+				BlendMode: "multiply", Group: groupID, MotionPartID: stem + "_crease",
+			})
+		}
+		commitRep, cerr := workspace.CommitSplitLayers(context.Background(), projPath, specs, workspace.CommitSplitOptions{
+			Summary:           fmt.Sprintf("joint-cap %s (%s)", stem, kind),
+			SourcePartID:      resolvedPartID,
+			SourceLayerIDs:    sourceLayerIDs,
+			HideSources:       !keepSourceVisible,
+			GroupID:           groupID,
+			CreateGroup:       groupID != "",
+			UpdateMotionParts: true,
+			UpdateRigPivots:   true,
+		})
+		if cerr != nil {
+			return nil, cerr
+		}
+		resp["project_commit"] = commitRep
 	}
 	reportPath := filepath.Join(outDir, "report.json")
 	if err := writeJSONFile(reportPath, resp); err != nil {

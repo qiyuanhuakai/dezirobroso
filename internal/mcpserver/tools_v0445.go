@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"dezirobroso/internal/cornersynth"
@@ -24,6 +25,7 @@ import (
 	"dezirobroso/internal/rigreview"
 	"dezirobroso/internal/skeleton"
 	"dezirobroso/internal/sleevesolve"
+	"dezirobroso/internal/workspace"
 )
 
 func loadPNGNRGBA(path string) (*image.NRGBA, error) {
@@ -357,11 +359,87 @@ func (s *Server) handleBuildGripKit(args map[string]any) (map[string]any, error)
 			}
 			files["slice_board"] = boardPath
 		}
-		return map[string]any{
+		resp := map[string]any{
 			"status":  "ok",
 			"metrics": kit.Metrics,
 			"files":   files,
-		}, nil
+		}
+		if projArg, _, err := optString(args, "project", ""); err != nil {
+			return nil, err
+		} else if strings.TrimSpace(projArg) != "" {
+			commit, _, err := optBool(args, "commit", false)
+			if err != nil {
+				return nil, err
+			}
+			if commit {
+				projPath, err := s.Workspace.Path(projArg)
+				if err != nil {
+					return nil, err
+				}
+				_, snap, err := s.readProjectRevision(projPath, "")
+				if err != nil {
+					return nil, err
+				}
+				canvasRect := image.Rect(0, 0, kit.Cutout.Bounds().Dx(), kit.Cutout.Bounds().Dy())
+				if rectStr, _, rerr := optString(args, "canvas_rect", ""); rerr == nil && strings.TrimSpace(rectStr) != "" {
+					nums := strings.Split(rectStr, ",")
+					if len(nums) != 4 {
+						return nil, errors.New("canvas_rect must be X,Y,W,H")
+					}
+					var vals [4]int
+					for i, sv := range nums {
+						n, perr := strconv.Atoi(strings.TrimSpace(sv))
+						if perr != nil || (i >= 2 && n <= 0) {
+							return nil, fmt.Errorf("invalid canvas_rect %q", rectStr)
+						}
+						vals[i] = n
+					}
+					canvasRect = image.Rect(vals[0], vals[1], vals[0]+vals[2], vals[1]+vals[3])
+				} else if anchorPart, _, aerr := optString(args, "anchor_part", ""); aerr == nil && strings.TrimSpace(anchorPart) != "" {
+					r, _, berr := pilot.ResolveLayerOrPartBounds(context.Background(), snap.Revision, anchorPart)
+					if berr != nil {
+						return nil, berr
+					}
+					canvasRect = r
+				}
+				pfx, _, _ := optString(args, "slice_prefix", "")
+				if strings.TrimSpace(pfx) == "" {
+					pfx = "prop_grip_" + strings.ToLower(strings.TrimSpace(sliceModeStr))
+				}
+				grp, _, _ := optString(args, "group", "")
+				alt, _, _ := optBool(args, "alternate", true)
+				var specs []workspace.SplitLayerSpec
+				addSpec := func(suffix string, im *image.NRGBA) {
+					if im == nil {
+						return
+					}
+					id := pfx + "_" + suffix
+					specs = append(specs, workspace.SplitLayerSpec{
+						ID: id, Name: id, Image: im, CanvasRect: canvasRect,
+						Alternate: alt, Group: grp, MotionPartID: id,
+					})
+				}
+				addSpec("hand_back", kit.HandBack)
+				addSpec("prop_body", kit.PropBody)
+				if kit.HandFrontL != nil || kit.HandFrontR != nil {
+					addSpec("hand_front_L", kit.HandFrontL)
+					addSpec("hand_front_R", kit.HandFrontR)
+				} else {
+					addSpec("hand_front", kit.HandFront)
+				}
+				commitRep, cerr := workspace.CommitSplitLayers(context.Background(), projPath, specs, workspace.CommitSplitOptions{
+					Summary:           fmt.Sprintf("grip-kit slice-painted (%s)", sliceModeStr),
+					GroupID:           grp,
+					CreateGroup:       grp != "",
+					UpdateMotionParts: true,
+				})
+				if cerr != nil {
+					return nil, cerr
+				}
+				resp["project_commit"] = commitRep
+			}
+		}
+		return resp, nil
 	}
 	if listGrasps, _, err := optBool(args, "list_grasps", false); err != nil {
 		return nil, err
@@ -960,6 +1038,22 @@ func (s *Server) handlePartInpaint(args map[string]any) (map[string]any, error) 
 	opts.ExcludeDarkLineart = excludeDark
 
 	var res *partinpaint.InpaintResult
+	var canvasRect image.Rectangle
+	var resolvedPartID string
+	var sourceLayerIDs []string
+	var projPath string
+	commit, _, err := optBool(args, "commit", false)
+	if err != nil {
+		return nil, err
+	}
+	replaceSource, _, err := optBool(args, "replace_source", false)
+	if err != nil {
+		return nil, err
+	}
+	groupID, _, err := optString(args, "group", "")
+	if err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(inputPNG) != "" {
 		inPath, err := s.Workspace.Path(inputPNG)
 		if err != nil {
@@ -1001,7 +1095,7 @@ func (s *Server) handlePartInpaint(args map[string]any) (map[string]any, error) 
 		if err != nil {
 			return nil, err
 		}
-		projPath, err := s.Workspace.Path(projArg)
+		projPath, err = s.Workspace.Path(projArg)
 		if err != nil {
 			return nil, err
 		}
@@ -1009,7 +1103,7 @@ func (s *Server) handlePartInpaint(args map[string]any) (map[string]any, error) 
 		if err != nil {
 			return nil, err
 		}
-		res, err = pilot.InpaintPartOnRevision(context.Background(), snap.Revision, pilot.PartInpaintRigOptions{
+		res, canvasRect, resolvedPartID, sourceLayerIDs, err = pilot.InpaintPartOnRevisionWithBounds(context.Background(), snap.Revision, pilot.PartInpaintRigOptions{
 			PartID:         partID,
 			OccluderPartID: occPartID,
 			Inpaint:        opts,
@@ -1046,14 +1140,37 @@ func (s *Server) handlePartInpaint(args map[string]any) (map[string]any, error) 
 			return nil, err
 		}
 	}
-	return map[string]any{
+	resp := map[string]any{
 		"status":        "ok",
 		"out":           outPath,
 		"out_overlay":   overlayPath,
 		"filled_pixels": res.FilledPixels,
 		"expand_px":     res.ExpandPx,
 		"bounds":        []int{res.Bounds.Min.X, res.Bounds.Min.Y, res.Bounds.Max.X, res.Bounds.Max.Y},
-	}, nil
+	}
+	if commit && projPath != "" {
+		stem := resolvedPartID
+		if len(sourceLayerIDs) > 0 {
+			stem = sourceLayerIDs[0]
+		}
+		commitRep, cerr := workspace.CommitSplitLayers(context.Background(), projPath, []workspace.SplitLayerSpec{
+			{ID: stem + "_inpainted", Name: stem + "_inpainted", Image: res.Filled, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_inpainted"},
+		}, workspace.CommitSplitOptions{
+			Summary:            fmt.Sprintf("part-inpaint %s", stem),
+			SourcePartID:       resolvedPartID,
+			SourceLayerIDs:     sourceLayerIDs,
+			HideSources:        replaceSource,
+			InsertBeforeSource: !replaceSource,
+			GroupID:            groupID,
+			CreateGroup:        groupID != "",
+			UpdateMotionParts:  true,
+		})
+		if cerr != nil {
+			return nil, cerr
+		}
+		resp["project_commit"] = commitRep
+	}
+	return resp, nil
 }
 
 func (s *Server) handleRigMirror(args map[string]any) (map[string]any, error) {

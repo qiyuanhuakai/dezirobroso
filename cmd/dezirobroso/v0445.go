@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
 	"strings"
 
 	"dezirobroso/internal/cornersynth"
@@ -328,9 +329,9 @@ func runCornerSynth(args []string) error {
 
 func runPartInpaint(args []string) error {
 	fs := flag.NewFlagSet("part-inpaint", flag.ContinueOnError)
-	var inPNG, occluderPNG, projectPath, revID, partID, occluderPartID, outPath, outOverlayPath string
+	var inPNG, occluderPNG, projectPath, revID, partID, occluderPartID, outPath, outOverlayPath, groupID string
 	var expandPx int
-	var noExcludeDark bool
+	var noExcludeDark, commit, replaceSource bool
 
 	def := partinpaint.DefaultOptions()
 	fs.StringVar(&inPNG, "in", "", "input base part PNG file")
@@ -343,6 +344,9 @@ func runPartInpaint(args []string) error {
 	fs.BoolVar(&noExcludeDark, "no-exclude-dark", false, "include dark lineart pixels when seeding/smoothing")
 	fs.StringVar(&outPath, "out", "", "output inpainted PNG file")
 	fs.StringVar(&outOverlayPath, "out-overlay", "", "optional output visual review overlay PNG file")
+	fs.BoolVar(&commit, "commit", false, "commit inpainted backing layer back into -project directory")
+	fs.BoolVar(&replaceSource, "replace-source", false, "hide source layer and replace motion part when committing")
+	fs.StringVar(&groupID, "group", "", "optional layer group ID when committing to -project")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -351,15 +355,18 @@ func runPartInpaint(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: part-inpaint (-in BASE.png [-occluder MASK.png] | -project DIR_OR_PLAN [-rev ID] -part ID [-occluder-part ID]) [-expand N] [-no-exclude-dark] -out FILE.png [-out-overlay FILE.png]")
+		return errors.New("usage: part-inpaint (-in BASE.png [-occluder MASK.png] | -project DIR_OR_PLAN [-rev ID] -part ID [-occluder-part ID] [-commit] [-replace-source] [-group ID]) [-expand N] [-no-exclude-dark] [-out FILE.png] [-out-overlay FILE.png]")
 	}
-	if strings.TrimSpace(outPath) == "" {
-		return errors.New("E_SCHEMA: part-inpaint requires -out")
+	if strings.TrimSpace(outPath) == "" && !commit {
+		return errors.New("E_SCHEMA: part-inpaint requires -out (or -commit with -project)")
 	}
 	hasIn := strings.TrimSpace(inPNG) != ""
 	hasProj := strings.TrimSpace(projectPath) != ""
 	if hasIn == hasProj {
 		return errors.New("E_SCHEMA: part-inpaint requires exactly one of -in or -project")
+	}
+	if commit && !hasProj {
+		return errors.New("E_SCHEMA: part-inpaint -commit requires -project")
 	}
 
 	opts := def
@@ -368,6 +375,10 @@ func runPartInpaint(args []string) error {
 
 	var res *partinpaint.InpaintResult
 	var err error
+	var canvasRect image.Rectangle
+	var resolvedPartID string
+	var sourceLayerIDs []string
+	ctx := context.Background()
 	if hasIn {
 		baseImg, loadErr := loadPNGAsNRGBA(inPNG)
 		if loadErr != nil {
@@ -389,12 +400,14 @@ func runPartInpaint(args []string) error {
 		if strings.TrimSpace(partID) == "" {
 			return errors.New("E_SCHEMA: part-inpaint with -project requires -part")
 		}
-		ctx := context.Background()
-		rev, _, _, _, loadErr := loadProjectOrPlanRevision(ctx, projectPath, revID)
+		rev, _, _, isDir, loadErr := loadProjectOrPlanRevision(ctx, projectPath, revID)
 		if loadErr != nil {
 			return loadErr
 		}
-		res, err = pilot.InpaintPartOnRevision(ctx, rev, pilot.PartInpaintRigOptions{
+		if commit && !isDir {
+			return errors.New("E_SCHEMA: part-inpaint -commit requires a directory workspace project")
+		}
+		res, canvasRect, resolvedPartID, sourceLayerIDs, err = pilot.InpaintPartOnRevisionWithBounds(ctx, rev, pilot.PartInpaintRigOptions{
 			PartID:         partID,
 			OccluderPartID: occluderPartID,
 			Inpaint:        opts,
@@ -404,8 +417,10 @@ func runPartInpaint(args []string) error {
 		}
 	}
 
-	if err := writePNGImageFile(outPath, res.Filled); err != nil {
-		return err
+	if strings.TrimSpace(outPath) != "" {
+		if err := writePNGImageFile(outPath, res.Filled); err != nil {
+			return err
+		}
 	}
 	if strings.TrimSpace(outOverlayPath) != "" && res.Overlay != nil {
 		if err := writePNGImageFile(outOverlayPath, res.Overlay); err != nil {
@@ -413,20 +428,45 @@ func runPartInpaint(args []string) error {
 		}
 	}
 
+	var projectCommit *workspace.CommitSplitReport
+	if commit {
+		stem := resolvedPartID
+		if len(sourceLayerIDs) > 0 {
+			stem = sourceLayerIDs[0]
+		}
+		projectCommit, err = workspace.CommitSplitLayers(ctx, projectPath, []workspace.SplitLayerSpec{
+			{ID: stem + "_inpainted", Name: stem + "_inpainted", Image: res.Filled, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_inpainted"},
+		}, workspace.CommitSplitOptions{
+			Summary:            fmt.Sprintf("part-inpaint %s", stem),
+			SourcePartID:       resolvedPartID,
+			SourceLayerIDs:     sourceLayerIDs,
+			HideSources:        replaceSource,
+			InsertBeforeSource: !replaceSource,
+			GroupID:            groupID,
+			CreateGroup:        groupID != "",
+			UpdateMotionParts:  true,
+		})
+		if err != nil {
+			return err
+		}
+	}
+
 	return printJSON(struct {
-		Status       string `json:"status"`
-		Out          string `json:"out"`
-		OutOverlay   string `json:"out_overlay,omitempty"`
-		FilledPixels int    `json:"filled_pixels"`
-		ExpandPx     int    `json:"expand_px"`
-		Bounds       [4]int `json:"bounds"`
+		Status        string                       `json:"status"`
+		Out           string                       `json:"out,omitempty"`
+		OutOverlay    string                       `json:"out_overlay,omitempty"`
+		FilledPixels  int                          `json:"filled_pixels"`
+		ExpandPx      int                          `json:"expand_px"`
+		Bounds        [4]int                       `json:"bounds"`
+		ProjectCommit *workspace.CommitSplitReport `json:"project_commit,omitempty"`
 	}{
-		Status:       "ok",
-		Out:          outPath,
-		OutOverlay:   outOverlayPath,
-		FilledPixels: res.FilledPixels,
-		ExpandPx:     res.ExpandPx,
-		Bounds:       [4]int{res.Bounds.Min.X, res.Bounds.Min.Y, res.Bounds.Max.X, res.Bounds.Max.Y},
+		Status:        "ok",
+		Out:           outPath,
+		OutOverlay:    outOverlayPath,
+		FilledPixels:  res.FilledPixels,
+		ExpandPx:      res.ExpandPx,
+		Bounds:        [4]int{res.Bounds.Min.X, res.Bounds.Min.Y, res.Bounds.Max.X, res.Bounds.Max.Y},
+		ProjectCommit: projectCommit,
 	})
 }
 

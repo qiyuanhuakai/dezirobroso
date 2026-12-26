@@ -26,7 +26,8 @@ const usage = `dezirobroso
   capabilities
   inochi-info MODEL.inp|PET.dzpet
   pet-import [-roles FILE] -out NEW.dzpet MODEL.inp|MODEL.inx
-  inochi-sync -node ID -source SVG_OR_PNG [-group ID -canvas-width N -crop JSON] -out NEW.inp MODEL.inp
+  inochi-sync (-node ID -source SVG_OR_PNG [-group ID -canvas-width N -crop JSON] -out NEW.inp | -to-project DIR [-mode merge|overwrite|replace_all] [-group ID] [-dry-run]) MODEL.inp
+  sync-from-inp -inp MODEL.inp -project DIR [-mode merge|overwrite|replace_all] [-scale N] [-stage-zoom F] [-parts P1,P2] [-exclude P1,P2] [-hide-replaced L1,L2] [-auto-hide-parents] [-group ID [-create-group]] [-id-prefix PFX] [-rig-preset NAME] [-update-motion-parts auto|true|false] [-include-empty] [-dry-run] [-out-json FILE.json]
   inochi-edit [-node ID | -recipe REQUEST -out NEW.inp] MODEL.inp
   inochi-render [-zoom N] [-fit] [-half] [-width N] [-height N] [-no-physics] [-pose JSON | -timeline FILE | -pet-demo NEW.json | -pet-idle NEW.json] [-compare FILE] -out NEW_DIR MODEL.inp|PET.dzpet
   inochi-render -strip FRAME [-crop "[x,y,width,height]"] -timeline FILE -out NEW.png MODEL.inp|PET.dzpet
@@ -63,15 +64,15 @@ const usage = `dezirobroso
   hand-rig -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-side left|right|both] [-flip] [-socket-z F] [-max-curl F] [-out-rig FILE.json] [-apply]
   vbridger-mouth -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-cols N] [-rows N] [-max-open F] [-vbridger=true] [-out-rig FILE.json] [-apply]
   jelly-eye -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-wave-lag F] [-jelly-freq F] [-jelly-damping F] [-detune F] [-out-rig FILE.json] [-apply]
-  joint-cap (-in PART.png | -project DIR_OR_PLAN [-rev ID] -part ID) [-kind elbow|knee|wrist|shoulder|finger] [-cx F -cy F] [-radius F] [-overlap F] [-bleed N] [-crease=true] -out-dir DIR
+  joint-cap (-in PART.png | -project DIR_OR_PLAN [-rev ID] -part ID [-commit] [-keep-source-visible] [-group ID]) [-kind elbow|knee|wrist|shoulder|finger] [-cx F -cy F] [-radius F] [-overlap F] [-bleed N] [-crease=true] [-out-dir DIR]
   outfit-packer (-outfits NAME=DIR_OR_PLAN,... | -inp FILE.inp [-compact-atlas -out-inp OUT.inp [-atlas-size N] [-atlas-pad N]] | -merge-inps NAME=A.inp,NAME2=B.inp -out-inp MERGED.inp) [-switch-param NAME] [-dedup-hash=true] [-out-json FILE.json]
   tier-audit (-inp FILE.inp | -project DIR_OR_PLAN [-rev ID] [-rig FILE.json]) [-out-json FILE.json] [-out-md FILE.md]
   split-parity -before BEFORE.inp -after AFTER.inp [-before-png A.png -after-png B.png] [-out-json FILE.json]
   combo-stress -model IN.inp [-max-combos N] [-min-area F] [-max-disp F] [-out-json FILE.json] [-out-timeline FILE.json]
   rig-mirror -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-dir left_to_right|right_to_left] [-detune F] [-out-rig FILE.json] [-apply]
   corner-synth -project DIR_OR_PLAN [-rev ID] [-rig FILE.json] [-params P1,P2] [-damping F] [-preserve-existing] [-out-rig FILE.json] [-apply]
-  part-inpaint (-in BASE.png [-occluder MASK.png] | -project DIR_OR_PLAN [-rev ID] -part ID [-occluder-part ID]) [-expand N] [-no-exclude-dark] -out FILE.png [-out-overlay FILE.png]
-  grip-kit [-inp IN.inp] [-out-inp OUT.inp] [-side left|right|both] [-param NAME] [-prop NAME] [-grasp auto|KIND] [-palm-facing F] [-prop-facing F] [-topology] [-prop-rig-blueprint] [-inject-prop-rig] [-list-grasps] [-fix-opacity=true] [-lift-zsort=true] [-fix-squash=true] [-slice-painted FILE [-slice-mode gamepad_back|mic_front|sword_thumb_front] [-slice-out-dir DIR] [-slice-board FILE.png]] [-out-json FILE.json]
+  part-inpaint (-in BASE.png [-occluder MASK.png] | -project DIR_OR_PLAN [-rev ID] -part ID [-occluder-part ID] [-commit] [-replace-source] [-group ID]) [-expand N] [-no-exclude-dark] [-out FILE.png] [-out-overlay FILE.png]
+  grip-kit [-inp IN.inp] [-out-inp OUT.inp] [-side left|right|both] [-param NAME] [-prop NAME] [-grasp auto|KIND] [-palm-facing F] [-prop-facing F] [-topology] [-prop-rig-blueprint] [-inject-prop-rig] [-list-grasps] [-fix-opacity=true] [-lift-zsort=true] [-fix-squash=true] [-slice-painted FILE [-slice-mode gamepad_back|mic_front|sword_thumb_front] [-slice-out-dir DIR] [-slice-board FILE.png] [-project DIR -commit [-prefix PFX] [-canvas-rect X,Y,W,H | -anchor-part ID] [-group ID] [-alternate=true]]] [-out-json FILE.json]
   hand-synth -preset gamepad_play|mic_hold|sword_hold [-side left|right|both] [-width N] [-height N] [-prop-png FILE] [-palette-png FILE] [-out-dir DIR] [-out-composite FILE.png] [-before-png FILE.png] [-out-board FILE.png] [-title TEXT]
   fullbody-ik -skel SKEL.json [-req REQ.json | -crouch-reach X,Y] [-fps 30] [-out-json FILE.json] [-out-clip FILE.json]
   sleeve-solve -inp IN.inp -param NAME -sleeve NODE -arm-root NODE -elbow NODE -wrist NODE [-cuff-reverse NODE] [-fold NODE -hide-fold] [-cuff-rest X,Y] [-slide-back 82] [-ruffle-scale 0.65] [-inward-compress 0.40] [-gravity-sag 18] [-out-inp OUT.inp] [-out-json REPORT.json]
@@ -214,6 +215,8 @@ func run(args []string) error {
 		return runRigEdit(args[1:])
 	case "inochi-sync":
 		return runInochiSync(args[1:])
+	case "sync-from-inp":
+		return runSyncFromINP(args[1:])
 	case "inochi-render":
 		return runInochi(args[1:])
 	case "inochi-info":

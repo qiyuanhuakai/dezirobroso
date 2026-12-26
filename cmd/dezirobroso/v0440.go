@@ -350,10 +350,10 @@ func runJellyEye(args []string) error {
 
 func runJointCap(args []string) error {
 	fs := flag.NewFlagSet("joint-cap", flag.ContinueOnError)
-	var inPNG, projectPath, revID, partID, kind, outDir string
+	var inPNG, projectPath, revID, partID, kind, outDir, groupID string
 	var cx, cy, radius, overlap float64
 	var bleed int
-	var crease bool
+	var crease, commit, keepSourceVisible bool
 
 	def := jointcap.DefaultOptions()
 	fs.StringVar(&inPNG, "in", "", "input limb/finger PNG file")
@@ -368,6 +368,9 @@ func runJointCap(args []string) error {
 	fs.IntVar(&bleed, "bleed", def.BleedMarginPx, "RGB alpha-bleed margin in pixels")
 	fs.BoolVar(&crease, "crease", def.GenerateCrease, "generate optional multiply crease layer PNG")
 	fs.StringVar(&outDir, "out-dir", "", "output directory for proximal.png, distal.png, crease.png, report.json")
+	fs.BoolVar(&commit, "commit", false, "commit split capsule layers back into -project directory")
+	fs.BoolVar(&keepSourceVisible, "keep-source-visible", false, "keep original source layer visible when committing")
+	fs.StringVar(&groupID, "group", "", "optional layer group ID when committing to -project")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -376,15 +379,18 @@ func runJointCap(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: joint-cap (-in PART.png | -project DIR_OR_PLAN [-rev ID] -part ID) [-kind elbow|knee|wrist|shoulder|finger] [-cx F -cy F] [-radius F] [-overlap F] [-bleed N] [-crease=true] -out-dir DIR")
+		return errors.New("usage: joint-cap (-in PART.png | -project DIR_OR_PLAN [-rev ID] -part ID [-commit] [-keep-source-visible] [-group ID]) [-kind elbow|knee|wrist|shoulder|finger] [-cx F -cy F] [-radius F] [-overlap F] [-bleed N] [-crease=true] [-out-dir DIR]")
 	}
-	if strings.TrimSpace(outDir) == "" {
-		return errors.New("E_SCHEMA: joint-cap requires -out-dir")
+	if strings.TrimSpace(outDir) == "" && !commit {
+		return errors.New("E_SCHEMA: joint-cap requires -out-dir (or -commit with -project)")
 	}
 	hasIn := strings.TrimSpace(inPNG) != ""
 	hasProj := strings.TrimSpace(projectPath) != ""
 	if hasIn == hasProj {
 		return errors.New("E_SCHEMA: joint-cap requires exactly one of -in or -project")
+	}
+	if commit && !hasProj {
+		return errors.New("E_SCHEMA: joint-cap -commit requires -project")
 	}
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	switch jointcap.JointKind(kind) {
@@ -404,6 +410,11 @@ func runJointCap(args []string) error {
 
 	var res *jointcap.SplitResult
 	var err error
+	var canvasRect image.Rectangle
+	var resolvedPartID string
+	var sourceLayerIDs []string
+	var isDir bool
+	ctx := context.Background()
 	if hasIn {
 		img, loadErr := loadPNGAsNRGBA(inPNG)
 		if loadErr != nil {
@@ -417,12 +428,15 @@ func runJointCap(args []string) error {
 		if strings.TrimSpace(partID) == "" {
 			return errors.New("E_SCHEMA: joint-cap with -project requires -part")
 		}
-		ctx := context.Background()
-		rev, _, _, _, loadErr := loadProjectOrPlanRevision(ctx, projectPath, revID)
+		rev, _, _, dirFlag, loadErr := loadProjectOrPlanRevision(ctx, projectPath, revID)
 		if loadErr != nil {
 			return loadErr
 		}
-		res, err = pilot.SplitJointCapsuleOnRevision(ctx, rev, pilot.JointCapRigOptions{
+		isDir = dirFlag
+		if commit && !isDir {
+			return errors.New("E_SCHEMA: joint-cap -commit requires a directory workspace project")
+		}
+		res, canvasRect, resolvedPartID, sourceLayerIDs, err = pilot.SplitJointCapsuleOnRevisionWithBounds(ctx, rev, pilot.JointCapRigOptions{
 			PartID:  partID,
 			Capsule: capOpts,
 		})
@@ -431,39 +445,77 @@ func runJointCap(args []string) error {
 		}
 	}
 
-	if err := os.MkdirAll(outDir, 0755); err != nil {
-		return err
+	var proxPath, distPath, creasePath string
+	if strings.TrimSpace(outDir) != "" {
+		if err := os.MkdirAll(outDir, 0755); err != nil {
+			return err
+		}
+		proxPath = filepath.Join(outDir, "proximal.png")
+		distPath = filepath.Join(outDir, "distal.png")
+		if err := writePNGImageFile(proxPath, res.Proximal); err != nil {
+			return err
+		}
+		if err := writePNGImageFile(distPath, res.Distal); err != nil {
+			return err
+		}
+		if res.Crease != nil {
+			creasePath = filepath.Join(outDir, "crease.png")
+			if err := writePNGImageFile(creasePath, res.Crease); err != nil {
+				return err
+			}
+		}
 	}
-	proxPath := filepath.Join(outDir, "proximal.png")
-	distPath := filepath.Join(outDir, "distal.png")
-	if err := writePNGImageFile(proxPath, res.Proximal); err != nil {
-		return err
-	}
-	if err := writePNGImageFile(distPath, res.Distal); err != nil {
-		return err
-	}
-	creasePath := ""
-	if res.Crease != nil {
-		creasePath = filepath.Join(outDir, "crease.png")
-		if err := writePNGImageFile(creasePath, res.Crease); err != nil {
+
+	var projectCommit *workspace.CommitSplitReport
+	if commit {
+		stem := resolvedPartID
+		if len(sourceLayerIDs) > 0 {
+			stem = sourceLayerIDs[0]
+		}
+		pivot := [2]float32{
+			float32(canvasRect.Min.X) + float32(res.JointCenter[0]),
+			float32(canvasRect.Min.Y) + float32(res.JointCenter[1]),
+		}
+		specs := []workspace.SplitLayerSpec{
+			{ID: stem + "_proximal", Name: stem + "_proximal", Image: res.Proximal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_proximal"},
+			{ID: stem + "_distal", Name: stem + "_distal", Image: res.Distal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_distal", PivotXY: &pivot},
+		}
+		if res.Crease != nil {
+			specs = append(specs, workspace.SplitLayerSpec{
+				ID: stem + "_crease", Name: stem + "_crease", Image: res.Crease, CanvasRect: canvasRect,
+				BlendMode: "multiply", Group: groupID, MotionPartID: stem + "_crease",
+			})
+		}
+		projectCommit, err = workspace.CommitSplitLayers(ctx, projectPath, specs, workspace.CommitSplitOptions{
+			Summary:           fmt.Sprintf("joint-cap %s (%s)", stem, kind),
+			SourcePartID:      resolvedPartID,
+			SourceLayerIDs:    sourceLayerIDs,
+			HideSources:       !keepSourceVisible,
+			GroupID:           groupID,
+			CreateGroup:       groupID != "",
+			UpdateMotionParts: true,
+			UpdateRigPivots:   true,
+		})
+		if err != nil {
 			return err
 		}
 	}
 
 	summary := struct {
-		Status               string     `json:"status"`
-		Kind                 string     `json:"kind"`
-		OutDir               string     `json:"out_dir"`
-		ProximalPNG          string     `json:"proximal_png"`
-		DistalPNG            string     `json:"distal_png"`
-		CreasePNG            string     `json:"crease_png,omitempty"`
-		JointCenter          [2]float64 `json:"joint_center"`
-		AxisDir              [2]float64 `json:"axis_dir"`
-		RadiusPx             float64    `json:"radius_px"`
-		LimbWidthPx          float64    `json:"limb_width_px"`
-		OverlapRatio         float64    `json:"overlap_ratio"`
-		MaxRotationTestedDeg float64    `json:"max_rotation_tested_deg"`
-		ZeroGapVerified      bool       `json:"zero_gap_verified"`
+		Status               string                       `json:"status"`
+		Kind                 string                       `json:"kind"`
+		OutDir               string                       `json:"out_dir,omitempty"`
+		ProximalPNG          string                       `json:"proximal_png,omitempty"`
+		DistalPNG            string                       `json:"distal_png,omitempty"`
+		CreasePNG            string                       `json:"crease_png,omitempty"`
+		JointCenter          [2]float64                   `json:"joint_center"`
+		AxisDir              [2]float64                   `json:"axis_dir"`
+		RadiusPx             float64                      `json:"radius_px"`
+		LimbWidthPx          float64                      `json:"limb_width_px"`
+		OverlapRatio         float64                      `json:"overlap_ratio"`
+		MaxRotationTestedDeg float64                      `json:"max_rotation_tested_deg"`
+		ZeroGapVerified      bool                         `json:"zero_gap_verified"`
+		ProjectCommit        *workspace.CommitSplitReport `json:"project_commit,omitempty"`
 	}{
 		Status:               "ok",
 		Kind:                 kind,
@@ -478,9 +530,12 @@ func runJointCap(args []string) error {
 		OverlapRatio:         res.OverlapRatio,
 		MaxRotationTestedDeg: res.MaxRotationTestedDeg,
 		ZeroGapVerified:      res.ZeroGapVerified,
+		ProjectCommit:        projectCommit,
 	}
-	if err := writeJSONFileCLI(filepath.Join(outDir, "report.json"), summary); err != nil {
-		return err
+	if strings.TrimSpace(outDir) != "" {
+		if err := writeJSONFileCLI(filepath.Join(outDir, "report.json"), summary); err != nil {
+			return err
+		}
 	}
 	return printJSON(summary)
 }

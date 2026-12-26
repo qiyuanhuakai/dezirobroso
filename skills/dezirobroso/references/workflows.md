@@ -1,4 +1,4 @@
-# Workbench workflows (v0.4.61)
+# Workbench workflows (v0.4.62)
 
 ## Locate the tool
 
@@ -300,7 +300,7 @@ Render a single scrub frame with `painting-replay -progress 0.5 [-timeline timel
 
 In MCP, use `workbench_replay_timeline` (supports `mode="composed"|"revision"|"history"`, `raw_history=True` for raw history logs, `phase_durations`, `phase_merges`, `auto_compress`, `max_concurrency`, and `include_cues`), `workbench_replay_frame`, `workbench_replay_export` (supports optional `music`, `music_gain`, and an appended Inochi2D motion preview via `motion`, `motion_take`, `motion_duration`, `motion_loop`, `motion_canvas`, `motion_physics`, `motion_blend`), and `workbench_soundtrack` (`action="synth"` or `"mux"`). All replay tools accept optional `cursor`, `cursor_style`, `cursor_scale`, `cursor_trail`, `include_variants`, `explode`, `explode_style`, `explode_max_layers`, `explode_reassemble`, and `explode_frames`.
 
-## 2D 骨骼与闭链 IK 工作流（v0.4.47–v0.4.61）
+## 2D 骨骼与闭链 IK 工作流（v0.4.47–v0.4.62）
 
 涉及手部握持、单/双手道具、蹲下屈膝与跳跃动画时，优先调用纯 Go 骨骼与闭链 IK 烘焙工具，而非手凑纯 Live2D 网格形变或 FK：
 
@@ -331,3 +331,26 @@ dezirobroso leg-ik -inp model-swordik.inp -mode both -drop 120 -jump-height 160 
 ```
 
 MCP 统一入口为 `workbench_compile_rig_part(part_type="grip_kit"|"prop_ik"|"leg_ik", ...)`（传 `slice_painted` / `slice_mode` / `slice_out_dir` / `slice_board` 可直接调用独立三明治拆层器；保留旧别名 `workbench_build_grip_kit`、`workbench_solve_prop_ik`、`workbench_solve_leg_ik`）。
+
+## `.inp` 反向同步与自动拆层写回绘制工程（单一真相源）
+
+为了防止 `.inp` 上的精修拆层与绘制工程脱节，所有反向同步与自动拆层命令均支持直接原子提交为绘制工程的新版本（保留历史版本与未改动矢量层）：
+
+```powershell
+# 1. 将 .inp 上的拆分/新增/更新部件无损同步回绘制工程（先 -dry-run 预览）
+dezirobroso sync-from-inp -inp model.inp -project PROJECT [-mode merge|overwrite|replace_all] [-scale N] [-stage-zoom F] [-auto-hide-parents] [-hide-replaced L1,L2] [-group ID [-create-group]] [-rig-preset NAME] [-dry-run]
+# 等价别名：
+dezirobroso inochi-sync -to-project PROJECT [-mode merge|overwrite|replace_all] [-group ID] [-dry-run] model.inp
+
+# 2. 自动拆分工具直接提交回绘制工程（-commit）
+dezirobroso joint-cap -project PROJECT -part PART_ID -kind elbow -commit [-keep-source-visible] [-group ID] [-out-dir DIR]
+dezirobroso part-inpaint -project PROJECT -part PART_ID [-occluder-part OCC] -commit [-replace-source] [-group ID] [-out FILE.png]
+dezirobroso grip-kit -slice-painted art.png -slice-mode gamepad_back -project PROJECT -commit [-prefix PFX] [-anchor-part ID | -canvas-rect X,Y,W,H] [-group ID] [-alternate=true]
+dezirobroso ora-split -layer 1 -rect 10,10,120,120 -name split_part -project PROJECT -commit [-group ID] -out split.ora input.ora
+```
+
+MCP 对应入口：
+- `workbench_sync_inochi_texture(direction="to_project", artifact=..., project=..., mode="merge"|"overwrite"|"replace_all", ...)`（旧别名 `workbench_sync_inp_to_project`）。
+- `workbench_compile_rig_part(part_type="joint_capsule"|"grip_kit", project=..., commit=true, ...)`.
+- `workbench_part_inpaint(project=..., part_id=..., commit=true, replace_source=..., group=...)`.
+- `workbench_ora(action="split", source=..., project=..., commit=true, group=...)`.

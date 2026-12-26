@@ -18,7 +18,7 @@ import (
 )
 
 const protocolVersion = "0.1"
-const MaxProposalBytes = 32 << 20
+const MaxProposalBytes = 128 << 20
 const RigMappingID = "inochi-rig"
 const MotionMappingID = "motion-parts"
 const MaxRequestOperations = 256

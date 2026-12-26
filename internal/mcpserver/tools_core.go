@@ -117,6 +117,8 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"sleeve_map_solver":           true,
 		"dzi7_skip_readback":          true,
 		"direct_video_render":         true,
+		"inp_sync_to_project":         true,
+		"auto_split_project_commit":   true,
 	}, nil
 }
 
@@ -2151,6 +2153,26 @@ func (s *Server) handleSplitORALayer(args map[string]any) (map[string]any, error
 	}
 	flags := []string{"ora-split", "-layer", strconv.Itoa(layer), "-name", name}
 	flags = append(flags, selFlags...)
+	if projArg, _, err := optString(args, "project", ""); err != nil {
+		return nil, err
+	} else if strings.TrimSpace(projArg) != "" {
+		projPath, err := s.Workspace.Path(projArg)
+		if err != nil {
+			return nil, err
+		}
+		commit, _, err := optBool(args, "commit", false)
+		if err != nil {
+			return nil, err
+		}
+		if commit {
+			flags = append(flags, "-project", projPath, "-commit")
+			if grp, _, err := optString(args, "group", ""); err != nil {
+				return nil, err
+			} else if strings.TrimSpace(grp) != "" {
+				flags = append(flags, "-group", grp)
+			}
+		}
+	}
 	flags = append(flags, "-out", outORA, srcPath)
 	return s.Workspace.Run(flags...)
 }

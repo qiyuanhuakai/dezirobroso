@@ -297,7 +297,7 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_ora",
-		Description: "Inspect ORA layer IDs/groups/offsets (action='inspect') or split selected pixels into a new layer (action='split').",
+		Description: "Inspect ORA layer IDs/groups/offsets (action='inspect') or split selected pixels into a new layer (action='split', optionally committing back to project).",
 		InputSchema: objSchema(map[string]any{
 			"action":  enumProp("inspect", "inspect", "split"),
 			"source":  strProp(),
@@ -306,12 +306,15 @@ func NewServer(ws *Workspace) *Server {
 			"rect":    tupleIntProp(4),
 			"mask":    strProp(),
 			"polygon": map[string]any{"type": "array", "items": tupleIntProp(2)},
+			"project": strProp(),
+			"commit":  boolProp(false),
+			"group":   strProp(),
 		}, "source"),
 		Handler: s.handleORAConsolidated,
 	})
 	s.Register(Tool{
 		Name:        "workbench_part_inpaint",
-		Description: "Synthesize occluded texture/gradient fill behind overlapping parts using dark-lineart-safe harmonic diffusion.",
+		Description: "Synthesize occluded texture/gradient fill behind overlapping parts using dark-lineart-safe harmonic diffusion (optionally commit back into project).",
 		InputSchema: objSchema(map[string]any{
 			"input_png":        strProp(),
 			"occluder_png":     strProp(),
@@ -323,6 +326,9 @@ func NewServer(ws *Workspace) *Server {
 			"exclude_dark":     boolProp(true),
 			"out":              strProp(),
 			"out_overlay":      strProp(),
+			"commit":           boolProp(false),
+			"replace_source":   boolProp(false),
+			"group":            strProp(),
 		}),
 		Handler: s.handlePartInpaint,
 	})
@@ -447,16 +453,32 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_sync_inochi_texture",
-		Description: "Replace one dedicated INP Part texture from a same-sized PNG or registered SVG group.",
+		Description: "Sync textures between a drawing project and an .inp model: direction='to_inp' (replace one dedicated Part texture from PNG/SVG) or direction='to_project' (reverse-sync split/new/updated .inp Parts back into the drawing project while preserving vector layers).",
 		InputSchema: objSchema(map[string]any{
-			"artifact":     strProp(),
-			"model_sha256": strProp(),
-			"node":         intProp(),
-			"source":       strProp(),
-			"group":        strProp(""),
-			"canvas_width": intProp(0),
-			"crop":         tupleIntProp(4),
-		}, "artifact", "model_sha256", "node", "source"),
+			"direction":           enumProp("to_inp", "to_inp", "to_project"),
+			"artifact":            strProp(),
+			"model_sha256":        strProp(),
+			"node":                intProp(),
+			"source":              strProp(),
+			"group":               strProp(""),
+			"canvas_width":        intProp(0),
+			"crop":                tupleIntProp(4),
+			"project":             strProp(),
+			"mode":                enumProp("merge", "merge", "overwrite", "replace_all"),
+			"scale":               intProp(0),
+			"stage_zoom":          numProp(0),
+			"parts":               arrProp("string"),
+			"exclude":             arrProp("string"),
+			"hide_replaced":       arrProp("string"),
+			"auto_hide_parents":   boolProp(false),
+			"anchor_group":        strProp(""),
+			"create_group":        boolProp(false),
+			"id_prefix":           strProp(""),
+			"rig_preset":          strProp(""),
+			"update_motion_parts": boolProp(),
+			"include_empty":       boolProp(false),
+			"dry_run":             boolProp(false),
+		}, "artifact"),
 		Handler: s.handleSyncInochiTexture,
 	})
 
@@ -786,6 +808,12 @@ func NewServer(ws *Workspace) *Server {
 			"slice_mode":           enumProp("gamepad_back", "gamepad_back", "mic_front", "sword_thumb_front"),
 			"slice_out_dir":        strProp(),
 			"slice_board":          strProp(),
+			"slice_prefix":         strProp(),
+			"anchor_part":          strProp(),
+			"canvas_rect":          strProp(),
+			"alternate":            boolProp(true),
+			"keep_source_visible":  boolProp(false),
+			"group":                strProp(),
 			"drop":                 numProp(),
 			"max_drop_px":          numProp(),
 			"jump_height":          numProp(),
@@ -1158,6 +1186,7 @@ func NewServer(ws *Workspace) *Server {
 	s.RegisterLegacy("workbench_import_pet", s.handleImportPet)
 	s.RegisterLegacy("workbench_edit_inochi", s.handleEditInochi)
 	s.RegisterLegacy("workbench_sync_inochi_texture", s.handleSyncInochiTexture)
+	s.RegisterLegacy("workbench_sync_inp_to_project", s.handleSyncINPToProject)
 	s.RegisterLegacy("workbench_edit_pet_rig", s.handleEditPetRig)
 	s.RegisterLegacy("workbench_prepare_live_cloth", s.handlePrepareLiveCloth)
 	s.RegisterLegacy("workbench_audit_inochi_rig", s.handleAuditInochiRig)

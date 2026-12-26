@@ -142,6 +142,9 @@ func runWorkspace(args []string) error {
 		cmd.StringVar(&raster.polygon, "polygon", "", "JSON array of polygon vertices at canvas pixel edges")
 		cmd.StringVar(&raster.name, "name", "", "name for the extracted layer")
 		cmd.StringVar(&raster.out, "out", "", "new output ORA")
+		cmd.StringVar(&raster.project, "project", "", "optional drawing project directory to commit split layers into")
+		cmd.BoolVar(&raster.commit, "commit", false, "commit split layers back to -project")
+		cmd.StringVar(&raster.group, "group", "", "optional layer group ID when committing to -project")
 	case "pixel-animation":
 		cmd.StringVar(&export.Format, "format", "aseprite", "aseprite, spritesheet or mp4")
 		cmd.StringVar(&export.Out, "out", "", "new .aseprite, sprite-sheet .png or video .mp4 file")
@@ -520,6 +523,8 @@ func runWorkspace(args []string) error {
 			SleeveMAPSolver               bool                 `json:"sleeve_map_solver"`
 			DZI7SkipReadback              bool                 `json:"dzi7_skip_readback"`
 			DirectVideoRender             bool                 `json:"direct_video_render"`
+			InpSyncToProject              bool                 `json:"inp_sync_to_project"`
+			AutoSplitProjectCommit        bool                 `json:"auto_split_project_commit"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -721,6 +726,8 @@ func runWorkspace(args []string) error {
 			SleeveMAPSolver:               true,
 			DZI7SkipReadback:              true,
 			DirectVideoRender:             true,
+			InpSyncToProject:              true,
+			AutoSplitProjectCommit:        true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})
