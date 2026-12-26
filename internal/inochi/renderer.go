@@ -25,6 +25,8 @@ const (
 	frameFlagDeformOverrides uint32 = 16
 	frameFlagNodeOverrides   uint32 = 32
 	frameFlagPostFX          uint32 = 64
+	frameFlagSkipReadback    uint32 = 128
+	skipReadbackAck          uint32 = 0x4B434153 // "SACK"
 )
 
 // ErrNijiliveNotInstalled is returned when a model requires the nijilive
@@ -131,6 +133,7 @@ type Renderer struct {
 	closed          bool
 	pick            bool
 	size            image.Point
+	discard         *image.RGBA
 }
 
 // Backend reports which native runtime sidecar backs this Renderer instance.
@@ -145,6 +148,12 @@ func (r *Renderer) Backend() Backend {
 // DZI5 or newer and accepts live per-vertex deformation overrides.
 func (r *Renderer) SupportsDeformOverrides() bool {
 	return r != nil && r.ProtocolVersion >= 5
+}
+
+// SupportsSkipReadback reports whether the connected native runtime spoke
+// DZI7 or newer and supports advancing simulation without OpenGL draw/readback.
+func (r *Renderer) SupportsSkipReadback() bool {
+	return r != nil && r.ProtocolVersion >= 7
 }
 
 func sidecarBinaryName(backend Backend) string {
@@ -283,6 +292,10 @@ func (r *Renderer) handshake() error {
 	}
 	if err == nil {
 		switch string(magic[:]) {
+		case "DZI7":
+			r.ProtocolVersion = 7
+			r.geometry = true
+			r.pick = true
 		case "DZI6":
 			r.ProtocolVersion = 6
 			r.geometry = true
@@ -389,6 +402,33 @@ func (r *Renderer) RenderWithDeforms(ctx context.Context, f Frame, overrides []V
 }
 
 func (r *Renderer) renderFrame(ctx context.Context, f Frame) (*image.RGBA, error) {
+	return r.renderFrameInto(ctx, f, nil)
+}
+
+// Step advances parameters and physics by one frame without reading pixels back.
+// On DZI7+ runtimes, OpenGL draw, glReadPixels, PostFX, and pipe transfer are
+// skipped completely. Older DZI2..DZI6 runtimes fall back cleanly by rendering
+// into a reusable discard buffer.
+func (r *Renderer) Step(ctx context.Context, f Frame) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if r.SupportsSkipReadback() {
+		_, err := r.sendFrame(ctx, f, true, nil)
+		return err
+	}
+	if r.discard == nil || r.discard.Bounds().Dx() != f.Width || r.discard.Bounds().Dy() != f.Height {
+		r.discard = image.NewRGBA(image.Rect(0, 0, f.Width, f.Height))
+	}
+	_, err := r.renderFrameInto(ctx, f, r.discard)
+	return err
+}
+
+func (r *Renderer) renderFrameInto(ctx context.Context, f Frame, dst *image.RGBA) (*image.RGBA, error) {
+	return r.sendFrame(ctx, f, false, dst)
+}
+
+func (r *Renderer) sendFrame(ctx context.Context, f Frame, skipReadback bool, dst *image.RGBA) (*image.RGBA, error) {
 	if r.closed {
 		return nil, errors.New("renderer closed")
 	}
@@ -460,7 +500,7 @@ func (r *Renderer) renderFrame(ctx context.Context, f Frame) (*image.RGBA, error
 		}
 		flags |= frameFlagNodeOverrides
 	}
-	if f.PostFX != nil {
+	if f.PostFX != nil && !skipReadback {
 		if r.ProtocolVersion < 6 {
 			return nil, fmt.Errorf(
 				"DZI6 post-FX requires DZI6 runtime (connected %s runtime speaks DZI%d); rebuild %s",
@@ -471,6 +511,9 @@ func (r *Renderer) renderFrame(ctx context.Context, f Frame) (*image.RGBA, error
 			return nil, err
 		}
 		flags |= frameFlagPostFX
+	}
+	if skipReadback {
+		flags |= frameFlagSkipReadback
 	}
 	var buf bytes.Buffer
 	header := struct {
@@ -517,8 +560,22 @@ func (r *Renderer) renderFrame(ctx context.Context, f Frame) (*image.RGBA, error
 	if _, err := r.in.Write(buf.Bytes()); err != nil {
 		return nil, r.fail(err)
 	}
-	img := image.NewRGBA(image.Rect(0, 0, f.Width, f.Height))
-	if _, err := io.ReadFull(r.out, img.Pix); err != nil {
+	if skipReadback {
+		var ack uint32
+		if err := binary.Read(r.out, binary.LittleEndian, &ack); err != nil {
+			return nil, r.fail(err)
+		}
+		if ack != skipReadbackAck {
+			return nil, r.fail(fmt.Errorf("unexpected skip-readback ack: 0x%08x", ack))
+		}
+		return nil, nil
+	}
+	need := f.Width * f.Height * 4
+	img := dst
+	if img == nil || img.Bounds().Dx() != f.Width || img.Bounds().Dy() != f.Height || len(img.Pix) < need {
+		img = image.NewRGBA(image.Rect(0, 0, f.Width, f.Height))
+	}
+	if _, err := io.ReadFull(r.out, img.Pix[:need]); err != nil {
 		return nil, r.fail(err)
 	}
 	r.size = img.Bounds().Size()

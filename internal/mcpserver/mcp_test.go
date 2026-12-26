@@ -251,7 +251,7 @@ func TestStdioJSONRPCRoundTripAndToolCount(t *testing.T) {
 		t.Fatalf("protocolVersion = %v", initRes["protocolVersion"])
 	}
 	info := initRes["serverInfo"].(map[string]any)
-	if info["name"] != ServerName || info["version"] != ServerVersion || ServerVersion != "0.4.60" {
+	if info["name"] != ServerName || info["version"] != ServerVersion || ServerVersion != "0.4.61" {
 		t.Fatalf("serverInfo = %v", info)
 	}
 

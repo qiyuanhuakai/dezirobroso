@@ -357,8 +357,8 @@ func runLiveDZI6Suite(t *testing.T, label string, envVar string) {
 			t.Fatalf("Start %s: %v", label, err)
 		}
 		defer r.Close()
-		if r.ProtocolVersion != 6 || !r.SupportsDZI6() {
-			t.Fatalf("expected DZI6 handshake on %s, got DZI%d supports=%v", label, r.ProtocolVersion, r.SupportsDZI6())
+		if r.ProtocolVersion < 6 || !r.SupportsDZI6() {
+			t.Fatalf("expected DZI6+ handshake on %s, got DZI%d supports=%v", label, r.ProtocolVersion, r.SupportsDZI6())
 		}
 
 		base, err := r.Render(Frame{Width: 64, Height: 64, Fit: true, Reset: true, NoPhysics: true})

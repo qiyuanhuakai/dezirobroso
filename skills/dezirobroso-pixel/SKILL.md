@@ -3,11 +3,11 @@ name: dezirobroso-pixel
 description: 用 Dezirobroso 绘制或分层像素画，编辑 Aseprite、逐帧角色动作与分镜，检查动作连续性，导出精灵图或像素动画视频。
 ---
 
-# 像素画与逐帧动画（v0.4.60）
+# 像素画与逐帧动画（v0.4.61）
 
 用 `dezirobroso capabilities` 或 `workbench_capabilities` 确认格式、帧数限制与 `pixel_compile` / `pixel_compiler_v2` 能力。Windows 可从开始菜单打开 Dezirobroso CLI。
 
-## 语义矢量/骨骼直出纯净像素场景（v0.4.20–v0.4.60）
+## 语义矢量/骨骼直出纯净像素场景（v0.4.20–v0.4.61）
 
 当已有 Dezirobroso 矢量原稿或带 `InochiRig` 的工程需要跨风格输出纯净低分辨率像素动画时，直接运行语义像素编译器，无需手工重描像素：
 

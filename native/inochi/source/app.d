@@ -105,6 +105,7 @@ struct NodeSnapshot {
 enum uint FLAG_DEFORM_OVERRIDES = 16;
 enum uint FLAG_NODE_OVERRIDES = 32;
 enum uint FLAG_POST_FX = 64;
+enum uint FLAG_SKIP_READBACK = 128;
 enum uint NODE_MASK_TRANS = 1;
 enum uint NODE_MASK_ROT = 2;
 enum uint NODE_MASK_SCALE = 4;
@@ -527,7 +528,7 @@ void run(){
     auto b=puppet.root.getCombinedBounds!(true)();
     inSetUpdateBounds(false);
     float[4] bounds=[b.x,b.y,b.z,b.w];
-    send("DZI6");
+    send("DZI7");
     auto parts=puppet.getAllParts();
     Part[uint] partsById;
     foreach(part; parts) partsById[part.uuid]=part;
@@ -714,6 +715,11 @@ void run(){
                 }
                 part.refreshDeform();
             }
+        }
+        if(f.flags & FLAG_SKIP_READBACK) {
+            uint[1] ack = [0x4B434153]; // "SACK"
+            send(ack[]);
+            continue;
         }
         inBeginScene();
         puppet.draw();

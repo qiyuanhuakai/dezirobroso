@@ -9,6 +9,8 @@ import (
 	"flag"
 	"fmt"
 	"image"
+	"path/filepath"
+	"strings"
 )
 
 func runInochi(args []string) error {
@@ -26,8 +28,12 @@ func runInochi(args []string) error {
 	compare := c.String("compare", "", "second INP")
 	pose := c.String("pose", "{}", "parameter pairs by name or #UUID")
 	focus := c.Int("strip", 0, "export up to nine frames around this 1-based frame as one PNG")
-	crop := c.String("crop", "", "strip region as JSON [x,y,width,height]")
+	crop := c.String("crop", "", "strip or video region as JSON [x,y,width,height]")
 	out := c.String("out", "", "new frame directory or strip PNG")
+	videoOut := c.String("video", "", "stream directly to FFmpeg video file (.mp4/.webm) without intermediate PNGs")
+	bgSpec := c.String("bg", "", "video background (white|black|transparent|#RRGGBB|#RRGGBBAA; default white, or transparent for .webm)")
+	codec := c.String("codec", "auto", "video codec (auto|nvenc|libx264|vp9)")
+	crf := c.Int("crf", 18, "video quality factor (1..51)")
 	var region image.Rectangle
 	if err := c.Parse(args); err != nil {
 		return err
@@ -36,16 +42,16 @@ func runInochi(args []string) error {
 		return fmt.Errorf("expected zoom in (0,64]")
 	}
 	f.Zoom = float32(*zoom)
-	if c.NArg() != 1 || *out == "" {
-		return fmt.Errorf("inochi-render requires -out NEW_DIR and a model.inp")
+	if c.NArg() != 1 || (*out == "" && *videoOut == "") || (*out != "" && *videoOut != "") {
+		return fmt.Errorf("inochi-render requires either -out NEW_DIR or -video OUT_FILE, plus a model.inp")
 	}
-	if *focus < 0 || (*focus == 0 && *crop != "") || (*focus != 0 && *compare != "") {
-		return fmt.Errorf("use -strip N with one model and optional -crop")
+	if *focus < 0 || (*focus != 0 && *videoOut != "") || (*focus == 0 && *videoOut == "" && *crop != "") || (*focus != 0 && *compare != "") {
+		return fmt.Errorf("use -crop with -strip N or -video; -strip cannot be combined with -compare or -video")
 	}
 	region = image.Rect(0, 0, f.Width, f.Height)
 	if *crop != "" {
 		var a []int
-		if json.Unmarshal([]byte(*crop), &a) != nil || len(a) != 4 || a[0] < 0 || a[1] < 0 || a[2] < 1 || a[3] < 1 || a[2] > 4096 || a[3] > 4096 || a[0] > 4096 || a[1] > 4096 {
+		if json.Unmarshal([]byte(*crop), &a) != nil || len(a) != 4 || a[0] < 0 || a[1] < 0 || a[2] < 1 || a[3] < 1 || a[2] > 8192 || a[3] > 4096 || a[0] > 8192 || a[1] > 4096 {
 			return fmt.Errorf("expected -crop '[x,y,width,height]' in pixels")
 		}
 		region = image.Rect(a[0], a[1], a[0]+a[2], a[1]+a[3])
@@ -95,6 +101,32 @@ func runInochi(args []string) error {
 		if err != nil {
 			return err
 		}
+	}
+	if *videoOut != "" {
+		effectiveBG := *bgSpec
+		if strings.TrimSpace(effectiveBG) == "" && strings.EqualFold(filepath.Ext(*videoOut), ".webm") {
+			effectiveBG = "transparent"
+		}
+		bgCol, hasBG, e := inochi.ParseBackground(effectiveBG)
+		if e != nil {
+			return e
+		}
+		var videoCrop image.Rectangle
+		if *crop != "" {
+			videoCrop = region
+		}
+		rec, e := inochi.CaptureVideo(context.Background(), m, other, t, f, inochi.VideoOptions{
+			OutputPath:    *videoOut,
+			Background:    bgCol,
+			HasBackground: hasBG,
+			Crop:          videoCrop,
+			Codec:         *codec,
+			CRF:           *crf,
+		})
+		if e != nil {
+			return e
+		}
+		return printJSON(rec)
 	}
 	if *focus != 0 {
 		info, e := inochi.RenderStrip(context.Background(), m, t, f, *focus, region, *out)

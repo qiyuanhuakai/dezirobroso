@@ -74,6 +74,7 @@ const usage = `dezirobroso
   grip-kit [-inp IN.inp] [-out-inp OUT.inp] [-side left|right|both] [-param NAME] [-prop NAME] [-grasp auto|KIND] [-palm-facing F] [-prop-facing F] [-topology] [-prop-rig-blueprint] [-inject-prop-rig] [-list-grasps] [-fix-opacity=true] [-lift-zsort=true] [-fix-squash=true] [-slice-painted FILE [-slice-mode gamepad_back|mic_front|sword_thumb_front] [-slice-out-dir DIR] [-slice-board FILE.png]] [-out-json FILE.json]
   hand-synth -preset gamepad_play|mic_hold|sword_hold [-side left|right|both] [-width N] [-height N] [-prop-png FILE] [-palette-png FILE] [-out-dir DIR] [-out-composite FILE.png] [-before-png FILE.png] [-out-board FILE.png] [-title TEXT]
   fullbody-ik -skel SKEL.json [-req REQ.json | -crouch-reach X,Y] [-fps 30] [-out-json FILE.json] [-out-clip FILE.json]
+  sleeve-solve -inp IN.inp -param NAME -sleeve NODE -arm-root NODE -elbow NODE -wrist NODE [-cuff-reverse NODE] [-fold NODE -hide-fold] [-cuff-rest X,Y] [-slide-back 82] [-ruffle-scale 0.65] [-inward-compress 0.40] [-gravity-sag 18] [-out-inp OUT.inp] [-out-json REPORT.json]
   prop-ik -inp IN.inp -prop NODE [-mode dual_arm|one_hand] [-preset gamepad_play|sword_flourish|mic_sway|cup_sip|two_hand_slash | -traj FILE.json] [-param NAME] [-grip-l X,Y] [-grip-r X,Y] [-amp F] [-out-inp OUT.inp] [-out-json FILE.json]
   leg-ik -inp IN.inp [-mode crouch|jump|both] [-drop F] [-jump-height F] [-max-bow F] [-crouch-param NAME] [-jump-param NAME] [-shadow-node NAME] [-out-inp OUT.inp] [-out-json FILE.json]
   plan -request FILE [-timeout DURATION] DIRECTORY
@@ -90,9 +91,9 @@ const usage = `dezirobroso
   pixel-review -rule RULE.json INPUT
   pixel-frame-project -frame FRAME [-cell-size N] -out DIRECTORY INPUT
   pixel-frame-copy -frame FRAME -project DIRECTORY [-rev ID] -out FILE INPUT
-  painting-timeline generate [-mode composed|revision|history] [-rev ID | -from ID -to ID] [-duration DURATION] [-hold-final DURATION] [-overlap F] [-guides] [-include-variants] [-layer ID,...] [-cursor] [-cursor-style brush|pen|ring] [-cursor-scale F] [-cursor-trail] [-explode DURATION] [-explode-style isometric|horizontal|cascade|sweep|shelf] [-explode-reassemble] [-explode-frames] [-explode-max-layers N] [-out FILE] [-cues-out FILE] [-overwrite] PROJECT
+  painting-timeline generate [-mode composed|revision|history] [-rev ID | -from ID -to ID] [-duration DURATION] [-hold-final DURATION] [-overlap F] [-guides] [-include-variants] [-cursor] [-cursor-style brush|pen|ring] [-cursor-scale F] [-cursor-trail] [-layer-panel] [-layer-panel-width PX] [-layer-panel-theme auto|light|dark] [-layer-panel-title TEXT] [-explode DURATION] [-explode-style isometric|horizontal|cascade|sweep|shelf] [-explode-reassemble] [-explode-frames] [-explode-max-layers N] [-out FILE] [-cues-out FILE] [-overwrite] PROJECT|MODEL.inp
   painting-timeline history [-raw] [-from ID] [-to ID] [-duration DURATION] [-guides] [-include-variants] [-layer ID,...] [-cursor] [-cursor-style brush|pen|ring] [-cursor-scale F] [-cursor-trail] [-explode DURATION] [-explode-style isometric|horizontal|cascade|sweep|shelf] [-explode-max-layers N] [-out FILE] [-overwrite] PROJECT
-  painting-replay [-mode composed|revision|history | -timeline FILE] [-rev ID | -from ID -to ID] [-layer ID,...] [-guides] [-include-variants] [-cursor] [-cursor-style brush|pen|ring] [-cursor-scale F] [-cursor-trail] [-duration DURATION] [-explode DURATION] [-explode-style isometric|horizontal|cascade|sweep|shelf] [-explode-reassemble] [-explode-frames] [-explode-max-layers N] [-fps N] [-resolution SPEC] [-scale N] [-matte '#RRGGBB'] [-crf N] [-hw-encode auto|on|off] [-gpu auto|on|off] [-music FILE] [-music-gain F] [-at DURATION | -progress T] [-overwrite] -out FILE PROJECT
+  painting-replay [-mode composed|revision|history | -timeline FILE] [-rev ID | -from ID -to ID] [-layer ID,...] [-guides] [-include-variants] [-cursor] [-cursor-style brush|pen|ring] [-cursor-scale F] [-cursor-trail] [-layer-panel] [-layer-panel-width PX] [-layer-panel-theme auto|light|dark] [-layer-panel-title TEXT] [-duration DURATION] [-explode DURATION] [-explode-style isometric|horizontal|cascade|sweep|shelf] [-explode-reassemble] [-explode-frames] [-explode-max-layers N] [-fps N] [-resolution SPEC] [-scale N] [-matte '#RRGGBB'] [-crf N] [-hw-encode auto|on|off] [-gpu auto|on|off] [-music FILE] [-music-gain F] [-at DURATION | -progress T] [-overwrite] -out FILE PROJECT|MODEL.inp
   painting-soundtrack synth -timeline FILE -out FILE.wav [-style ambient|sketch|foley] [-key NOTE] [-minor] [-seed N] [-gain F] [-brush] [-brush-gain F] [-tempo F] [-sample-rate N] [-overwrite]
   painting-soundtrack mix -bgm FILE -overlay FILE -out FILE [-bgm-gain F] [-overlay-gain F] [-bgm-offset DURATION] [-bgm-loop] [-duck F] [-duration DURATION] [-fade-in DURATION] [-fade-out DURATION] [-normalize] [-target-lufs F] [-sample-rate N] [-overwrite]
   painting-soundtrack mux -video FILE -audio FILE -out FILE.mp4 [-gain F] [-fade-in DURATION] [-fade-out DURATION] [-overwrite]
@@ -205,6 +206,8 @@ func run(args []string) error {
 		return runHandSynth(args[1:])
 	case "fullbody-ik":
 		return runFullBodyIK(args[1:])
+	case "sleeve-solve":
+		return runSleeveSolve(args[1:])
 	case "pet-import":
 		return runPetImport(args[1:])
 	case "inochi-edit":

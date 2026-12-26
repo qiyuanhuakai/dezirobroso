@@ -114,6 +114,9 @@ func (s *Server) handleCapabilities(_ map[string]any) (map[string]any, error) {
 		"fullbody_ik":                 true,
 		"pixel_compiler_v2":           true,
 		"pet_dual_mode_ik":            true,
+		"sleeve_map_solver":           true,
+		"dzi7_skip_readback":          true,
+		"direct_video_render":         true,
 	}, nil
 }
 

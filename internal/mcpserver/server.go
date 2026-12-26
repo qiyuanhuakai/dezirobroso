@@ -85,6 +85,10 @@ func replaySharedProps() map[string]any {
 		"cursor_scale":       numProp(),
 		"cursor_trail":       boolProp(),
 		"include_variants":   boolProp(),
+		"layer_panel":        boolProp(),
+		"layer_panel_width":  intProp(0),
+		"layer_panel_theme":  strProp(""),
+		"layer_panel_title":  strProp(""),
 	}
 }
 
@@ -339,7 +343,7 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_render_inochi",
-		Description: "Render transparent PNGs or a 9-frame contact strip with the local Inochi2D SDK, or enable DZI6 postfx / zsort_overrides.",
+		Description: "Render transparent PNGs, stream directly to MP4/WebM video via FFmpeg (zero intermediate PNGs), export a 9-frame contact strip with the local Inochi2D SDK, or enable DZI6+ postfx / zsort_overrides.",
 		InputSchema: objSchema(map[string]any{
 			"artifact":        strProp(),
 			"pose":            mapProp(arrProp("number")),
@@ -354,6 +358,10 @@ func NewServer(ws *Workspace) *Server {
 			"pet_demo":        boolProp(false),
 			"strip_frame":     intProp(),
 			"crop":            arrProp("integer"),
+			"video":           boolProp(false),
+			"background":      strProp("white"),
+			"codec":           enumProp("auto", "auto", "nvenc", "libx264", "vp9"),
+			"crf":             intProp(18),
 			"postfx":          boolProp(false),
 			"rim_strength":    numProp(0),
 			"rim_width_px":    numProp(2.0),
@@ -733,9 +741,20 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_compile_rig_part",
-		Description: "Compile commercial rigging parts: part_type='hand', 'vbridger_mouth', 'jelly_eye', 'joint_capsule', 'grip_kit', 'prop_ik', 'leg_ik', or 'fullbody_ik'.",
+		Description: "Compile commercial rigging parts: part_type='hand', 'vbridger_mouth', 'jelly_eye', 'joint_capsule', 'grip_kit', 'prop_ik', 'leg_ik', 'fullbody_ik', or 'sleeve_map'.",
 		InputSchema: objSchema(map[string]any{
-			"part_type":            enumProp("hand", "hand", "vbridger_mouth", "jelly_eye", "joint_capsule", "grip_kit", "prop_ik", "leg_ik", "fullbody_ik"),
+			"part_type":            enumProp("hand", "hand", "vbridger_mouth", "jelly_eye", "joint_capsule", "grip_kit", "prop_ik", "leg_ik", "fullbody_ik", "sleeve_map"),
+			"sleeve_node":          strProp(),
+			"cuff_reverse_node":    strProp(),
+			"fold_node":            strProp(),
+			"hide_fold":            boolProp(false),
+			"arm_root_node":        strProp(),
+			"elbow_node":           strProp(),
+			"wrist_node":           strProp(),
+			"slide_back_px":        numProp(82.0),
+			"ruffle_scale":         numProp(0.65),
+			"inward_compress":      numProp(0.40),
+			"gravity_sag_px":       numProp(18.0),
 			"skeleton_json":        strProp(),
 			"request":              mapProp(nil),
 			"out_json":             strProp(),
@@ -1182,6 +1201,7 @@ func NewServer(ws *Workspace) *Server {
 	s.RegisterLegacy("workbench_build_grip_kit", s.handleBuildGripKit)
 	s.RegisterLegacy("workbench_solve_prop_ik", s.handleSolvePropIK)
 	s.RegisterLegacy("workbench_solve_leg_ik", s.handleSolveLegIK)
+	s.RegisterLegacy("workbench_solve_sleeve_map", s.handleSolveSleeveMAP)
 
 	return s
 }

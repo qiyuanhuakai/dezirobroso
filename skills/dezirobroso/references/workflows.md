@@ -1,4 +1,4 @@
-# Workbench workflows (v0.4.60)
+# Workbench workflows (v0.4.61)
 
 ## Locate the tool
 
@@ -300,7 +300,7 @@ Render a single scrub frame with `painting-replay -progress 0.5 [-timeline timel
 
 In MCP, use `workbench_replay_timeline` (supports `mode="composed"|"revision"|"history"`, `raw_history=True` for raw history logs, `phase_durations`, `phase_merges`, `auto_compress`, `max_concurrency`, and `include_cues`), `workbench_replay_frame`, `workbench_replay_export` (supports optional `music`, `music_gain`, and an appended Inochi2D motion preview via `motion`, `motion_take`, `motion_duration`, `motion_loop`, `motion_canvas`, `motion_physics`, `motion_blend`), and `workbench_soundtrack` (`action="synth"` or `"mux"`). All replay tools accept optional `cursor`, `cursor_style`, `cursor_scale`, `cursor_trail`, `include_variants`, `explode`, `explode_style`, `explode_max_layers`, `explode_reassemble`, and `explode_frames`.
 
-## 2D 骨骼与闭链 IK 工作流（v0.4.47–v0.4.60）
+## 2D 骨骼与闭链 IK 工作流（v0.4.47–v0.4.61）
 
 涉及手部握持、单/双手道具、蹲下屈膝与跳跃动画时，优先调用纯 Go 骨骼与闭链 IK 烘焙工具，而非手凑纯 Live2D 网格形变或 FK：
 

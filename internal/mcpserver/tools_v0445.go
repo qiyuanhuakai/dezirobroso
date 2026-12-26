@@ -23,6 +23,7 @@ import (
 	"dezirobroso/internal/rigmirror"
 	"dezirobroso/internal/rigreview"
 	"dezirobroso/internal/skeleton"
+	"dezirobroso/internal/sleevesolve"
 )
 
 func loadPNGNRGBA(path string) (*image.NRGBA, error) {
@@ -274,8 +275,10 @@ func (s *Server) handleCompileRigPart(args map[string]any) (map[string]any, erro
 		return s.handleSolveLegIK(args)
 	case "fullbody_ik":
 		return s.handleSolveFullBodyIK(args)
+	case "sleeve_map":
+		return s.handleSolveSleeveMAP(args)
 	default:
-		return nil, fmt.Errorf("unsupported workbench_compile_rig_part part_type %q (expected hand|vbridger_mouth|jelly_eye|joint_capsule|grip_kit|prop_ik|leg_ik|fullbody_ik)", partType)
+		return nil, fmt.Errorf("unsupported workbench_compile_rig_part part_type %q (expected hand|vbridger_mouth|jelly_eye|joint_capsule|grip_kit|prop_ik|leg_ik|fullbody_ik|sleeve_map)", partType)
 	}
 }
 
@@ -1754,6 +1757,128 @@ func (s *Server) handleSolveFullBodyIK(args map[string]any) (map[string]any, err
 		"status":    "ok",
 		"part_type": "fullbody_ik",
 		"report":    rep,
+	}
+	if strings.TrimSpace(outJSONArg) != "" {
+		jp, err := s.Workspace.Path(outJSONArg)
+		if err != nil {
+			return nil, err
+		}
+		if err := writeJSONFile(jp, out); err != nil {
+			return nil, err
+		}
+		out["out_json"] = jp
+	}
+	return out, nil
+}
+
+func (s *Server) handleSolveSleeveMAP(args map[string]any) (map[string]any, error) {
+	inpArg, err := reqString(args, "inp")
+	if err != nil {
+		return nil, err
+	}
+	paramName, err := reqString(args, "param_name")
+	if err != nil {
+		paramName, err = reqString(args, "param")
+		if err != nil {
+			return nil, err
+		}
+	}
+	sleeveNode, err := reqString(args, "sleeve_node")
+	if err != nil {
+		return nil, err
+	}
+	armRootNode, err := reqString(args, "arm_root_node")
+	if err != nil {
+		return nil, err
+	}
+	elbowNode, err := reqString(args, "elbow_node")
+	if err != nil {
+		return nil, err
+	}
+	wristNode, err := reqString(args, "wrist_node")
+	if err != nil {
+		return nil, err
+	}
+	cuffRevNode, _, err := optString(args, "cuff_reverse_node", "")
+	if err != nil {
+		return nil, err
+	}
+	foldNode, _, err := optString(args, "fold_node", "")
+	if err != nil {
+		return nil, err
+	}
+	hideFold, _, err := optBool(args, "hide_fold", false)
+	if err != nil {
+		return nil, err
+	}
+	def := sleevesolve.DefaultConfig()
+	slideBack, _, err := optFloat(args, "slide_back_px", def.SlideBackPx)
+	if err != nil {
+		return nil, err
+	}
+	ruffleScale, _, err := optFloat(args, "ruffle_scale", def.RuffleScale)
+	if err != nil {
+		return nil, err
+	}
+	inwardCompress, _, err := optFloat(args, "inward_compress", def.InwardCompress)
+	if err != nil {
+		return nil, err
+	}
+	gravitySag, _, err := optFloat(args, "gravity_sag_px", def.GravitySagPx)
+	if err != nil {
+		return nil, err
+	}
+	outINPArg, _, err := optString(args, "out_inp", "")
+	if err != nil {
+		return nil, err
+	}
+	outJSONArg, _, err := optString(args, "out_json", "")
+	if err != nil {
+		return nil, err
+	}
+
+	inpPath, err := s.Workspace.Path(inpArg)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(inpPath)
+	if err != nil {
+		return nil, err
+	}
+	cfg := def
+	cfg.SlideBackPx = slideBack
+	cfg.RuffleScale = ruffleScale
+	cfg.InwardCompress = inwardCompress
+	cfg.GravitySagPx = gravitySag
+
+	outBytes, rep, err := sleevesolve.SolveINP(raw, sleevesolve.INPRequest{
+		ParamName:       paramName,
+		SleeveNode:      sleeveNode,
+		CuffReverseNode: cuffRevNode,
+		FoldNode:        foldNode,
+		HideFold:        hideFold,
+		ArmRootNode:     armRootNode,
+		ElbowNode:       elbowNode,
+		WristNode:       wristNode,
+		Config:          cfg,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{
+		"status":    "ok",
+		"part_type": "sleeve_map",
+		"report":    rep,
+	}
+	if strings.TrimSpace(outINPArg) != "" {
+		op, err := s.Workspace.Path(outINPArg)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(op, outBytes, 0o644); err != nil {
+			return nil, err
+		}
+		out["out_inp"] = op
 	}
 	if strings.TrimSpace(outJSONArg) != "" {
 		jp, err := s.Workspace.Path(outJSONArg)

@@ -118,6 +118,22 @@ func (s *Server) handleRenderInochi(args map[string]any) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
+	video, _, err := optBool(args, "video", false)
+	if err != nil {
+		return nil, err
+	}
+	background, hasBG, err := optString(args, "background", "")
+	if err != nil {
+		return nil, err
+	}
+	codec, hasCodec, err := optString(args, "codec", "auto")
+	if err != nil {
+		return nil, err
+	}
+	crf, hasCRF, err := optInt(args, "crf", 18)
+	if err != nil {
+		return nil, err
+	}
 
 	if !(1 <= width && width <= 4096 && 1 <= height && height <= 4096 && 0 < zoom && zoom <= 64) {
 		return nil, errors.New("Expected 1..4096 dimensions and zoom in (0, 64]")
@@ -165,8 +181,8 @@ func (s *Server) handleRenderInochi(args map[string]any) (map[string]any, error)
 		return s.Workspace.Run(flags...)
 	}
 
-	if hasCrop {
-		return nil, errors.New("crop applies only when strip_frame is set")
+	if hasCrop && !video {
+		return nil, errors.New("crop applies only when strip_frame or video is set")
 	}
 	if hasPose && hasTimeline {
 		return nil, errors.New("Choose pose or timeline")
@@ -212,7 +228,6 @@ func (s *Server) handleRenderInochi(args map[string]any) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
-	framesDir := filepath.Join(outBase, "frames")
 	demoPath := filepath.Join(outBase, "demo.json")
 	if petDemo {
 		if hasTimeline || hasPose || hasCompare {
@@ -220,6 +235,38 @@ func (s *Server) handleRenderInochi(args map[string]any) (map[string]any, error)
 		}
 		flags = append(flags, "-pet-demo", demoPath, "-zoom", "0.94")
 	}
+	if video {
+		if hasCrop {
+			cropBytes, _ := json.Marshal(crop)
+			flags = append(flags, "-crop", string(cropBytes))
+		}
+		ext := ".mp4"
+		normCodec := strings.ToLower(strings.TrimSpace(codec))
+		normBG := strings.ToLower(strings.TrimSpace(background))
+		if normCodec == "vp9" || normCodec == "libvpx-vp9" || normBG == "transparent" || normBG == "none" {
+			ext = ".webm"
+		}
+		outVideo := filepath.Join(outBase, "render"+ext)
+		if hasBG && strings.TrimSpace(background) != "" {
+			flags = append(flags, "-bg", background)
+		}
+		if hasCodec && strings.TrimSpace(codec) != "" {
+			flags = append(flags, "-codec", codec)
+		}
+		if hasCRF {
+			flags = append(flags, "-crf", strconv.Itoa(crf))
+		}
+		flags = append(flags, "-video", outVideo, artPath)
+		result, err := s.Workspace.Run(flags...)
+		if err != nil {
+			return nil, err
+		}
+		if petDemo {
+			result["timeline"] = demoPath
+		}
+		return result, nil
+	}
+	framesDir := filepath.Join(outBase, "frames")
 	flags = append(flags, "-out", framesDir, artPath)
 	result, err := s.Workspace.Run(flags...)
 	if err != nil {

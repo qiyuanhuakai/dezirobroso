@@ -517,6 +517,9 @@ func runWorkspace(args []string) error {
 			FullBodyIK                    bool                 `json:"fullbody_ik"`
 			PixelCompilerV2               bool                 `json:"pixel_compiler_v2"`
 			PetDualModeIK                 bool                 `json:"pet_dual_mode_ik"`
+			SleeveMAPSolver               bool                 `json:"sleeve_map_solver"`
+			DZI7SkipReadback              bool                 `json:"dzi7_skip_readback"`
+			DirectVideoRender             bool                 `json:"direct_video_render"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -715,6 +718,9 @@ func runWorkspace(args []string) error {
 			FullBodyIK:                    true,
 			PixelCompilerV2:               true,
 			PetDualModeIK:                 true,
+			SleeveMAPSolver:               true,
+			DZI7SkipReadback:              true,
+			DirectVideoRender:             true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

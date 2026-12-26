@@ -86,8 +86,8 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 	wsDir, _, srv := makeTestServer(t)
 
 	// 1. Version & profile counts
-	if ServerVersion != "0.4.60" {
-		t.Fatalf("ServerVersion = %q, want 0.4.60", ServerVersion)
+	if ServerVersion != "0.4.61" {
+		t.Fatalf("ServerVersion = %q, want 0.4.61", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 40 {
 		t.Fatalf("default profile tool count = %d, want 40", got)
@@ -121,7 +121,7 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 		"contact_seam_audit", "anatomical_rom_guard", "grasp_taxonomy", "ballistic_jump",
 		"hand_chirality_solver", "prop_penetration_audit", "prop_rig_blueprint", "hand_scale_parity_audit",
 		"hand_synth", "prop_kit_slicer",
-		"auto_skin_weights", "advanced_ik_solver", "full_trs_bake", "fullbody_ik", "pixel_compiler_v2", "pet_dual_mode_ik",
+		"auto_skin_weights", "advanced_ik_solver", "full_trs_bake", "fullbody_ik", "pixel_compiler_v2", "pet_dual_mode_ik", "sleeve_map_solver",
 	} {
 		if caps[flag] != true {
 			t.Fatalf("capability %q missing or false on top-level", flag)
@@ -567,5 +567,82 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 	})
 	if fbRes["status"] != "ok" || fbRes["report"] == nil {
 		t.Fatalf("unexpected fullbody_ik MCP response: %#v", fbRes)
+	}
+
+	// 12. sleeve_map MCP dispatch end-to-end
+	smDoc := map[string]any{
+		"nodes": map[string]any{
+			"uuid": 1, "name": "Root", "type": "Node",
+			"transform": map[string]any{"trans": []float64{0, 0, 0}, "rot": []float64{0, 0, 0}, "scale": []float64{1, 1}},
+			"children": []any{
+				map[string]any{
+					"uuid": 10, "name": "ArmRoot_L", "type": "Node",
+					"transform": map[string]any{"trans": []float64{-212, -792, 0}, "rot": []float64{0, 0, 0}, "scale": []float64{1, 1}},
+					"children": []any{
+						map[string]any{
+							"uuid": 11, "name": "Elbow_L", "type": "Node",
+							"transform": map[string]any{"trans": []float64{-138, 368, 0}, "rot": []float64{0, 0, 0}, "scale": []float64{1, 1}},
+							"children": []any{
+								map[string]any{
+									"uuid": 12, "name": "Wrist_L", "type": "Node",
+									"transform": map[string]any{"trans": []float64{-122, 300, 0}, "rot": []float64{0, 0, 0}, "scale": []float64{1, 1}},
+								},
+							},
+						},
+						map[string]any{
+							"uuid": 20, "name": "ball-left-sleeve", "type": "Part",
+							"mesh": map[string]any{
+								"verts": []float64{
+									-60, 100, 60, 100,
+									-180, 370, -60, 370,
+									-260, 640, -140, 640,
+								},
+								"indices": []int{0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4},
+							},
+						},
+					},
+				},
+			},
+		},
+		"param": []any{
+			map[string]any{
+				"uuid": 500, "name": "Wave", "is_vec2": false,
+				"axis_points": [][]float64{{0, 0.5, 1.0}, {0}},
+				"bindings": []any{
+					map[string]any{
+						"node": 11, "param_name": "transform.r.z",
+						"values":           [][]float64{{0}, {0.8}, {1.6}},
+						"isSet":            [][]bool{{true}, {true}, {true}},
+						"interpolate_mode": "Linear",
+					},
+				},
+			},
+		},
+	}
+	smJSON, _ := json.Marshal(smDoc)
+	smINP := make([]byte, 12+len(smJSON)+12)
+	copy(smINP[:8], "TRNSRTS\x00")
+	binary.BigEndian.PutUint32(smINP[8:12], uint32(len(smJSON)))
+	copy(smINP[12:12+len(smJSON)], smJSON)
+	copy(smINP[12+len(smJSON):], append([]byte("TEX_SECT"), 0, 0, 0, 0))
+	if err := os.WriteFile(filepath.Join(wsDir, "sleeve_test.inp"), smINP, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	smRes := mustCall(t, srv, "workbench_compile_rig_part", map[string]any{
+		"part_type":     "sleeve_map",
+		"inp":           "sleeve_test.inp",
+		"param_name":    "Wave",
+		"sleeve_node":   "ball-left-sleeve",
+		"arm_root_node": "ArmRoot_L",
+		"elbow_node":    "Elbow_L",
+		"wrist_node":    "Wrist_L",
+		"out_inp":       "sleeve_test_out.inp",
+		"out_json":      "sleeve_test.json",
+	})
+	if smRes["status"] != "ok" || smRes["report"] == nil {
+		t.Fatalf("unexpected sleeve_map MCP response: %#v", smRes)
+	}
+	if fi, err := os.Stat(filepath.Join(wsDir, "sleeve_test_out.inp")); err != nil || fi.Size() == 0 {
+		t.Fatalf("sleeve_test_out.inp missing or empty: %v", err)
 	}
 }

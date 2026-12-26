@@ -64,6 +64,7 @@ func RenderStrip(ctx context.Context, m *Model, t Timeline, f Frame, focus int, 
 	}
 	defer r.Close()
 	sheet := image.NewRGBA(image.Rectangle{Max: size})
+	frameBuf := image.NewRGBA(image.Rect(0, 0, f.Width, f.Height))
 	f.Delta = 1 / t.FPS
 	for i, pose := range poses {
 		if err := ctx.Err(); err != nil {
@@ -71,12 +72,15 @@ func RenderStrip(ctx context.Context, m *Model, t Timeline, f Frame, focus int, 
 		}
 		f.Reset = i == 0
 		f.Pose = pose
-		img, err := r.Render(f)
+		if i+1 < frames[0] {
+			if err := r.Step(ctx, f); err != nil {
+				return info, err
+			}
+			continue
+		}
+		img, err := r.renderFrameInto(ctx, f, frameBuf)
 		if err != nil {
 			return info, err
-		}
-		if i+1 < frames[0] {
-			continue
 		}
 		tile(sheet, img, region, i+1-frames[0], i+1, focus)
 	}
