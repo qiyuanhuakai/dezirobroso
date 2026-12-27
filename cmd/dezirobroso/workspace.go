@@ -525,6 +525,7 @@ func runWorkspace(args []string) error {
 			DirectVideoRender             bool                 `json:"direct_video_render"`
 			InpSyncToProject              bool                 `json:"inp_sync_to_project"`
 			AutoSplitProjectCommit        bool                 `json:"auto_split_project_commit"`
+			VectorAutoSplit               bool                 `json:"vector_auto_split"`
 		}{
 			FormatVersion: 1, ProtocolVersion: "0.1", Operations: []string{
 				"set_material_rgb", "set_stroke_width", "set_opacity", "set_occlusion",
@@ -728,6 +729,7 @@ func runWorkspace(args []string) error {
 			DirectVideoRender:             true,
 			InpSyncToProject:              true,
 			AutoSplitProjectCommit:        true,
+			VectorAutoSplit:               true,
 			LengthEdit: lengthCapability{pilot.FringeShape, pilot.FringeGenerator, "stretch",
 				[2]int{pilot.FringeMinLength, pilot.FringeMaxLength}},
 		})

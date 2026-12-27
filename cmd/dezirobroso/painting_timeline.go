@@ -45,11 +45,13 @@ func runPaintingTimeline(args []string) error {
 func runPaintingTimelineGenerate(args []string) error {
 	fs := flag.NewFlagSet("painting-timeline generate", flag.ContinueOnError)
 	var mode, revID, fromRev, toRev, layerSpec, out, cuesOut, explodeStyle, cursorStyle string
+	var layerPanelTheme, layerPanelTitle string
 	var duration, holdFinal, explodeDur time.Duration
-	var explodeMaxLayers int
+	var explodeMaxLayers, layerPanelWidth int
 	var overlap, cursorScale, maxConcurrency float64
-	var guides, includeVariants, overwrite, explodeReassemble, explodeFrames, cursorEnabled, cursorTrail bool
+	var guides, includeVariants, overwrite, explodeReassemble, explodeFrames, cursorEnabled, cursorTrail, layerPanelEnabled bool
 	var phaseFlags phaseFlagValues
+	var groupVariantFlags rawStringListFlag
 	timeout := 30 * time.Second
 
 	fs.StringVar(&mode, "mode", timeline.ModeComposed, "composed, revision or history")
@@ -72,6 +74,11 @@ func runPaintingTimelineGenerate(args []string) error {
 	fs.BoolVar(&explodeReassemble, "explode-reassemble", true, "reassemble exploded layers back into the finished painting")
 	fs.BoolVar(&explodeFrames, "explode-frames", true, "render delicate cel card frames and soft shadows during explode")
 	fs.IntVar(&explodeMaxLayers, "explode-max-layers", 0, "coalesce exploded layers into at most N balanced sheets (0 = all visible layers)")
+	fs.BoolVar(&layerPanelEnabled, "layer-panel", false, "render a live right-side layer stack panel showing active and all layers")
+	fs.IntVar(&layerPanelWidth, "layer-panel-width", 0, "right-side layer panel width in pixels (0 = auto)")
+	fs.StringVar(&layerPanelTheme, "layer-panel-theme", "", "right-side layer panel theme: light or dark")
+	fs.StringVar(&layerPanelTitle, "layer-panel-title", "", "optional title shown in the right-side layer panel header")
+	fs.Var(&groupVariantFlags, "group-variant", "promote hidden layer groups into a named variant slot: NAME[=LABEL]|show=g1,g2[|hide=g3,g4] (repeatable)")
 	fs.StringVar(&out, "out", "", "optional output painting-timeline.json file")
 	fs.StringVar(&cuesOut, "cues-out", "", "optional output cue-sheet JSON file for audio/promo sync")
 	fs.BoolVar(&overwrite, "overwrite", false, "allow overwriting existing output files")
@@ -104,11 +111,22 @@ func runPaintingTimelineGenerate(args []string) error {
 	if err != nil {
 		return err
 	}
+	groupVariants, err := parseGroupVariantFlags(groupVariantFlags)
+	if err != nil {
+		return err
+	}
+	if len(groupVariants) > 0 {
+		includeVariants = true
+	}
 	cursorCfg, err := buildCursorConfig(cursorEnabled, cursorStyle, cursorScale, cursorTrail)
 	if err != nil {
 		return err
 	}
 	explodeCfg, err := buildExplodeConfig(explodeDur, explodeStyle, explodeReassemble, explodeFrames, explodeMaxLayers)
+	if err != nil {
+		return err
+	}
+	layerPanelCfg, err := buildLayerPanelConfig(layerPanelEnabled, layerPanelWidth, layerPanelTheme, layerPanelTitle)
 	if err != nil {
 		return err
 	}
@@ -118,7 +136,12 @@ func runPaintingTimelineGenerate(args []string) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	proj, err := timeline.LoadProject(ctx, fs.Arg(0))
+	var proj *timeline.ProjectData
+	if mode == timeline.ModeComposed {
+		proj, err = timeline.LoadProjectRevisions(ctx, fs.Arg(0), revID)
+	} else {
+		proj, err = timeline.LoadProject(ctx, fs.Arg(0))
+	}
 	if err != nil {
 		return err
 	}
@@ -155,6 +178,12 @@ func runPaintingTimelineGenerate(args []string) error {
 			LayerFilter:     layers,
 			Cursor:          cursorCfg,
 			Explode:         explodeCfg,
+			LayerPanel:      layerPanelCfg,
+			GroupVariants:   groupVariants,
+			VariantSwaps:    proj.VariantSwaps,
+			VariantShows:    proj.VariantShows,
+			VariantLabels:   proj.VariantLabels,
+			VariantOrder:    proj.VariantOrder,
 			PhaseTiming:     phaseTiming,
 			MaxConcurrency:  maxConcurrency,
 		})
@@ -201,6 +230,11 @@ func runPaintingTimelineGenerate(args []string) error {
 		}
 	default:
 		return fmt.Errorf("E_SCHEMA: unsupported timeline mode %q (expected composed, revision or history)", mode)
+	}
+	if layerPanelCfg.Active() && !tl.LayerPanel.Active() {
+		if err := timeline.ApplyLayerPanel(&tl, layerPanelCfg); err != nil {
+			return err
+		}
 	}
 
 	if cuesOut != "" {
@@ -386,11 +420,12 @@ func runPaintingTimelineHistory(args []string) error {
 func runPaintingReplay(args []string) error {
 	fs := flag.NewFlagSet("painting-replay", flag.ContinueOnError)
 	var mode, timelineFile, revID, fromRev, toRev, layerSpec, resolution, matte, out, explodeStyle, cursorStyle string
+	var layerPanelTheme, layerPanelTitle string
 	var duration, atTime, explodeDur time.Duration
-	var fps, scale, crf, explodeMaxLayers int
+	var fps, scale, crf, explodeMaxLayers, layerPanelWidth int
 	var progress, musicGain, cursorScale, maxConcurrency float64
 	var music, hwEncode, gpuMode string
-	var guides, includeVariants, overwrite, explodeReassemble, explodeFrames, cursorEnabled, cursorTrail bool
+	var guides, includeVariants, overwrite, explodeReassemble, explodeFrames, cursorEnabled, cursorTrail, layerPanelEnabled bool
 	var motionModel, motionTake, motionCanvas string
 	var motionDuration, motionBlend time.Duration
 	var motionLoop int
@@ -417,6 +452,10 @@ func runPaintingReplay(args []string) error {
 	fs.BoolVar(&explodeReassemble, "explode-reassemble", true, "reassemble exploded layers back into the finished painting")
 	fs.BoolVar(&explodeFrames, "explode-frames", true, "render delicate cel card frames and soft shadows during explode")
 	fs.IntVar(&explodeMaxLayers, "explode-max-layers", 0, "coalesce exploded layers into at most N balanced sheets (0 = all visible layers)")
+	fs.BoolVar(&layerPanelEnabled, "layer-panel", false, "render a live right-side layer stack panel showing active and all layers")
+	fs.IntVar(&layerPanelWidth, "layer-panel-width", 0, "right-side layer panel width in pixels (0 = auto)")
+	fs.StringVar(&layerPanelTheme, "layer-panel-theme", "", "right-side layer panel theme: light or dark")
+	fs.StringVar(&layerPanelTitle, "layer-panel-title", "", "optional title shown in the right-side layer panel header")
 	fs.IntVar(&fps, "fps", timeline.DefaultFPS, "frames per second (1..120)")
 	fs.StringVar(&resolution, "resolution", "native", "native, 720p, 1080p, 4k or WxH")
 	fs.IntVar(&scale, "scale", 0, "raster scale 1..4 (0 = auto)")
@@ -495,24 +534,33 @@ func runPaintingReplay(args []string) error {
 	if err != nil {
 		return err
 	}
+	layerPanelCfg, err := buildLayerPanelConfig(layerPanelEnabled, layerPanelWidth, layerPanelTheme, layerPanelTitle)
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	proj, err := timeline.LoadProject(ctx, fs.Arg(0))
-	if err != nil {
-		return err
-	}
 	layers := splitLayerList(layerSpec)
 
+	var proj *timeline.ProjectData
 	var tl timeline.Timeline
 	if timelineFile != "" {
 		if phaseFlags.visited(fs) {
 			return errors.New("E_SCHEMA: phase timing flags require an auto-generated timeline (omit -timeline)")
 		}
 		tl, err = timeline.LoadTimeline(timelineFile)
+		if err != nil {
+			return err
+		}
+		if tl.Mode == timeline.ModeComposed && tl.BaseRevision == "" && tl.RevisionRange == nil {
+			proj, err = timeline.LoadProjectRevisions(ctx, fs.Arg(0), tl.SourceRevision)
+		} else {
+			proj, err = timeline.LoadProject(ctx, fs.Arg(0))
+		}
 		if err != nil {
 			return err
 		}
@@ -563,7 +611,34 @@ func runPaintingReplay(args []string) error {
 				return err
 			}
 		}
+		if visited["layer-panel"] {
+			if err := timeline.ApplyLayerPanel(&tl, layerPanelCfg); err != nil {
+				return err
+			}
+		} else if tl.LayerPanel.Active() && (visited["layer-panel-width"] || visited["layer-panel-theme"] || visited["layer-panel-title"]) {
+			cp := *tl.LayerPanel
+			if visited["layer-panel-width"] {
+				cp.WidthPx = layerPanelWidth
+			}
+			if visited["layer-panel-theme"] {
+				cp.Theme = layerPanelTheme
+			}
+			if visited["layer-panel-title"] {
+				cp.Title = layerPanelTitle
+			}
+			if err := timeline.ApplyLayerPanel(&tl, &cp); err != nil {
+				return err
+			}
+		}
 	} else {
+		if mode == timeline.ModeComposed {
+			proj, err = timeline.LoadProjectRevisions(ctx, fs.Arg(0), revID)
+		} else {
+			proj, err = timeline.LoadProject(ctx, fs.Arg(0))
+		}
+		if err != nil {
+			return err
+		}
 		var guidesOpt *bool
 		if visited["guides"] {
 			g := guides
@@ -584,6 +659,11 @@ func runPaintingReplay(args []string) error {
 				LayerFilter:     layers,
 				Cursor:          cursorCfg,
 				Explode:         explodeCfg,
+				LayerPanel:      layerPanelCfg,
+				VariantSwaps:    proj.VariantSwaps,
+				VariantShows:    proj.VariantShows,
+				VariantLabels:   proj.VariantLabels,
+				VariantOrder:    proj.VariantOrder,
 				PhaseTiming:     phaseTiming,
 				MaxConcurrency:  maxConcurrency,
 			})
@@ -621,6 +701,11 @@ func runPaintingReplay(args []string) error {
 		default:
 			return fmt.Errorf("E_SCHEMA: unsupported replay mode %q", mode)
 		}
+		if layerPanelCfg.Active() && !tl.LayerPanel.Active() {
+			if err := timeline.ApplyLayerPanel(&tl, layerPanelCfg); err != nil {
+				return err
+			}
+		}
 	}
 
 	var showGuides *bool
@@ -652,16 +737,24 @@ func runPaintingReplay(args []string) error {
 		var img *image.NRGBA
 		var info timeline.FrameInfo
 		resNorm := strings.ToLower(strings.TrimSpace(resolution))
-		useViewport := visited["resolution"] && resNorm != "" && resNorm != "native"
+		useViewport := (visited["resolution"] && resNorm != "" && resNorm != "native") || tl.LayerPanel.Active()
 		if useViewport {
 			cw, ch := engine.CanvasSize()
-			vpW, vpH, err := timeline.ParseResolution(resolution, cw, ch)
+			resSpec := resolution
+			if (resNorm == "" || resNorm == "native") && tl.LayerPanel.Active() {
+				resSpec = "1080p"
+			}
+			vpW, vpH, err := timeline.ParseResolution(resSpec, cw, ch)
 			if err != nil {
 				return err
 			}
 			var matteColor color.NRGBA
-			if matte != "" {
-				matteColor, err = parseMatteNRGBA(matte)
+			matteSpec := matte
+			if matteSpec == "" && tl.LayerPanel.Active() {
+				matteSpec = timeline.DefaultMatteColor
+			}
+			if matteSpec != "" {
+				matteColor, err = parseMatteNRGBA(matteSpec)
 				if err != nil {
 					return err
 				}
@@ -832,6 +925,63 @@ func (m *mergeListFlag) Set(v string) error {
 		}
 	}
 	return nil
+}
+
+type rawStringListFlag []string
+
+func (f *rawStringListFlag) String() string { return strings.Join(*f, "; ") }
+func (f *rawStringListFlag) Set(val string) error {
+	if s := strings.TrimSpace(val); s != "" {
+		*f = append(*f, s)
+	}
+	return nil
+}
+
+func parseGroupVariantFlags(specs []string) ([]timeline.GroupVariant, error) {
+	if len(specs) == 0 {
+		return nil, nil
+	}
+	out := make([]timeline.GroupVariant, 0, len(specs))
+	for _, spec := range specs {
+		parts := strings.Split(spec, "|")
+		header := strings.TrimSpace(parts[0])
+		if header == "" {
+			return nil, fmt.Errorf("E_SCHEMA: -group-variant expects NAME[=LABEL]|show=g1,g2[|hide=g3,g4], got %q", spec)
+		}
+		name, label, hasLabel := strings.Cut(header, "=")
+		name = strings.TrimSpace(name)
+		label = strings.TrimSpace(label)
+		if name == "" {
+			return nil, fmt.Errorf("E_SCHEMA: -group-variant missing slot name in %q", spec)
+		}
+		if !hasLabel {
+			label = ""
+		}
+		gv := timeline.GroupVariant{Name: name, Label: label}
+		for _, part := range parts[1:] {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			key, val, ok := strings.Cut(part, "=")
+			if !ok {
+				return nil, fmt.Errorf("E_SCHEMA: -group-variant expects key=value segment in %q, got %q", spec, part)
+			}
+			switch strings.TrimSpace(key) {
+			case "show":
+				gv.ShowGroups = splitLayerList(val)
+			case "hide":
+				gv.HideGroups = splitLayerList(val)
+			default:
+				return nil, fmt.Errorf("E_SCHEMA: -group-variant unknown segment %q in %q (use show= or hide=)", key, spec)
+			}
+		}
+		if len(gv.ShowGroups) == 0 {
+			return nil, fmt.Errorf("E_SCHEMA: -group-variant %q requires show=g1,g2", spec)
+		}
+		out = append(out, gv)
+	}
+	return out, nil
 }
 
 // phaseFlagValues holds the manual step-timing flags shared by painting-timeline and painting-replay.
@@ -1017,6 +1167,22 @@ func buildExplodeConfig(dur time.Duration, style string, reassemble, frames bool
 		Reassemble: &r,
 		CardFrame:  &f,
 		MaxLayers:  maxLayers,
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func buildLayerPanelConfig(enabled bool, width int, theme, title string) (*timeline.LayerPanelConfig, error) {
+	if !enabled {
+		return nil, nil
+	}
+	cfg := &timeline.LayerPanelConfig{
+		Enabled: true,
+		WidthPx: width,
+		Theme:   theme,
+		Title:   title,
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err

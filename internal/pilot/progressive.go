@@ -300,6 +300,7 @@ type ProgressiveSession struct {
 	markMasks        map[string]*cachedMarkMask
 	maskBytes        int
 	markGeom         map[string]*cachedMarkGeom
+	rasterCache      map[string]*image.NRGBA
 	checkpoints      []prefixCheckpoint
 	prefixBytes      int
 	layerCache       map[string]*cachedOffscreenLayer
@@ -327,9 +328,10 @@ func NewProgressiveSession(width, height, scale int) (*ProgressiveSession, error
 		scale:      scale,
 		pass:       rasterPass{scale: scale},
 		workCanvas: image.NewRGBA64(image.Rect(0, 0, width*scale, height*scale)),
-		markMasks:  make(map[string]*cachedMarkMask),
-		markGeom:   make(map[string]*cachedMarkGeom),
-		layerCache: make(map[string]*cachedOffscreenLayer),
+		markMasks:   make(map[string]*cachedMarkMask),
+		markGeom:    make(map[string]*cachedMarkGeom),
+		rasterCache: make(map[string]*image.NRGBA),
+		layerCache:  make(map[string]*cachedOffscreenLayer),
 	}, nil
 }
 
@@ -338,6 +340,7 @@ func (s *ProgressiveSession) ResetCache() {
 	clear(s.markMasks)
 	s.maskBytes = 0
 	clear(s.markGeom)
+	clear(s.rasterCache)
 	s.checkpoints = nil
 	s.prefixBytes = 0
 	clear(s.layerCache)
@@ -376,7 +379,15 @@ func (s *ProgressiveSession) RenderFrame(ctx context.Context, frame ProgressiveF
 			frame.Width, frame.Height, scale, s.width, s.height, s.scale)
 	}
 
-	hasOffscreenLayers := len(frame.Groups) > 0 || (frame.ColorSpace != "" && frame.ColorSpace != ColorSpaceSRGB)
+	hasOffscreenLayers := frame.ColorSpace != "" && frame.ColorSpace != ColorSpaceSRGB
+	if !hasOffscreenLayers {
+		for _, g := range frame.Groups {
+			if groupNeedsOffscreen(g) {
+				hasOffscreenLayers = true
+				break
+			}
+		}
+	}
 	if !hasOffscreenLayers {
 		for _, layer := range frame.Layers {
 			if layer.needsOffscreen() || layer.needsUnderneath() || (layer.ColorSpace != "" && layer.ColorSpace != ColorSpaceSRGB) {
@@ -1428,6 +1439,14 @@ func (s *ProgressiveSession) drawEntry(ctx context.Context, dst *image.RGBA64, e
 		return s.drawDryEntry(ctx, dst, entry, p, alphaScale)
 	}
 
+	// Plain embedded raster Image marks (e.g. imported Inochi2D .inp layers) use a cached
+	// decoded bitmap and smooth directional feathered brush wipe during partial progress.
+	if entry.Op.Image != nil && entry.Op.ClipPath == "" && len(entry.Op.ClipPaths) == 0 && len(entry.Op.OcclusionPaths) == 0 &&
+		entry.Op.BlurRadius == 0 && entry.Op.Mask == nil && entry.Op.ColorAdjust.IsZero() &&
+		len(entry.Op.Effects) == 0 && entry.Op.Symmetry == nil && entry.Op.Warp == nil {
+		return s.drawRasterEntry(ctx, dst, entry, p, alphaScale)
+	}
+
 	// Operations with mark-level post-processing (Symmetry/Warp/Mask/ColorAdjust/Effects),
 	// Pattern fills, AlongStroke gradients, embedded raster images, symbols, or non-sRGB
 	// color space route through drawOperation so t=1.0 is guaranteed 0-pixel-diff against RenderAtScale.
@@ -1539,6 +1558,198 @@ func (s *ProgressiveSession) drawEntry(ctx context.Context, dst *image.RGBA64, e
 		}
 	}
 	return blendMaskModulated(ctx, dst, mask, p, alphaScale, style, entry.WipeAngleDeg, entry.AutoAngle, entry.Reverse)
+}
+
+func (s *ProgressiveSession) cachedRasterImage(entryKey string, spec *RasterImageSpec) (*image.NRGBA, error) {
+	if spec == nil {
+		return nil, errors.New("raster image spec is nil")
+	}
+	cacheKey := entryKey
+	if cacheKey == "" {
+		cacheKey = rasterImageCacheKey(spec)
+	}
+	if src, ok := s.rasterCache[cacheKey]; ok {
+		return src, nil
+	}
+	src, err := spec.Decode()
+	if err != nil {
+		return nil, err
+	}
+	if s.rasterCache == nil {
+		s.rasterCache = make(map[string]*image.NRGBA)
+	}
+	s.rasterCache[cacheKey] = src
+	return src, nil
+}
+
+func resolveRasterWipeDir(spec *RasterImageSpec, wipeAngleDeg float64, autoAngle, reverse bool) (dx, dy float64) {
+	if autoAngle && sanitizeFloat(wipeAngleDeg) == 0 {
+		// Tall layers sweep top-to-bottom (90°); wide layers sweep left-to-right (0°).
+		if spec.Height >= spec.Width*0.85 {
+			dx, dy = 0, 1
+		} else {
+			dx, dy = 1, 0
+		}
+	} else {
+		rad := sanitizeFloat(wipeAngleDeg) * math.Pi / 180.0
+		dx, dy = math.Cos(rad), math.Sin(rad)
+	}
+	if reverse {
+		dx, dy = -dx, -dy
+	}
+	return dx, dy
+}
+
+func (s *ProgressiveSession) drawRasterEntry(ctx context.Context, dst *image.RGBA64, entry ProgressiveEntry, p, alphaScale float64) error {
+	spec := entry.Op.Image
+	src, err := s.cachedRasterImage(entry.Key, spec)
+	if err != nil {
+		return fmt.Errorf("operation %q: %w", entry.Op.ID, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	opacity := entry.Op.opacity()
+	useWipe := p < 1 && entry.Style != RevealFade && entry.Style != RevealPop
+	if p >= 1 || entry.Style == RevealPop {
+		opacity = mul16(opacity, scaleQ16(alphaScale))
+	} else if entry.Style == RevealFade {
+		opacity = mul16(opacity, scaleQ16(p*alphaScale))
+	} else {
+		opacity = mul16(opacity, scaleQ16(alphaScale))
+	}
+	if opacity == 0 {
+		return nil
+	}
+
+	sc := float64(max(1, s.scale))
+	dw := spec.Width * sc
+	dh := spec.Height * sc
+	cx := (spec.X + spec.Width*0.5) * sc
+	cy := (spec.Y + spec.Height*0.5) * sc
+	sin, cos := math.Sincos(spec.Angle * math.Pi / 180.0)
+	hw, hh := dw*0.5, dh*0.5
+	extX := math.Abs(hw*cos) + math.Abs(hh*sin)
+	extY := math.Abs(hw*sin) + math.Abs(hh*cos)
+
+	area := image.Rect(
+		int(math.Floor(cx-extX)),
+		int(math.Floor(cy-extY)),
+		int(math.Ceil(cx+extX)),
+		int(math.Ceil(cy+extY)),
+	).Intersect(dst.Bounds())
+	if area.Empty() {
+		return nil
+	}
+
+	var wdx, wdy, minProj, spanProj, feather float64
+	if useWipe {
+		wdx, wdy = resolveRasterWipeDir(spec, entry.WipeAngleDeg, entry.AutoAngle, entry.Reverse)
+		// Compute projected span over the placed box corners (in viewport px).
+		corners := [4][2]float64{
+			{cx - extX, cy - extY},
+			{cx + extX, cy - extY},
+			{cx - extX, cy + extY},
+			{cx + extX, cy + extY},
+		}
+		minProj, maxProj := math.Inf(1), math.Inf(-1)
+		for _, c := range corners {
+			pr := c[0]*wdx + c[1]*wdy
+			if pr < minProj {
+				minProj = pr
+			}
+			if pr > maxProj {
+				maxProj = pr
+			}
+		}
+		spanProj = maxProj - minProj
+		feather = max(6.0, spanProj*0.14)
+	}
+
+	_ = wdx
+	_ = wdy
+	_ = minProj
+	_ = spanProj
+	_ = feather
+	srcW := src.Rect.Dx()
+	srcH := src.Rect.Dy()
+	srcWF := float64(srcW)
+	srcHF := float64(srcH)
+	invDW := srcWF / dw
+	invDH := srcHF / dh
+	nearest := spec.Filter == ImageFilterNearest
+	mode := entry.Op.BlendMode
+	colorSpace := s.pass.colorSpace
+	var strokeField *rasterStrokeField
+	var strokeFeather float32 = 0.065
+	if useWipe {
+		rMode := resolveRasterStrokeMode(entry.Style, entry.Mark.Stage)
+		strokeField = getRasterStrokeFieldCached(spec, src, rMode)
+		if rMode == rasterStrokeContour {
+			strokeFeather = 0.038
+		}
+	}
+
+	parallelRows(area.Min.Y, area.Max.Y, area.Dx()*4, func(y0, y1 int) {
+		for py := y0; py < y1; py++ {
+			fpy := float64(py) + 0.5
+			dy := fpy - cy
+			for px := area.Min.X; px < area.Max.X; px++ {
+				fpx := float64(px) + 0.5
+				dx := fpx - cx
+				lx := dx*cos + dy*sin
+				ly := -dx*sin + dy*cos
+				u := (lx + hw) * invDW
+				v := (ly + hh) * invDH
+				if u < 0 || u >= srcWF || v < 0 || v >= srcHF {
+					continue
+				}
+				var wipeMul uint16 = 65535
+				if useWipe && strokeField != nil {
+					tCell := strokeField.sampleTime(u/srcWF, v/srcHF)
+					pf := float32(p)
+					if tCell >= pf {
+						continue
+					}
+					if diff := pf - tCell; diff < strokeFeather {
+						t := float64(diff / strokeFeather)
+						sVal := t * t * (3 - 2*t)
+						wipeMul = clampU16Float(sVal * 65535.0)
+						if wipeMul == 0 {
+							continue
+						}
+					}
+				}
+				var r16, g16, b16, a16 uint16
+				if nearest {
+					sx := min(srcW-1, max(0, int(math.Floor(u))))
+					sy := min(srcH-1, max(0, int(math.Floor(v))))
+					off := src.PixOffset(src.Rect.Min.X+sx, src.Rect.Min.Y+sy)
+					p4 := src.Pix[off : off+4 : off+4]
+					r16 = uint16(p4[0]) * 257
+					g16 = uint16(p4[1]) * 257
+					b16 = uint16(p4[2]) * 257
+					a16 = uint16(p4[3]) * 257
+				} else {
+					r16, g16, b16, a16 = sampleNRGBABilinear(src, u, v)
+				}
+				if a16 == 0 {
+					continue
+				}
+				if opacity != 65535 {
+					a16 = mul16(a16, opacity)
+				}
+				if useWipe && wipeMul != 65535 {
+					a16 = mul16(a16, wipeMul)
+				}
+				if a16 == 0 {
+					continue
+				}
+				BlendPixelInSpace(dst, px, py, r16, g16, b16, a16, mode, colorSpace)
+			}
+		}
+	})
+	return ctx.Err()
 }
 
 func (s *ProgressiveSession) drawDryEntry(ctx context.Context, dst *image.RGBA64, entry ProgressiveEntry, p, alphaScale float64) error {
@@ -3135,6 +3346,9 @@ func EstimateOperationTip(
 	reverse bool,
 ) StrokeTip {
 	p := clamp01(progress)
+	if op.Image != nil {
+		return estimateRasterImageTip(mark.Stage, op.Image, p, style, wipeAngleDeg, autoAngle, reverse)
+	}
 	if op.isDryStamp() {
 		return estimateDryTip(op, p, reverse)
 	}
@@ -3159,6 +3373,66 @@ func EstimateOperationTip(
 		}
 	}
 	return estimateFilledShapeTip(op, p, effStyle, wipeAngleDeg, autoAngle, reverse)
+}
+
+func estimateRasterImageTip(stage Stage, spec *RasterImageSpec, p float64, style RevealStyle, wipeAngleDeg float64, autoAngle, reverse bool) StrokeTip {
+	if spec == nil || spec.Width <= 0 || spec.Height <= 0 {
+		return StrokeTip{}
+	}
+	cx := spec.X + spec.Width*0.5
+	cy := spec.Y + spec.Height*0.5
+	rad := min(max(min(spec.Width, spec.Height)*0.08, 3.0), 18.0)
+	if style == RevealFade || style == RevealPop {
+		return StrokeTip{X: cx, Y: cy, DirX: 0, DirY: 1, Radius: rad, Valid: true}
+	}
+	// Query the exact same cached stroke field used by drawRasterEntry so tip and wet paint match 1:1.
+	rMode := resolveRasterStrokeMode(style, stage)
+	if field := getRasterStrokeFieldCached(spec, nil, rMode); field != nil {
+		tp := p
+		if reverse {
+			tp = 1.0 - p
+		}
+		if u, v, du, dv, ok := field.tipAt(tp); ok {
+			lx := (u - 0.5) * spec.Width
+			ly := (v - 0.5) * spec.Height
+			sin, cos := math.Sincos(spec.Angle * math.Pi / 180.0)
+			x := cx + lx*cos - ly*sin
+			y := cy + lx*sin + ly*cos
+			dx := du*cos - dv*sin
+			dy := du*sin + dv*cos
+			return StrokeTip{
+				X:      x,
+				Y:      y,
+				DirX:   dx,
+				DirY:   dy,
+				Radius: rad,
+				Valid:  true,
+			}
+		}
+	}
+	dx, dy := resolveRasterWipeDir(spec, wipeAngleDeg, autoAngle, reverse)
+	perpX, perpY := -dy, dx
+	hw, hh := spec.Width*0.5, spec.Height*0.5
+	sin, cos := math.Sincos(spec.Angle * math.Pi / 180.0)
+	extX := math.Abs(hw*cos) + math.Abs(hh*sin)
+	extY := math.Abs(hw*sin) + math.Abs(hh*cos)
+
+	// Project half-extents onto sweep axis (dx, dy) and perpendicular axis.
+	halfSpan := math.Abs(extX*dx) + math.Abs(extY*dy)
+	halfPerp := math.Abs(extX*perpX) + math.Abs(extY*perpY)
+	edgeOffset := (-1.0 + 2.0*p) * halfSpan
+	// Gentle natural side-to-side brush oscillation across the layer sweep frontier.
+	perpOffset := math.Sin(p*2.5*math.Pi) * halfPerp * 0.28
+	x := min(max(cx+edgeOffset*dx+perpOffset*perpX, cx-extX), cx+extX)
+	y := min(max(cy+edgeOffset*dy+perpOffset*perpY, cy-extY), cy+extY)
+	return StrokeTip{
+		X:      x,
+		Y:      y,
+		DirX:   dx,
+		DirY:   dy,
+		Radius: rad,
+		Valid:  true,
+	}
 }
 
 func estimateDryTip(op Operation, p float64, reverse bool) StrokeTip {

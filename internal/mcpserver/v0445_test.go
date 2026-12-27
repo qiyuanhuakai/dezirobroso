@@ -86,8 +86,8 @@ func TestV0445ProfilesAndConsolidatedTools(t *testing.T) {
 	wsDir, _, srv := makeTestServer(t)
 
 	// 1. Version & profile counts
-	if ServerVersion != "0.4.62" {
-		t.Fatalf("ServerVersion = %q, want 0.4.62", ServerVersion)
+	if ServerVersion != "0.4.65" {
+		t.Fatalf("ServerVersion = %q, want 0.4.65", ServerVersion)
 	}
 	if got := len(srv.Tools()); got != 40 {
 		t.Fatalf("default profile tool count = %d, want 40", got)

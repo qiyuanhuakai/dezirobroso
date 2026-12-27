@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -234,6 +235,18 @@ func WriteInochiWithOptions(ctx context.Context, w io.Writer, rev Revision, rig 
 		return InochiReport{}, fmt.Errorf("E_INOCHI_RIG: skeleton: %w", err)
 	}
 
+	partStyleByID := make(map[string]InochiPartStyle, len(rig.PartStyles))
+	for _, st := range rig.PartStyles {
+		partStyleByID[st.PartID] = st
+	}
+	partHasOpacityBind := make(map[string]bool)
+	for _, param := range rig.Parameters {
+		for _, ch := range param.Channels {
+			if ch.Property == "opacity" {
+				partHasOpacityBind[ch.PartID] = true
+			}
+		}
+	}
 	baked := make([]bakedInochiPart, len(layout.drawings))
 	if len(layout.drawings) > 0 {
 		workers := min(runtime.GOMAXPROCS(0), len(layout.drawings), 8)
@@ -257,27 +270,53 @@ func WriteInochiWithOptions(ctx context.Context, w io.Writer, rev Revision, rig 
 					}
 					drawing := layout.drawings[idx]
 					part := drawing.part
-					rgba, rerr := renderMotionTexture(pctx, rev, drawing, &pass, nil)
+					texOpts := motionTextureOptions{}
+					if st, ok := partStyleByID[part.ID]; ok {
+						if st.Opacity != nil {
+							texOpts.skipLayerOpacity = true
+						}
+						if st.BlendMode != "" && !strings.EqualFold(st.BlendMode, "Normal") {
+							texOpts.skipLayerBlend = true
+						}
+					}
+					if partHasOpacityBind[part.ID] {
+						texOpts.skipLayerOpacity = true
+					}
+					if len(rig.Masks[part.ID]) > 0 {
+						texOpts.skipLayerMask = true
+					}
+					rgba, rerr := renderMotionTextureWithOptions(pctx, rev, drawing, &pass, nil, texOpts)
 					if rerr != nil {
 						baked[idx].err = rerr
 						cancel()
 						continue
 					}
-					bounds := alphaBounds(rgba)
-					if bounds.Empty() {
-						baked[idx].err = motionError(part.ID, "Inochi mesh needs a nonempty texture")
-						cancel()
-						continue
-					}
-					if rig.Rest != nil {
-						rest := rig.Rest[part.ID]
-						crop := rest.rect(scale)
-						if !bounds.In(crop) {
-							baked[idx].err = fmt.Errorf("E_REBIND: %s extends beyond the registered crop", part.ID)
+					var bounds image.Rectangle
+					if st, ok := partStyleByID[part.ID]; ok && st.CropPx != nil {
+						c := *st.CropPx
+						bounds = image.Rect(c[0]*scale, c[1]*scale, c[2]*scale, c[3]*scale).Intersect(rgba.Bounds())
+						if bounds.Empty() {
+							baked[idx].err = motionError(part.ID, "explicit crop_px %v is outside canvas", c)
 							cancel()
 							continue
 						}
-						bounds = crop
+					} else {
+						bounds = alphaBounds(rgba)
+						if bounds.Empty() {
+							baked[idx].err = motionError(part.ID, "Inochi mesh needs a nonempty texture")
+							cancel()
+							continue
+						}
+						if rig.Rest != nil {
+							rest := rig.Rest[part.ID]
+							crop := rest.rect(scale)
+							if !bounds.In(crop) {
+								baked[idx].err = fmt.Errorf("E_REBIND: %s extends beyond the registered crop", part.ID)
+								cancel()
+								continue
+							}
+							bounds = crop
+						}
 					}
 					bakedPart, berr := premultiplyAndEncodePart(pctx, rgba, bounds)
 					if berr != nil {
@@ -412,6 +451,7 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 	partBounds := make(map[string]image.Rectangle, len(layout.drawings))
 	partOrder := make(map[string]int, len(layout.drawings))
 	partNodes := make(map[string]*inochiNode, len(layout.drawings))
+	explicitPartZ := make(map[string]bool)
 	for index, drawing := range layout.drawings {
 		part := drawing.part
 		bounds := baked[index].bounds
@@ -532,6 +572,10 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 		drawable.Textures = [3]uint32{albedoSlot, emissiveSlot, bumpSlot}
 		node := newInochiNode(targets[part.ID].ID, part.Name, "Part", [2]float64{pivotX - parentPivot[0], pivotY - parentPivot[1]})
 		node.ZSort = float64(-index)
+		if style, styled := scene.styles[part.ID]; styled && style.ZSort != nil {
+			node.ZSort = *style.ZSort
+			explicitPartZ[part.ID] = true
+		}
 		node.inochiDrawable = drawable
 		info := InochiPartInfo{
 			MotionTextureInfo: MotionTextureInfo{PartID: part.ID, Name: part.Name, Canvas: report.Canvas,
@@ -539,7 +583,7 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 			NodeID: node.ID, Pivot: explicitPivot, GroupID: groupID,
 		}
 		if grid, enabled := compiledRig.Meshes[part.ID]; enabled {
-			drawable.Mesh = grid.mesh(x0, y0, x1, y1)
+			drawable.Mesh = grid.meshScaled(x0, y0, x1, y1, factor)
 			info.Grid = &grid
 		}
 		if part.Clip != nil {
@@ -555,7 +599,8 @@ func writeInochiFromBaked(ctx context.Context, w io.Writer, title string, width,
 		info.Bake = TextureBake{Crop: info.Bounds, Scale: scale, Samples: bounds.Dx() * bounds.Dy(), MaxError: float64(maxResidue) / 255}
 		report.Parts = append(report.Parts, info)
 	}
-	finalizeInochiGroupNodes(compiledRig.Groups, scene, partBounds, partOrder, partNodes, report.Canvas)
+	reparentGroupsUnderParts(compiledRig.Groups, scene, partNodes, partBounds, factor)
+	finalizeInochiGroupNodes(compiledRig.Groups, scene, partBounds, partOrder, partNodes, explicitPartZ, report.Canvas, factor)
 	if compiledRig.AutoCastShadows || len(compiledRig.CastShadows) > 0 {
 		if err := CompileCastShadowsIntoINP(ctx, compiledRig, layout, baked, anCtx, scene, partNodes, partBounds, partOrder, appendTexture, factor); err != nil {
 			return InochiReport{}, err
@@ -788,7 +833,48 @@ func readInochiExtraPNG(path string) ([]byte, error) {
 	return data, nil
 }
 
-func finalizeInochiGroupNodes(groups []InochiGroup, scene *inochiScene, partBounds map[string]image.Rectangle, partOrder map[string]int, partNodes map[string]*inochiNode, canvas [2]int) {
+func reparentGroupsUnderParts(groups []InochiGroup, scene *inochiScene, partNodes map[string]*inochiNode, partBounds map[string]image.Rectangle, scale float64) {
+	if len(groups) == 0 {
+		return
+	}
+	for _, g := range groups {
+		if g.Parent == "" || g.Parent == "root" {
+			continue
+		}
+		pt := scene.targets[g.Parent]
+		if pt.ID == 0 || pt.Group {
+			continue
+		}
+		pNode := partNodes[g.Parent]
+		gTarget := scene.targets[g.ID]
+		if pNode == nil || gTarget.node == nil {
+			continue
+		}
+		// Remove gTarget.node from scene.root.Children.
+		for i, ch := range scene.root.Children {
+			if ch == gTarget.node {
+				scene.root.Children = append(scene.root.Children[:i], scene.root.Children[i+1:]...)
+				break
+			}
+		}
+		// Compute absolute world pivot of parent Part (in output canvas px relative to center).
+		var pAbsX, pAbsY float64
+		if pr, ok := scene.parents[g.Parent]; ok {
+			pAbsX = pr.Info.Pivot[0] + pNode.Transform.Translation[0]
+			pAbsY = pr.Info.Pivot[1] + pNode.Transform.Translation[1]
+		} else {
+			pAbsX = scene.center[0] + pNode.Transform.Translation[0]
+			pAbsY = scene.center[1] + pNode.Transform.Translation[1]
+		}
+		gTarget.node.Transform.Translation[0] = gTarget.pivot[0] - pAbsX
+		gTarget.node.Transform.Translation[1] = gTarget.pivot[1] - pAbsY
+		pNode.Children = append(pNode.Children, gTarget.node)
+	}
+	_ = partBounds
+	_ = scale
+}
+
+func finalizeInochiGroupNodes(groups []InochiGroup, scene *inochiScene, partBounds map[string]image.Rectangle, partOrder map[string]int, partNodes map[string]*inochiNode, explicitPartZ map[string]bool, canvas [2]int, scale float64) {
 	if len(groups) == 0 {
 		return
 	}
@@ -846,20 +932,33 @@ func finalizeInochiGroupNodes(groups []InochiGroup, scene *inochiScene, partBoun
 			y0 := float64(union.Min.Y) - target.pivot[1]
 			x1 := float64(union.Max.X) - target.pivot[0]
 			y1 := float64(union.Max.Y) - target.pivot[1]
-			target.node.meshGroup.Mesh = target.meshGrid.mesh(x0, y0, x1, y1)
+			target.node.meshGroup.Mesh = target.meshGrid.meshScaled(x0, y0, x1, y1, scale)
 		}
 	}
 	// Assign Composite ZSort so composites sort in bottom-to-top MotionParts order
 	// while keeping every descendant part's absolute ZSort equal to -partOrder[id].
+	// Never alter nodes that declared explicit z_sort values.
 	var assignZ func(node *inochiNode, parentAbsZ float64, groupByNode map[uint32]string)
 	groupByNode := make(map[uint32]string, len(groups))
+	partIDByNode := make(map[uint32]string, len(partNodes))
+	for pid, pn := range partNodes {
+		partIDByNode[pn.ID] = pid
+	}
 	for _, g := range groups {
 		groupByNode[scene.targets[g.ID].ID] = g.ID
+	}
+	explicitGroupZ := make(map[string]bool, len(groups))
+	for _, g := range groups {
+		if g.ZSort != nil {
+			explicitGroupZ[g.ID] = true
+		}
 	}
 	assignZ = func(node *inochiNode, parentAbsZ float64, groupByNode map[uint32]string) {
 		absZ := parentAbsZ
 		if gid, ok := groupByNode[node.ID]; ok {
-			if scene.targets[gid].Kind == "Composite" {
+			if explicitGroupZ[gid] {
+				absZ = parentAbsZ + node.ZSort
+			} else if scene.targets[gid].Kind == "Composite" {
 				if minIdx, found := collectMinOrder(gid); found {
 					desired := float64(-minIdx)
 					node.ZSort = desired - parentAbsZ
@@ -869,7 +968,9 @@ func finalizeInochiGroupNodes(groups []InochiGroup, scene *inochiScene, partBoun
 		}
 		for _, child := range node.Children {
 			if child.Type == "Part" {
-				child.ZSort -= absZ
+				if !explicitPartZ[partIDByNode[child.ID]] {
+					child.ZSort -= absZ
+				}
 			} else {
 				assignZ(child, absZ, groupByNode)
 			}
@@ -963,7 +1064,7 @@ func compileSceneForLayout(width, height int, layout motionLayout, rig InochiRig
 			if err := grid.Topology.validate(); err != nil {
 				return nil, fmt.Errorf("E_INOCHI_RIG: mesh %q: %w", id, err)
 			}
-			target.MeshVertices = len(grid.Topology.XY) / 2
+			target.MeshVertices = grid.Topology.vertexCount()
 			targets[id] = target
 			continue
 		}
@@ -976,6 +1077,27 @@ func compileSceneForLayout(width, height int, layout motionLayout, rig InochiRig
 	parents, groups, groupNames, err := buildInochiGroups(rig.Groups, targets, idOwners, center, factor, root)
 	if err != nil {
 		return nil, err
+	}
+
+	scene := &inochiScene{
+		root:       root,
+		targets:    targets,
+		groupNames: groupNames,
+		idOwners:   idOwners,
+		parents:    parents,
+		center:     outputCenter,
+		groups:     groups,
+		styles:     styles,
+	}
+	pendingPendulums, err := scene.attachPendulumNodes(rig, idOwners, factor)
+	if err != nil {
+		return nil, err
+	}
+	for _, group := range rig.Groups {
+		kind := normalizeInochiGroupKind(group.Kind)
+		if kind != "Node" && len(group.Parts) == 0 && len(targets[group.ID].node.Children) == 0 {
+			return nil, fmt.Errorf("E_INOCHI_RIG: empty group %q", group.ID)
+		}
 	}
 
 	parameters, tracking, animations, err := rig.compile(targets, groupNames)
@@ -1009,20 +1131,10 @@ func compileSceneForLayout(width, height int, layout motionLayout, rig InochiRig
 		}
 	}
 
-	scene := &inochiScene{
-		root:       root,
-		targets:    targets,
-		groupNames: groupNames,
-		idOwners:   idOwners,
-		parents:    parents,
-		center:     outputCenter,
-		groups:     groups,
-		parameters: parameters,
-		tracking:   tracking,
-		styles:     styles,
-		animations: animations,
-	}
-	if err := scene.addPendulums(rig, idOwners, factor); err != nil {
+	scene.parameters = parameters
+	scene.tracking = tracking
+	scene.animations = animations
+	if err := scene.bindPendulumParams(rig, pendingPendulums); err != nil {
 		return nil, err
 	}
 	return scene, nil

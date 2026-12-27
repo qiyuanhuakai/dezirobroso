@@ -84,8 +84,8 @@ try {
         protocolVersion = '2025-06-18'; capabilities = @{}
         clientInfo = @{ name = 'dezirobroso-installer-test'; version = '1.0' }
     }
-    if ($init.serverInfo.version -ne '0.4.62') {
-        throw "Expected MCP ServerVersion 0.4.62, got '$($init.serverInfo.version)'"
+    if ($init.serverInfo.version -ne '0.4.65') {
+        throw "Expected MCP ServerVersion 0.4.65, got '$($init.serverInfo.version)'"
     }
     Send-Message @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
     $pythonModules = $server.Modules | Where-Object ModuleName -Match '^python\d*\.dll$'
@@ -153,7 +153,7 @@ try {
         'inp_sync_to_project', 'auto_split_project_commit'
     )) {
         if (!$capabilities[$flag] -or !$capabilities.engine[$flag]) {
-            throw "MCP did not report v0.4.62 capability '$flag'"
+            throw "MCP did not report v0.4.65 capability '$flag'"
         }
     }
     $drawing = Invoke-Tool 'workbench_init_reference_ink' @{

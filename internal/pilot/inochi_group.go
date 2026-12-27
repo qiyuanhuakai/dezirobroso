@@ -14,6 +14,7 @@ type InochiGroup struct {
 	Kind               string             `json:"kind,omitempty"`
 	Pivot              []float32          `json:"pivot_xy_px"`
 	Parts              []string           `json:"part_ids"`
+	ZSort              *float64           `json:"z_sort,omitempty"`
 	BlendMode          string             `json:"blend_mode,omitempty"`
 	Opacity            *float64           `json:"opacity,omitempty"`
 	Tint               *[3]float64        `json:"tint,omitempty"`
@@ -92,6 +93,12 @@ func buildInochiGroups(groups []InochiGroup, targets map[string]inochiTarget, us
 		x, y := float64(group.Pivot[0]), float64(group.Pivot[1])
 		pivot := [2]float64{x * scale, y * scale}
 		node := newInochiNode(id, group.Name, kind, [2]float64{(x - center[0]) * scale, (y - center[1]) * scale})
+		if group.ZSort != nil {
+			if !finiteInochi64(*group.ZSort) || *group.ZSort < -10000 || *group.ZSort > 10000 {
+				return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: group %q z_sort must be in [-10000, 10000]", group.Name)
+			}
+			node.ZSort = *group.ZSort
+		}
 
 		var meshVerts int
 		var meshGrid *InochiGrid
@@ -166,7 +173,7 @@ func buildInochiGroups(groups []InochiGroup, targets map[string]inochiTarget, us
 					return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: mesh group %q: %w", group.Name, err)
 				}
 				grid = InochiGrid{Topology: group.Topology}
-				meshVerts = len(group.Topology.XY) / 2
+				meshVerts = group.Topology.vertexCount()
 			case group.Grid != nil:
 				if group.Grid.Topology != nil {
 					if group.Grid.Columns != 0 || group.Grid.Rows != 0 {
@@ -176,7 +183,7 @@ func buildInochiGroups(groups []InochiGroup, targets map[string]inochiTarget, us
 						return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: mesh group %q: %w", group.Name, err)
 					}
 					grid = *group.Grid
-					meshVerts = len(group.Grid.Topology.XY) / 2
+					meshVerts = group.Grid.Topology.vertexCount()
 				} else {
 					if group.Grid.Columns < 2 || group.Grid.Columns > 32 || group.Grid.Rows < 2 || group.Grid.Rows > 32 {
 						return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: mesh group %q grid needs 2 to 32 rows and columns", group.Name)
@@ -230,12 +237,22 @@ func buildInochiGroups(groups []InochiGroup, targets map[string]inochiTarget, us
 		parent := root
 		if group.Parent != "" && group.Parent != "root" {
 			parentKey := group.Parent
+			if targets[parentKey].node == nil && !targets[parentKey].Group && targets[parentKey].ID != 0 {
+				// Group is parented under an enabled Part node (e.g. PropRig under a prop Part).
+				// Reparent it onto partNodes[parentKey] in writeInochiFromBaked once Part nodes exist.
+				parent.Children = append(parent.Children, target.node)
+				continue
+			}
 			if targets[parentKey].node == nil {
 				if resolved := groupNames[parentKey]; resolved != "" {
 					parentKey = resolved
 				}
 			}
 			for id, depth := parentKey, 1; id != "" && id != "root"; id, depth = parentIDs[id], depth+1 {
+				if targets[id].node == nil && !targets[id].Group && targets[id].ID != 0 {
+					// Reached an enabled Part ancestor (valid non-group root of this subchain).
+					break
+				}
 				if targets[id].node == nil {
 					if resolved := groupNames[id]; resolved != "" {
 						id = resolved
@@ -252,11 +269,6 @@ func buildInochiGroups(groups []InochiGroup, targets map[string]inochiTarget, us
 			}
 		}
 		parent.Children = append(parent.Children, target.node)
-	}
-	for _, group := range groups {
-		if len(group.Parts) == 0 && len(targets[group.ID].node.Children) == 0 {
-			return nil, nil, nil, fmt.Errorf("E_INOCHI_RIG: empty group %q", group.ID)
-		}
 	}
 	return parents, report, groupNames, nil
 }

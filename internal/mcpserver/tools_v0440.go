@@ -565,38 +565,65 @@ func (s *Server) handleSplitJointCapsule(args map[string]any) (map[string]any, e
 		resp["crease_png"] = creasePath
 	}
 	if commit && hasProj && projPath != "" {
-		stem := resolvedPartID
-		if len(sourceLayerIDs) > 0 {
-			stem = sourceLayerIDs[0]
+		vectorMode, _, _ := optString(args, "vector_mode", "auto")
+		vm := strings.ToLower(strings.TrimSpace(vectorMode))
+		useVector := vm == "vector"
+		if !useVector && vm != "raster" {
+			if _, snap, rerr := s.readProjectRevision(projPath, revision); rerr == nil {
+				if _, l, _, lerr := pilot.ResolveLayerOrMotionPart(snap.Revision, partID); lerr == nil && pilot.IsVectorLayer(l) {
+					useVector = true
+				}
+			}
 		}
-		pivot := [2]float32{
-			float32(canvasRect.Min.X) + float32(res.JointCenter[0]),
-			float32(canvasRect.Min.Y) + float32(res.JointCenter[1]),
-		}
-		specs := []workspace.SplitLayerSpec{
-			{ID: stem + "_proximal", Name: stem + "_proximal", Image: res.Proximal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_proximal"},
-			{ID: stem + "_distal", Name: stem + "_distal", Image: res.Distal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_distal", PivotXY: &pivot},
-		}
-		if res.Crease != nil {
-			specs = append(specs, workspace.SplitLayerSpec{
-				ID: stem + "_crease", Name: stem + "_crease", Image: res.Crease, CanvasRect: canvasRect,
-				BlendMode: "multiply", Group: groupID, MotionPartID: stem + "_crease",
+		if useVector {
+			vrep, verr := workspace.CommitVectorSplit(context.Background(), projPath, pilot.VectorSplitOptions{
+				Target:            partID,
+				Mode:              pilot.VectorSplitCapsule,
+				ClipMode:          pilot.VectorClipMask,
+				Capsule:           capOpts,
+				GroupID:           groupID,
+				KeepSourceVisible: keepSourceVisible,
+			}, workspace.VectorSplitCommitOptions{
+				Summary: fmt.Sprintf("joint-cap vector %s (%s)", partID, kind),
 			})
+			if verr != nil {
+				return nil, verr
+			}
+			resp["vector_commit"] = vrep
+		} else {
+			stem := resolvedPartID
+			if len(sourceLayerIDs) > 0 {
+				stem = sourceLayerIDs[0]
+			}
+			pivot := [2]float32{
+				float32(canvasRect.Min.X) + float32(res.JointCenter[0]),
+				float32(canvasRect.Min.Y) + float32(res.JointCenter[1]),
+			}
+			specs := []workspace.SplitLayerSpec{
+				{ID: stem + "_proximal", Name: stem + "_proximal", Image: res.Proximal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_proximal"},
+				{ID: stem + "_distal", Name: stem + "_distal", Image: res.Distal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_distal", PivotXY: &pivot},
+			}
+			if res.Crease != nil {
+				specs = append(specs, workspace.SplitLayerSpec{
+					ID: stem + "_crease", Name: stem + "_crease", Image: res.Crease, CanvasRect: canvasRect,
+					BlendMode: "multiply", Group: groupID, MotionPartID: stem + "_crease",
+				})
+			}
+			commitRep, cerr := workspace.CommitSplitLayers(context.Background(), projPath, specs, workspace.CommitSplitOptions{
+				Summary:           fmt.Sprintf("joint-cap %s (%s)", stem, kind),
+				SourcePartID:      resolvedPartID,
+				SourceLayerIDs:    sourceLayerIDs,
+				HideSources:       !keepSourceVisible,
+				GroupID:           groupID,
+				CreateGroup:       groupID != "",
+				UpdateMotionParts: true,
+				UpdateRigPivots:   true,
+			})
+			if cerr != nil {
+				return nil, cerr
+			}
+			resp["project_commit"] = commitRep
 		}
-		commitRep, cerr := workspace.CommitSplitLayers(context.Background(), projPath, specs, workspace.CommitSplitOptions{
-			Summary:           fmt.Sprintf("joint-cap %s (%s)", stem, kind),
-			SourcePartID:      resolvedPartID,
-			SourceLayerIDs:    sourceLayerIDs,
-			HideSources:       !keepSourceVisible,
-			GroupID:           groupID,
-			CreateGroup:       groupID != "",
-			UpdateMotionParts: true,
-			UpdateRigPivots:   true,
-		})
-		if cerr != nil {
-			return nil, cerr
-		}
-		resp["project_commit"] = commitRep
 	}
 	reportPath := filepath.Join(outDir, "report.json")
 	if err := writeJSONFile(reportPath, resp); err != nil {

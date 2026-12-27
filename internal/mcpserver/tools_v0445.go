@@ -269,6 +269,8 @@ func (s *Server) handleCompileRigPart(args map[string]any) (map[string]any, erro
 		return s.handleCompileJellyEye(args)
 	case "joint_capsule":
 		return s.handleSplitJointCapsule(args)
+	case "vector_split":
+		return s.handleVectorSplit(args)
 	case "grip_kit":
 		return s.handleBuildGripKit(args)
 	case "prop_ik":
@@ -280,7 +282,7 @@ func (s *Server) handleCompileRigPart(args map[string]any) (map[string]any, erro
 	case "sleeve_map":
 		return s.handleSolveSleeveMAP(args)
 	default:
-		return nil, fmt.Errorf("unsupported workbench_compile_rig_part part_type %q (expected hand|vbridger_mouth|jelly_eye|joint_capsule|grip_kit|prop_ik|leg_ik|fullbody_ik|sleeve_map)", partType)
+		return nil, fmt.Errorf("unsupported workbench_compile_rig_part part_type %q (expected hand|vbridger_mouth|jelly_eye|joint_capsule|vector_split|grip_kit|prop_ik|leg_ik|fullbody_ik|sleeve_map)", partType)
 	}
 }
 
@@ -1149,26 +1151,56 @@ func (s *Server) handlePartInpaint(args map[string]any) (map[string]any, error) 
 		"bounds":        []int{res.Bounds.Min.X, res.Bounds.Min.Y, res.Bounds.Max.X, res.Bounds.Max.Y},
 	}
 	if commit && projPath != "" {
-		stem := resolvedPartID
-		if len(sourceLayerIDs) > 0 {
-			stem = sourceLayerIDs[0]
+		vectorMode, _, _ := optString(args, "vector_mode", "auto")
+		vm := strings.ToLower(strings.TrimSpace(vectorMode))
+		useVector := vm == "vector"
+		partID, _, _ := optString(args, "part_id", "")
+		occPartID, _, _ := optString(args, "occluder_part_id", "")
+		revArg, _, _ := optString(args, "revision", "")
+		if !useVector && vm != "raster" && partID != "" {
+			if _, snap, rerr := s.readProjectRevision(projPath, revArg); rerr == nil {
+				if _, l, _, lerr := pilot.ResolveLayerOrMotionPart(snap.Revision, partID); lerr == nil && pilot.IsVectorLayer(l) {
+					useVector = true
+				}
+			}
 		}
-		commitRep, cerr := workspace.CommitSplitLayers(context.Background(), projPath, []workspace.SplitLayerSpec{
-			{ID: stem + "_inpainted", Name: stem + "_inpainted", Image: res.Filled, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_inpainted"},
-		}, workspace.CommitSplitOptions{
-			Summary:            fmt.Sprintf("part-inpaint %s", stem),
-			SourcePartID:       resolvedPartID,
-			SourceLayerIDs:     sourceLayerIDs,
-			HideSources:        replaceSource,
-			InsertBeforeSource: !replaceSource,
-			GroupID:            groupID,
-			CreateGroup:        groupID != "",
-			UpdateMotionParts:  true,
-		})
-		if cerr != nil {
-			return nil, cerr
+		if useVector && partID != "" {
+			vrep, verr := workspace.CommitVectorSplit(context.Background(), projPath, pilot.VectorSplitOptions{
+				Target:            partID,
+				Mode:              pilot.VectorSplitUnderpaint,
+				OccluderTarget:    occPartID,
+				Inpaint:           opts,
+				GroupID:           groupID,
+				KeepSourceVisible: !replaceSource,
+			}, workspace.VectorSplitCommitOptions{
+				Summary: fmt.Sprintf("part-inpaint vector %s", partID),
+			})
+			if verr != nil {
+				return nil, verr
+			}
+			resp["vector_commit"] = vrep
+		} else {
+			stem := resolvedPartID
+			if len(sourceLayerIDs) > 0 {
+				stem = sourceLayerIDs[0]
+			}
+			commitRep, cerr := workspace.CommitSplitLayers(context.Background(), projPath, []workspace.SplitLayerSpec{
+				{ID: stem + "_inpainted", Name: stem + "_inpainted", Image: res.Filled, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_inpainted"},
+			}, workspace.CommitSplitOptions{
+				Summary:            fmt.Sprintf("part-inpaint %s", stem),
+				SourcePartID:       resolvedPartID,
+				SourceLayerIDs:     sourceLayerIDs,
+				HideSources:        replaceSource,
+				InsertBeforeSource: !replaceSource,
+				GroupID:            groupID,
+				CreateGroup:        groupID != "",
+				UpdateMotionParts:  true,
+			})
+			if cerr != nil {
+				return nil, cerr
+			}
+			resp["project_commit"] = commitRep
 		}
-		resp["project_commit"] = commitRep
 	}
 	return resp, nil
 }

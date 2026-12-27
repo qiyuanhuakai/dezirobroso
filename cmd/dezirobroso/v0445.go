@@ -329,7 +329,7 @@ func runCornerSynth(args []string) error {
 
 func runPartInpaint(args []string) error {
 	fs := flag.NewFlagSet("part-inpaint", flag.ContinueOnError)
-	var inPNG, occluderPNG, projectPath, revID, partID, occluderPartID, outPath, outOverlayPath, groupID string
+	var inPNG, occluderPNG, projectPath, revID, partID, occluderPartID, outPath, outOverlayPath, groupID, vectorMode string
 	var expandPx int
 	var noExcludeDark, commit, replaceSource bool
 
@@ -347,6 +347,7 @@ func runPartInpaint(args []string) error {
 	fs.BoolVar(&commit, "commit", false, "commit inpainted backing layer back into -project directory")
 	fs.BoolVar(&replaceSource, "replace-source", false, "hide source layer and replace motion part when committing")
 	fs.StringVar(&groupID, "group", "", "optional layer group ID when committing to -project")
+	fs.StringVar(&vectorMode, "vector-mode", "auto", "commit mode for vector layers: auto|vector|raster")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -429,36 +430,65 @@ func runPartInpaint(args []string) error {
 	}
 
 	var projectCommit *workspace.CommitSplitReport
+	var vectorCommit *workspace.VectorSplitCommitReport
 	if commit {
-		stem := resolvedPartID
-		if len(sourceLayerIDs) > 0 {
-			stem = sourceLayerIDs[0]
+		useVector := false
+		vm := strings.ToLower(strings.TrimSpace(vectorMode))
+		if vm == "vector" {
+			useVector = true
+		} else if vm != "raster" {
+			if rev, _, _, _, rerr := loadProjectOrPlanRevision(ctx, projectPath, revID); rerr == nil {
+				if _, l, _, lerr := pilot.ResolveLayerOrMotionPart(rev, partID); lerr == nil && pilot.IsVectorLayer(l) {
+					useVector = true
+				}
+			}
 		}
-		projectCommit, err = workspace.CommitSplitLayers(ctx, projectPath, []workspace.SplitLayerSpec{
-			{ID: stem + "_inpainted", Name: stem + "_inpainted", Image: res.Filled, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_inpainted"},
-		}, workspace.CommitSplitOptions{
-			Summary:            fmt.Sprintf("part-inpaint %s", stem),
-			SourcePartID:       resolvedPartID,
-			SourceLayerIDs:     sourceLayerIDs,
-			HideSources:        replaceSource,
-			InsertBeforeSource: !replaceSource,
-			GroupID:            groupID,
-			CreateGroup:        groupID != "",
-			UpdateMotionParts:  true,
-		})
-		if err != nil {
-			return err
+		if useVector {
+			vectorCommit, err = workspace.CommitVectorSplit(ctx, projectPath, pilot.VectorSplitOptions{
+				Target:            partID,
+				Mode:              pilot.VectorSplitUnderpaint,
+				OccluderTarget:    occluderPartID,
+				Inpaint:           opts,
+				GroupID:           groupID,
+				KeepSourceVisible: !replaceSource,
+			}, workspace.VectorSplitCommitOptions{
+				Summary: fmt.Sprintf("part-inpaint vector %s", partID),
+			})
+			if err != nil {
+				return err
+			}
+		} else {
+			stem := resolvedPartID
+			if len(sourceLayerIDs) > 0 {
+				stem = sourceLayerIDs[0]
+			}
+			projectCommit, err = workspace.CommitSplitLayers(ctx, projectPath, []workspace.SplitLayerSpec{
+				{ID: stem + "_inpainted", Name: stem + "_inpainted", Image: res.Filled, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_inpainted"},
+			}, workspace.CommitSplitOptions{
+				Summary:            fmt.Sprintf("part-inpaint %s", stem),
+				SourcePartID:       resolvedPartID,
+				SourceLayerIDs:     sourceLayerIDs,
+				HideSources:        replaceSource,
+				InsertBeforeSource: !replaceSource,
+				GroupID:            groupID,
+				CreateGroup:        groupID != "",
+				UpdateMotionParts:  true,
+			})
+			if err != nil {
+				return err
+			}
 		}
 	}
 
 	return printJSON(struct {
-		Status        string                       `json:"status"`
-		Out           string                       `json:"out,omitempty"`
-		OutOverlay    string                       `json:"out_overlay,omitempty"`
-		FilledPixels  int                          `json:"filled_pixels"`
-		ExpandPx      int                          `json:"expand_px"`
-		Bounds        [4]int                       `json:"bounds"`
-		ProjectCommit *workspace.CommitSplitReport `json:"project_commit,omitempty"`
+		Status        string                             `json:"status"`
+		Out           string                             `json:"out,omitempty"`
+		OutOverlay    string                             `json:"out_overlay,omitempty"`
+		FilledPixels  int                                `json:"filled_pixels"`
+		ExpandPx      int                                `json:"expand_px"`
+		Bounds        [4]int                             `json:"bounds"`
+		ProjectCommit *workspace.CommitSplitReport       `json:"project_commit,omitempty"`
+		VectorCommit  *workspace.VectorSplitCommitReport `json:"vector_commit,omitempty"`
 	}{
 		Status:        "ok",
 		Out:           outPath,
@@ -467,6 +497,7 @@ func runPartInpaint(args []string) error {
 		ExpandPx:      res.ExpandPx,
 		Bounds:        [4]int{res.Bounds.Min.X, res.Bounds.Min.Y, res.Bounds.Max.X, res.Bounds.Max.Y},
 		ProjectCommit: projectCommit,
+		VectorCommit:  vectorCommit,
 	})
 }
 

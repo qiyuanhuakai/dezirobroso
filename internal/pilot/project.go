@@ -367,6 +367,11 @@ func (rev *Revision) freezeAll() error {
 	return rev.freezeFrom(nil)
 }
 
+// FreezeAll compiles every mark in rev into its deterministic frozen Operation list.
+func (rev *Revision) FreezeAll() error {
+	return rev.freezeAll()
+}
+
 func (rev *Revision) freezeFrom(previous map[string]Operation) error {
 	if len(rev.Groups) > 0 {
 		resolvedGroups, err := resolveLayerGroups(rev.Groups, rev.Shapes, rev.Brief.Palette)

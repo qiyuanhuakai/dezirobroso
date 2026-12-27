@@ -34,6 +34,7 @@ type editEffects struct {
 	motionParts        []pilot.MotionPart
 	fringeLength       int
 	removedLayers      map[string]bool
+	removedShapes      map[string]bool
 	reorderedLayers    map[string]bool
 	reorderedMarks     map[string]bool
 }
@@ -142,6 +143,8 @@ func requestedEffects(ctx context.Context, before pilot.Revision, request Reques
 			err = e.setPaletteColor(before.Brief.Palette, op)
 		case "add_shape":
 			err = e.addShape(op)
+		case "remove_shape":
+			err = e.removeShape(op.PartID)
 		case "set_pressure_stroke":
 			err = e.setPressureStroke(op, before.ID)
 		case "set_hatch":
@@ -1064,6 +1067,21 @@ func (e *editEffects) addShape(op EditOperation) error {
 	return nil
 }
 
+func (e *editEffects) removeShape(id string) error {
+	if _, exists := e.shapes[id]; !exists {
+		return fmt.Errorf("E_ID: shape %q does not exist", id)
+	}
+	if !pilot.IsFreeformShape(e.shapes, id) {
+		return fmt.Errorf("E_GEOMETRY: shape %q belongs to a versioned generator", id)
+	}
+	delete(e.shapes, id)
+	if e.removedShapes == nil {
+		e.removedShapes = make(map[string]bool)
+	}
+	e.removedShapes[id] = true
+	return nil
+}
+
 func (e editEffects) setHatch(op EditOperation, base string) error {
 	mark := e.findPaint(op.PartID)
 	if mark == nil || mark.Hatch == nil {
@@ -1309,6 +1327,19 @@ func auditCandidate(before pilot.Revision, req Request, after pilot.Revision, ef
 		}
 		if !item.Equal(before.Shapes[id]) {
 			t.writes = append(t.writes, id)
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(before.Shapes)) {
+		if _, ok := after.Shapes[id]; ok {
+			continue
+		}
+		if !effects.removedShapes[id] {
+			return t, fmt.Errorf("E_WRITE_SCOPE: candidate removed shape %q outside the request", id)
+		}
+		t.writes = append(t.writes, id)
+		summary.PathIDs = append(summary.PathIDs, id)
+		if summary.Request == "" {
+			summary.Request = "remove shape"
 		}
 	}
 	if before.Width != after.Width || before.Height != after.Height ||

@@ -22,6 +22,12 @@ type ComposeOptions struct {
 	LayerFilter     []string
 	Cursor          *CursorConfig
 	Explode         *ExplodeConfig
+	LayerPanel      *LayerPanelConfig
+	GroupVariants   []GroupVariant
+	VariantSwaps    map[string][]string
+	VariantShows    map[string][]string
+	VariantLabels   map[string]string
+	VariantOrder    []string
 	// PhaseTiming optionally pins step lengths and compresses inconspicuous steps.
 	PhaseTiming PhaseTiming
 	// MaxConcurrency caps the average number of strokes in flight when DurationMS <= 0
@@ -246,6 +252,66 @@ type scheduledItem struct {
 // Compose auto-choreographs a single revision into a multi-phase artistic painting timeline:
 // guides -> structure -> detail lineart -> base fills -> shadows -> textures -> highlights -> hide guides & final reveal.
 func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timeline, error) {
+	if len(opts.GroupVariants) > 0 {
+		for i, gv := range opts.GroupVariants {
+			if strings.TrimSpace(gv.Name) == "" {
+				return Timeline{}, fmt.Errorf("E_SCHEMA: group_variants[%d] requires name", i)
+			}
+			if len(gv.ShowGroups) == 0 {
+				return Timeline{}, fmt.Errorf("E_SCHEMA: group_variants[%d] (%q) requires at least one show_groups entry", i, gv.Name)
+			}
+		}
+		var gvSwaps map[string][]string
+		var gvShows map[string][]string
+		var gvLabels map[string]string
+		var gvOrder []string
+		rev, gvSwaps, gvShows, gvLabels, gvOrder = applyGroupVariantsToRevision(rev, opts.GroupVariants)
+		opts.IncludeVariants = true
+		mergedSwaps := cloneVariantSwaps(opts.VariantSwaps)
+		if len(gvSwaps) > 0 {
+			if mergedSwaps == nil {
+				mergedSwaps = make(map[string][]string, len(gvSwaps))
+			}
+			for k, v := range gvSwaps {
+				mergedSwaps[k] = append(mergedSwaps[k], v...)
+			}
+		}
+		opts.VariantSwaps = mergedSwaps
+		mergedShows := cloneVariantSwaps(opts.VariantShows)
+		if len(gvShows) > 0 {
+			if mergedShows == nil {
+				mergedShows = make(map[string][]string, len(gvShows))
+			}
+			for k, v := range gvShows {
+				mergedShows[k] = append(mergedShows[k], v...)
+			}
+		}
+		opts.VariantShows = mergedShows
+		mergedLabels := cloneStringMap(opts.VariantLabels)
+		if len(gvLabels) > 0 {
+			if mergedLabels == nil {
+				mergedLabels = make(map[string]string, len(gvLabels))
+			}
+			for k, v := range gvLabels {
+				if _, exists := mergedLabels[k]; !exists {
+					mergedLabels[k] = v
+				}
+			}
+		}
+		opts.VariantLabels = mergedLabels
+		if len(opts.VariantOrder) == 0 {
+			opts.VariantOrder = gvOrder
+		} else {
+			combined := make([]string, 0, len(gvOrder)+len(opts.VariantOrder))
+			combined = append(combined, gvOrder...)
+			for _, name := range opts.VariantOrder {
+				if !slices.Contains(combined, name) {
+					combined = append(combined, name)
+				}
+			}
+			opts.VariantOrder = combined
+		}
+	}
 	if err := validateRevisionLayers(rev, opts.LayerFilter); err != nil {
 		return Timeline{}, err
 	}
@@ -326,11 +392,21 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 	// Classify all selected marks into artistic phases while preserving compositing independence.
 	variantSlotOrder := make(map[string]int)
 	nextVariantSlot := 0
+	for _, name := range opts.VariantOrder {
+		if name == "" {
+			continue
+		}
+		if _, exists := variantSlotOrder[name]; !exists {
+			variantSlotOrder[name] = nextVariantSlot
+			nextVariantSlot++
+		}
+	}
 	frozenIdx := 0
 	for layerIdx, layer := range rev.Layers {
-		allowed := layerAllowed(layer, filter)
+		groupHidden := rev.IsGroupHidden(layer.Group)
+		allowed := layerAllowed(layer, filter) && !groupHidden
 		isVariantLayer := false
-		if !allowed && opts.IncludeVariants && layer.Alternate && !layer.ReferenceOnly && !layer.Hidden && (len(filter) == 0 || filter[layer.ID]) {
+		if !allowed && opts.IncludeVariants && layer.Alternate && !layer.ReferenceOnly && !layer.Hidden && !groupHidden && (len(filter) == 0 || filter[layer.ID]) {
 			isVariantLayer = true
 		}
 		var slotKey string
@@ -361,11 +437,15 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 			cy := float64(metrics.Bounds.Min.Y+metrics.Bounds.Max.Y) * 0.5
 			if isVariantLayer {
 				stageRank := 2
-				switch mark.Stage {
-				case pilot.Lineart:
+				switch phase {
+				case "guides", "structure", "lineart":
 					stageRank = 0
-				case pilot.Base:
+				case "base_fills":
 					stageRank = 1
+				case "shadows", "textures":
+					stageRank = 2
+				case "highlights":
+					stageRank = 3
 				}
 				buckets[StageVariants] = append(buckets[StageVariants], scheduledItem{
 					kind:           EventMarkDraw,
@@ -419,14 +499,20 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		}
 	}
 	if items := buckets[StageVariants]; len(items) > 1 {
-		// Group alternate pose layers cleanly by variant slot (e.g. wave -> fist),
-		// drawing lineart -> base -> shade inside each slot.
+		// Group alternate pose layers cleanly by variant slot (e.g. outfit:petal -> outfit:summer),
+		// drawing Lineart -> Flat Base -> 3D Shading -> Highlights top-to-bottom inside each slot.
 		slices.SortStableFunc(items, func(a, b scheduledItem) int {
 			if a.variantSlotIdx != b.variantSlotIdx {
 				return a.variantSlotIdx - b.variantSlotIdx
 			}
 			if a.stageRank != b.stageRank {
 				return a.stageRank - b.stageRank
+			}
+			if math.Abs(a.centerY-b.centerY) > 12 {
+				if a.centerY < b.centerY {
+					return -1
+				}
+				return 1
 			}
 			if a.layerIdx != b.layerIdx {
 				return a.layerIdx - b.layerIdx
@@ -549,6 +635,10 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 		GuideOpacity:    guideOpacity,
 		GuideColor:      DefaultGuideColor,
 		HoldFinalMS:     holdFinal,
+		GroupVariants:   cloneGroupVariants(opts.GroupVariants),
+		VariantSwaps:    cloneVariantSwaps(opts.VariantSwaps),
+		VariantShows:    cloneVariantSwaps(opts.VariantShows),
+		VariantLabels:   cloneStringMap(opts.VariantLabels),
 	}
 
 	var cursorMS int64
@@ -649,8 +739,37 @@ func Compose(rev pilot.Revision, projectID string, opts ComposeOptions) (Timelin
 			return Timeline{}, err
 		}
 	}
+	if opts.LayerPanel != nil {
+		if err := ApplyLayerPanel(&tl, opts.LayerPanel); err != nil {
+			return Timeline{}, err
+		}
+	}
 
 	return tl, tl.Validate()
+}
+
+func cloneVariantSwaps(src map[string][]string) map[string][]string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(src))
+	for k, v := range src {
+		if len(v) > 0 {
+			out[k] = slices.Clone(v)
+		}
+	}
+	return out
+}
+
+func cloneStringMap(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
 }
 
 // scheduleVariantSlots splits the variants stage across distinct pose slots (e.g. wave -> fist),
@@ -694,7 +813,11 @@ func scheduleVariantSlots(items []scheduledItem, startMS, endMS int64, overlap f
 			slotEnd = min(endMS, cursor+dur)
 		}
 		slotSpan := max(slotEnd-cursor, 0)
-		poseHold := min(int64(700), slotSpan/4)
+		var baseHold int64 = 750
+		if strings.HasPrefix(s.items[0].variantName, "outfit:") {
+			baseHold = 2000
+		}
+		poseHold := min(baseHold, slotSpan/4)
 		drawEnd := max(cursor, slotEnd-poseHold)
 		out = append(out, scheduleItemsRhythmic(s.items, cursor, drawEnd, overlap, allowFloor)...)
 		cursor = slotEnd
@@ -1240,7 +1363,7 @@ func computeBaseLuminance(rev pilot.Revision, filter map[string]bool) (map[strin
 	shapeSum := make(map[string]float64)
 	shapeCount := make(map[string]int)
 	for _, layer := range rev.Layers {
-		if !layerAllowed(layer, filter) {
+		if !layerAllowed(layer, filter) || rev.IsGroupHidden(layer.Group) {
 			continue
 		}
 		for _, mark := range layer.Marks {

@@ -66,18 +66,33 @@ func SplitJointCapsuleOnRevisionWithBounds(ctx context.Context, rev Revision, op
 	if err != nil {
 		return nil, image.Rectangle{}, "", nil, err
 	}
-	matched := findMotionDrawingByIDOrName(layout, target)
-	if matched == nil {
-		return nil, image.Rectangle{}, "", nil, motionError(target, "enabled part not found for joint capsule split")
-	}
+	var crop image.Rectangle
+	var cropImg *image.NRGBA
+	var resolvedPartID string
 
-	pass := rasterPass{scale: 1}
-	crop, cropImg, err := renderV0435PartCrop(ctx, rev, *matched, nil, &pass)
-	if err != nil {
-		return nil, image.Rectangle{}, "", nil, err
+	if matched := findMotionDrawingByIDOrName(layout, target); matched != nil {
+		pass := rasterPass{scale: 1}
+		crop, cropImg, err = renderV0435PartCrop(ctx, rev, *matched, nil, &pass)
+		if err != nil {
+			return nil, image.Rectangle{}, "", nil, err
+		}
+		resolvedPartID = matched.part.ID
+		sourceLayerIDs = resolveSourceLayerIDsForPart(rev, matched.part)
+	} else {
+		_, layer, mpID, rerr := ResolveLayerOrMotionPart(rev, target)
+		if rerr != nil {
+			return nil, image.Rectangle{}, "", nil, motionError(target, "enabled part or layer not found for joint capsule split")
+		}
+		fullImg, renderErr := RenderDrawingAtScale(ctx, rev, layer.ID, 1)
+		if renderErr != nil {
+			return nil, image.Rectangle{}, "", nil, renderErr
+		}
+		crop, cropImg = cropToAlphaBounds(fullImg)
+		resolvedPartID = mpID
+		sourceLayerIDs = []string{layer.ID}
 	}
 	if crop.Empty() || cropImg == nil {
-		return nil, image.Rectangle{}, "", nil, motionError(matched.part.ID, "cannot split empty part texture")
+		return nil, image.Rectangle{}, "", nil, motionError(target, "cannot split empty part texture")
 	}
 
 	capOpts := opts.Capsule
@@ -86,9 +101,9 @@ func SplitJointCapsuleOnRevisionWithBounds(ctx context.Context, rev Revision, op
 	}
 	res, err = jointcap.SplitJointCapsule(cropImg, capOpts)
 	if err != nil {
-		return nil, image.Rectangle{}, "", nil, fmt.Errorf("E_INOCHI_RIG: joint capsule split for %q: %w", matched.part.ID, err)
+		return nil, image.Rectangle{}, "", nil, fmt.Errorf("E_INOCHI_RIG: joint capsule split for %q: %w", target, err)
 	}
-	return res, crop, matched.part.ID, resolveSourceLayerIDsForPart(rev, matched.part), nil
+	return res, crop, resolvedPartID, sourceLayerIDs, nil
 }
 
 // InpaintPartOnRevisionWithBounds inpaints occluded backing pixels for opts.PartID
@@ -110,18 +125,33 @@ func InpaintPartOnRevisionWithBounds(ctx context.Context, rev Revision, opts Par
 		return nil, image.Rectangle{}, "", nil, err
 	}
 
-	baseDraw := findMotionDrawingByIDOrName(layout, baseTarget)
-	if baseDraw == nil {
-		return nil, image.Rectangle{}, "", nil, motionError(baseTarget, "enabled part not found for inpainting")
-	}
-
 	pass := rasterPass{scale: 1}
-	baseCrop, baseImg, err := renderV0435PartCrop(ctx, rev, *baseDraw, nil, &pass)
-	if err != nil {
-		return nil, image.Rectangle{}, "", nil, err
+	var baseCrop image.Rectangle
+	var baseImg *image.NRGBA
+	var resolvedPartID string
+
+	if baseDraw := findMotionDrawingByIDOrName(layout, baseTarget); baseDraw != nil {
+		baseCrop, baseImg, err = renderV0435PartCrop(ctx, rev, *baseDraw, nil, &pass)
+		if err != nil {
+			return nil, image.Rectangle{}, "", nil, err
+		}
+		resolvedPartID = baseDraw.part.ID
+		sourceLayerIDs = resolveSourceLayerIDsForPart(rev, baseDraw.part)
+	} else {
+		_, layer, mpID, rerr := ResolveLayerOrMotionPart(rev, baseTarget)
+		if rerr != nil {
+			return nil, image.Rectangle{}, "", nil, motionError(baseTarget, "enabled part or layer not found for inpainting")
+		}
+		fullImg, renderErr := RenderDrawingAtScale(ctx, rev, layer.ID, 1)
+		if renderErr != nil {
+			return nil, image.Rectangle{}, "", nil, renderErr
+		}
+		baseCrop, baseImg = cropToAlphaBounds(fullImg)
+		resolvedPartID = mpID
+		sourceLayerIDs = []string{layer.ID}
 	}
 	if baseCrop.Empty() || baseImg == nil {
-		return nil, image.Rectangle{}, "", nil, motionError(baseDraw.part.ID, "cannot inpaint empty base part texture")
+		return nil, image.Rectangle{}, "", nil, motionError(baseTarget, "cannot inpaint empty base part texture")
 	}
 
 	inOpts := opts.Inpaint
@@ -133,13 +163,21 @@ func InpaintPartOnRevisionWithBounds(ctx context.Context, rev Revision, opts Par
 	var occImg *image.NRGBA
 	occTarget := strings.TrimSpace(opts.OccluderPartID)
 	if occTarget != "" {
-		occDraw := findMotionDrawingByIDOrName(layout, occTarget)
-		if occDraw == nil {
-			return nil, image.Rectangle{}, "", nil, motionError(occTarget, "enabled occluder part not found for inpainting")
-		}
-		occCrop, occImg, err = renderV0435PartCrop(ctx, rev, *occDraw, nil, &pass)
-		if err != nil {
-			return nil, image.Rectangle{}, "", nil, err
+		if occDraw := findMotionDrawingByIDOrName(layout, occTarget); occDraw != nil {
+			occCrop, occImg, err = renderV0435PartCrop(ctx, rev, *occDraw, nil, &pass)
+			if err != nil {
+				return nil, image.Rectangle{}, "", nil, err
+			}
+		} else {
+			_, occLayer, _, rerr := ResolveLayerOrMotionPart(rev, occTarget)
+			if rerr != nil {
+				return nil, image.Rectangle{}, "", nil, motionError(occTarget, "enabled occluder part or layer not found for inpainting")
+			}
+			fullOcc, renderErr := RenderDrawingAtScale(ctx, rev, occLayer.ID, 1)
+			if renderErr != nil {
+				return nil, image.Rectangle{}, "", nil, renderErr
+			}
+			occCrop, occImg = cropToAlphaBounds(fullOcc)
 		}
 	}
 
@@ -174,7 +212,7 @@ func InpaintPartOnRevisionWithBounds(ctx context.Context, rev Revision, opts Par
 	if err != nil {
 		return nil, image.Rectangle{}, "", nil, err
 	}
-	return res, union, baseDraw.part.ID, resolveSourceLayerIDsForPart(rev, baseDraw.part), nil
+	return res, union, resolvedPartID, sourceLayerIDs, nil
 }
 
 // ResolveLayerOrPartBounds returns the canvas bounding box and canonical ID of

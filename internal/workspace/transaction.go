@@ -18,7 +18,7 @@ import (
 )
 
 const protocolVersion = "0.1"
-const MaxProposalBytes = 128 << 20
+const MaxProposalBytes = 768 << 20
 const RigMappingID = "inochi-rig"
 const MotionMappingID = "motion-parts"
 const MaxRequestOperations = 256
@@ -305,7 +305,7 @@ type Receipt struct {
 
 func ReadRequest(r io.Reader) (Request, error) {
 	var req Request
-	data, err := readLimit(r, 1<<20)
+	data, err := readLimit(r, 64<<20)
 	if err != nil {
 		return req, err
 	}
@@ -378,7 +378,7 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 				return err
 			}
 			continue
-		case "remove_layer", "remove_mark":
+		case "remove_layer", "remove_mark", "remove_shape":
 			if _, err := objectFields(raw, "op", "part_id"); err != nil {
 				return err
 			}
@@ -1500,7 +1500,7 @@ func (op EditOperation) validate() error {
 		if op.Variant.VariantGroup != "" && (!validID(op.Variant.VariantGroup, 128) || !validID(op.Variant.VariantName, 128)) {
 			return errors.New("E_SCHEMA: invalid variant_group or variant_name")
 		}
-	case "remove_layer", "remove_mark":
+	case "remove_layer", "remove_mark", "remove_shape":
 		if material || length || pressure || hatch || op.Path != nil || op.Layer != nil {
 			return fmt.Errorf("E_SCHEMA: %s requires only a part ID", op.Op)
 		}

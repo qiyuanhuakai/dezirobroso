@@ -612,14 +612,14 @@ func TestTier1ARKit52PresetsLimitsAndProfiles(t *testing.T) {
 		}
 	}
 
-	if MaxInochiRigBytes != 8<<20 {
-		t.Fatalf("MaxInochiRigBytes = %d, want %d", MaxInochiRigBytes, 8<<20)
+	if MaxInochiRigBytes != 64<<20 {
+		t.Fatalf("MaxInochiRigBytes = %d, want %d", MaxInochiRigBytes, 64<<20)
 	}
 	// Verify >1 MiB rig JSON is accepted by ReadInochiRig.
 	padding := strings.Repeat(" ", 1500*1024)
 	bigRig := `{"parameters":[{"name":"P","channels":[{"part_id":"a","property":"opacity","values":[1,1,0]}]}]}` + padding
 	if _, err := ReadInochiRig(strings.NewReader(bigRig)); err != nil {
-		t.Fatalf("expected >1 MiB rig to succeed under 8 MiB limit: %v", err)
+		t.Fatalf("expected >1 MiB rig to succeed under 64 MiB limit: %v", err)
 	}
 
 	if ProfileNijiliveExt != "nijilive-ext" {

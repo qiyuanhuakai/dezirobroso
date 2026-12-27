@@ -22,6 +22,7 @@ type InochiPendulum struct {
 	LengthDamping float64     `json:"length_damping,omitempty"`
 	OutputScale   *[2]float64 `json:"output_scale,omitempty"`
 	LocalOnly     bool        `json:"local_only,omitempty"`
+	ZSort         *float64    `json:"z_sort,omitempty"`
 }
 
 type inochiPhysics struct {
@@ -37,28 +38,27 @@ type inochiPhysics struct {
 	LocalOnly     bool       `json:"local_only"`
 }
 
-func (s *inochiScene) addPendulums(rig InochiRig, used map[uint32]string, scale float64) error {
-	if len(rig.Pendulums) == 0 {
-		return nil
-	}
-	params := map[string]uint32{}
-	for i, p := range rig.Parameters {
-		key := p.ID
-		if key == "" {
-			key = p.Name
-		}
-		params[key] = s.parameters[i].ID
-	}
+type pendingPendulum struct {
+	spec InochiPendulum
+	node *inochiNode
+}
 
+func (s *inochiScene) attachPendulumNodes(rig InochiRig, used map[uint32]string, scale float64) ([]pendingPendulum, error) {
+	if len(rig.Pendulums) == 0 {
+		return nil, nil
+	}
+	pending := make([]pendingPendulum, 0, len(rig.Pendulums))
 	for _, p := range rig.Pendulums {
 		id := psdFileID("inochi-physics", p.ID)
 		target := s.resolveTarget(p.Parent)
 		parent := target.node
-		param := params[p.Parameter]
-		if strings.TrimSpace(p.ID) == "" || strings.TrimSpace(p.Name) == "" || used[id] != "" || parent == nil || param == 0 ||
+		if strings.TrimSpace(p.ID) == "" || strings.TrimSpace(p.Name) == "" || used[id] != "" || parent == nil ||
 			!inochiPivotInCanvas(p.Anchor, [2]float64{s.center[0] / scale, s.center[1] / scale}) ||
 			!(p.Length > 0 && p.Length <= MaxCanvasDimension && p.Damping >= 0 && p.Damping <= 1 && finiteInochi(p.Gain)) {
-			return fmt.Errorf("E_INOCHI_RIG: invalid pendulum %q, expected unique ID, group/root, unused parameter, anchor, length and damping", p.ID)
+			return nil, fmt.Errorf("E_INOCHI_RIG: invalid pendulum %q, expected unique ID, group/root, unused parameter, anchor, length and damping", p.ID)
+		}
+		if p.ZSort != nil && (!finiteInochi64(*p.ZSort) || *p.ZSort < -10000 || *p.ZSort > 10000) {
+			return nil, fmt.Errorf("E_INOCHI_RIG: pendulum %q z_sort must be in [-10000, 10000]", p.ID)
 		}
 		model := p.Model
 		if model == "" {
@@ -67,7 +67,7 @@ func (s *inochiScene) addPendulums(rig InochiRig, used map[uint32]string, scale 
 		switch model {
 		case "Pendulum", "SpringPendulum":
 		default:
-			return fmt.Errorf("E_INOCHI_RIG: pendulum %q has unknown model_type %q", p.ID, p.Model)
+			return nil, fmt.Errorf("E_INOCHI_RIG: pendulum %q has unknown model_type %q", p.ID, p.Model)
 		}
 		mapMode := p.MapMode
 		if mapMode == "" {
@@ -76,46 +76,47 @@ func (s *inochiScene) addPendulums(rig InochiRig, used map[uint32]string, scale 
 		switch mapMode {
 		case "AngleLength", "LengthAngle", "XY", "YX":
 		default:
-			return fmt.Errorf("E_INOCHI_RIG: pendulum %q has unknown map_mode %q", p.ID, p.MapMode)
+			return nil, fmt.Errorf("E_INOCHI_RIG: pendulum %q has unknown map_mode %q", p.ID, p.MapMode)
 		}
 		gravity := p.Gravity
 		if gravity == 0 {
 			gravity = 1
 		}
 		if !finiteInochi64(gravity) || gravity < -100 || gravity > 100 {
-			return fmt.Errorf("E_INOCHI_RIG: pendulum %q invalid gravity %g", p.ID, p.Gravity)
+			return nil, fmt.Errorf("E_INOCHI_RIG: pendulum %q invalid gravity %g", p.ID, p.Gravity)
 		}
 		frequency := p.Frequency
 		if frequency == 0 {
 			frequency = 1
 		}
 		if !finiteInochi64(frequency) || frequency <= 0 || frequency > 100 {
-			return fmt.Errorf("E_INOCHI_RIG: pendulum %q invalid frequency %g", p.ID, p.Frequency)
+			return nil, fmt.Errorf("E_INOCHI_RIG: pendulum %q invalid frequency %g", p.ID, p.Frequency)
 		}
 		lengthDamping := p.LengthDamping
 		if lengthDamping == 0 {
 			lengthDamping = 0.7
 		}
 		if !finiteInochi64(lengthDamping) || lengthDamping < 0 || lengthDamping > 1 {
-			return fmt.Errorf("E_INOCHI_RIG: pendulum %q invalid length_damping %g", p.ID, p.LengthDamping)
+			return nil, fmt.Errorf("E_INOCHI_RIG: pendulum %q invalid length_damping %g", p.ID, p.LengthDamping)
 		}
 		output := [2]float32{p.Gain, 0}
 		if p.OutputScale != nil {
 			if !finiteInochi64(p.OutputScale[0]) || !finiteInochi64(p.OutputScale[1]) {
-				return fmt.Errorf("E_INOCHI_RIG: pendulum %q invalid output_scale", p.ID)
+				return nil, fmt.Errorf("E_INOCHI_RIG: pendulum %q invalid output_scale", p.ID)
 			}
 			output = [2]float32{float32(p.OutputScale[0]), float32(p.OutputScale[1])}
 		}
 
 		used[id] = p.ID
-		delete(params, p.Parameter)
 		offset := [2]float64{}
 		for i := range offset {
 			offset[i] = float64(p.Anchor[i])*scale - target.pivot[i]
 		}
 		node := newInochiNode(id, p.Name, "SimplePhysics", offset)
+		if p.ZSort != nil {
+			node.ZSort = *p.ZSort
+		}
 		node.inochiPhysics = &inochiPhysics{
-			Param:         param,
 			Model:         model,
 			Mode:          mapMode,
 			Gravity:       gravity,
@@ -127,6 +128,50 @@ func (s *inochiScene) addPendulums(rig InochiRig, used map[uint32]string, scale 
 			LocalOnly:     p.LocalOnly,
 		}
 		parent.Children = append(parent.Children, node)
+		s.targets[p.ID] = inochiTarget{
+			ID:    id,
+			Group: true,
+			Kind:  "SimplePhysics",
+			node:  node,
+			pivot: [2]float64{float64(p.Anchor[0]) * scale, float64(p.Anchor[1]) * scale},
+		}
+		if _, dup := s.groupNames[p.Name]; dup {
+			s.groupNames[p.Name] = ""
+		} else {
+			s.groupNames[p.Name] = p.ID
+		}
+		pending = append(pending, pendingPendulum{spec: p, node: node})
+	}
+	return pending, nil
+}
+
+func (s *inochiScene) bindPendulumParams(rig InochiRig, pending []pendingPendulum) error {
+	if len(pending) == 0 {
+		return nil
+	}
+	params := map[string]uint32{}
+	for i, p := range rig.Parameters {
+		key := p.ID
+		if key == "" {
+			key = p.Name
+		}
+		params[key] = s.parameters[i].ID
+	}
+	for _, item := range pending {
+		param := params[item.spec.Parameter]
+		if param == 0 {
+			return fmt.Errorf("E_INOCHI_RIG: invalid pendulum %q, expected unique ID, group/root, unused parameter, anchor, length and damping", item.spec.ID)
+		}
+		delete(params, item.spec.Parameter)
+		item.node.inochiPhysics.Param = param
 	}
 	return nil
+}
+
+func (s *inochiScene) addPendulums(rig InochiRig, used map[uint32]string, scale float64) error {
+	pending, err := s.attachPendulumNodes(rig, used, scale)
+	if err != nil {
+		return err
+	}
+	return s.bindPendulumParams(rig, pending)
 }

@@ -73,6 +73,9 @@ type CommitSplitReport struct {
 
 func cloneRevisionForDirectCommit(cur pilot.Revision) pilot.Revision {
 	next := cur
+	if cur.Shapes != nil {
+		next.Shapes = maps.Clone(cur.Shapes)
+	}
 	next.Layers = make([]pilot.Layer, len(cur.Layers))
 	for i, l := range cur.Layers {
 		lc := l

@@ -295,7 +295,7 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 		}
 	}
 
-	useExplodeViewport := tl.Explode.Enabled()
+	useExplodeViewport := tl.Explode.Enabled() || tl.LayerPanel.Active()
 	paintEndMS := tl.PaintEndMS()
 	pipeW, pipeH := renderW, renderH
 	vf := "setsar=1"
@@ -382,7 +382,7 @@ func ExportVideo(ctx context.Context, engine *PlaybackEngine, opts VideoExportOp
 			// Reuse the identical rendered buffer during intact holds (painting
 			// reveal hold or post-reassemble hold).
 			reuse: func(i int) bool {
-				if i >= timelineFrames {
+				if i >= timelineFrames || tl.LayerPanel.Active() {
 					return false
 				}
 				sampleMS := sampleAt(i)

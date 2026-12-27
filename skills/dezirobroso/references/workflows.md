@@ -1,4 +1,4 @@
-# Workbench workflows (v0.4.62)
+# Workbench workflows (v0.4.65)
 
 ## Locate the tool
 
@@ -300,7 +300,7 @@ Render a single scrub frame with `painting-replay -progress 0.5 [-timeline timel
 
 In MCP, use `workbench_replay_timeline` (supports `mode="composed"|"revision"|"history"`, `raw_history=True` for raw history logs, `phase_durations`, `phase_merges`, `auto_compress`, `max_concurrency`, and `include_cues`), `workbench_replay_frame`, `workbench_replay_export` (supports optional `music`, `music_gain`, and an appended Inochi2D motion preview via `motion`, `motion_take`, `motion_duration`, `motion_loop`, `motion_canvas`, `motion_physics`, `motion_blend`), and `workbench_soundtrack` (`action="synth"` or `"mux"`). All replay tools accept optional `cursor`, `cursor_style`, `cursor_scale`, `cursor_trail`, `include_variants`, `explode`, `explode_style`, `explode_max_layers`, `explode_reassemble`, and `explode_frames`.
 
-## 2D 骨骼与闭链 IK 工作流（v0.4.47–v0.4.62）
+## 2D 骨骼与闭链 IK 工作流（v0.4.47–v0.4.65）
 
 涉及手部握持、单/双手道具、蹲下屈膝与跳跃动画时，优先调用纯 Go 骨骼与闭链 IK 烘焙工具，而非手凑纯 Live2D 网格形变或 FK：
 
@@ -332,25 +332,32 @@ dezirobroso leg-ik -inp model-swordik.inp -mode both -drop 120 -jump-height 160 
 
 MCP 统一入口为 `workbench_compile_rig_part(part_type="grip_kit"|"prop_ik"|"leg_ik", ...)`（传 `slice_painted` / `slice_mode` / `slice_out_dir` / `slice_board` 可直接调用独立三明治拆层器；保留旧别名 `workbench_build_grip_kit`、`workbench_solve_prop_ik`、`workbench_solve_leg_ik`）。
 
-## `.inp` 反向同步与自动拆层写回绘制工程（单一真相源）
+## 上游矢量自动拆层（单一真相源，推荐）
 
-为了防止 `.inp` 上的精修拆层与绘制工程脱节，所有反向同步与自动拆层命令均支持直接原子提交为绘制工程的新版本（保留历史版本与未改动矢量层）：
+原始矢量工程是 `.inp`、`.dzpet` 桌宠、分层绘画展示和动态视频的唯一真相源。所有拆层与补肉应优先在矢量工程侧完成（100% 保留可编辑矢量 `Marks` 与 `Shapes`，零 `Mark.Image`），再单向导出至下游目标：
 
 ```powershell
-# 1. 将 .inp 上的拆分/新增/更新部件无损同步回绘制工程（先 -dry-run 预览）
-dezirobroso sync-from-inp -inp model.inp -project PROJECT [-mode merge|overwrite|replace_all] [-scale N] [-stage-zoom F] [-auto-hide-parents] [-hide-replaced L1,L2] [-group ID [-create-group]] [-rig-preset NAME] [-dry-run]
-# 等价别名：
-dezirobroso inochi-sync -to-project PROJECT [-mode merge|overwrite|replace_all] [-group ID] [-dry-run] model.inp
+# 1. 自动识别腿/单件臂/头发/刘海/裙摆生成纯矢量拆层计划并预览
+dezirobroso vector-split -project PROJECT -auto -dry-run
+# 确认无误后原子提交
+dezirobroso vector-split -project PROJECT -auto -commit
 
-# 2. 自动拆分工具直接提交回绘制工程（-commit）
-dezirobroso joint-cap -project PROJECT -part PART_ID -kind elbow -commit [-keep-source-visible] [-group ID] [-out-dir DIR]
-dezirobroso part-inpaint -project PROJECT -part PART_ID [-occluder-part OCC] -commit [-replace-source] [-group ID] [-out FILE.png]
+# 2. 按模式精细拆层（capsule / strips / cutline / polygons / components / underpaint）
+dezirobroso vector-split -project PROJECT -layer LAYER_ID -mode strips -count 4 -direction vertical -clip-mode mask -commit
+dezirobroso vector-split -project PROJECT -layer neck -mode underpaint -occluder face-base -commit
+
+# 3. joint-cap / part-inpaint 默认 -vector-mode auto，矢量层直接提交纯矢量结果
+dezirobroso joint-cap -project PROJECT -part LAYER_ID -kind knee -commit [-keep-source-visible] [-group ID]
+dezirobroso part-inpaint -project PROJECT -part LAYER_ID [-occluder-part OCC] -commit [-replace-source] [-group ID]
+
+# 4. 位图/ORA 拆层与外部纯位图 .inp 反向导入（禁止对原生矢量工程反向灌回位图）
 dezirobroso grip-kit -slice-painted art.png -slice-mode gamepad_back -project PROJECT -commit [-prefix PFX] [-anchor-part ID | -canvas-rect X,Y,W,H] [-group ID] [-alternate=true]
 dezirobroso ora-split -layer 1 -rect 10,10,120,120 -name split_part -project PROJECT -commit [-group ID] -out split.ora input.ora
+dezirobroso sync-from-inp -inp external.inp -project RASTER_PROJECT [-mode merge|overwrite|replace_all] [-dry-run]
 ```
 
 MCP 对应入口：
-- `workbench_sync_inochi_texture(direction="to_project", artifact=..., project=..., mode="merge"|"overwrite"|"replace_all", ...)`（旧别名 `workbench_sync_inp_to_project`）。
-- `workbench_compile_rig_part(part_type="joint_capsule"|"grip_kit", project=..., commit=true, ...)`.
-- `workbench_part_inpaint(project=..., part_id=..., commit=true, replace_source=..., group=...)`.
-- `workbench_ora(action="split", source=..., project=..., commit=true, group=...)`.
+- `workbench_compile_rig_part(part_type="vector_split", project=..., auto_plan=true | layer_id=... + split_mode=..., commit=true)`（旧别名 `workbench_vector_split`）。
+- `workbench_compile_rig_part(part_type="joint_capsule", project=..., vector_mode="auto", commit=true, ...)`。
+- `workbench_part_inpaint(project=..., part_id=..., vector_mode="auto", commit=true, ...)`。
+- `workbench_sync_inochi_texture(direction="to_project", ...)`（仅用于外部第三方 `.inp` 或纯位图工程）。

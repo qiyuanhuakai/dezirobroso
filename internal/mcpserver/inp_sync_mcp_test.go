@@ -129,24 +129,26 @@ func TestMCPSyncFromINPAndAutoSplitCommits(t *testing.T) {
 		t.Fatalf("unexpected legacy alias result: %+v", aliasRes)
 	}
 
-	// 2. Test workbench_compile_rig_part(part_type="joint_capsule", commit=true).
+	// 2. Test workbench_compile_rig_part(part_type="joint_capsule", commit=true, vector_mode="raster").
 	jcRes := mustCall(t, srv, "workbench_compile_rig_part", map[string]any{
-		"part_type": "joint_capsule",
-		"project":   projDir,
-		"part_id":   "arm",
-		"kind":      "elbow",
-		"commit":    true,
+		"part_type":   "joint_capsule",
+		"project":     projDir,
+		"part_id":     "arm",
+		"kind":        "elbow",
+		"vector_mode": "raster",
+		"commit":      true,
 	})
 	if jcRes["status"] != "ok" || jcRes["project_commit"] == nil {
 		t.Fatalf("expected project_commit from joint_capsule: %+v", jcRes)
 	}
 
-	// 3. Test workbench_part_inpaint(project=..., part_id=..., commit=true).
+	// 3. Test workbench_part_inpaint(project=..., part_id=..., commit=true, vector_mode="raster").
 	// Note: "arm" was just replaced & disabled by joint_capsule, so use "arm_proximal".
 	ipRes := mustCall(t, srv, "workbench_part_inpaint", map[string]any{
 		"project":          projDir,
 		"part_id":          "torso",
 		"occluder_part_id": "arm_proximal",
+		"vector_mode":      "raster",
 		"commit":           true,
 	})
 	if ipRes["status"] != "ok" || ipRes["project_commit"] == nil {

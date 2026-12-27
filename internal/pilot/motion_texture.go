@@ -62,25 +62,168 @@ func RenderMotionPartAtScale(ctx context.Context, rev Revision, id string, scale
 	return img, info, nil
 }
 
+func motionLayerNeedsOffscreen(layer Layer) bool {
+	return motionLayerNeedsOffscreenOpts(layer, motionTextureOptions{})
+}
+
+type motionTextureOptions struct {
+	skipLayerOpacity bool
+	skipLayerBlend   bool
+	skipLayerMask    bool
+}
+
+func motionLayerNeedsOffscreenOpts(layer Layer, opts motionTextureOptions) bool {
+	effMask := layer.Mask
+	if opts.skipLayerMask {
+		effMask = nil
+	}
+	effOpacity := layer.opacity()
+	if opts.skipLayerOpacity {
+		effOpacity = 65535
+	}
+	effBlend := layer.BlendMode
+	if opts.skipLayerBlend {
+		effBlend = ""
+	}
+	return effMask != nil ||
+		effOpacity < 65535 ||
+		!isNormalBlend(effBlend) ||
+		layer.BlurRadius > 0 ||
+		!layer.ColorAdjust.IsZero() ||
+		len(layer.Effects) > 0 ||
+		(layer.Texture != nil && layer.Texture.Strength > 0) ||
+		layer.Symmetry != nil ||
+		layer.Warp != nil ||
+		!layer.LineartTint.IsZero()
+}
+
 func renderMotionTexture(ctx context.Context, rev Revision, drawing motionDrawing, pass *rasterPass, neutral *image.RGBA64) (*image.NRGBA, error) {
+	return renderMotionTextureWithOptions(ctx, rev, drawing, pass, neutral, motionTextureOptions{})
+}
+
+func renderMotionTextureWithOptions(ctx context.Context, rev Revision, drawing motionDrawing, pass *rasterPass, neutral *image.RGBA64, opts motionTextureOptions) (*image.NRGBA, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	scale := max(1, pass.scale)
-	canvas := image.NewRGBA64(image.Rect(0, 0, rev.Width*scale, rev.Height*scale))
-	for _, index := range drawing.indices {
-		op := rev.Frozen[index]
+	bounds := image.Rect(0, 0, rev.Width*scale, rev.Height*scale)
+	canvas := image.NewRGBA64(bounds)
+
+	// Map each frozen operation index to its owning Layer index.
+	opToLayer := make([]int, 0, len(rev.Frozen))
+	for li, layer := range rev.Layers {
+		for range layer.Marks {
+			opToLayer = append(opToLayer, li)
+		}
+	}
+
+	flushLayerRun := func(li int, indices []int) error {
+		if len(indices) == 0 {
+			return nil
+		}
+		if li < 0 || li >= len(rev.Layers) || !motionLayerNeedsOffscreenOpts(rev.Layers[li], opts) {
+			for _, index := range indices {
+				op := rev.Frozen[index]
+				if neutral != nil {
+					if err := pass.drawOperation(ctx, neutral, op); err != nil {
+						return err
+					}
+				}
+				if drawing.part.Clip != nil {
+					op.ClipPath = ""
+				}
+				if err := pass.drawOperation(ctx, canvas, op); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+
+		layer := rev.Layers[li]
+		effMask := layer.Mask
+		if opts.skipLayerMask {
+			effMask = nil
+		}
+		effOpacity := layer.opacity()
+		if opts.skipLayerOpacity {
+			effOpacity = 65535
+		}
+		effBlend := layer.BlendMode
+		if opts.skipLayerBlend {
+			effBlend = ""
+		}
+		layerBuf := image.NewRGBA64(bounds)
+		var neutralBuf *image.RGBA64
 		if neutral != nil {
-			if err := pass.drawOperation(ctx, neutral, op); err != nil {
-				return nil, err
+			neutralBuf = image.NewRGBA64(bounds)
+		}
+		for _, index := range indices {
+			op := rev.Frozen[index]
+			if neutralBuf != nil {
+				if err := pass.drawOperation(ctx, neutralBuf, op); err != nil {
+					return err
+				}
+			}
+			if drawing.part.Clip != nil {
+				op.ClipPath = ""
+			}
+			if err := pass.drawOperation(ctx, layerBuf, op); err != nil {
+				return err
 			}
 		}
-		if drawing.part.Clip != nil {
-			op.ClipPath = ""
+
+		applyPost := func(buf *image.RGBA64, dst *image.RGBA64) error {
+			active := rgba64AlphaBounds(buf)
+			if active.Empty() {
+				return nil
+			}
+			outBuf, outActive, pooled, err := applyBufferPostProcessingWithUnderneath(
+				ctx, buf, active, false,
+				layer.BlurRadius, layer.Texture, layer.ColorAdjust,
+				layer.LineartTint, layer.Symmetry, layer.Warp,
+				effMask, layer.Effects, nil, rev.Width, rev.Height, scale,
+			)
+			if err != nil {
+				if pooled {
+					putRGBA64(outBuf, outBuf.Rect)
+				}
+				return err
+			}
+			if !outActive.Empty() {
+				compositeOffscreenLayerInSpace(dst, outBuf, outActive, effOpacity, effBlend, layer.ColorSpace, nil)
+			}
+			if pooled {
+				putRGBA64(outBuf, outBuf.Rect)
+			}
+			return nil
 		}
-		if err := pass.drawOperation(ctx, canvas, op); err != nil {
-			return nil, err
+
+		if neutralBuf != nil {
+			if err := applyPost(neutralBuf, neutral); err != nil {
+				return err
+			}
 		}
+		return applyPost(layerBuf, canvas)
+	}
+
+	curLayer := -1
+	var run []int
+	for _, index := range drawing.indices {
+		li := -1
+		if index >= 0 && index < len(opToLayer) {
+			li = opToLayer[index]
+		}
+		if len(run) > 0 && li != curLayer {
+			if err := flushLayerRun(curLayer, run); err != nil {
+				return nil, err
+			}
+			run = run[:0]
+		}
+		curLayer = li
+		run = append(run, index)
+	}
+	if err := flushLayerRun(curLayer, run); err != nil {
+		return nil, err
 	}
 	return toStraightAlpha(ctx, canvas)
 }

@@ -3,7 +3,10 @@ package pilot
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"image"
+	"image/color"
+	"image/png"
 	"math"
 	"testing"
 )
@@ -904,5 +907,168 @@ func TestEstimateOperationTipAndGuideTip(t *testing.T) {
 		if math.Hypot(t1.X-t0.X, t1.Y-t0.Y) < 1.0 {
 			t.Fatalf("guide %d tip did not advance: t0=%+v t1=%+v", i, t0, t1)
 		}
+	}
+}
+
+func TestProgressiveRasterImageWipeCacheAndTip(t *testing.T) {
+	// Build a crisp 32x48 opaque coral PNG in memory.
+	src := image.NewNRGBA(image.Rect(0, 0, 32, 48))
+	for y := range 48 {
+		for x := range 32 {
+			src.SetNRGBA(x, y, color.NRGBA{R: 224, G: 112, B: 140, A: 255})
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, src); err != nil {
+		t.Fatal(err)
+	}
+	spec := &RasterImageSpec{
+		DataBase64: base64.StdEncoding.EncodeToString(pngBuf.Bytes()),
+		X:          16,
+		Y:          12,
+		Width:      32,
+		Height:     48,
+	}
+	mark := Mark{ID: "img-layer", Stage: Base, Color: "#e0708c", Image: spec}
+	op := Operation{ID: "img-layer", Color: "#e0708c", Image: spec}
+	rev := Revision{
+		ID:      "r001",
+		Width:   64,
+		Height:  72,
+		Profile: RenderProfile,
+		Brief:   Brief{Title: "raster-wipe", Prompt: "test"},
+		Layers:  []Layer{{ID: "l1", Name: "L1", Marks: []Mark{mark}}},
+	}
+	if err := rev.freezeAll(); err != nil {
+		t.Fatalf("freezeAll: %v", err)
+	}
+	if err := rev.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	ctx := context.Background()
+	refImg, err := RenderAtScale(ctx, rev, "full", "", 1)
+	if err != nil {
+		t.Fatalf("RenderAtScale: %v", err)
+	}
+	sess, err := NewProgressiveSession(64, 72, 1)
+	if err != nil {
+		t.Fatalf("NewProgressiveSession: %v", err)
+	}
+	renderP := func(p float64) *image.NRGBA {
+		fr := ProgressiveFrameFromRevision(rev, 1, p)
+		fr.Entries[0].Style = RevealWipe
+		fr.Entries[0].AutoAngle = true
+		img, err := sess.RenderFrame(ctx, fr)
+		if err != nil {
+			t.Fatalf("RenderFrame(%.2f): %v", p, err)
+		}
+		return img
+	}
+	mid := renderP(0.45)
+	// Top of rect must be visible while bottom is still transparent during top-to-bottom wipe.
+	if mid.NRGBAAt(32, 16).A < 200 {
+		t.Fatalf("expected top of tall raster image to be revealed at p=0.45, got alpha=%d", mid.NRGBAAt(32, 16).A)
+	}
+	if mid.NRGBAAt(32, 56).A > 0 {
+		t.Fatalf("expected bottom of tall raster image to remain hidden at p=0.45, got alpha=%d", mid.NRGBAAt(32, 56).A)
+	}
+	if len(sess.rasterCache) != 1 {
+		t.Fatalf("expected 1 cached raster image, got %d", len(sess.rasterCache))
+	}
+	full := renderP(1.0)
+	if !bytes.Equal(full.Pix, refImg.Pix) {
+		t.Fatalf("expected exact 0-diff at p=1.0 against RenderAtScale")
+	}
+	t0 := EstimateOperationTip(mark, op, 0.15, RevealWipe, 0, true, false)
+	t1 := EstimateOperationTip(mark, op, 0.85, RevealWipe, 0, true, false)
+	if !t0.Valid || !t1.Valid || t1.Y <= t0.Y+10 {
+		t.Fatalf("expected raster wipe tip to move downward: t0=%+v t1=%+v", t0, t1)
+	}
+	sess.ResetCache()
+	if len(sess.rasterCache) != 0 {
+		t.Fatalf("expected rasterCache cleared on ResetCache")
+	}
+}
+
+func TestRasterStrokeFieldContourAndSerpentine(t *testing.T) {
+	// L-shaped silhouette inside 80x80 transparent canvas so we verify tip stays strictly on opaque pixels.
+	src := image.NewNRGBA(image.Rect(0, 0, 80, 80))
+	for y := 10; y < 70; y++ {
+		for x := 12; x < 30; x++ {
+			src.SetNRGBA(x, y, color.NRGBA{R: 200, G: 110, B: 130, A: 255})
+		}
+	}
+	for y := 52; y < 70; y++ {
+		for x := 12; x < 68; x++ {
+			src.SetNRGBA(x, y, color.NRGBA{R: 200, G: 110, B: 130, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := EncodePNG(&buf, src); err != nil {
+		t.Fatalf("EncodePNG: %v", err)
+	}
+	spec := &RasterImageSpec{
+		DataBase64: base64.StdEncoding.EncodeToString(buf.Bytes()),
+		X:          0,
+		Y:          0,
+		Width:      80,
+		Height:     80,
+		Filter:     ImageFilterBilinear,
+	}
+	mark := Mark{ID: "lshape", Stage: Base, Image: spec}
+	op := Operation{ID: "lshape", Image: spec}
+
+	for _, tc := range []struct {
+		name  string
+		style RevealStyle
+		stage Stage
+	}{
+		{"contour", RevealContour, Lineart},
+		{"serpentine", RevealWipe, Base},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mark.Stage = tc.stage
+			field := getRasterStrokeFieldCached(spec, src, resolveRasterStrokeMode(tc.style, tc.stage))
+			if field == nil || len(field.tipPath) < 2 {
+				t.Fatalf("expected non-empty stroke field for %s", tc.name)
+			}
+			for _, p := range []float64{0.1, 0.35, 0.65, 0.9} {
+				tip := EstimateOperationTip(mark, op, p, tc.style, 0, true, false)
+				if !tip.Valid {
+					t.Fatalf("invalid tip at p=%.2f", p)
+				}
+				if tip.X < 0 || tip.X > 80 || tip.Y < 0 || tip.Y > 80 {
+					t.Fatalf("tip escaped bounds at p=%.2f: %+v", p, tip)
+				}
+			}
+			// Monotonic coverage growth via ProgressiveSession.
+			rev := Revision{
+				ID:      "r-stroke-" + tc.name,
+				Width:   80,
+				Height:  80,
+				Profile: RenderProfile,
+				Layers:  []Layer{{ID: "l", Name: "l", Marks: []Mark{mark}}},
+			}
+			if err := rev.FreezeAll(); err != nil {
+				t.Fatalf("FreezeAll: %v", err)
+			}
+			sess, err := NewProgressiveSession(80, 80, 1)
+			if err != nil {
+				t.Fatalf("NewProgressiveSession: %v", err)
+			}
+			countP := func(p float64) int {
+				fr := ProgressiveFrameFromRevision(rev, 1, p)
+				fr.Entries[0].Style = tc.style
+				img, err := sess.RenderFrame(context.Background(), fr)
+				if err != nil {
+					t.Fatalf("RenderFrame(%.2f): %v", p, err)
+				}
+				return countNonZeroAlpha(img)
+			}
+			c0, c5, c1 := countP(0.0), countP(0.5), countP(1.0)
+			if !(c0 < c5 && c5 < c1) {
+				t.Fatalf("expected strict monotonic coverage growth for %s, got c0=%d c5=%d c1=%d", tc.name, c0, c5, c1)
+			}
+		})
 	}
 }

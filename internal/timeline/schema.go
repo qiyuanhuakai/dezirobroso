@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
 	"dezirobroso/internal/pilot"
 	"dezirobroso/internal/workspace"
@@ -266,26 +268,139 @@ func ApplyCursor(tl *Timeline, cfg *CursorConfig) error {
 	return tl.Validate()
 }
 
+// LayerPanelConfig configures the optional live right-side layer stack panel
+// rendered alongside the artwork inside the exported video viewport.
+type LayerPanelConfig struct {
+	Enabled bool   `json:"enabled"`
+	WidthPx int    `json:"width_px,omitempty"` // 0 = auto (25% of outW clamped to [360, 480])
+	Theme   string `json:"theme,omitempty"`    // "auto" (default), "light", "dark"
+	Title   string `json:"title,omitempty"`    // optional header override (defaults to Brief.Title)
+}
+
+// Active reports whether the right-side layer panel overlay is enabled.
+func (c *LayerPanelConfig) Active() bool {
+	return c != nil && c.Enabled
+}
+
+// ResolvedTheme resolves "auto" against the matte color luminance.
+func (c *LayerPanelConfig) ResolvedTheme(matteHex string) string {
+	if c != nil && (c.Theme == "light" || c.Theme == "dark") {
+		return c.Theme
+	}
+	if matteHex != "" && relativeLuminance(matteHex) < 0.35 {
+		return "dark"
+	}
+	return "light"
+}
+
+// ResolvedWidth computes the panel pixel width inside an outW-wide viewport.
+func (c *LayerPanelConfig) ResolvedWidth(outW int) int {
+	if !c.Active() || outW <= 0 {
+		return 0
+	}
+	w := c.WidthPx
+	if w <= 0 {
+		w = outW / 4
+		if w < 360 {
+			w = 360
+		}
+		if w > 480 {
+			w = 480
+		}
+	}
+	maxW := outW / 2
+	if w > maxW {
+		w = maxW
+	}
+	if w < 160 {
+		if outW >= 320 {
+			return 160
+		}
+		return outW / 3
+	}
+	return w
+}
+
+// Validate checks layer panel options.
+func (c *LayerPanelConfig) Validate() error {
+	if c == nil {
+		return nil
+	}
+	switch c.Theme {
+	case "", "auto", "light", "dark":
+	default:
+		return fmt.Errorf("E_SCHEMA: unsupported layer_panel theme %q (use auto, light, or dark)", c.Theme)
+	}
+	if c.WidthPx != 0 && (c.WidthPx < 160 || c.WidthPx > 1024) {
+		return errors.New("E_SCHEMA: layer_panel.width_px must be in [160, 1024]")
+	}
+	return nil
+}
+
+func cloneLayerPanelConfig(c *LayerPanelConfig) *LayerPanelConfig {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	return &cp
+}
+
+// ApplyLayerPanel attaches, updates, or disables the right-side layer panel on tl.
+func ApplyLayerPanel(tl *Timeline, cfg *LayerPanelConfig) error {
+	if tl == nil {
+		return errors.New("E_SCHEMA: timeline is required")
+	}
+	if cfg != nil {
+		if err := cfg.Validate(); err != nil {
+			return err
+		}
+	}
+	if cfg == nil || !cfg.Enabled {
+		tl.LayerPanel = nil
+		return tl.Validate()
+	}
+	cp := cloneLayerPanelConfig(cfg)
+	if cp.Theme == "" {
+		cp.Theme = "auto"
+	}
+	tl.LayerPanel = cp
+	return tl.Validate()
+}
+
+// GroupVariant promotes normal layers inside hidden LayerGroups into a named
+// outfit/look variant slot during replay, hiding HideGroups while active.
+type GroupVariant struct {
+	Name       string   `json:"name"`
+	Label      string   `json:"label,omitempty"`
+	ShowGroups []string `json:"show_groups"`
+	HideGroups []string `json:"hide_groups,omitempty"`
+}
+
 // Timeline describes a replayable painting choreography or recorded history
 // without duplicating vector paths or frozen raster assets.
 type Timeline struct {
-	Format          string          `json:"format"`
-	Mode            string          `json:"mode"`
-	ProjectID       string          `json:"project_id,omitempty"`
-	SourceRevision  string          `json:"source_revision"`
-	BaseRevision    string          `json:"base_revision,omitempty"`
-	RevisionRange   *[2]string      `json:"revision_range,omitempty"`
-	Canvas          [2]int          `json:"canvas"`
-	TotalDurationMS int64           `json:"total_duration_ms"`
-	IncludeGuides   bool            `json:"include_guides"`
-	IncludeVariants bool            `json:"include_variants,omitempty"`
-	GuideOpacity    float64         `json:"guide_opacity,omitempty"`
-	GuideColor      string          `json:"guide_color,omitempty"`
-	HoldFinalMS     int64           `json:"hold_final_ms,omitempty"`
-	Cursor          *CursorConfig   `json:"cursor,omitempty"`
-	Explode         *ExplodeConfig  `json:"explode,omitempty"`
-	Stages          []TimelineStage `json:"stages"`
-	Events          []TimelineEvent `json:"events"`
+	Format          string              `json:"format"`
+	Mode            string              `json:"mode"`
+	ProjectID       string              `json:"project_id,omitempty"`
+	SourceRevision  string              `json:"source_revision"`
+	BaseRevision    string              `json:"base_revision,omitempty"`
+	RevisionRange   *[2]string          `json:"revision_range,omitempty"`
+	Canvas          [2]int              `json:"canvas"`
+	TotalDurationMS int64               `json:"total_duration_ms"`
+	IncludeGuides   bool                `json:"include_guides"`
+	IncludeVariants bool                `json:"include_variants,omitempty"`
+	GuideOpacity    float64             `json:"guide_opacity,omitempty"`
+	GuideColor      string              `json:"guide_color,omitempty"`
+	HoldFinalMS     int64               `json:"hold_final_ms,omitempty"`
+	Cursor          *CursorConfig       `json:"cursor,omitempty"`
+	Explode         *ExplodeConfig      `json:"explode,omitempty"`
+	LayerPanel      *LayerPanelConfig   `json:"layer_panel,omitempty"`
+	GroupVariants   []GroupVariant      `json:"group_variants,omitempty"`
+	VariantSwaps    map[string][]string `json:"variant_swaps,omitempty"`
+	VariantShows    map[string][]string `json:"variant_shows,omitempty"`
+	VariantLabels   map[string]string   `json:"variant_labels,omitempty"`
+	Stages          []TimelineStage     `json:"stages"`
+	Events          []TimelineEvent     `json:"events"`
 }
 
 // TimelineStage marks a semantic painting phase or revision boundary for UI scrubbing and audio cues.
@@ -321,11 +436,15 @@ type TimelineEvent struct {
 // ProjectData holds all loaded revisions and optional recorded workspace history
 // for either a directory workspace or a legacy single-file pilot project.
 type ProjectData struct {
-	ProjectID string
-	IsDir     bool
-	Revisions []pilot.Revision
-	ByID      map[string]pilot.Revision
-	History   []workspace.HistoryRecord
+	ProjectID     string
+	IsDir         bool
+	Revisions     []pilot.Revision
+	ByID          map[string]pilot.Revision
+	History       []workspace.HistoryRecord
+	VariantSwaps  map[string][]string
+	VariantShows  map[string][]string
+	VariantLabels map[string]string
+	VariantOrder  []string
 }
 
 // CueMarker describes a deterministic stage or reveal timestamp for promo/audio sync.
@@ -382,6 +501,10 @@ func LoadProject(ctx context.Context, projectPath string) (*ProjectData, error) 
 		}, nil
 	}
 
+	if !info.IsDir() && strings.EqualFold(filepath.Ext(projectPath), ".inp") {
+		return LoadINPProject(ctx, projectPath)
+	}
+
 	proj, err := pilot.Load(projectPath)
 	if err != nil {
 		return nil, err
@@ -396,6 +519,41 @@ func LoadProject(ctx context.Context, projectPath string) (*ProjectData, error) 
 	return &ProjectData{
 		IsDir:     false,
 		Revisions: proj.Revisions,
+		ByID:      byID,
+	}, nil
+}
+
+// LoadProjectRevisions loads only the requested revision IDs for a directory workspace,
+// falling back to LoadProject for non-directory inputs (.inp / legacy JSON) or empty ids.
+func LoadProjectRevisions(ctx context.Context, projectPath string, ids ...string) (*ProjectData, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return LoadProject(ctx, projectPath)
+	}
+	info, err := os.Stat(projectPath)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return LoadProject(ctx, projectPath)
+	}
+	store := workspace.Store{Dir: projectPath}
+	head, snapshots, err := store.ReadSnapshots(ctx, ids...)
+	if err != nil {
+		return nil, err
+	}
+	revs := make([]pilot.Revision, len(snapshots))
+	byID := make(map[string]pilot.Revision, len(snapshots))
+	for i, snap := range snapshots {
+		revs[i] = snap.Revision
+		byID[snap.Revision.ID] = snap.Revision
+	}
+	return &ProjectData{
+		ProjectID: head.ProjectID,
+		IsDir:     true,
+		Revisions: revs,
 		ByID:      byID,
 	}, nil
 }
@@ -514,6 +672,17 @@ func (tl Timeline) Validate() error {
 	}
 	if err := tl.Explode.Validate(); err != nil {
 		return err
+	}
+	if err := tl.LayerPanel.Validate(); err != nil {
+		return err
+	}
+	for i, gv := range tl.GroupVariants {
+		if strings.TrimSpace(gv.Name) == "" {
+			return fmt.Errorf("E_SCHEMA: group_variants[%d] requires name", i)
+		}
+		if len(gv.ShowGroups) == 0 {
+			return fmt.Errorf("E_SCHEMA: group_variants[%d] (%q) requires at least one show_groups entry", i, gv.Name)
+		}
 	}
 	if tl.Explode.Enabled() && tl.Explode.DurationMS > tl.TotalDurationMS {
 		return errors.New("E_SCHEMA: explode.duration_ms exceeds total_duration_ms")
@@ -761,6 +930,110 @@ func makeLayerFilter(ids []string) map[string]bool {
 		return nil
 	}
 	return out
+}
+
+func cloneGroupVariants(in []GroupVariant) []GroupVariant {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]GroupVariant, len(in))
+	for i, gv := range in {
+		out[i] = GroupVariant{
+			Name:       gv.Name,
+			Label:      gv.Label,
+			ShowGroups: slices.Clone(gv.ShowGroups),
+			HideGroups: slices.Clone(gv.HideGroups),
+		}
+	}
+	return out
+}
+
+// applyGroupVariantsToRevision clones rev's Groups and Layers slices (keeping rev.Frozen intact)
+// and promotes non-hidden, non-alternate, non-reference layers inside gv.ShowGroups into named
+// variant slots while hiding unrelated alternates and detached sub-layers. Groups shared across
+// multiple variant slots are drawn in the first slot and added to variant_shows for subsequent slots.
+func applyGroupVariantsToRevision(rev pilot.Revision, gvs []GroupVariant) (pilot.Revision, map[string][]string, map[string][]string, map[string]string, []string) {
+	if len(gvs) == 0 {
+		return rev, nil, nil, nil, nil
+	}
+	out := rev
+	out.Groups = slices.Clone(rev.Groups)
+	out.Layers = slices.Clone(rev.Layers)
+
+	showGroupToSlot := make(map[string]string)
+	order := make([]string, 0, len(gvs))
+	labels := make(map[string]string, len(gvs))
+	for _, gv := range gvs {
+		if gv.Name == "" || len(gv.ShowGroups) == 0 {
+			continue
+		}
+		order = append(order, gv.Name)
+		if gv.Label != "" {
+			labels[gv.Name] = gv.Label
+		} else {
+			labels[gv.Name] = gv.Name
+		}
+		for _, gid := range gv.ShowGroups {
+			if gid != "" {
+				if _, exists := showGroupToSlot[gid]; !exists {
+					showGroupToSlot[gid] = gv.Name
+				}
+			}
+		}
+	}
+
+	for i := range out.Groups {
+		if _, ok := showGroupToSlot[out.Groups[i].ID]; ok {
+			out.Groups[i].Hidden = false
+		}
+	}
+
+	layersByGroup := make(map[string][]string)
+	for _, l := range out.Layers {
+		if l.Group != "" {
+			layersByGroup[l.Group] = append(layersByGroup[l.Group], l.ID)
+		}
+	}
+
+	for i := range out.Layers {
+		l := &out.Layers[i]
+		if slotName, ok := showGroupToSlot[l.Group]; ok {
+			if !l.Hidden && !l.Alternate && !l.ReferenceOnly {
+				l.Alternate = true
+				l.VariantName = slotName
+				l.VariantGroup = "outfit"
+			} else {
+				l.Hidden = true
+			}
+		} else if l.Alternate {
+			l.Hidden = true
+		}
+	}
+
+	swaps := make(map[string][]string, len(gvs))
+	shows := make(map[string][]string)
+	for _, gv := range gvs {
+		if gv.Name == "" {
+			continue
+		}
+		var hideIDs []string
+		for _, gid := range gv.HideGroups {
+			hideIDs = append(hideIDs, layersByGroup[gid]...)
+		}
+		if len(hideIDs) > 0 {
+			swaps[gv.Name] = hideIDs
+		}
+		for _, gid := range gv.ShowGroups {
+			if gid != "" && showGroupToSlot[gid] != gv.Name {
+				for _, lid := range layersByGroup[gid] {
+					if !slices.Contains(shows[gv.Name], lid) {
+						shows[gv.Name] = append(shows[gv.Name], lid)
+					}
+				}
+			}
+		}
+	}
+	return out, swaps, shows, labels, order
 }
 
 func validateRevisionLayers(rev pilot.Revision, layerFilter []string) error {

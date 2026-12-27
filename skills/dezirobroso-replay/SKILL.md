@@ -3,7 +3,7 @@ name: dezirobroso-replay
 description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视频：规划语义部件分层与色线对齐原稿、管理多版本操作历史、生成编排/历史/版本时间线与 Cue 表、抽帧验收像素一致性，以及导出高清 MP4 回放。
 ---
 
-# 可回放绘画与 2.5D 拆层爆炸（v0.4.62）
+# 可回放绘画与 2.5D 拆层爆炸（v0.4.65）
 
 用 Dezirobroso 的渐进笔触渲染与时间线引擎，把同一份分层原稿输出为**从辅助线、焦点优先线稿、底色、阴影、高光完稿到 2.5D 拆层爆炸**的高清绘画过程视频。通过 `dezirobroso capabilities` 或 `workbench_capabilities` 核对 `painting_timeline`、`painting_timeline_explode`、`stroke_vfx`、`auto_normal_map`、v0.4.25 绘画能力标志、v0.4.30 动态预览配套能力（`motion_fx`、`head_turn_25d`、`cast_shadows`、`prosody_choreograph`、`motion_retarget`、`collision_2d`、`multi_rig_presets`）、v0.4.31 多视角与 `DZI6` 能力标志（`turnaround_compile`、`side_guide`、`correspondent_mesh`、`dzi6_postfx`、`adaptive_remesh`、`rig_doctor`）、v0.4.35 头发/布料能力标志（`ribbon_mesh`、`physics_preset`、`wind_tunnel`、`fold_shading`）、v0.4.37 高阶绘画能力标志（`perspective_grid`、`path_fillet_smooth`、`ribbon_brush`、`color_balance_selective_lut`、`uv_brush_texture`、`anime_atmosphere_fx`、`halftone_ramp`、`art_brush`、`path_blend`、`speech_bubble`、`rich_text_spans`、`resize_canvas`、`palette_audit`）、v0.4.40 商业 S+ 绑定能力标志（`hand_rig`、`vbridger_mouth`、`jelly_eye`、`joint_cap`、`outfit_packer`、`tier_audit`）以及 **v0.4.45 8 项能力标志**（`split_parity`、`combo_stress`、`rig_mirror`、`corner_synth`、`part_inpaint`、`structural_audit`、`outfit_merge_inp`、`mcp_profiles`；共 **40 项整合 MCP 工具**，`--profile all`: 40 / `--profile live2d`: 37 / `--profile pixel`: 10，全部 73 项旧版工具名仍可通过 `legacyHandlers` 调用）。详细创作与排错清单见[制作与排错指南](references/production-guide.md)。
 
@@ -21,7 +21,7 @@ description: 用 Dezirobroso 制作可回放绘画与 2.5D 拆层爆炸过程视
 
 ## 端到端制作流程
 
-1. **按语义部件分层，不要把线稿与填色拆成两个图层**：每个独立部件（如 `bg-sky`、`back-hair`、`garment`、`left-arm`、`head-face`、`eyes`、`front-hair`、`lantern`、`right-arm`）内部同时包含自己的 `base`、`shade`、`lineart` 笔画。时间线引擎会按 `Stage` 解耦落笔顺序，同时在 2.5D 拆层爆炸中保持每个部件完整有质感。
+1. **按语义部件分层，不要把线稿与填色拆成两个图层**：每个独立部件（如 `bg-sky`、`back-hair`、`garment`、`left-arm`、`head-face`、`eyes`、`front-hair`、`lantern`、`right-arm`）内部同时包含自己的 `base`、`shade`、`lineart` 笔画；如需面向 `.inp`/桌宠/2.5D 拆层细分关节/发束/裙摆，优先在原始矢量工程侧执行 `dezirobroso vector-split -project PROJECT -auto -commit`（100% 保留原生矢量笔画与遮罩，不破坏绘画回放与 `strict-vector`）。时间线引擎会按 `Stage` 解耦落笔顺序，同时在 2.5D 拆层爆炸中保持每个部件完整有质感。
 2. **共享控制点与色线**：填充轮廓与 `PressureStroke`/`Source` 描边共用同一套贝塞尔控制点，避免露白错位；用与色块同色系加深的色线替代纯黑线。
 3. **真实多版本提交与双阶段放大复核**：通过 `init` 与 `preview`/`commit` 推进多版工作区，依次完成「纯线稿门禁（`dezirobroso render -mode lineart -scale 2 PROJECT lineart.png`）→ 成稿门禁（`dezirobroso export -format png -scale 2 -out final.png PROJECT`）」及脸部、双手、道具的 3×–4× 局部放大复核。
 4. **生成时间线（默认按画面内容自动推算时长）**：省略 `-duration` 时编排器给每一笔保留可读时窗，并把任一阶段同时在飞的笔画压在 `-max-concurrency`（默认 `1.8`）以内，摘要里的 `duration_source` 与每阶段 `concurrency` 可直接核对是否还有哪段太挤；只有要卡固定片长时才显式给 `-duration`（此时笔画多就会自动变快）。手工参考值：约 400–500 事件的精细作品推荐 `50s` 绘画 + `10s` 拆层 = `60s`（`overlap 0.18`、暖纸底 `#f7f2e6`、`-scale 2`）；**40–60+ 层 / 3,000+ 笔触大型全身工程**推荐给线稿充足时长（如 `-phase-duration structure=22s -phase-duration lineart=22s`，共 `40–44s`）、`sweep` 展演给 **`30–36s`**（70% 纯扫视窗口 `0.14..0.84`，约 `2 层/秒`），全片 **`120–144s`**。

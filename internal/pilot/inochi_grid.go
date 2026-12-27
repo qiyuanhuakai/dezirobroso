@@ -1,7 +1,18 @@
 package pilot
 
 func (grid InochiGrid) mesh(x0, y0, x1, y1 float64) inochiMesh {
+	return grid.meshScaled(x0, y0, x1, y1, 1)
+}
+
+func (grid InochiGrid) meshScaled(x0, y0, x1, y1, scale float64) inochiMesh {
 	if t := grid.Topology; t != nil {
+		if len(t.VertsPx) > 0 {
+			m := inochiMesh{Vertices: make([]float64, len(t.VertsPx)), UV: t.UV, Indices: t.Indices}
+			for i := range t.VertsPx {
+				m.Vertices[i] = t.VertsPx[i] * scale
+			}
+			return m
+		}
 		m := inochiMesh{Vertices: make([]float64, len(t.XY)), UV: t.UV, Indices: t.Indices}
 		for i := 0; i < len(t.XY); i += 2 {
 			m.Vertices[i] = x0 + t.XY[i]*(x1-x0)

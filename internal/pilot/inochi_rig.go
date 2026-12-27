@@ -317,6 +317,8 @@ type InochiPartStyle struct {
 	EmissivePNG      string            `json:"emissive_png,omitempty"`
 	BumpPNG          string            `json:"bump_png,omitempty"`
 	AutoNormal       *InochiAutoNormal `json:"auto_normal,omitempty"`
+	ZSort            *float64          `json:"z_sort,omitempty"`
+	CropPx           *[4]int           `json:"crop_px,omitempty"`
 }
 
 // ValidInochiBlendMode reports whether mode is a stock Inochi2D v0.8.7 BlendMode.
@@ -408,6 +410,15 @@ func (rig InochiRig) checkPartStyles(targets map[string]inochiTarget) (map[strin
 		if err := validateInochiAutoNormal(fmt.Sprintf("part_style %q", style.PartID), style.AutoNormal); err != nil {
 			return nil, err
 		}
+		if style.ZSort != nil && (!finiteInochi64(*style.ZSort) || *style.ZSort < -10000 || *style.ZSort > 10000) {
+			return nil, fmt.Errorf("E_INOCHI_RIG: part_style %q z_sort must be in [-10000, 10000]", style.PartID)
+		}
+		if style.CropPx != nil {
+			c := *style.CropPx
+			if c[0] < 0 || c[1] < 0 || c[2] <= c[0] || c[3] <= c[1] || c[2] > MaxCanvasDimension || c[3] > MaxCanvasDimension {
+				return nil, fmt.Errorf("E_INOCHI_RIG: part_style %q crop_px %v is invalid", style.PartID, c)
+			}
+		}
 		styles[style.PartID] = style
 	}
 	return styles, nil
@@ -425,9 +436,10 @@ func (rig InochiRig) checkMasks(layout motionLayout) error {
 	for _, d := range layout.drawings {
 		parts[d.part.ID] = d.part
 	}
+	deps := make(map[string][]string, len(rig.Masks)+len(parts))
 	for id, part := range parts {
-		if part.Clip != nil && len(rig.Masks[part.Clip.TargetPartID]) != 0 {
-			return fmt.Errorf("E_INOCHI_RIG: mask source for %s must be independent", id)
+		if part.Clip != nil {
+			deps[id] = append(deps[id], part.Clip.TargetPartID)
 		}
 	}
 	for id, list := range rig.Masks {
@@ -441,9 +453,8 @@ func (rig InochiRig) checkMasks(layout motionLayout) error {
 		}
 		dodge := false
 		for _, src := range list {
-			p, ok := parts[src.Part]
-			if !ok || seen[src.Part] || p.Clip != nil || len(rig.Masks[src.Part]) > 0 {
-				return fmt.Errorf("E_INOCHI_RIG: mask %s requires unique independent part %q", id, src.Part)
+			if _, ok := parts[src.Part]; !ok || seen[src.Part] {
+				return fmt.Errorf("E_INOCHI_RIG: mask %s requires unique enabled part %q", id, src.Part)
 			}
 			seen[src.Part] = true
 			switch src.Mode {
@@ -456,6 +467,32 @@ func (rig InochiRig) checkMasks(layout motionLayout) error {
 			default:
 				return fmt.Errorf("E_INOCHI_RIG: %s unknown mask mode %q", id, src.Mode)
 			}
+			deps[id] = append(deps[id], src.Part)
+		}
+	}
+	// Reject cycles in the combined Clip + Masks dependency graph while permitting
+	// acyclic chained masks (e.g. iris -> sclera -> face).
+	state := make(map[string]uint8, len(deps))
+	var visit func(id string) error
+	visit = func(id string) error {
+		switch state[id] {
+		case 1:
+			return fmt.Errorf("E_INOCHI_RIG: cyclic mask dependency involving %q", id)
+		case 2:
+			return nil
+		}
+		state[id] = 1
+		for _, dep := range deps[id] {
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		state[id] = 2
+		return nil
+	}
+	for id := range deps {
+		if err := visit(id); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -482,6 +519,7 @@ type InochiParameter struct {
 	Channels        []InochiChannel     `json:"channels,omitempty"`
 	Deformations    []InochiDeformation `json:"deformations,omitempty"`
 	Tracking        *InochiTracking     `json:"tracking,omitempty"`
+	AllowEmpty      bool                `json:"allow_empty,omitempty"`
 }
 
 // InochiDeformation stores one xy offset per grid vertex, for every parameter key.
@@ -518,7 +556,7 @@ type InochiTranslation struct {
 	Positive []float32 `json:"at_positive_xy_px"`
 }
 
-const MaxInochiRigBytes = 8 << 20
+const MaxInochiRigBytes = 64 << 20
 
 func ReadInochiRig(r io.Reader) (InochiRig, error) {
 	data, err := io.ReadAll(io.LimitReader(r, MaxInochiRigBytes+1))
@@ -526,7 +564,7 @@ func ReadInochiRig(r io.Reader) (InochiRig, error) {
 		return InochiRig{}, err
 	}
 	if len(data) > MaxInochiRigBytes {
-		return InochiRig{}, errors.New("E_RESOURCE_LIMIT: Inochi rig exceeds 8 MiB")
+		return InochiRig{}, errors.New("E_RESOURCE_LIMIT: Inochi rig exceeds 64 MiB")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -883,7 +921,7 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 		}
 		parameter.Bindings = append(parameter.Bindings, binding)
 	}
-	if len(parameter.Bindings) == 0 {
+	if len(parameter.Bindings) == 0 && !source.AllowEmpty {
 		return inochiParameter{}, fmt.Errorf("E_INOCHI_RIG: %q has no active channels", source.Name)
 	}
 	return parameter, nil
@@ -891,7 +929,9 @@ func (source InochiParameter) compile(id uint32, targets map[string]inochiTarget
 
 func inochiChannelAllowedForTarget(property string, target inochiTarget) bool {
 	switch property {
-	case "opacity", "tint.r", "tint.g", "tint.b", "screenTint.r", "screenTint.g", "screenTint.b":
+	case "opacity":
+		return !target.Group || target.Kind == "Composite" || target.Kind == "Node"
+	case "tint.r", "tint.g", "tint.b", "screenTint.r", "screenTint.g", "screenTint.b":
 		return !target.Group || target.Kind == "Composite"
 	case "alphaThreshold", "emissionStrength":
 		return !target.Group

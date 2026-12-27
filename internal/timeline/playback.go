@@ -43,6 +43,8 @@ type variantSlotWindow struct {
 	variantName  string
 	activeGroups map[string]bool
 	activeLayers map[string]bool
+	hideLayers   map[string]bool
+	showLayers   map[string]bool
 }
 
 // PlaybackEngine evaluates a Timeline against ProjectData and renders cached progressive frames.
@@ -70,6 +72,7 @@ type PlaybackEngine struct {
 	explodeReady  bool
 	explodeFinal  *image.NRGBA
 	explodeLayers []explodedLayer
+	panelCache    *layerPanelCache
 }
 
 // NewPlaybackEngine creates a PlaybackEngine bound to proj and tl with reusable session caching.
@@ -83,6 +86,9 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 	finalRev, err := proj.FindRevision(tl.SourceRevision)
 	if err != nil {
 		return nil, err
+	}
+	if len(tl.GroupVariants) > 0 {
+		finalRev, _, _, _, _ = applyGroupVariantsToRevision(finalRev, tl.GroupVariants)
 	}
 	if err := validateRevisionLayers(finalRev, opts.LayerFilter); err != nil {
 		return nil, err
@@ -138,6 +144,9 @@ func NewPlaybackEngine(proj *ProjectData, tl Timeline, opts PlaybackOptions) (*P
 	revGroups := make(map[string][]pilot.LayerGroup, len(proj.Revisions))
 	revColorSpace := make(map[string]string, len(proj.Revisions))
 	for _, rev := range proj.Revisions {
+		if len(tl.GroupVariants) > 0 && rev.ID == tl.SourceRevision {
+			rev = finalRev
+		}
 		mMap := make(map[string]indexedMark, len(rev.Frozen))
 		order := make([]indexedMark, 0, len(rev.Frozen))
 		lMeta := make(map[string]pilot.Layer, len(rev.Layers))
@@ -237,6 +246,8 @@ func buildVariantSlotWindows(tl Timeline, layerMeta map[string]pilot.Layer) []va
 				variantName:  vName,
 				activeGroups: make(map[string]bool),
 				activeLayers: make(map[string]bool),
+				hideLayers:   hideMapForVariant(tl.VariantSwaps, vName),
+				showLayers:   hideMapForVariant(tl.VariantShows, vName),
 			})
 		}
 		cur := &slots[len(slots)-1]
@@ -282,6 +293,12 @@ func (e *PlaybackEngine) layerVisibleAtSlot(layerID string, slot *variantSlotWin
 	if meta.Hidden {
 		return false
 	}
+	if slot.hideLayers[layerID] {
+		return false
+	}
+	if slot.showLayers[layerID] {
+		return true
+	}
 	if meta.Alternate {
 		return slot.activeLayers[layerID]
 	}
@@ -290,6 +307,18 @@ func (e *PlaybackEngine) layerVisibleAtSlot(layerID string, slot *variantSlotWin
 		return false
 	}
 	return true
+}
+
+func hideMapForVariant(swaps map[string][]string, variantName string) map[string]bool {
+	ids := swaps[variantName]
+	if len(ids) == 0 {
+		return nil
+	}
+	m := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		m[id] = true
+	}
+	return m
 }
 
 // Timeline returns a copy of the engine's Timeline.
@@ -308,6 +337,7 @@ func (e *PlaybackEngine) ResetCache() {
 	e.explodeReady = false
 	e.explodeFinal = nil
 	e.explodeLayers = nil
+	e.panelCache = nil
 }
 
 type markEvalState struct {

@@ -350,7 +350,7 @@ func runJellyEye(args []string) error {
 
 func runJointCap(args []string) error {
 	fs := flag.NewFlagSet("joint-cap", flag.ContinueOnError)
-	var inPNG, projectPath, revID, partID, kind, outDir, groupID string
+	var inPNG, projectPath, revID, partID, kind, outDir, groupID, vectorMode string
 	var cx, cy, radius, overlap float64
 	var bleed int
 	var crease, commit, keepSourceVisible bool
@@ -371,6 +371,7 @@ func runJointCap(args []string) error {
 	fs.BoolVar(&commit, "commit", false, "commit split capsule layers back into -project directory")
 	fs.BoolVar(&keepSourceVisible, "keep-source-visible", false, "keep original source layer visible when committing")
 	fs.StringVar(&groupID, "group", "", "optional layer group ID when committing to -project")
+	fs.StringVar(&vectorMode, "vector-mode", "auto", "commit mode for vector layers: auto|vector|raster")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -467,55 +468,84 @@ func runJointCap(args []string) error {
 	}
 
 	var projectCommit *workspace.CommitSplitReport
+	var vectorCommit *workspace.VectorSplitCommitReport
 	if commit {
-		stem := resolvedPartID
-		if len(sourceLayerIDs) > 0 {
-			stem = sourceLayerIDs[0]
+		useVector := false
+		vm := strings.ToLower(strings.TrimSpace(vectorMode))
+		if vm == "vector" {
+			useVector = true
+		} else if vm != "raster" {
+			if rev, _, _, _, rerr := loadProjectOrPlanRevision(ctx, projectPath, revID); rerr == nil {
+				if _, l, _, lerr := pilot.ResolveLayerOrMotionPart(rev, partID); lerr == nil && pilot.IsVectorLayer(l) {
+					useVector = true
+				}
+			}
 		}
-		pivot := [2]float32{
-			float32(canvasRect.Min.X) + float32(res.JointCenter[0]),
-			float32(canvasRect.Min.Y) + float32(res.JointCenter[1]),
-		}
-		specs := []workspace.SplitLayerSpec{
-			{ID: stem + "_proximal", Name: stem + "_proximal", Image: res.Proximal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_proximal"},
-			{ID: stem + "_distal", Name: stem + "_distal", Image: res.Distal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_distal", PivotXY: &pivot},
-		}
-		if res.Crease != nil {
-			specs = append(specs, workspace.SplitLayerSpec{
-				ID: stem + "_crease", Name: stem + "_crease", Image: res.Crease, CanvasRect: canvasRect,
-				BlendMode: "multiply", Group: groupID, MotionPartID: stem + "_crease",
+		if useVector {
+			vectorCommit, err = workspace.CommitVectorSplit(ctx, projectPath, pilot.VectorSplitOptions{
+				Target:            partID,
+				Mode:              pilot.VectorSplitCapsule,
+				ClipMode:          pilot.VectorClipMask,
+				Capsule:           capOpts,
+				GroupID:           groupID,
+				KeepSourceVisible: keepSourceVisible,
+			}, workspace.VectorSplitCommitOptions{
+				Summary: fmt.Sprintf("joint-cap vector %s (%s)", partID, kind),
 			})
-		}
-		projectCommit, err = workspace.CommitSplitLayers(ctx, projectPath, specs, workspace.CommitSplitOptions{
-			Summary:           fmt.Sprintf("joint-cap %s (%s)", stem, kind),
-			SourcePartID:      resolvedPartID,
-			SourceLayerIDs:    sourceLayerIDs,
-			HideSources:       !keepSourceVisible,
-			GroupID:           groupID,
-			CreateGroup:       groupID != "",
-			UpdateMotionParts: true,
-			UpdateRigPivots:   true,
-		})
-		if err != nil {
-			return err
+			if err != nil {
+				return err
+			}
+		} else {
+			stem := resolvedPartID
+			if len(sourceLayerIDs) > 0 {
+				stem = sourceLayerIDs[0]
+			}
+			pivot := [2]float32{
+				float32(canvasRect.Min.X) + float32(res.JointCenter[0]),
+				float32(canvasRect.Min.Y) + float32(res.JointCenter[1]),
+			}
+			specs := []workspace.SplitLayerSpec{
+				{ID: stem + "_proximal", Name: stem + "_proximal", Image: res.Proximal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_proximal"},
+				{ID: stem + "_distal", Name: stem + "_distal", Image: res.Distal, CanvasRect: canvasRect, Group: groupID, MotionPartID: stem + "_distal", PivotXY: &pivot},
+			}
+			if res.Crease != nil {
+				specs = append(specs, workspace.SplitLayerSpec{
+					ID: stem + "_crease", Name: stem + "_crease", Image: res.Crease, CanvasRect: canvasRect,
+					BlendMode: "multiply", Group: groupID, MotionPartID: stem + "_crease",
+				})
+			}
+			projectCommit, err = workspace.CommitSplitLayers(ctx, projectPath, specs, workspace.CommitSplitOptions{
+				Summary:           fmt.Sprintf("joint-cap %s (%s)", stem, kind),
+				SourcePartID:      resolvedPartID,
+				SourceLayerIDs:    sourceLayerIDs,
+				HideSources:       !keepSourceVisible,
+				GroupID:           groupID,
+				CreateGroup:       groupID != "",
+				UpdateMotionParts: true,
+				UpdateRigPivots:   true,
+			})
+			if err != nil {
+				return err
+			}
 		}
 	}
 
 	summary := struct {
-		Status               string                       `json:"status"`
-		Kind                 string                       `json:"kind"`
-		OutDir               string                       `json:"out_dir,omitempty"`
-		ProximalPNG          string                       `json:"proximal_png,omitempty"`
-		DistalPNG            string                       `json:"distal_png,omitempty"`
-		CreasePNG            string                       `json:"crease_png,omitempty"`
-		JointCenter          [2]float64                   `json:"joint_center"`
-		AxisDir              [2]float64                   `json:"axis_dir"`
-		RadiusPx             float64                      `json:"radius_px"`
-		LimbWidthPx          float64                      `json:"limb_width_px"`
-		OverlapRatio         float64                      `json:"overlap_ratio"`
-		MaxRotationTestedDeg float64                      `json:"max_rotation_tested_deg"`
-		ZeroGapVerified      bool                         `json:"zero_gap_verified"`
-		ProjectCommit        *workspace.CommitSplitReport `json:"project_commit,omitempty"`
+		Status               string                             `json:"status"`
+		Kind                 string                             `json:"kind"`
+		OutDir               string                             `json:"out_dir,omitempty"`
+		ProximalPNG          string                             `json:"proximal_png,omitempty"`
+		DistalPNG            string                             `json:"distal_png,omitempty"`
+		CreasePNG            string                             `json:"crease_png,omitempty"`
+		JointCenter          [2]float64                         `json:"joint_center"`
+		AxisDir              [2]float64                         `json:"axis_dir"`
+		RadiusPx             float64                            `json:"radius_px"`
+		LimbWidthPx          float64                            `json:"limb_width_px"`
+		OverlapRatio         float64                            `json:"overlap_ratio"`
+		MaxRotationTestedDeg float64                            `json:"max_rotation_tested_deg"`
+		ZeroGapVerified      bool                               `json:"zero_gap_verified"`
+		ProjectCommit        *workspace.CommitSplitReport       `json:"project_commit,omitempty"`
+		VectorCommit         *workspace.VectorSplitCommitReport `json:"vector_commit,omitempty"`
 	}{
 		Status:               "ok",
 		Kind:                 kind,
@@ -531,6 +561,7 @@ func runJointCap(args []string) error {
 		MaxRotationTestedDeg: res.MaxRotationTestedDeg,
 		ZeroGapVerified:      res.ZeroGapVerified,
 		ProjectCommit:        projectCommit,
+		VectorCommit:         vectorCommit,
 	}
 	if strings.TrimSpace(outDir) != "" {
 		if err := writeJSONFileCLI(filepath.Join(outDir, "report.json"), summary); err != nil {

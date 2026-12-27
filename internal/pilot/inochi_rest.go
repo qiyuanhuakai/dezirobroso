@@ -89,8 +89,21 @@ func (rev Revision) BindInochiRig(ctx context.Context, input InochiRig) (*Inochi
 		return &rig, rev.checkRest(layout, rig)
 	}
 	rig.Rest = make(map[string]InochiRest, len(layout.drawings))
+	styleByID := make(map[string]InochiPartStyle, len(rig.PartStyles))
+	for _, st := range rig.PartStyles {
+		styleByID[st.PartID] = st
+	}
 	pass := rasterPass{scale: 1}
 	for _, d := range layout.drawings {
+		if st, ok := styleByID[d.part.ID]; ok && st.CropPx != nil {
+			c := *st.CropPx
+			rect := image.Rect(c[0], c[1], c[2], c[3]).Intersect(image.Rect(0, 0, rev.Width, rev.Height))
+			if rect.Empty() {
+				return nil, motionError(d.part.ID, "explicit crop_px %v is outside canvas", c)
+			}
+			rig.Rest[d.part.ID] = rev.registration(d, rig, [4]int{rect.Min.X, rect.Min.Y, rect.Max.X, rect.Max.Y})
+			continue
+		}
 		rgba, err := renderMotionTexture(ctx, rev, d, &pass, nil)
 		if err != nil {
 			return nil, err

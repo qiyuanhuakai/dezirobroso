@@ -3,14 +3,14 @@ name: dezirobroso-pet
 description: 用 Dezirobroso 制作桌宠（.dzpet）并调校它的动作与自主行为，以及用项目自带渲染进程录制桌宠演示视频。覆盖动作触发器、绑定与形变经验、宿主行为、演示脚本和验收。
 ---
 
-# 桌宠与演示视频（v0.4.62）
+# 桌宠与演示视频（v0.4.65）
 
 桌宠是带动作控制器的 `.dzpet`：内含 Inochi2D 模型、参数映射、动作、组合修正与可选 2D 骨骼清单（`Controls.Skeleton`），由 `dezirobroso-pet` 宿主实时驱动。动作、骨骼和自主行为都在 `examples/*/plan.json` 的 `inochi_rig` 里声明，改完用 CLI 重建模型，不需要改宿主。演示视频用同一个渲染进程加一个脚本程序生成，不要另找渲染器。
 
 ## 流程
 
 1. **读现状**：`dezirobroso inochi-info MODEL.dzpet` 看参数和动作，`inspect -scope motion` 看绑定。已有模型先跑一遍 `-selftest` 和 `rig-audit`。
-2. **改动作或绑定**：编辑 `plan.json`（多套装工程可用 `rig_presets` / `set_rig_preset`），`dezirobroso init -plan plan.json PROJECT` 后可按需叠加 `motion-fx` / `retarget` / `prosody` / `cast-shadow` / `collision-check -clamp`，再 `export -format dzpet [-rig-preset NAME]` 和 `export -format inp -allow-controller-loss [-rig-preset NAME]`，最后 `rig-audit`。
+2. **改动作或绑定**：如需细化关节、头发或裙摆分层，先在原始矢量工程侧运行 `dezirobroso vector-split -project PROJECT -auto -commit`（保持 100% 可编辑矢量，`.inp`/`.dzpet` 导出原生支持 `Layer.Mask`；不要把 `.inp` 位图反向灌回矢量工程），再编辑 `plan.json`（多套装工程可用 `rig_presets` / `set_rig_preset`），`dezirobroso init -plan plan.json PROJECT` 后可按需叠加 `motion-fx` / `retarget` / `prosody` / `cast-shadow` / `collision-check -clamp`，再 `export -format dzpet [-rig-preset NAME]` 和 `export -format inp -allow-controller-loss [-rig-preset NAME]`，最后 `rig-audit`。
 3. **看效果**：写一个小程序用 `pet.NewMixer` + `inochi.Start` 渲染若干帧，逐帧看图；不要只看参数值。
 4. **量化检查**：支撑脚是否打滑、鞋腿是否分离，用拾取接口测量，不要凭感觉。
 5. **打包**：`./packaging/build-pets.ps1 -Destination out/NEW -RuntimeDir <已有运行时目录>`，它会重跑自检、几何审计和反应回放。

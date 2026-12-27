@@ -373,7 +373,7 @@ func extractCommitActions(p Proposal, writes []string) []HistoryAction {
 					}
 				}
 			}
-		case "add_shape":
+		case "add_shape", "remove_shape":
 			action.ShapeIDs = []string{op.PartID}
 		case "set_material_rgb":
 			action.LayerID = markLayer[op.PartID]

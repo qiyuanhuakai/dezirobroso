@@ -308,3 +308,50 @@ func renderSnapshot(t *testing.T, rev pilot.Revision, layer string) *image.NRGBA
 	}
 	return img
 }
+
+func TestRemoveShapeRejectsInUseAndPrunesUnused(t *testing.T) {
+	project := pilot.New()
+	shapes := map[string]pilot.Shape{
+		"s-keep":  {Path: "M 10 10 L 30 10 L 30 30 L 10 30 Z"},
+		"s-prune": {Path: "M 40 40 L 60 40 L 60 60 L 40 60 Z"},
+	}
+	rev, err := project.Revisions[0].RebuildDrawing(shapes, []pilot.Layer{
+		{ID: "keep", Name: "Keep", Marks: []pilot.Mark{{ID: "m-keep", Stage: pilot.Base, Source: "s-keep", Color: "#445566"}}},
+		{ID: "temp", Name: "Temp", Marks: []pilot.Mark{{ID: "m-temp", Stage: pilot.Base, Source: "s-prune", Color: "#aa5544"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Revisions[0] = rev
+	store, head := setup(t, project)
+
+	// Deleting a shape still referenced by a surviving mark must fail.
+	inUseReq := geometryRequest(head, []string{"s-prune"}, EditOperation{Op: "remove_shape", PartID: "s-prune"})
+	if _, err := store.Preview(t.Context(), inUseReq); err == nil {
+		t.Fatal("expected remove_shape on in-use shape to fail")
+	}
+
+	// Deleting a missing shape must return E_ID.
+	missingReq := geometryRequest(head, []string{"s-missing"}, EditOperation{Op: "remove_shape", PartID: "s-missing"})
+	_, err = store.Preview(t.Context(), missingReq)
+	expectCode(t, err, "E_ID")
+
+	// Removing the referencing layer and shape in the same transaction succeeds.
+	pruneReq := geometryRequest(head, []string{"temp", "m-temp", "s-prune"},
+		EditOperation{Op: "remove_layer", PartID: "temp"},
+		EditOperation{Op: "remove_shape", PartID: "s-prune"},
+	)
+	frozen := preview(t, store, pruneReq)
+	if _, exists := frozen.Candidate.Shapes["s-prune"]; exists {
+		t.Fatal("expected s-prune to be removed")
+	}
+	if _, exists := frozen.Candidate.Shapes["s-keep"]; !exists {
+		t.Fatal("expected s-keep to remain")
+	}
+	if !slices.Contains(frozen.ChangedIDs, "s-prune") {
+		t.Fatalf("expected s-prune in ChangedIDs, got %v", frozen.ChangedIDs)
+	}
+	if _, _, err := store.Commit(t.Context(), frozen); err != nil {
+		t.Fatal(err)
+	}
+}

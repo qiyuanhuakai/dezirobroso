@@ -750,7 +750,28 @@ func parseReplaySharedFlags(args map[string]any) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(ef, CursorVariantFlags(cursor, cursorStyle, cursorScale, cursorTrail, includeVariants)...), nil
+	flags := append(ef, CursorVariantFlags(cursor, cursorStyle, cursorScale, cursorTrail, includeVariants)...)
+	if lp, err := optBoolPtr(args, "layer_panel"); err != nil {
+		return nil, err
+	} else if lp != nil {
+		flags = append(flags, fmt.Sprintf("-layer-panel=%t", *lp))
+	}
+	if w, ok, err := optInt(args, "layer_panel_width", 0); err != nil {
+		return nil, err
+	} else if ok && w > 0 {
+		flags = append(flags, "-layer-panel-width", strconv.Itoa(w))
+	}
+	if th, ok, err := optString(args, "layer_panel_theme", ""); err != nil {
+		return nil, err
+	} else if ok && th != "" {
+		flags = append(flags, "-layer-panel-theme", th)
+	}
+	if tt, ok, err := optString(args, "layer_panel_title", ""); err != nil {
+		return nil, err
+	} else if ok && tt != "" {
+		flags = append(flags, "-layer-panel-title", tt)
+	}
+	return flags, nil
 }
 
 func (s *Server) handleReplayTimeline(args map[string]any) (map[string]any, error) {

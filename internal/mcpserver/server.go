@@ -329,6 +329,7 @@ func NewServer(ws *Workspace) *Server {
 			"commit":           boolProp(false),
 			"replace_source":   boolProp(false),
 			"group":            strProp(),
+			"vector_mode":      enumProp("auto", "auto", "vector", "raster"),
 		}),
 		Handler: s.handlePartInpaint,
 	})
@@ -763,9 +764,27 @@ func NewServer(ws *Workspace) *Server {
 	})
 	s.Register(Tool{
 		Name:        "workbench_compile_rig_part",
-		Description: "Compile commercial rigging parts: part_type='hand', 'vbridger_mouth', 'jelly_eye', 'joint_capsule', 'grip_kit', 'prop_ik', 'leg_ik', 'fullbody_ik', or 'sleeve_map'.",
+		Description: "Compile commercial rigging parts: part_type='hand', 'vbridger_mouth', 'jelly_eye', 'joint_capsule', 'vector_split', 'grip_kit', 'prop_ik', 'leg_ik', 'fullbody_ik', or 'sleeve_map'.",
 		InputSchema: objSchema(map[string]any{
-			"part_type":            enumProp("hand", "hand", "vbridger_mouth", "jelly_eye", "joint_capsule", "grip_kit", "prop_ik", "leg_ik", "fullbody_ik", "sleeve_map"),
+			"part_type":            enumProp("hand", "hand", "vbridger_mouth", "jelly_eye", "joint_capsule", "vector_split", "grip_kit", "prop_ik", "leg_ik", "fullbody_ik", "sleeve_map"),
+			"vector_mode":          enumProp("auto", "auto", "vector", "raster"),
+			"split_mode":           enumProp("capsule", "capsule", "strips", "cutline", "polygons", "components", "underpaint"),
+			"clip_mode":            enumProp("auto", "auto", "mask", "clip", "boolean"),
+			"layer_id":             strProp(),
+			"occluder_part_id":     strProp(),
+			"count":                intProp(0),
+			"direction":            enumProp("auto", "auto", "vertical", "horizontal"),
+			"overlap_px":           numProp(0),
+			"feather_px":           numProp(-1),
+			"gap_px":               numProp(2.0),
+			"cutline":              arrProp("array"),
+			"polygons":             arrProp("object"),
+			"names":                arrProp("string"),
+			"auto_plan":            boolProp(false),
+			"batch":                arrProp("object"),
+			"dry_run":              boolProp(false),
+			"filter_groups":        arrProp("string"),
+			"filter_layers":        arrProp("string"),
 			"sleeve_node":          strProp(),
 			"cuff_reverse_node":    strProp(),
 			"fold_node":            strProp(),
@@ -1231,6 +1250,7 @@ func NewServer(ws *Workspace) *Server {
 	s.RegisterLegacy("workbench_solve_prop_ik", s.handleSolvePropIK)
 	s.RegisterLegacy("workbench_solve_leg_ik", s.handleSolveLegIK)
 	s.RegisterLegacy("workbench_solve_sleeve_map", s.handleSolveSleeveMAP)
+	s.RegisterLegacy("workbench_vector_split", s.handleVectorSplit)
 
 	return s
 }

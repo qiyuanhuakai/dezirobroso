@@ -28,6 +28,7 @@ const usage = `dezirobroso
   pet-import [-roles FILE] -out NEW.dzpet MODEL.inp|MODEL.inx
   inochi-sync (-node ID -source SVG_OR_PNG [-group ID -canvas-width N -crop JSON] -out NEW.inp | -to-project DIR [-mode merge|overwrite|replace_all] [-group ID] [-dry-run]) MODEL.inp
   sync-from-inp -inp MODEL.inp -project DIR [-mode merge|overwrite|replace_all] [-scale N] [-stage-zoom F] [-parts P1,P2] [-exclude P1,P2] [-hide-replaced L1,L2] [-auto-hide-parents] [-group ID [-create-group]] [-id-prefix PFX] [-rig-preset NAME] [-update-motion-parts auto|true|false] [-include-empty] [-dry-run] [-out-json FILE.json]
+  vector-split -project DIR (-auto [-filter-groups G,...] [-filter-layers L,...] | -batch FILE.json | (-layer ID | -part ID) -mode capsule|strips|cutline|polygons|components|underpaint) [-clip-mode auto|mask|clip|boolean] [-commit] [-dry-run] [-out-json FILE.json]
   inochi-edit [-node ID | -recipe REQUEST -out NEW.inp] MODEL.inp
   inochi-render [-zoom N] [-fit] [-half] [-width N] [-height N] [-no-physics] [-pose JSON | -timeline FILE | -pet-demo NEW.json | -pet-idle NEW.json] [-compare FILE] -out NEW_DIR MODEL.inp|PET.dzpet
   inochi-render -strip FRAME [-crop "[x,y,width,height]"] -timeline FILE -out NEW.png MODEL.inp|PET.dzpet
@@ -217,6 +218,8 @@ func run(args []string) error {
 		return runInochiSync(args[1:])
 	case "sync-from-inp":
 		return runSyncFromINP(args[1:])
+	case "vector-split":
+		return runVectorSplit(args[1:])
 	case "inochi-render":
 		return runInochi(args[1:])
 	case "inochi-info":

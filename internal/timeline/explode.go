@@ -14,13 +14,14 @@ import (
 )
 
 // explodedLayer caches a pre-rasterized layer bitmap in premultiplied RGBA
-// together with its tight non-transparent pixel bounds for fast sparse sampling.
+// tightly cropped to its non-transparent pixel Bounds for low memory usage
+// on 300-500+ layer projects.
 type explodedLayer struct {
 	ID          string
 	Name        string
-	Width       int
-	Height      int
-	Pix         []uint8 // Premultiplied RGBA, stride = Width*4
+	Width       int // Full canvas width
+	Height      int // Full canvas height
+	Pix         []uint8 // Premultiplied RGBA cropped to Bounds, stride = Bounds.Dx()*4
 	Bounds      image.Rectangle
 	NZPixels    int
 	IsAlternate bool
@@ -249,7 +250,7 @@ func (e *PlaybackEngine) ensureExplodeCache(ctx context.Context) error {
 						cancel()
 						continue
 					}
-					pix, bounds, nz := nrgbaToPremul(img)
+					pix, bounds, nz := nrgbaToCroppedPremul(img)
 					if bounds.Empty() {
 						continue
 					}
@@ -346,15 +347,17 @@ func coalesceExplodedLayers(layers []explodedLayer, maxLayers int) []explodedLay
 		first := layers[c.start]
 		last := layers[c.end-1]
 		w, h := first.Width, first.Height
-		pix := make([]uint8, w*h*4)
-		copy(pix, first.Pix)
 		bounds := first.Bounds
 		for k := c.start + 1; k < c.end; k++ {
-			src := layers[k]
-			compositePremulOver(pix, src.Pix, w, src.Bounds)
-			bounds = bounds.Union(src.Bounds)
+			bounds = bounds.Union(layers[k].Bounds)
 		}
-		nz := countNonZeroAlpha(pix, w, bounds)
+		bw, bh := bounds.Dx(), bounds.Dy()
+		pix := make([]uint8, bw*bh*4)
+		for k := c.start; k < c.end; k++ {
+			src := layers[k]
+			compositeCroppedPremulOver(pix, bounds, src.Pix, src.Bounds)
+		}
+		nz := countNonZeroAlpha(pix, bw, image.Rect(0, 0, bw, bh))
 		out[i] = explodedLayer{
 			ID:          first.ID + ".." + last.ID,
 			Name:        first.Name + " + " + last.Name,
@@ -401,27 +404,31 @@ func layerSemanticTokens(id string) []string {
 	return out
 }
 
-func compositePremulOver(dst, src []uint8, w int, bounds image.Rectangle) {
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		rowOff := y * w * 4
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			o := rowOff + x*4
-			sa := uint32(src[o+3])
+func compositeCroppedPremulOver(dst []uint8, dstBounds image.Rectangle, src []uint8, srcBounds image.Rectangle) {
+	dw := dstBounds.Dx()
+	sw := srcBounds.Dx()
+	for y := srcBounds.Min.Y; y < srcBounds.Max.Y; y++ {
+		dRowOff := (y - dstBounds.Min.Y) * dw * 4
+		sRowOff := (y - srcBounds.Min.Y) * sw * 4
+		for x := srcBounds.Min.X; x < srcBounds.Max.X; x++ {
+			so := sRowOff + (x-srcBounds.Min.X)*4
+			sa := uint32(src[so+3])
 			if sa == 0 {
 				continue
 			}
-			if sa == 255 || dst[o+3] == 0 {
-				dst[o] = src[o]
-				dst[o+1] = src[o+1]
-				dst[o+2] = src[o+2]
-				dst[o+3] = uint8(sa)
+			do := dRowOff + (x-dstBounds.Min.X)*4
+			if sa == 255 || dst[do+3] == 0 {
+				dst[do] = src[so]
+				dst[do+1] = src[so+1]
+				dst[do+2] = src[so+2]
+				dst[do+3] = uint8(sa)
 				continue
 			}
 			inv := 255 - sa
-			r := uint32(src[o]) + (uint32(dst[o])*inv+127)/255
-			g := uint32(src[o+1]) + (uint32(dst[o+1])*inv+127)/255
-			b := uint32(src[o+2]) + (uint32(dst[o+2])*inv+127)/255
-			a := sa + (uint32(dst[o+3])*inv+127)/255
+			r := uint32(src[so]) + (uint32(dst[do])*inv+127)/255
+			g := uint32(src[so+1]) + (uint32(dst[do+1])*inv+127)/255
+			b := uint32(src[so+2]) + (uint32(dst[do+2])*inv+127)/255
+			a := sa + (uint32(dst[do+3])*inv+127)/255
 			if r > 255 {
 				r = 255
 			}
@@ -434,10 +441,10 @@ func compositePremulOver(dst, src []uint8, w int, bounds image.Rectangle) {
 			if a > 255 {
 				a = 255
 			}
-			dst[o] = uint8(r)
-			dst[o+1] = uint8(g)
-			dst[o+2] = uint8(b)
-			dst[o+3] = uint8(a)
+			dst[do] = uint8(r)
+			dst[do+1] = uint8(g)
+			dst[do+2] = uint8(b)
+			dst[do+3] = uint8(a)
 		}
 	}
 }
@@ -453,6 +460,65 @@ func countNonZeroAlpha(pix []uint8, w int, bounds image.Rectangle) int {
 		}
 	}
 	return nz
+}
+
+func nrgbaToCroppedPremul(src *image.NRGBA) ([]uint8, image.Rectangle, int) {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	minX, minY := w, h
+	maxX, maxY := 0, 0
+	nz := 0
+	for y := range h {
+		sRow := src.Pix[y*src.Stride : y*src.Stride+w*4]
+		for x := range w {
+			if sRow[x*4+3] == 0 {
+				continue
+			}
+			nz++
+			if x < minX {
+				minX = x
+			}
+			if x+1 > maxX {
+				maxX = x + 1
+			}
+			if y < minY {
+				minY = y
+			}
+			if y+1 > maxY {
+				maxY = y + 1
+			}
+		}
+	}
+	if minX >= maxX || minY >= maxY {
+		return nil, image.Rectangle{}, 0
+	}
+	bounds := image.Rect(minX, minY, maxX, maxY)
+	bw, bh := bounds.Dx(), bounds.Dy()
+	dst := make([]uint8, bw*bh*4)
+	for dy := range bh {
+		sRow := src.Pix[(minY+dy)*src.Stride : (minY+dy)*src.Stride+w*4]
+		dRow := dst[dy*bw*4 : (dy+1)*bw*4]
+		for dx := range bw {
+			sOff := (minX + dx) * 4
+			a := uint32(sRow[sOff+3])
+			if a == 0 {
+				continue
+			}
+			dOff := dx * 4
+			if a == 255 {
+				dRow[dOff] = sRow[sOff]
+				dRow[dOff+1] = sRow[sOff+1]
+				dRow[dOff+2] = sRow[sOff+2]
+				dRow[dOff+3] = 255
+			} else {
+				dRow[dOff] = uint8((uint32(sRow[sOff])*a + 127) / 255)
+				dRow[dOff+1] = uint8((uint32(sRow[sOff+1])*a + 127) / 255)
+				dRow[dOff+2] = uint8((uint32(sRow[sOff+2])*a + 127) / 255)
+				dRow[dOff+3] = uint8(a)
+			}
+		}
+	}
+	return dst, bounds, nz
 }
 
 func nrgbaToPremul(src *image.NRGBA) ([]uint8, image.Rectangle, int) {
@@ -521,20 +587,38 @@ func (e *PlaybackEngine) RenderViewportAt(ctx context.Context, timeMS int64, out
 		timeMS = e.tl.TotalDurationMS
 	}
 
+	panelW := e.tl.LayerPanel.ResolvedWidth(outW)
+	stageW := outW - panelW
+
 	ev := e.evaluateExplode(timeMS)
 	if !ev.inExplode {
 		img, info, err := e.renderPaintingAt(ctx, timeMS)
 		if err != nil {
 			return nil, FrameInfo{}, err
 		}
-		out := compositeFittedToViewport(img, outW, outH, matte)
-		if e.tl.Cursor.Active() {
-			srcW := float64(img.Bounds().Dx())
-			srcH := float64(img.Bounds().Dy())
-			vpScale := min(float64(outW)/srcW, float64(outH)/srcH)
-			offX := (float64(outW) - srcW*vpScale) * 0.5
-			offY := (float64(outH) - srcH*vpScale) * 0.5
-			e.overlayPaintingCursor(out, timeMS, vpScale*float64(e.scale), offX, offY)
+		var out *image.NRGBA
+		if panelW > 0 {
+			stageImg := compositeFittedToViewport(img, stageW, outH, matte)
+			if e.tl.Cursor.Active() {
+				srcW := float64(img.Bounds().Dx())
+				srcH := float64(img.Bounds().Dy())
+				vpScale := min(float64(stageW)/srcW, float64(outH)/srcH)
+				offX := (float64(stageW) - srcW*vpScale) * 0.5
+				offY := (float64(outH) - srcH*vpScale) * 0.5
+				e.overlayPaintingCursor(stageImg, timeMS, vpScale*float64(e.scale), offX, offY)
+			}
+			out = embedStageWithMatte(stageImg, outW, outH, matte)
+			e.overlayLayerPanel(out, timeMS, stageW, outW, outH, matte, ev)
+		} else {
+			out = compositeFittedToViewport(img, outW, outH, matte)
+			if e.tl.Cursor.Active() {
+				srcW := float64(img.Bounds().Dx())
+				srcH := float64(img.Bounds().Dy())
+				vpScale := min(float64(outW)/srcW, float64(outH)/srcH)
+				offX := (float64(outW) - srcW*vpScale) * 0.5
+				offY := (float64(outH) - srcH*vpScale) * 0.5
+				e.overlayPaintingCursor(out, timeMS, vpScale*float64(e.scale), offX, offY)
+			}
 		}
 		return out, info, nil
 	}
@@ -545,16 +629,50 @@ func (e *PlaybackEngine) RenderViewportAt(ctx context.Context, timeMS int64, out
 	info := e.explodeFrameInfo(timeMS)
 
 	// Seamless zero-jump continuity at expand == 0 (start of explode & reassembled final hold).
+	var out *image.NRGBA
 	if ev.expand <= 1e-6 || len(e.explodeLayers) == 0 {
-		out := compositeFittedToViewport(e.explodeFinal, outW, outH, matte)
-		return out, info, nil
+		stageImg := compositeFittedToViewport(e.explodeFinal, stageW, outH, matte)
+		if panelW > 0 {
+			out = embedStageWithMatte(stageImg, outW, outH, matte)
+		} else {
+			out = stageImg
+		}
+	} else {
+		stageImg := e.renderExplodeViewport(ctx, ev, stageW, outH, matte)
+		if panelW > 0 {
+			out = embedStageWithMatte(stageImg, outW, outH, matte)
+		} else {
+			out = stageImg
+		}
 	}
-
-	out := e.renderExplodeViewport(ctx, ev, outW, outH, matte)
 	if err := ctx.Err(); err != nil {
 		return nil, FrameInfo{}, err
 	}
+	if panelW > 0 {
+		e.overlayLayerPanel(out, timeMS, stageW, outW, outH, matte, ev)
+	}
 	return out, info, nil
+}
+
+func embedStageWithMatte(stage *image.NRGBA, outW, outH int, matte color.NRGBA) *image.NRGBA {
+	out := image.NewNRGBA(image.Rect(0, 0, outW, outH))
+	sw := min(stage.Bounds().Dx(), outW)
+	sh := min(stage.Bounds().Dy(), outH)
+	for y := range outH {
+		dRow := out.Pix[y*out.Stride : y*out.Stride+outW*4]
+		if y < sh {
+			sRow := stage.Pix[y*stage.Stride : y*stage.Stride+sw*4]
+			copy(dRow[:sw*4], sRow)
+		}
+		for x := sw; x < outW; x++ {
+			o := x * 4
+			dRow[o] = matte.R
+			dRow[o+1] = matte.G
+			dRow[o+2] = matte.B
+			dRow[o+3] = matte.A
+		}
+	}
+	return out
 }
 
 func (e *PlaybackEngine) explodeFrameInfo(timeMS int64) FrameInfo {
@@ -1263,17 +1381,20 @@ func renderExplodeBand(
 					rowBuf[off+3] = ta + rowBuf[off+3]*inv
 				}
 
-				// 3. Bilinear-sampled layer artwork (skipping empty regions outside tight bounds).
+				// 3. Bilinear-sampled tightly-cropped layer artwork (skipping empty regions outside tight bounds).
 				sx := (u+0.5)*srcW - 0.5
 				sy := (v+0.5)*srcH - 0.5
 				if sx >= bMinX && sx <= bMaxX && sy >= bMinY && sy <= bMaxY {
+					lx := sx - float64(layer.Bounds.Min.X)
+					ly := sy - float64(layer.Bounds.Min.Y)
+					lw, lh := layer.Bounds.Dx(), layer.Bounds.Dy()
 					var sr, sg, sb, sa float32
 					if useSuper {
 						stepX := 0.25 * srcW * invW
 						stepY := 0.25 * srcH * invH
-						sr, sg, sb, sa = samplePremulBox2x2(layer.Pix, layer.Width, layer.Height, sx, sy, stepX, stepY)
+						sr, sg, sb, sa = samplePremulBox2x2(layer.Pix, lw, lh, lx, ly, stepX, stepY)
 					} else {
-						sr, sg, sb, sa = samplePremulBilinear(layer.Pix, layer.Width, layer.Height, sx, sy)
+						sr, sg, sb, sa = samplePremulBilinear(layer.Pix, lw, lh, lx, ly)
 					}
 					if sa > 0.0005 {
 						scaleCov := edgeCov * opMul

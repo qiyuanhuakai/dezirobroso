@@ -12,8 +12,8 @@ const (
 	cursorFadeOutMS  int64   = 280
 	cursorHopMS      int64   = 35
 	cursorHopMinDist float64 = 40.0
-	cursorTrailMS    int64   = 160
-	cursorTrailSteps int     = 8
+	cursorTrailMS    int64   = 340
+	cursorTrailSteps int     = 18
 )
 
 type cursorPoint struct {
@@ -106,6 +106,8 @@ func (e *PlaybackEngine) tipForEventAt(ev TimelineEvent, timeMS int64, overrideP
 		return pilot.StrokeTip{}, defaultRGB
 	}
 	if rgb, err := parseHexRGB(im.op.Color); err == nil {
+		defaultRGB = rgb
+	} else if rgb, err := parseHexRGB(im.mark.Color); err == nil {
 		defaultRGB = rgb
 	}
 	wipeAngle := 0.0
@@ -387,19 +389,27 @@ func drawPaintingCursor(dst *image.NRGBA, clip image.Rectangle, ev cursorEval, c
 	pG := float32(ev.pigmentRGB[1]) / 255.0
 	pB := float32(ev.pigmentRGB[2]) / 255.0
 
-	// 1. Optional subtle fading pigment motion ribbon behind the moving tip.
+	// 1. Optional vivid fading pigment motion ribbon behind the moving tip.
 	if len(ev.trail) >= 2 && cfg.ShouldShowTrail() {
-		drawCursorTrail(dst, clip, ev.trail, fitScale, offX, offY, uiScale, alpha, pR, pG, pB)
+		drawCursorTrail(dst, clip, ev.trail, ev.softWash, fitScale, offX, offY, uiScale, alpha, pR, pG, pB)
 	}
 
-	// 2. Contact halo at the exact active tip pixel (tipX, tipY).
-	haloR := 8.5 * uiScale
+	// 2. Contact wash halo + wet-tip pigment bead right at (tipX, tipY).
+	haloR := 10.5 * uiScale
 	if ev.softWash {
-		haloR = 14.0 * uiScale
+		haloR = 17.5 * uiScale
 	}
-	haloStrength := float32((0.20 - 0.12*lift)) * alpha
+	haloStrength := float32((0.26 - 0.14*lift)) * alpha
 	if haloStrength > 0.004 {
 		drawSoftDisc(dst, clip, tipX, tipY, haloR, pR, pG, pB, haloStrength)
+	}
+	if lift < 0.45 {
+		beadA := float32(0.88*(1.0-lift*1.8)) * alpha
+		lum := 0.299*pR + 0.587*pG + 0.114*pB
+		if lum > 0.76 {
+			drawSoftDisc(dst, clip, tipX, tipY, 5.4*uiScale, 0.52, 0.40, 0.39, beadA*0.58)
+		}
+		drawSoftDisc(dst, clip, tipX, tipY, 4.0*uiScale, pR, pG, pB, beadA)
 	}
 
 	switch cfg.ResolvedStyle() {
@@ -413,9 +423,14 @@ func drawPaintingCursor(dst *image.NRGBA, clip image.Rectangle, ev cursorEval, c
 	}
 }
 
-func drawCursorTrail(dst *image.NRGBA, clip image.Rectangle, trail []cursorPoint, fitScale, offX, offY, uiScale float64, alpha, pR, pG, pB float32) {
+func drawCursorTrail(dst *image.NRGBA, clip image.Rectangle, trail []cursorPoint, softWash bool, fitScale, offX, offY, uiScale float64, alpha, pR, pG, pB float32) {
 	n := len(trail)
-	maxWidth := 3.2 * uiScale
+	maxWidth := 3.8 * uiScale
+	if softWash {
+		maxWidth = 6.2 * uiScale
+	}
+	lum := 0.299*pR + 0.587*pG + 0.114*pB
+	needsRim := lum > 0.76
 
 	for i := 1; i < n; i++ {
 		x0 := trail[i-1].x*fitScale + offX
@@ -427,12 +442,16 @@ func drawCursorTrail(dst *image.NRGBA, clip image.Rectangle, trail []cursorPoint
 			continue
 		}
 		frac := float64(i) / float64(n-1)
-		rad := max(0.8, maxWidth*frac*0.75)
-		segAlpha := float32(0.28*frac*frac) * alpha
+		rad := max(0.9, maxWidth*frac*0.78)
+		segAlpha := float32(0.46*frac*frac) * alpha
 		if segAlpha <= 0.002 {
 			continue
 		}
-		pad := int(math.Ceil(rad)) + 2
+		outerRad := rad
+		if needsRim {
+			outerRad = rad + 1.8*uiScale
+		}
+		pad := int(math.Ceil(outerRad)) + 2
 		minX := max(clip.Min.X, int(math.Floor(min(x0, x1)))-pad)
 		maxX := min(clip.Max.X, int(math.Ceil(max(x0, x1)))+pad)
 		minY := max(clip.Min.Y, int(math.Floor(min(y0, y1)))-pad)
@@ -446,6 +465,12 @@ func drawCursorTrail(dst *image.NRGBA, clip image.Rectangle, trail []cursorPoint
 				t := clampFloat(((px-x0)*dx+(py-y0)*dy)*invLen2, 0, 1)
 				cx, cy := x0+t*dx, y0+t*dy
 				d := math.Hypot(px-cx, py-cy)
+				if needsRim && d < outerRad+1.0 {
+					rimCov := float32(clampFloat((outerRad+0.5-d)/1.6, 0, 1))
+					if ra := float32(0.26*frac*frac) * alpha * rimCov; ra > 0.002 {
+						blendNRGBAPixel(dst, x, y, 0.604, 0.486, 0.463, ra)
+					}
+				}
 				if d >= rad+1.0 {
 					continue
 				}
